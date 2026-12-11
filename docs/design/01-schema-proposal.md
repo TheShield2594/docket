@@ -1,6 +1,6 @@
 # Docket: form definition and response schema (proposal)
 
-Status: **awaiting approval**. Nothing here is implemented yet.
+Status: **approved** (all recommendations in §6 accepted). Implemented in `packages/docket/src/schema` and `src/logic`.
 
 This covers step 1: the JSON shape of a form definition and of a response, the
 expression language used for logic, and an example form with a repeating group
@@ -144,7 +144,9 @@ counts.
 
 - Literals: `12`, `3.5`, `"IN"` or `'IN'`, `true`, `false`, `null`, lists `["IN", "OH"]`
 - Field references: `age`, `dependents` (a list of rows), `dependents.dep_age` (a list of values)
-- Operators, highest precedence first: `not`, unary `-` · `* / %` · `+ -` · `< <= > >=` · `== !=` · `in` · `and` · `or`
+- Operators, highest precedence first: unary `-` · `* / %` · `+ -` · comparisons (`== != < <= > >= in`, `not in`) · `not` · `and` · `or`.
+  So `not a == b` means `not (a == b)`. Comparisons don't chain: write `a < b and b < c`.
+- `and`/`or` always give `true`/`false`. `null`, `false`, `0`, `""` and `[]` count as false.
 - `+` also joins strings: `first_name + " " + last_name`
 - Function calls from a fixed allow-list only (below)
 
@@ -165,7 +167,7 @@ runtime error never crashes the form.
 |---|---|
 | `empty(x)` | true for null, `""`, `[]` |
 | `len(x)` | string length or list length |
-| `count(list)` | number of rows/items |
+| `count(list)` | number of non-empty items (`count(dependents)` = rows; `count(dependents.dep_school)` = rows that answered it) |
 | `sum(list)`, `min(list)`, `max(list)`, `avg(list)` | aggregates over numbers; nulls skipped |
 | `round(x, digits?)`, `floor(x)`, `ceil(x)`, `abs(x)` | numbers |
 | `if(cond, a, b)` | conditional value |
@@ -174,7 +176,11 @@ runtime error never crashes the form.
 | `today()` | current date (server time zone, or the form's `settings.timezone`) |
 | `years_between(a, b)`, `days_between(a, b)` | date differences (whole units) |
 | `date_add(d, n, "days" \| "months" \| "years")` | date arithmetic |
-| `matches(s, pattern)` | regex test (linear-time engine, length-capped) |
+| `matches(s, "pattern")` | regex test. The pattern must be written in quotes and pass a safety check that rejects shapes that can backtrack catastrophically, such as `(a+)+`; input is capped at 5,000 characters |
+
+**Choice values:** comparing a choice field with something that isn't one of
+its option values (`state == "Indiana"` when the value is `"IN"`) is flagged as
+a warning when you save, since it's the most likely logic mistake.
 
 **Checks at save and publish time:** every expression must parse, every
 identifier must resolve to a field in scope, calculated fields must not form a

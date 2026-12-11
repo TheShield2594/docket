@@ -1,0 +1,147 @@
+# Docket: folder structure and platform integration (proposal)
+
+Status: **structure in progress; the database choice (§4) awaits approval**.
+
+Docket is the platform's first module, and no shared platform code exists yet. So
+this repo starts as the platform monorepo. Docket is one package in it, and the
+shared auth, billing, UI, storage and database pieces are small packages behind
+narrow interfaces. When the real platform services exist, they replace those
+packages' internals and Docket's code doesn't change.
+
+## 1. Layout
+
+```
+/
+├─ apps/
+│  └─ web/                         Next.js (App Router) host: the platform shell
+│     └─ app/
+│        ├─ (platform)/docket/…    owner UI: form list, builder, docket inbox
+│        ├─ f/[slug]/…             respondent-facing form (see §3)
+│        └─ api/docket/…           route handlers (thin: call @platform/docket/server)
+├─ packages/
+│  ├─ docket/                      @platform/docket: everything Docket-specific
+│  │  └─ src/
+│  │     ├─ schema/                Zod schemas + TS types for form definitions and responses
+│  │     ├─ logic/                 expression tokenizer, parser, evaluator, static analysis
+│  │     ├─ engine/                form state: visibility, required, calculated, validation
+│  │     ├─ export/                CSV and JSON exporters
+│  │     ├─ server/                repositories, publish/submit/resume services, spam checks
+│  │     ├─ ui/                    builder, renderer, docket views (React)
+│  │     └─ module.ts              module manifest (id, name, nav, routes, entitlements)
+│  ├─ platform-core/               @platform/core: PlatformModule contract + module registry
+│  ├─ platform-auth/               @platform/auth: session, user, workspace, roles
+│  ├─ platform-billing/            @platform/billing: entitlements + usage reporting
+│  ├─ platform-ui/                 @platform/ui: design tokens + accessible primitives
+│  ├─ platform-db/                 @platform/db: database client + migrations runner
+│  └─ platform-storage/            @platform/storage: local disk or S3-compatible
+└─ docs/design/
+```
+
+`@platform/docket` has separate entry points (`/schema`, `/logic`, `/engine`,
+`/server`, `/ui`), so the respondent page only ships `schema` + `logic` +
+`engine` + the renderer. The builder, docket views and server code never reach
+the respondent's browser.
+
+`schema`, `logic`, `engine` and `export` are plain TypeScript with no React,
+Node or database imports. That is what lets client and server run identical
+logic, and what makes them quick to test.
+
+## 2. Platform contracts
+
+Each stand-in package exports an interface and a simple implementation.
+Docket only ever imports the interface's functions.
+
+```ts
+// @platform/auth
+getSession(): Promise<Session | null>            // { user: { id, email, name } }
+requireWorkspaceRole(workspaceId, role): Promise<Member>   // role: "viewer" | "editor" | "admin"
+listWorkspaceMembers(workspaceId): Promise<Member[]>        // assignee picker
+
+// @platform/billing
+getEntitlement(workspaceId, moduleId): Promise<{ active: boolean; limits: Record<string, number> }>
+recordUsage(workspaceId, moduleId, metric, amount): Promise<{ overLimit: boolean }>
+
+// @platform/storage
+putObject(key, stream, meta) / getSignedUrl(key, ttl) / deleteObject(key)
+
+// @platform/core
+interface PlatformModule { id; name; nav; entitlements; registerRoutes? }
+```
+
+The stand-in auth is a development-only signed cookie with seeded users and a
+workspace. Billing returns "active, no limits". Storage writes to a local
+folder. Each is a few dozen lines, clearly marked as stand-ins.
+
+**Billing never blocks a response.** `recordUsage` reporting `overLimit` sets
+`meta.overLimit` on the response and notifies the form owner. The response is
+always saved and always visible.
+
+## 3. Routes
+
+| Path | Who | Notes |
+|---|---|---|
+| `/docket` | owner | form list for the active workspace |
+| `/docket/forms/[formId]/edit` | owner | two-pane builder |
+| `/docket/forms/[formId]/preview` | owner | logic tester |
+| `/docket/forms/[formId]/responses` | owner | the docket inbox |
+| `/docket/forms/[formId]/responses/[responseId]` | owner | response detail, status, notes, activity |
+| `/f/[slug]` | respondent | the public form |
+| `/f/[slug]/resume/[token]` | respondent | save-and-resume link |
+| `/api/docket/…` | both | JSON API |
+
+The respondent URL uses the short `/f/` prefix rather than `/docket/`, so the
+product name stays out of what respondents see, as the brief asks. If you'd
+rather every Docket URL sit under `/docket`, `/docket/f/[slug]` works the same.
+
+## 4. [DECIDE-8] Database
+
+There's no existing platform database to match, so this has to be chosen now.
+It's the hardest decision to reverse in this project.
+
+**Recommendation: PostgreSQL with Drizzle ORM.**
+
+- **Postgres**: self-hostable everywhere, and `JSONB` stores form definitions
+  and nested response data well. The docket view's filters (status, assignee,
+  date, form) are ordinary indexed columns. Filtering by an answer value uses a
+  JSONB expression index when needed.
+- **Drizzle**: TypeScript-first, generates plain SQL migrations you can read
+  and commit, and has no heavy runtime or code generation step.
+- Tables use the agreed prefix: `docket_forms`, `docket_form_versions`,
+  `docket_responses`, and so on.
+
+Alternatives: **SQLite** is simpler for single-user self-hosting but weaker for
+concurrent writes and JSON filtering. **MongoDB** matches the word
+"collection" but adds a second database type for self-hosters to run, and
+relational integrity (responses → versions → forms) suits this data.
+
+## 5. Tooling
+
+- pnpm workspaces, Node 22, TypeScript strict mode
+- Next.js 16 (App Router), React Server Components for owner pages; the
+  respondent form is server-rendered HTML with a small client island
+- Zod 4 for schemas, Vitest for tests
+- No CSS framework dependency in the respondent view: plain CSS using the theme
+  tokens as custom properties, with system fonts or self-hosted ones
+
+## 6. Build order (Phase 1)
+
+Each step is a separate commit you can review.
+
+1. **Schema package**: Zod schemas, types, and form-level validation (unique IDs,
+   option values, reserved names). Tests.
+2. **Logic package**: tokenizer, parser, evaluator, functions, reference
+   checking, cycle detection. Tests.
+3. **Engine**: given a definition and answers, compute visibility, required
+   state, calculated values and validation errors. Tests. Shared by client and
+   server.
+4. Platform stand-ins + Next.js shell + database schema and migrations
+   (**after the database is approved**).
+5. Form CRUD, draft/publish with the structural diff.
+6. Respondent renderer (scrolling + multi-page), spam protection, file upload.
+7. Submit, save and resume.
+8. Builder (outline + live preview, reorder, duplicate, undo/redo) and logic tester.
+9. Docket inbox and response detail (status, assignee, notes, activity).
+10. CSV/JSON export, basic theming.
+
+Steps 1–3 don't depend on the database or the platform, so they can proceed
+while §4 is decided.
