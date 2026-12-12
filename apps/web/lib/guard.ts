@@ -1,6 +1,6 @@
 import "server-only";
 import { AccessDenied, type Session } from "@platform/auth";
-import { FormError } from "@platform/docket/server";
+import { FormError, InboxError } from "@platform/docket/server";
 import { notFound, redirect } from "next/navigation";
 import { currentSession } from "./platform";
 
@@ -16,7 +16,7 @@ export async function orNotFound<T>(p: Promise<T>): Promise<T> {
   try {
     return await p;
   } catch (e) {
-    if (e instanceof FormError && e.code === "not_found") notFound();
+    if ((e instanceof FormError || e instanceof InboxError) && e.code === "not_found") notFound();
     if (e instanceof AccessDenied) redirect("/dev/sign-in");
     throw e;
   }
@@ -24,6 +24,6 @@ export async function orNotFound<T>(p: Promise<T>): Promise<T> {
 
 /** A user-facing message for an expected error, or rethrows anything else. */
 export function messageOf(e: unknown): string {
-  if (e instanceof FormError || e instanceof AccessDenied) return e.message;
+  if (e instanceof FormError || e instanceof InboxError || e instanceof AccessDenied) return e.message;
   throw e;
 }

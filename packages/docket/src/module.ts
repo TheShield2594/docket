@@ -4,7 +4,10 @@ import { defineModule } from "@platform/core";
 export const docketModule = defineModule({
   id: "docket",
   name: "Docket",
-  nav: [{ label: "Forms", href: "/docket" }],
+  nav: [
+    { label: "Docket", href: "/docket/responses" },
+    { label: "Forms", href: "/docket" },
+  ],
   /** Reported to billing. Going over a limit never blocks or hides a response. */
   usageMetrics: ["responses", "storage_bytes"],
 });

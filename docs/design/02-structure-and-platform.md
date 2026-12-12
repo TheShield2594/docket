@@ -83,8 +83,10 @@ always saved and always visible.
 | `/docket` | owner | form list for the active workspace |
 | `/docket/forms/[formId]/edit` | owner | two-pane builder |
 | `/docket/forms/[formId]/preview` | owner | logic tester |
-| `/docket/forms/[formId]/responses` | owner | the docket inbox |
-| `/docket/forms/[formId]/responses/[responseId]` | owner | response detail, status, notes, activity |
+| `/docket/responses` | owner | the Docket inbox, every form (`?form=` narrows it to one) |
+| `/docket/forms/[formId]/responses` | owner | redirects to the inbox filtered to that form |
+| `/docket/responses/[responseId]` | owner | response detail, stage, decision, assignee, notes, activity |
+| `/api/docket/files/[fileId]` | owner | download an uploaded file (workspace members only, always as an attachment) |
 | `/f/[slug]` | respondent | the public form |
 | `/f/[slug]/resume/[token]` | respondent | save-and-resume link |
 | `/api/docket/…` | both | JSON API |
@@ -146,6 +148,7 @@ Each step is a separate commit you can review.
 8. Builder (outline + live preview, reorder, duplicate, undo/redo) and logic tester.
    *Done; notes below.*
 9. Docket inbox and response detail (status, assignee, notes, activity).
+   *Done; notes below.*
 10. CSV/JSON export, basic theming.
 
 **Step 4 notes**
@@ -268,3 +271,39 @@ while §4 is decided.
   with, so someone else's newer save is never overwritten silently. Leaving
   with unsaved changes asks first.
 - Reusable blocks wait for phase 2 (see the issues).
+
+**Step 9 notes**
+
+- `createInboxService({ db, auth })` in `src/server/inbox.ts`. Viewers read,
+  editors work on responses, admins delete. Every query is scoped to the
+  session's workspace; another workspace's response reads as "not found".
+- Groups: **Open** (not closed), each **stage** (at that stage, no decision,
+  not closed), **Decided** (decision recorded, not closed), **Closed**, **All**.
+  Counts honour the search and assignee filters. Stages come from each form's
+  latest published version; a stage removed from the form still shows while
+  responses hold it.
+- Search matches the short reference (with or without the dash, any case) or
+  any text in the answers. Pages of 50, newest first.
+- Every change locks the response row, checks it, updates it and writes the
+  activity entry in one transaction, so two people can't both record a
+  decision. Activity entries carry what changed (`from`/`to`, the outcome and
+  reason); undoing a decision keeps the old one in the log.
+- Closing keeps the stage and decision. While closed, the stage and decision
+  can't change until it's reopened. Some outcomes need a reason
+  (`reasonRequiredFor`, default `rejected`).
+- Notes are internal (never shown to the respondent); only the author can
+  change their note.
+- Deleting (admins) removes the response, notes and activity. Its uploads are
+  detached and marked stale, and the clean-up job deletes them from storage.
+- Retention: `applyRetention(db)` deletes submitted responses older than the
+  form's `retention.deleteAfterDays`; `pnpm --filter web db:cleanup` runs it.
+- Over-limit responses are counted in a banner on the inbox and tagged on
+  their row; they're never hidden.
+- The response page shows the answers as the version they were filled
+  against (`AnswerList`), files as downloads, the case panel (stage, decision,
+  assignee, close, record and deletion), notes and activity. On phones the
+  inbox rows become stacked cards and the case panel moves above the answers.
+- Status shapes never rely on colour: filled amber circle = first stage (new),
+  ring = later stage, square = decided, box with a bar = closed.
+- Left for later (GitHub issues): sortable columns, keyboard shortcuts, bulk
+  actions, redacting answers, "waiting" days and target times.

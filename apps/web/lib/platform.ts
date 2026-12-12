@@ -6,10 +6,12 @@ import { connect, type DbHandle } from "@platform/db";
 import { docketModule } from "@platform/docket/module";
 import {
   createFormService,
+  createInboxService,
   createResponseService,
   createUploadService,
   spam,
   type FormService,
+  type InboxService,
   type ResponseService,
   type UploadService,
 } from "@platform/docket/server";
@@ -77,6 +79,12 @@ let responseService: ResponseService | undefined;
 export function responses(): ResponseService {
   responseService ??= createResponseService({ db: db(), billing });
   return responseService;
+}
+
+let inboxService: InboxService | undefined;
+export function inbox(): InboxService {
+  inboxService ??= createInboxService({ db: db(), auth: auth() });
+  return inboxService;
 }
 
 /** Spam protection state for this process: secret, rate limits, used challenges. */

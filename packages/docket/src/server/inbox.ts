@@ -1,0 +1,450 @@
+/**
+ * The Docket inbox: finding responses and working on them. Every change
+ * (stage, decision, assignee, closing, notes) is written to the append-only
+ * activity log with who made it, in the same transaction as the change.
+ * Viewers can read; editors work on responses; admins can delete them.
+ */
+import type { Auth, Member, Role, Session } from "@platform/auth";
+import { newId } from "@platform/core";
+import type { Database } from "@platform/db";
+import { and, asc, count, desc, eq, ilike, inArray, isNotNull, isNull, lt, or, sql, type SQL } from "drizzle-orm";
+import type { DocketSettings, FormDefinition } from "../schema/form";
+import type { ResponseData } from "../schema/response";
+import { indexForm } from "../schema/structure";
+import { decisionProblem } from "../schema/workflow";
+import { files, formVersions, forms, responseActivity, responseNotes, responses, type ActivityRow, type FileRow, type NoteRow, type ResponseRow } from "./db/schema";
+import { responseReference } from "./responses";
+
+export type InboxErrorCode = "not_found" | "invalid" | "conflict";
+
+export class InboxError extends Error {
+  override name = "InboxError";
+  constructor(
+    readonly code: InboxErrorCode,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+/** Groups that aren't stages. A stage group holds responses at that stage with no decision, not closed. */
+export const INBOX_GROUPS = ["open", "decided", "closed", "all"] as const;
+
+export interface InboxQuery {
+  formId?: string | undefined;
+  /** "open" (default), "decided", "closed", "all", or a stage ID. */
+  group?: string | undefined;
+  /** "me", "none", or a user ID. */
+  assignee?: string | undefined;
+  /** A reference such as `7F3K-9Q2M`, or words in the answers. */
+  q?: string | undefined;
+  page?: number | undefined;
+}
+
+export interface InboxRow {
+  id: string;
+  reference: string;
+  formId: string;
+  formTitle: string;
+  status: string;
+  /** The form's first stage: responses there haven't been looked at yet. */
+  firstStage: string | null;
+  outcome: string | null;
+  closed: boolean;
+  assigneeId: string | null;
+  assigneeName: string | null;
+  submittedAt: Date;
+  overLimit: boolean;
+  /** The first short answers (usually the respondent's name), to tell rows apart. */
+  summary: string;
+}
+
+export interface InboxPage {
+  rows: InboxRow[];
+  total: number;
+  page: number;
+  pageSize: number;
+  /** Count per group, with the search and assignee filters applied. */
+  counts: Record<string, number>;
+  /** The chosen form's stages in order, or every stage across the workspace's forms. */
+  stages: string[];
+  /** Responses saved after a plan limit was reached. Shown so the owner knows. */
+  overLimit: number;
+}
+
+export interface ResponseDetail {
+  response: ResponseRow;
+  reference: string;
+  /** `definition` is the version the response was filled against; `workflow` is the form's current one. */
+  form: { id: string; title: string; slug: string; definition: FormDefinition; workflow: DocketSettings };
+  activity: (ActivityRow & { actorName: string | null })[];
+  notes: (NoteRow & { authorName: string })[];
+  files: FileRow[];
+  members: Member[];
+}
+
+export const INBOX_PAGE_SIZE = 50;
+export const MAX_NOTE_LENGTH = 10_000;
+export const MAX_REASON_LENGTH = 2_000;
+
+type Change = { type: string; detail: Record<string, unknown>; set: Partial<ResponseRow> };
+
+export function createInboxService({ db, auth }: { db: Database; auth: Auth }) {
+  const allow = (session: Session | null, role: Role): Session => {
+    auth.requireWorkspaceRole(session, session?.workspaceId ?? "", role);
+    return session!;
+  };
+
+  const namer = (s: Session) => {
+    const members = auth.listWorkspaceMembers(s.workspaceId);
+    return (id: string | null) => (id ? (members.find((m) => m.user.id === id)?.user.name ?? "Former member") : null);
+  };
+
+  const notFound = () => new InboxError("not_found", "That response doesn't exist, or it's in another workspace.");
+  const mine = (s: Session, id: string) => and(eq(responses.id, id), eq(responses.workspaceId, s.workspaceId), eq(responses.state, "submitted"));
+
+  /** Each form's latest published definition. Its workflow settings are the ones the inbox uses. */
+  async function latestDefinitions(formIds: string[]): Promise<Map<string, FormDefinition>> {
+    if (!formIds.length) return new Map();
+    const rows = await db
+      .select({ id: forms.id, definition: formVersions.definition })
+      .from(forms)
+      .innerJoin(formVersions, and(eq(formVersions.formId, forms.id), eq(formVersions.version, forms.publishedVersion)))
+      .where(inArray(forms.id, formIds));
+    return new Map(rows.map((r) => [r.id, r.definition]));
+  }
+
+  async function workflowOf(formId: string): Promise<DocketSettings> {
+    const def = (await latestDefinitions([formId])).get(formId);
+    /* v8 ignore next -- a submitted response's form always has a published version */
+    if (!def) throw notFound();
+    return def.settings.docket;
+  }
+
+  /**
+   * Locks the response, lets `decide` check it and say what changes, then
+   * applies the change and logs it. Two people acting at once can't both win.
+   */
+  async function change(s: Session, id: string, decide: (row: ResponseRow, workflow: DocketSettings) => Change) {
+    return db.transaction(async (tx) => {
+      const [row] = await tx.select().from(responses).where(mine(s, id)).for("update");
+      if (!row) throw notFound();
+      const { type, detail, set } = decide(row, await workflowOf(row.formId));
+      const at = new Date();
+      const [updated] = await tx
+        .update(responses)
+        .set({ ...set, updatedAt: at })
+        .where(eq(responses.id, id))
+        .returning();
+      await tx.insert(responseActivity).values({ id: newId("act"), responseId: id, at, actorType: "user", actorId: s.user.id, type, detail });
+      return updated!;
+    });
+  }
+
+  const mustBeOpen = (row: ResponseRow, doing: string) => {
+    if (row.closedAt) throw new InboxError("conflict", `Reopen the response before ${doing}.`);
+  };
+
+  return {
+    async list(session: Session | null, query: InboxQuery = {}): Promise<InboxPage> {
+      const s = allow(session, "viewer");
+      const page = Math.max(1, Math.floor(Number.isFinite(query.page) ? query.page! : 1));
+
+      const scope: SQL[] = [eq(responses.workspaceId, s.workspaceId), eq(responses.state, "submitted")];
+      if (query.formId) scope.push(eq(responses.formId, query.formId));
+      if (query.assignee === "me") scope.push(eq(responses.assigneeId, s.user.id));
+      else if (query.assignee === "none") scope.push(isNull(responses.assigneeId));
+      else if (query.assignee) scope.push(eq(responses.assigneeId, query.assignee));
+      const q = query.q?.trim().slice(0, 200);
+      if (q) {
+        const ref = q.replace(/[^A-Za-z0-9]/g, "").toUpperCase();
+        const words = `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+        const byRef = ref.length === 8 ? sql`upper(right(${responses.id}, 8)) = ${ref}` : sql`false`;
+        scope.push(or(byRef, ilike(sql`${responses.data}::text`, words))!);
+      }
+
+      const group = query.group ?? "open";
+      const groupWhere: SQL | undefined =
+        group === "all"
+          ? undefined
+          : group === "open"
+            ? isNull(responses.closedAt)
+            : group === "closed"
+              ? isNotNull(responses.closedAt)
+              : group === "decided"
+                ? and(isNotNull(responses.outcome), isNull(responses.closedAt))
+                : and(eq(responses.status, group), isNull(responses.outcome), isNull(responses.closedAt));
+      const where = and(...scope, groupWhere);
+
+      const decided = sql<boolean>`${responses.outcome} IS NOT NULL`;
+      const closed = sql<boolean>`${responses.closedAt} IS NOT NULL`;
+      const [rows, totals, byGroup] = await Promise.all([
+        db
+          .select({ r: responses, formTitle: sql<string>`${forms.draft} ->> 'title'` })
+          .from(responses)
+          .innerJoin(forms, eq(forms.id, responses.formId))
+          .where(where)
+          .orderBy(desc(responses.submittedAt), desc(responses.id))
+          .limit(INBOX_PAGE_SIZE)
+          .offset((page - 1) * INBOX_PAGE_SIZE),
+        db.select({ n: count() }).from(responses).where(where),
+        db
+          .select({ status: responses.status, decided, closed, overLimit: responses.overLimit, n: count() })
+          .from(responses)
+          .where(and(...scope))
+          .groupBy(responses.status, decided, closed, responses.overLimit),
+      ]);
+
+      const counts: Record<string, number> = { open: 0, decided: 0, closed: 0, all: 0 };
+      let overLimit = 0;
+      const bump = (k: string, n: number) => (counts[k] = (counts[k] ?? 0) + n);
+      for (const g of byGroup) {
+        bump("all", g.n);
+        if (g.overLimit) overLimit += g.n;
+        if (g.closed) bump("closed", g.n);
+        else {
+          bump("open", g.n);
+          bump(g.decided ? "decided" : g.status!, g.n);
+        }
+      }
+
+      let defs: Map<string, FormDefinition>;
+      let stages: string[];
+      if (query.formId) {
+        defs = await latestDefinitions([query.formId]);
+        stages = [...(defs.get(query.formId)?.settings.docket.statuses ?? [])];
+      } else {
+        const all = await db.select({ id: forms.id }).from(forms).where(and(eq(forms.workspaceId, s.workspaceId), isNotNull(forms.publishedVersion)));
+        defs = await latestDefinitions(all.map((f) => f.id));
+        stages = [...new Set([...defs.values()].flatMap((d) => d.settings.docket.statuses))];
+      }
+      // Stages responses still hold after the form's stages were changed.
+      for (const k of Object.keys(counts)) if (!(INBOX_GROUPS as readonly string[]).includes(k) && !stages.includes(k)) stages.push(k);
+      for (const st of stages) counts[st] ??= 0;
+
+      const name = namer(s);
+      return {
+        rows: rows.map(({ r, formTitle }) => ({
+          id: r.id,
+          reference: responseReference(r.id),
+          formId: r.formId,
+          formTitle,
+          status: r.status!,
+          firstStage: defs.get(r.formId)?.settings.docket.statuses[0] ?? null,
+          outcome: r.outcome,
+          closed: r.closedAt !== null,
+          assigneeId: r.assigneeId,
+          assigneeName: name(r.assigneeId),
+          submittedAt: r.submittedAt!,
+          overLimit: r.overLimit,
+          summary: summarise(defs.get(r.formId), r.data),
+        })),
+        total: totals[0]!.n,
+        page,
+        pageSize: INBOX_PAGE_SIZE,
+        counts,
+        stages,
+        overLimit,
+      };
+    },
+
+    async get(session: Session | null, id: string): Promise<ResponseDetail> {
+      const s = allow(session, "viewer");
+      const [row] = await db.select().from(responses).where(mine(s, id));
+      if (!row) throw notFound();
+      const [[form], activity, notes, attached, workflow] = await Promise.all([
+        db
+          .select({ id: forms.id, slug: forms.slug, title: sql<string>`${forms.draft} ->> 'title'`, definition: formVersions.definition })
+          .from(forms)
+          .innerJoin(formVersions, and(eq(formVersions.formId, forms.id), eq(formVersions.version, row.formVersion)))
+          .where(eq(forms.id, row.formId)),
+        db.select().from(responseActivity).where(eq(responseActivity.responseId, id)).orderBy(asc(responseActivity.at), asc(responseActivity.id)),
+        db.select().from(responseNotes).where(eq(responseNotes.responseId, id)).orderBy(asc(responseNotes.createdAt), asc(responseNotes.id)),
+        db.select().from(files).where(eq(files.responseId, id)).orderBy(asc(files.createdAt), asc(files.id)),
+        workflowOf(row.formId),
+      ]);
+      const name = namer(s);
+      return {
+        response: row,
+        reference: responseReference(row.id),
+        form: { ...form!, workflow },
+        activity: activity.map((a) => ({ ...a, actorName: a.actorType === "user" ? name(a.actorId) : null })),
+        notes: notes.map((n) => ({ ...n, authorName: name(n.authorId)! })),
+        files: attached,
+        members: auth.listWorkspaceMembers(s.workspaceId),
+      };
+    },
+
+    /** Moves a response to another of its form's stages. */
+    async setStatus(session: Session | null, id: string, status: string) {
+      const s = allow(session, "editor");
+      return change(s, id, (row, workflow) => {
+        mustBeOpen(row, "changing its stage");
+        if (!workflow.statuses.includes(status)) throw new InboxError("invalid", `"${status}" isn't one of this form's stages.`);
+        if (row.status === status) throw new InboxError("conflict", `It's already at "${status}".`);
+        return { type: "status_changed", detail: { from: row.status, to: status }, set: { status } };
+      });
+    },
+
+    /** Records a decision. Some outcomes need a reason (the form's `reasonRequiredFor`). */
+    async decide(session: Session | null, id: string, outcome: string, reason: string | null) {
+      const s = allow(session, "editor");
+      const why = reason?.trim() || null;
+      if (why && why.length > MAX_REASON_LENGTH) throw new InboxError("invalid", "Keep the reason under 2,000 characters.");
+      return change(s, id, (row, workflow) => {
+        mustBeOpen(row, "recording a decision");
+        if (row.outcome) throw new InboxError("conflict", `A decision ("${row.outcome}") is already recorded. Undo it first.`);
+        const problem = decisionProblem(workflow, outcome, why);
+        if (problem) throw new InboxError("invalid", problem);
+        return { type: "outcome_recorded", detail: { outcome, reason: why }, set: { outcome, outcomeReason: why } };
+      });
+    },
+
+    /** Takes back a decision. The old outcome and reason stay in the activity log. */
+    async undoDecision(session: Session | null, id: string) {
+      const s = allow(session, "editor");
+      return change(s, id, (row) => {
+        mustBeOpen(row, "undoing its decision");
+        if (!row.outcome) throw new InboxError("conflict", "There's no decision to undo.");
+        return { type: "outcome_undone", detail: { outcome: row.outcome, reason: row.outcomeReason }, set: { outcome: null, outcomeReason: null } };
+      });
+    },
+
+    /** Assigns the response to a workspace member, or to nobody with `null`. */
+    async assign(session: Session | null, id: string, userId: string | null) {
+      const s = allow(session, "editor");
+      if (userId && !auth.listWorkspaceMembers(s.workspaceId).some((m) => m.user.id === userId)) {
+        throw new InboxError("invalid", "That person isn't in this workspace.");
+      }
+      return change(s, id, (row) => {
+        if (row.assigneeId === userId) throw new InboxError("conflict", userId ? "It's already assigned to them." : "It isn't assigned to anyone.");
+        return { type: "assigned", detail: { from: row.assigneeId, to: userId }, set: { assigneeId: userId } };
+      });
+    },
+
+    /** Closing keeps the stage and decision as they were, so reopening puts it back where it was. */
+    async close(session: Session | null, id: string) {
+      const s = allow(session, "editor");
+      return change(s, id, (row) => {
+        if (row.closedAt) throw new InboxError("conflict", "It's already closed.");
+        return { type: "closed", detail: {}, set: { closedAt: new Date() } };
+      });
+    },
+
+    async reopen(session: Session | null, id: string) {
+      const s = allow(session, "editor");
+      return change(s, id, (row) => {
+        if (!row.closedAt) throw new InboxError("conflict", "It isn't closed.");
+        return { type: "reopened", detail: {}, set: { closedAt: null } };
+      });
+    },
+
+    /** Internal notes are for the team. They are never shown to the respondent. */
+    async addNote(session: Session | null, id: string, body: string) {
+      const s = allow(session, "editor");
+      const text = noteText(body);
+      return db.transaction(async (tx) => {
+        const [row] = await tx.select({ id: responses.id }).from(responses).where(mine(s, id)).for("update");
+        if (!row) throw notFound();
+        const noteId = newId("note");
+        const [note] = await tx.insert(responseNotes).values({ id: noteId, responseId: id, authorId: s.user.id, body: text }).returning();
+        await tx.insert(responseActivity).values({ id: newId("act"), responseId: id, actorType: "user", actorId: s.user.id, type: "note_added", detail: { noteId } });
+        return note!;
+      });
+    },
+
+    /** Changes a note. Only the person who wrote it can. */
+    async editNote(session: Session | null, noteId: string, body: string) {
+      const s = allow(session, "editor");
+      const text = noteText(body);
+      const [found] = await db
+        .select({ note: responseNotes })
+        .from(responseNotes)
+        .innerJoin(responses, eq(responses.id, responseNotes.responseId))
+        .where(and(eq(responseNotes.id, noteId), eq(responses.workspaceId, s.workspaceId)));
+      if (!found) throw new InboxError("not_found", "That note doesn't exist.");
+      if (found.note.authorId !== s.user.id) throw new InboxError("invalid", "Only the person who wrote a note can change it.");
+      const [note] = await db.update(responseNotes).set({ body: text, editedAt: new Date() }).where(eq(responseNotes.id, noteId)).returning();
+      return note!;
+    },
+
+    /**
+     * Deletes a response with its notes and history (admins only, e.g. for a
+     * privacy request). Its uploads are detached and marked stale, so the next
+     * clean-up removes them from storage.
+     */
+    async remove(session: Session | null, id: string) {
+      const s = allow(session, "admin");
+      await db.transaction(async (tx) => {
+        const [row] = await tx.select({ id: responses.id }).from(responses).where(mine(s, id)).for("update");
+        if (!row) throw notFound();
+        await tx.update(files).set({ responseId: null, createdAt: new Date(0) }).where(eq(files.responseId, id));
+        await tx.delete(responses).where(eq(responses.id, id));
+      });
+    },
+
+    /** An uploaded file on a response in this workspace, for downloading. */
+    async file(session: Session | null, fileId: string): Promise<FileRow> {
+      const s = allow(session, "viewer");
+      const [row] = await db
+        .select({ f: files })
+        .from(files)
+        .innerJoin(responses, eq(responses.id, files.responseId))
+        .where(and(eq(files.id, fileId), eq(files.workspaceId, s.workspaceId), eq(responses.state, "submitted")));
+      if (!row) throw new InboxError("not_found", "That file doesn't exist, or it's in another workspace.");
+      return row.f;
+    },
+  };
+}
+
+/**
+ * Retention: deletes submitted responses older than their form's
+ * `retention.deleteAfterDays` (from the latest published version). Run by
+ * the clean-up job. Uploads are detached and marked stale, as in `remove`.
+ */
+export async function applyRetention(db: Database, now = new Date()): Promise<number> {
+  const kept = await db
+    .select({ id: forms.id, days: sql<number | null>`(${formVersions.definition} -> 'settings' -> 'retention' ->> 'deleteAfterDays')::int` })
+    .from(forms)
+    .innerJoin(formVersions, and(eq(formVersions.formId, forms.id), eq(formVersions.version, forms.publishedVersion)));
+  let removed = 0;
+  for (const f of kept) {
+    if (!f.days) continue;
+    const cutoff = new Date(now.getTime() - f.days * 86_400_000);
+    removed += await db.transaction(async (tx) => {
+      const old = await tx
+        .select({ id: responses.id })
+        .from(responses)
+        .where(and(eq(responses.formId, f.id), eq(responses.state, "submitted"), lt(responses.submittedAt, cutoff)))
+        .for("update");
+      const ids = old.map((r) => r.id);
+      if (!ids.length) return 0;
+      await tx.update(files).set({ responseId: null, createdAt: new Date(0) }).where(inArray(files.responseId, ids));
+      await tx.delete(responses).where(inArray(responses.id, ids));
+      return ids.length;
+    });
+  }
+  return removed;
+}
+
+function noteText(body: string): string {
+  const text = body.trim();
+  if (!text) throw new InboxError("invalid", "Write something in the note first.");
+  if (text.length > MAX_NOTE_LENGTH) throw new InboxError("invalid", "Keep notes under 10,000 characters.");
+  return text;
+}
+
+/** The first one or two short text answers, joined: usually the respondent's name. */
+export function summarise(def: FormDefinition | undefined, data: ResponseData): string {
+  if (!def) return "";
+  const parts: string[] = [];
+  for (const [id, entry] of indexForm(def).fields) {
+    if (entry.group || entry.field.type !== "text") continue;
+    const v = data[id];
+    if (typeof v === "string" && v.trim()) parts.push(v.trim());
+    if (parts.length === 2) break;
+  }
+  return parts.join(" ").slice(0, 120);
+}
+
+export type InboxService = ReturnType<typeof createInboxService>;
