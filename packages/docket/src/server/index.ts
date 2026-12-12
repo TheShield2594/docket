@@ -10,6 +10,7 @@ export * as tables from "./db/schema";
 export type * from "./db/schema";
 export * from "./forms";
 export * from "./uploads";
+export * from "./responses";
 export * as spam from "./spam";
 export { HONEYPOT_NAME } from "./spam";
 

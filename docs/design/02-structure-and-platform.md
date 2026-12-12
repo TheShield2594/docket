@@ -142,6 +142,7 @@ Each step is a separate commit you can review.
 6. Respondent renderer (scrolling + multi-page), spam protection, file upload.
    *Done; notes below.*
 7. Submit, save and resume.
+   *Done; notes below.*
 8. Builder (outline + live preview, reorder, duplicate, undo/redo) and logic tester.
 9. Docket inbox and response detail (status, assignee, notes, activity).
 10. CSV/JSON export, basic theming.
@@ -206,3 +207,37 @@ Each step is a separate commit you can review.
 
 Steps 1–3 don't depend on the database or the platform, so they can proceed
 while §4 is decided.
+
+**Step 7 notes**
+
+- **Submit** (`createResponseService().submit`): spam screening first (in the
+  route, since it needs the visitor's address), then the shared engine. What's
+  saved is the engine's result: hidden answers dropped, calculated values
+  worked out on the server. The response starts at the form's first stage, gets
+  a respondent participant and a `submitted` history entry.
+- **Plan limits never block**: usage is recorded after the response is safely
+  stored. Past a limit the response is still saved and visible, flagged
+  `overLimit`, with an `over_limit` history entry for the owner (shown in the
+  inbox, step 9).
+- **Files**: each file answer must be an upload for this form and this
+  question, not attached to another response. The stored name, size and type
+  are used, not the browser's. Uploads no longer in the answers are detached,
+  so the daily clean-up removes them.
+- **Reference**: the confirmation shows a short reference (`7F3K-9Q2M`), the
+  end of the response ID, so the inbox can find it.
+- **Copy of the answers**: when `settings.receipt.enabled`, the confirmation
+  lists the answers as people read them (option labels, file names, formatted
+  dates and amounts) with "Print or save as PDF". Nothing is emailed: an email
+  receipt needs a mail service, which waits for phase 2 with the platform's
+  mail module.
+- **Save and finish later** (on unless the form turns it off): stores an
+  unfinished (`partial`) response and shows a private link
+  `/f/<slug>/resume/<token>` once, with a copy button and the date it stops
+  working (`expiresDays`, 30 by default, extended on each save). The token is
+  32 random bytes; only its SHA-256 hash is stored. Saving again updates the
+  same attempt. Submitting from a resumed link submits that attempt, against
+  the latest published version, and the link stops working. Resume pages are
+  `no-store` and `noindex`; links work in any browser, with no account.
+- **Clean-up**: `pnpm --filter web db:cleanup` (run hourly from cron or a
+  timer) removes expired links, unfinished responses left with no link, and
+  uploads never attached to a response.

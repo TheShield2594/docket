@@ -1,18 +1,21 @@
 "use server";
 
-import { processSubmission } from "@platform/docket/engine";
-import { findPublishedForm, preparePublished, spam } from "@platform/docket/server";
-import { todayIn, type RendererSubmission, type SubmitResult } from "@platform/docket/ui/renderer";
-import { db, spamGuard, visitorIp } from "@/lib/platform";
+import { newId } from "@platform/core";
+import { findPublishedForm, responseReference, spam } from "@platform/docket/server";
+import { todayIn, type RendererSubmission, type SaveRequest, type SaveResult, type SubmitResult } from "@platform/docket/ui/renderer";
+import { db, responses, spamGuard, visitorIp } from "@/lib/platform";
+
+const UNAVAILABLE = "This form isn't taking responses any more.";
+const TOO_LARGE = "Your answers are too long to send. Shorten the longest ones and try again.";
 
 /**
- * The server's check of a submission: spam screening, then the same engine the
- * browser ran (the server's answer is the one that counts).
- * Saving the response is build step 7.
+ * Receives a submission: spam screening, then the response service, which runs
+ * the same engine the browser ran (the server's answer is the one that counts)
+ * and saves the response.
  */
 export async function submitResponse(slug: string, submission: RendererSubmission): Promise<SubmitResult> {
   const form = await findPublishedForm(db(), slug);
-  if (!form || form.closed) return { ok: false, message: "This form isn't taking responses any more." };
+  if (!form || form.closed) return { ok: false, message: UNAVAILABLE };
   const { definition } = form;
 
   const screened = spam.screenSubmission({
@@ -28,16 +31,52 @@ export async function submitResponse(slug: string, submission: RendererSubmissio
   });
   if (!screened.ok && !screened.spam) return { ok: false, message: screened.message };
 
-  const prepared = preparePublished(form.id, form.version, definition);
-  const result = processSubmission(prepared, submission?.answers ?? {}, { today: todayIn(definition.settings.timezone) });
-  const confirmation = {
-    ok: true as const,
-    title: result.state.render(definition.settings.confirmation.title),
-    message: result.state.render(definition.settings.confirmation.message),
-  };
-  // Looks automated: answer as if it worked, keep nothing.
-  if (!screened.ok) return confirmation;
-  if (!result.ok) return { ok: false, message: "Some answers need another look.", errors: result.errors };
+  const today = todayIn(definition.settings.timezone);
+  if (!screened.ok) {
+    // Looks automated: answer as if it worked, keep nothing.
+    const { title, message } = definition.settings.confirmation;
+    return { ok: true, title, message, reference: responseReference(newId("rsp")) };
+  }
 
-  return { ok: false, message: "Your answers passed every check. Saving responses arrives in the next build step, so nothing was saved yet." };
+  const out = await responses().submit(form, { answers: submission?.answers ?? {}, resumeToken: submission?.resumeToken, today });
+  if (!out.ok) {
+    if (out.reason === "too_large") return { ok: false, message: TOO_LARGE };
+    return { ok: false, message: "Some answers need another look.", errors: out.errors };
+  }
+  return {
+    ok: true,
+    title: out.state.render(definition.settings.confirmation.title),
+    message: out.state.render(definition.settings.confirmation.message),
+    reference: out.reference,
+  };
+}
+
+/** "Save and finish later": stores the unfinished answers and returns a private link. */
+export async function saveProgress(slug: string, request: SaveRequest): Promise<SaveResult> {
+  const form = await findPublishedForm(db(), slug);
+  if (!form || form.closed) return { ok: false, message: UNAVAILABLE };
+
+  // The same checks as submitting, except the proof of work, which is for the final send.
+  const screened = spam.screenSubmission({
+    secret: spamGuard.secret(),
+    formId: form.id,
+    settings: { ...form.definition.settings.spam, captcha: "none" },
+    ip: await visitorIp(),
+    stamp: request?.stamp,
+    honeypot: request?.honeypot,
+    proof: null,
+    limiter: spamGuard.saves,
+    guard: spamGuard.replay,
+  });
+  if (!screened.ok && !screened.spam) return { ok: false, message: screened.message };
+  if (!screened.ok) return { ok: false, message: "Your answers couldn't be saved. Reload the page and try again." };
+
+  const out = await responses().saveProgress(form, {
+    answers: request?.answers ?? {},
+    lastPageId: request?.lastPageId,
+    token: request?.token,
+    today: todayIn(form.definition.settings.timezone),
+  });
+  if (!out.ok) return { ok: false, message: out.reason === "too_large" ? TOO_LARGE : "This form doesn't offer saving and finishing later." };
+  return { ok: true, token: out.token, path: `/f/${slug}/resume/${out.token}`, expiresAt: out.expiresAt.toISOString() };
 }

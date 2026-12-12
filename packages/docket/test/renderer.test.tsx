@@ -6,6 +6,7 @@ import { FormRenderer, type FormRendererProps, type SubmitResult } from "../src/
 import { addRow, getAnswer, removeRow, setAnswer } from "../src/ui/renderer/answers";
 import { domId, errorKey } from "../src/ui/renderer/dom";
 import { formatCalculated, parseNumberInput } from "../src/ui/renderer/format";
+import { answerText } from "../src/ui/renderer/receipt";
 import { themeStyle, todayIn } from "../src/ui/renderer/theme";
 import { validateFormDefinition } from "../src/validate";
 import { formInput, householdInput } from "./helpers";
@@ -299,5 +300,168 @@ describe("FormRenderer: single page and field types", () => {
     });
     expect((onSubmit.mock.calls[0]![0] as unknown as { proof: { challenge: string } }).proof.challenge).toBe(ch.challenge);
     vi.unstubAllGlobals();
+  });
+});
+
+describe("FormRenderer: save and finish later", () => {
+  const twoPages = prepared({
+    schemaVersion: 1,
+    title: "Two",
+    pages: [
+      { id: "a", title: "First", sections: [{ id: "s1", fields: [{ id: "n", type: "text", label: "Name" }] }] },
+      { id: "b", title: "Second", sections: [{ id: "s2", fields: [{ id: "m", type: "text", label: "More" }] }] },
+    ],
+  });
+
+  it("is offered only when the page can save", () => {
+    setup({}, twoPages);
+    expect(screen.queryByRole("button", { name: "Save and finish later" })).toBe(null);
+  });
+
+  it("saves, shows the private link and reuses the token for the next save and the submit", async () => {
+    const onSave = vi.fn(async (_r: unknown) => ({ ok: true as const, token: "tok1", path: "/f/x/resume/tok1", expiresAt: "2027-01-11T10:00:00Z" }));
+    const { user, onSubmit } = setup({ onSave }, twoPages);
+    await user.type(screen.getByLabelText("Name (optional)"), "Ada");
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    await user.click(screen.getByRole("button", { name: "Save and finish later" }));
+    expect(onSave.mock.calls[0]![0]).toEqual({ answers: { n: "Ada" }, lastPageId: "b", token: null, stamp: "1.sig", honeypot: "" });
+
+    const panel = await screen.findByRole("status");
+    expect(within(panel).getByRole("heading", { name: "Your answers are saved" })).toBeTruthy();
+    expect(panel.textContent).toContain("keep it private");
+    expect(screen.getByLabelText("Your private link")).toHaveProperty("value", "http://localhost:3000/f/x/resume/tok1");
+    await user.click(within(panel).getByRole("button", { name: "Copy link" }));
+    expect(await navigator.clipboard.readText()).toBe("http://localhost:3000/f/x/resume/tok1");
+    expect(within(panel).getByRole("button", { name: "Copied" })).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "Save and finish later" }));
+    expect((onSave.mock.calls[1]![0] as { token: string }).token).toBe("tok1");
+    await user.click(screen.getByRole("button", { name: "Submit" }));
+    expect((onSubmit.mock.calls[0]![0] as unknown as { resumeToken: string }).resumeToken).toBe("tok1");
+  });
+
+  it("says so when saving fails", async () => {
+    const { user } = setup({ onSave: async () => ({ ok: false, message: "Saving is off for this form." }) }, twoPages);
+    await user.click(screen.getByRole("button", { name: "Save and finish later" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("Saving is off for this form.");
+    cleanup();
+    const second = setup({ onSave: async () => Promise.reject(new Error("offline")) }, twoPages);
+    await second.user.click(screen.getByRole("button", { name: "Save and finish later" }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/couldn't be saved/);
+  });
+
+  it("reopens a saved attempt on the page it was left on", async () => {
+    const { user, onSubmit } = setup({ initialAnswers: { n: "Ada" }, initialPageId: "b", resumeToken: "tok9" }, twoPages);
+    expect(screen.getByRole("heading", { name: "Second" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    expect(screen.getByLabelText("Name (optional)")).toHaveProperty("value", "Ada");
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    await user.click(screen.getByRole("button", { name: "Submit" }));
+    expect((onSubmit.mock.calls[0]![0] as unknown as { resumeToken: string }).resumeToken).toBe("tok9");
+  });
+});
+
+describe("FormRenderer: confirmation and copy of answers", () => {
+  const withReceipt = (includeAnswers: boolean) =>
+    prepared(
+      formInput(
+        [
+          { id: "name", type: "text", label: "Name", required: true },
+          { id: "colour", type: "single_choice", label: "Colour", allowOther: true, options: [{ value: "r", label: "Red" }] },
+          { id: "pets", type: "multi_choice", label: "Pets", options: [{ value: "cat", label: "Cat" }, { value: "dog", label: "Dog" }] },
+          { id: "agree", type: "checkbox", label: "Terms", checkedLabel: "I agree" },
+          { id: "news", type: "checkbox", label: "News" },
+          { id: "age", type: "number", label: "Age" },
+          { id: "rent", type: "number", label: "Rent", prefix: "$", suffix: "a month" },
+          { id: "born", type: "date", label: "Born" },
+          { id: "double", type: "calculated", label: "Double age", expr: "age * 2" },
+          { id: "secret", type: "calculated", label: "Secret", expr: "1", display: "hidden" },
+          { id: "intro", type: "content", body: "Read this." },
+          {
+            id: "kids",
+            type: "group",
+            label: "Children",
+            rowLabel: "Child {{ kid }}",
+            fields: [
+              { id: "kid", type: "text", label: "Child's name" },
+              { id: "doc", type: "file", label: "Certificate" },
+            ],
+          },
+          { id: "none", type: "group", label: "Vehicles", fields: [{ id: "car", type: "text", label: "Car" }] },
+        ],
+        { settings: { receipt: { enabled: true, includeAnswers } } },
+      ),
+    );
+
+  it("shows the reference and a printable list of the answers", async () => {
+    const print = vi.fn();
+    vi.stubGlobal("print", print);
+    const answers = {
+      name: "Ada",
+      colour: "_other",
+      colour_other: "Teal",
+      pets: ["cat", "dog"],
+      agree: true,
+      news: false,
+      age: 40,
+      rent: 1250,
+      born: "1986-03-14",
+      kids: [{ _rowId: "r1", kid: "Sam", doc: [{ fileId: "fil_1", name: "birth.pdf", size: 1, mimeType: "application/pdf" }] }],
+    };
+    const { user } = setup(
+      { initialAnswers: answers, notice: <p>Welcome back.</p>, onSubmit: async () => ({ ok: true, title: "Thanks", message: "Got it.", reference: "7F3K-9Q2M" }) },
+      withReceipt(true),
+    );
+    expect(screen.getByText("Welcome back.")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Submit" }));
+    expect(screen.queryByText("Welcome back.")).toBe(null);
+    expect(screen.getByRole("status").textContent).toContain("Your reference is 7F3K-9Q2M");
+    const copy = screen.getByRole("region", { name: "Your answers" });
+    const pairs = Array.from(copy.querySelectorAll(".dk-receipt__item")).map((el) => [el.querySelector("dt")!.textContent, el.querySelector("dd")!.textContent]);
+    expect(pairs).toEqual([
+      ["Name", "Ada"],
+      ["Colour", "Other: Teal"],
+      ["Pets", "Cat, Dog"],
+      ["Terms", "I agree"],
+      ["News", "No"],
+      ["Age", "40"],
+      ["Rent", "$1,250 a month"],
+      ["Born", "March 14, 1986"],
+      ["Double age", "80"],
+      ["Children", "Child SamChild's nameSamCertificatebirth.pdf"],
+      ["Child's name", "Sam"],
+      ["Certificate", "birth.pdf"],
+      ["Vehicles", "Not answered"],
+    ]);
+    await user.click(screen.getByRole("button", { name: "Print or save as PDF" }));
+    expect(print).toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+
+  it("can offer a copy without the answers, and nothing when receipts are off", async () => {
+    const { user } = setup({ initialAnswers: { name: "Ada" } }, withReceipt(false));
+    await user.click(screen.getByRole("button", { name: "Submit" }));
+    expect(screen.getByRole("region", { name: "Keep a copy" })).toBeTruthy();
+    expect(document.querySelector(".dk-receipt")).toBe(null);
+    cleanup();
+    const plain = setup({ initialAnswers: { n: "Ada" } }, prepared(formInput([{ id: "n", type: "text", label: "Name" }])));
+    await plain.user.click(screen.getByRole("button", { name: "Submit" }));
+    expect(screen.queryByRole("region")).toBe(null);
+    expect(screen.getByRole("status").textContent).not.toContain("reference");
+  });
+});
+
+describe("answer text", () => {
+  it("reads unanswered and odd values plainly", () => {
+    const choice = { id: "c", type: "single_choice", label: "C", options: [{ value: "a", label: "A" }] } as never;
+    expect(answerText(choice, {})).toBe("Not answered");
+    expect(answerText(choice, { c: "zzz" })).toBe("zzz");
+    expect(answerText(choice, { c: "_other" })).toBe("Other");
+    expect(answerText({ id: "m", type: "multi_choice", label: "M", options: [] } as never, { m: [] })).toBe("Not answered");
+    expect(answerText({ id: "f", type: "file", label: "F" } as never, { f: [] })).toBe("Not answered");
+    expect(answerText({ id: "t", type: "text", label: "T" } as never, { t: ["a", "b"] })).toBe("a, b");
+    expect(answerText({ id: "n", type: "number", label: "N" } as never, { n: "12x" })).toBe("12x");
+    expect(answerText({ id: "d", type: "date", label: "D" } as never, { d: "2026-13-45" })).toBe("2026-13-45");
+    expect(answerText({ id: "d", type: "date", label: "D" } as never, { d: "soon" })).toBe("soon");
   });
 });

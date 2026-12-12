@@ -1,0 +1,65 @@
+import type { CSSProperties, ReactNode } from "react";
+import { HONEYPOT_NAME, preparePublished, spam, type PublishedForm } from "@platform/docket/server";
+import { FormRenderer, themeStyle, todayIn, type FormRendererProps } from "@platform/docket/ui/renderer";
+import { spamGuard } from "@/lib/platform";
+import { saveProgress, submitResponse } from "./actions";
+
+/** The respondent's page around the form: header, title, the form (or a message), footer. */
+export function RespondentPage({
+  slug,
+  form,
+  notice,
+  resume,
+  children,
+}: {
+  slug: string;
+  form: PublishedForm;
+  /** Shown above the form, e.g. "Welcome back". */
+  notice?: ReactNode;
+  /** A resumed attempt's answers, page and token. */
+  resume?: Pick<FormRendererProps, "initialAnswers" | "initialPageId" | "resumeToken">;
+  /** Shown instead of the form. */
+  children?: ReactNode;
+}) {
+  const { definition } = form;
+  const prepared = preparePublished(form.id, form.version, definition);
+  const captcha = definition.settings.spam.captcha === "altcha";
+
+  let body: ReactNode = children;
+  if (!body && form.closed) body = <p>This form is no longer taking responses.</p>;
+  body ??= (
+    <FormRenderer
+      definition={definition}
+      order={prepared.order}
+      today={todayIn(definition.settings.timezone)}
+      stamp={spam.issueStamp(spamGuard.secret(), form.id)}
+      honeypotName={HONEYPOT_NAME}
+      uploadUrl={`/api/f/${slug}/files`}
+      challengeUrl={captcha ? `/api/f/${slug}/challenge` : undefined}
+      onSubmit={submitResponse.bind(null, slug)}
+      onSave={definition.settings.saveAndResume.enabled ? saveProgress.bind(null, slug) : undefined}
+      notice={notice}
+      {...resume}
+    />
+  );
+
+  return (
+    <div className="dk-root" style={themeStyle(definition.theme) as CSSProperties}>
+      <a className="dk-skip" href="#form">
+        Skip to the form
+      </a>
+      <header className="dk-header">
+        <span>{definition.title}</span>
+      </header>
+      <main className="dk-main" id="form">
+        <h1>{definition.title}</h1>
+        {definition.description ? <p className="dk-intro">{definition.description}</p> : null}
+        {body}
+      </main>
+      <footer className="dk-footer">
+        <span>Your answers are stored by the organisation that runs this form, and nowhere else.</span>
+        {definition.settings.branding.showFooter ? <span>Made with Docket</span> : null}
+      </footer>
+    </div>
+  );
+}

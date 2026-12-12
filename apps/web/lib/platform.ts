@@ -4,7 +4,15 @@ import { createMemoryBilling } from "@platform/billing";
 import { ModuleRegistry } from "@platform/core";
 import { connect, type DbHandle } from "@platform/db";
 import { docketModule } from "@platform/docket/module";
-import { createFormService, createUploadService, spam, type FormService, type UploadService } from "@platform/docket/server";
+import {
+  createFormService,
+  createResponseService,
+  createUploadService,
+  spam,
+  type FormService,
+  type ResponseService,
+  type UploadService,
+} from "@platform/docket/server";
 import { createLocalStorage, type Storage } from "@platform/storage";
 import { cookies, headers } from "next/headers";
 
@@ -65,10 +73,17 @@ export function uploads(): UploadService {
   return uploadService;
 }
 
+let responseService: ResponseService | undefined;
+export function responses(): ResponseService {
+  responseService ??= createResponseService({ db: db(), billing });
+  return responseService;
+}
+
 /** Spam protection state for this process: secret, rate limits, used challenges. */
 export const spamGuard = {
   secret: () => required("SPAM_SECRET"),
   submissions: spam.createRateLimiter(),
+  saves: spam.createRateLimiter(),
   uploads: spam.createRateLimiter(),
   challenges: spam.createRateLimiter(),
   replay: spam.createReplayGuard(),

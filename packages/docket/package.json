@@ -22,6 +22,7 @@
   },
   "dependencies": {
     "@platform/auth": "workspace:*",
+    "@platform/billing": "workspace:*",
     "@platform/core": "workspace:*",
     "@platform/db": "workspace:*",
     "@platform/storage": "workspace:*",

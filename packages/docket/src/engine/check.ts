@@ -43,6 +43,8 @@ export type AnswerErrorCode =
   | "too_many_files"
   | "file_too_big"
   | "file_type"
+  /** Set by the server on submit: the upload expired or isn't one of this form's. */
+  | "file_unavailable"
   | "too_few_rows"
   | "too_many_rows"
   | "invalid_row"

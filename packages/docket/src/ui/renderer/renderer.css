@@ -126,3 +126,39 @@
 
 @media (prefers-reduced-motion: reduce) { .dk-root * { scroll-behavior: auto !important; transition: none !important; } }
 @media (forced-colors: active) { .dk-field--error { border-left-color: CanvasText; } .dk-button { border-color: ButtonText; } }
+
+/* Save and finish later */
+.dk-actions .dk-button--link { margin-left: auto; }
+.dk-saved { border: 2px solid var(--dk-primary); border-radius: var(--dk-radius); background: var(--dk-surface); padding: 16px 20px; margin: 0 0 28px; }
+.dk-saved:focus { outline: 3px solid var(--dk-text); outline-offset: 3px; }
+.dk-saved__title { font-size: 20px; margin: 0 0 8px; }
+.dk-saved p { margin: 0 0 12px; }
+.dk-saved .dk-hint { margin: 12px 0 0; }
+.dk-saved__row { display: flex; flex-wrap: wrap; gap: 8px; }
+.dk-saved__row .dk-input { flex: 1 1 16em; font-size: 15px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.dk-resumed { margin: 0 0 24px; color: var(--dk-muted); }
+
+/* After submitting: reference and a printable copy */
+.dk-reference { margin: 12px 0 0; }
+.dk-reference strong { font-variant-numeric: tabular-nums; letter-spacing: 0.04em; white-space: nowrap; }
+.dk-copy { margin-top: 36px; }
+.dk-copy__header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 12px; }
+.dk-copy__title { font-size: 22px; margin: 0; }
+.dk-receipt__section { margin: 0 0 20px; }
+.dk-receipt__heading { font-size: 17px; margin: 0 0 4px; }
+.dk-receipt__list { margin: 0; }
+.dk-receipt__item { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 4px 20px; padding: 10px 0; border-top: 1px solid #d5d8d4; }
+.dk-receipt__item dt { font-weight: 600; }
+.dk-receipt__item dd { margin: 0; overflow-wrap: anywhere; }
+.dk-receipt__item--group { grid-template-columns: 1fr; }
+.dk-receipt__row { margin: 4px 0 8px; }
+.dk-receipt__row-name { margin: 0; font-weight: 600; color: var(--dk-muted); }
+.dk-receipt__row .dk-receipt__item { padding: 6px 0; }
+@media (max-width: 559px) { .dk-receipt__item { grid-template-columns: 1fr; } }
+
+@media print {
+  .dk-noprint, .dk-header, .dk-footer, .dk-skip { display: none !important; }
+  .dk-root { font-size: 12pt; }
+  .dk-confirmation { border-width: 1px; }
+  .dk-receipt__item { break-inside: avoid; }
+}

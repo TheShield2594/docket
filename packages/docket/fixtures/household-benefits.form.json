@@ -261,6 +261,10 @@
       "enabled": true,
       "expiresDays": 30
     },
+    "receipt": {
+      "enabled": true,
+      "includeAnswers": true
+    },
     "confirmation": {
       "title": "Thanks, {{first_name}}",
       "message": "We've received your application for a household of {{household_size}}. We'll be in touch within 5 working days."
