@@ -193,6 +193,36 @@ confirmation message. Usually just a field ID (`{{first_name}}`), but any
 expression works (`{{count(dependents)}}`). Output is always HTML-escaped. An
 empty value renders as nothing.
 
+**How the engine reads and stores answers** (`@platform/docket/engine`; the
+browser and the server run the same code, and the server's result is the one
+that's saved):
+
+- **What logic sees.** An answer of the wrong type (a number sent as `"2400"`)
+  reads as `null`, as if it weren't answered. A file field reads as the number
+  of files uploaded, so `income_proof > 0` and `empty(income_proof)` both work.
+  A hidden field reads as `null`. That includes every field of a hidden page,
+  section or group.
+- **Order.** Fields are worked out in dependency order, so a calculated field
+  or condition can read a field defined later in the form. `required` /
+  `requiredIf` are settled after every value is known.
+- **Calculated values come from the server.** Whatever the browser sends for a
+  calculated field is ignored and recomputed. Only plain values (number, text,
+  true/false, date) are stored; a calculation that produces a list is shown but
+  not saved.
+- **What gets stored.** Only answers to visible fields. Hidden answers, content
+  blocks and unknown keys are dropped, so changing an earlier answer can't leave
+  stale data behind. Email addresses are stored trimmed, with the domain
+  lowercased. The "Other" text (`<id>_other`) is kept only when "Other" is
+  chosen. Group rows keep their `_rowId`.
+- **Checks.** Only visible fields are checked, in form order, with an error key
+  the error summary can link to (`email`, `dependents[0].dep_school`). A
+  field's rules run once the field itself has a valid answer, and a rule fails
+  only when it comes out exactly `false`. Comparisons with an empty field are
+  `false`, so a rule that reads another optional field should guard it:
+  `start == null or end >= start`. The logic tester points this out.
+- **One page at a time.** "Continue" checks just that page's fields; Submit
+  checks everything visible.
+
 ### 2.6 Settings
 
 ```jsonc

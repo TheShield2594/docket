@@ -132,7 +132,7 @@ Each step is a separate commit you can review.
    checking, cycle detection. Tests.
 3. **Engine**: given a definition and answers, compute visibility, required
    state, calculated values and validation errors. Tests. Shared by client and
-   server.
+   server. *Done: `evaluateForm`, `checkAnswers`, `processSubmission`.*
 4. Platform stand-ins + Next.js shell + database schema and migrations
    (PostgreSQL + Drizzle, approved).
 5. Form CRUD, draft/publish with the structural diff.

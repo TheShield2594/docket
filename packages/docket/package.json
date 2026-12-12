@@ -6,7 +6,8 @@
   "exports": {
     "./schema": "./src/schema/index.ts",
     "./logic": "./src/logic/index.ts",
-    "./validate": "./src/validate.ts"
+    "./validate": "./src/validate.ts",
+    "./engine": "./src/engine/index.ts"
   },
   "scripts": {
     "test": "vitest run",
