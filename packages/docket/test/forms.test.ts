@@ -2,7 +2,7 @@ import { createDevAuth, devMembers, type Member, type Session } from "@platform/
 import { newId } from "@platform/core";
 import { afterAll, describe, expect, it } from "vitest";
 import { CURRENT_SCHEMA_VERSION } from "../src/schema";
-import { createFormService, findPublishedForm, FormError, slugify, starterDefinition, tables, type FormErrorCode } from "../src/server";
+import { createFormService, findPublishedForm, FormError, preparePublished, slugify, starterDefinition, tables, type FormErrorCode } from "../src/server";
 import { formInput, householdInput } from "./helpers";
 import { testDb, type TestDb } from "./pg";
 
@@ -119,6 +119,7 @@ describe.skipIf(!h)("form service", () => {
     const bad = structuredClone(next);
     const email = bad.pages[0]!.sections[0]!.fields.find((x) => x.id === "email")!;
     Object.assign(email, { type: "number" });
+    delete (email as { autocomplete?: string }).autocomplete;
     await svc.saveDraft(editor, f.id, bad, v2b.draftUpdatedAt.toISOString());
     const p3 = await svc.previewPublish(editor, f.id);
     expect(p3.canPublish).toBe(false);
@@ -187,6 +188,10 @@ describe.skipIf(!h)("form service", () => {
     await svc.publish(editor, f.id, await svc.previewPublish(editor, f.id));
     expect(await findPublishedForm(h.db, f.slug)).toMatchObject({ id: f.id, version: 1, closed: false, definition: { title: "Public link" } });
     expect(await findPublishedForm(h.db, "../etc")).toBe(null);
+    const found = (await findPublishedForm(h.db, f.slug))!;
+    const ready = preparePublished(found.id, found.version, found.definition);
+    expect(ready.order).toEqual(["name"]);
+    expect(preparePublished(found.id, found.version, found.definition)).toBe(ready);
   });
 
   it("refuses to delete a form that has responses", async () => {

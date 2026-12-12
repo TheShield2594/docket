@@ -242,7 +242,8 @@ function checkFiles(field: FileField, value: unknown, add: Report): boolean {
   return true;
 }
 
-function accepts(accept: readonly string[], file: { name: string; mimeType: string }): boolean {
+/** True if a file matches one of the field's `accept` rules (MIME type, `type/*` or `.ext`). */
+export function accepts(accept: readonly string[], file: { name: string; mimeType: string }): boolean {
   const name = file.name.toLowerCase();
   const mime = file.mimeType.toLowerCase();
   return accept.some((rule) => {

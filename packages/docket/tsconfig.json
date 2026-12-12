@@ -1,5 +1,15 @@
 {
   "extends": "../../tsconfig.base.json",
-  "compilerOptions": { "types": ["node"], "resolveJsonModule": true },
-  "include": ["src", "test", "vitest.config.ts"]
+  "compilerOptions": {
+    "types": [
+      "node"
+    ],
+    "resolveJsonModule": true,
+    "jsx": "react-jsx"
+  },
+  "include": [
+    "src",
+    "test",
+    "vitest.config.ts"
+  ]
 }

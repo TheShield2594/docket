@@ -13,6 +13,7 @@ import { and, asc, desc, eq, sql } from "drizzle-orm";
 import { diffForPublish, type PublishDiff } from "../schema/diff";
 import { CURRENT_SCHEMA_VERSION, formDefinitionSchema, type FormDefinition } from "../schema/form";
 import type { Issue } from "../schema/structure";
+import type { PreparedForm } from "../engine/evaluate";
 import { validateFormDefinition } from "../validate";
 import { forms, formVersions, responses, type FormRow } from "./db/schema";
 
@@ -360,4 +361,23 @@ export async function findPublishedForm(db: Database, slug: string) {
     .where(eq(forms.slug, slug))
     .limit(1);
   return row ?? null;
+}
+
+const prepared = new Map<string, PreparedForm>();
+
+/**
+ * A published version ready for the engine (index and evaluation order), cached
+ * per form version since published versions never change.
+ */
+export function preparePublished(formId: string, version: number, definition: FormDefinition): PreparedForm {
+  const key = `${formId}@${version}`;
+  const hit = prepared.get(key);
+  if (hit) return hit;
+  const result = validateFormDefinition(definition);
+  /* v8 ignore next -- publishing only stores definitions that pass this check */
+  if (!result.ok) throw new Error(`Published version ${key} doesn't validate: ${result.errors[0]?.message}`);
+  const ready: PreparedForm = { definition: result.definition, index: result.index, order: result.order };
+  if (prepared.size >= 200) prepared.delete(prepared.keys().next().value!);
+  prepared.set(key, ready);
+  return ready;
 }

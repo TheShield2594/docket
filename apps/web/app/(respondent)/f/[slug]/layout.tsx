@@ -1,21 +1,16 @@
 import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
-import "../../respondent.css";
+import "@platform/docket/ui/renderer.css";
 
-// Respondent pages are a separate root layout: no platform navigation, no owner styles,
-// and no product name in the page (the optional "Made with Docket" footer comes with theming).
+// Respondent pages are a separate root layout: no platform navigation and no owner styles.
+// The product name appears only in the optional "Made with Docket" footer.
 export const metadata: Metadata = { robots: { index: false, follow: false }, referrer: "no-referrer" };
 export const viewport: Viewport = { width: "device-width", initialScale: 1 };
 
 export default function RespondentLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en">
-      <body>
-        <a className="dk-skip" href="#form">
-          Skip to the form
-        </a>
-        {children}
-      </body>
+      <body style={{ margin: 0 }}>{children}</body>
     </html>
   );
 }

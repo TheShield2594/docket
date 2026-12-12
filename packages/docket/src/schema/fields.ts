@@ -27,6 +27,33 @@ export const prefillSchema = z.strictObject({
   user: z.enum(["email", "name"]).optional(),
 });
 
+/**
+ * What the answer is, for browsers and assistive tech (HTML `autocomplete`, WCAG 1.3.5).
+ * Lets people fill their own details from saved data. Only these tokens are allowed.
+ */
+export const AUTOCOMPLETE_TOKENS = [
+  "name",
+  "given-name",
+  "additional-name",
+  "family-name",
+  "nickname",
+  "email",
+  "tel",
+  "bday",
+  "street-address",
+  "address-line1",
+  "address-line2",
+  "address-level2",
+  "address-level1",
+  "postal-code",
+  "country-name",
+  "organization",
+  "organization-title",
+  "sex",
+  "language",
+] as const;
+const autocompleteSchema = z.enum(AUTOCOMPLETE_TOKENS);
+
 /** A date bound: a literal `YYYY-MM-DD` or an expression such as `today()`. */
 const dateBoundSchema = z.string().min(1).max(1000);
 
@@ -55,6 +82,7 @@ export const textFieldSchema = z.strictObject({
   ...answerableBase,
   type: z.literal("text"),
   placeholder: z.string().max(200).optional(),
+  autocomplete: autocompleteSchema.optional(),
   ...lengthProps,
   pattern: z.string().min(1).max(200).optional(),
   patternMessage: z.string().max(500).optional(),
@@ -84,6 +112,7 @@ export const emailFieldSchema = z.strictObject({
   ...answerableBase,
   type: z.literal("email"),
   placeholder: z.string().max(200).optional(),
+  autocomplete: autocompleteSchema.optional(),
   maxLength: z.int().min(3).max(320).optional(),
 });
 
@@ -91,12 +120,14 @@ export const phoneFieldSchema = z.strictObject({
   ...answerableBase,
   type: z.literal("phone"),
   placeholder: z.string().max(200).optional(),
+  autocomplete: autocompleteSchema.optional(),
   defaultCountry: z.string().regex(/^[A-Z]{2}$/, "Use a two-letter country code, e.g. US.").optional(),
 });
 
 export const dateFieldSchema = z.strictObject({
   ...answerableBase,
   type: z.literal("date"),
+  autocomplete: autocompleteSchema.optional(),
   min: dateBoundSchema.optional(),
   max: dateBoundSchema.optional(),
 });

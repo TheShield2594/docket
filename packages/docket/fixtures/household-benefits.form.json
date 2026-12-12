@@ -15,6 +15,7 @@
               "id": "first_name",
               "type": "text",
               "label": "First name",
+              "autocomplete": "given-name",
               "required": true,
               "maxLength": 100,
               "width": "half"
@@ -23,6 +24,7 @@
               "id": "last_name",
               "type": "text",
               "label": "Last name",
+              "autocomplete": "family-name",
               "required": true,
               "maxLength": 100,
               "width": "half"
@@ -31,6 +33,7 @@
               "id": "email",
               "type": "email",
               "label": "Email",
+              "autocomplete": "email",
               "required": true,
               "prefill": {
                 "param": "email",
@@ -41,12 +44,14 @@
               "id": "phone",
               "type": "phone",
               "label": "Phone",
+              "autocomplete": "tel",
               "defaultCountry": "US"
             },
             {
               "id": "date_of_birth",
               "type": "date",
               "label": "Date of birth",
+              "autocomplete": "bday",
               "required": true,
               "max": "today()"
             },

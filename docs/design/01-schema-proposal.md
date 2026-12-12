@@ -80,6 +80,7 @@ Every field has:
 | `label` | string | Display only. Supports `{{piping}}` |
 | `description` | string? | Help text under the label. Supports piping |
 | `placeholder` | string? | Text-like inputs only |
+| `autocomplete` | token? | Text, email, phone and date only. What the answer is (`given-name`, `email`, `tel`, `bday`, `postal-code`, …) so browsers can fill people's own details and assistive tech can describe the field (WCAG 1.3.5). A fixed list of HTML tokens |
 | `required` | boolean? | Default `false` |
 | `requiredIf` | expr? | Required only when the expression is true. If both are set, `required: true` wins |
 | `visibleIf` | expr? | Hidden fields are not validated, and their values are dropped on submit **[DECIDE-4]** |
@@ -241,7 +242,7 @@ that's saved):
     "redirectUrl": null
   },
   "retention": { "deleteAfterDays": null },                             // phase 2; null keeps responses
-  "spam": { "honeypot": true, "rateLimitPerHour": 20, "captcha": "none" }, // "none" | "altcha" (self-hosted proof of work)
+  "spam": { "honeypot": true, "rateLimitPerHour": 20, "captcha": "none" }, // "none" | "altcha" (self-hosted proof of work, solved in the background; no puzzle)
   "branding": { "showFooter": true },  // "Made with Docket"; free to turn off
   "docket": {
     "statuses": ["new", "in_review"],    // open workflow stages

@@ -132,6 +132,14 @@ describe("evaluateForm on the household example", () => {
     expect(on.data).toEqual({ kind: "business", vat: "GB1" });
   });
 
+  it("doesn't store blank answers", () => {
+    const f = single([
+      { id: "t", type: "text", label: "T" },
+      { id: "m", type: "multi_choice", label: "M", options: [{ value: "a", label: "A" }] },
+    ]);
+    expect(evaluateForm(f, { t: "   ", m: [] }, { today: TODAY }).data).toEqual({});
+  });
+
   it("keeps 'Other' text only when Other is chosen", () => {
     const form = single([{ id: "pet", type: "single_choice", label: "Pet", allowOther: true, options: [{ value: "cat", label: "Cat" }] }]);
     expect(evaluateForm(form, { pet: "_other", pet_other: "Newt" }, { today: TODAY }).data).toEqual({ pet: "_other", pet_other: "Newt" });

@@ -140,6 +140,7 @@ Each step is a separate commit you can review.
    publish, close and reopen, change the link, delete (admin only, refused while
    the form has responses). Roles: viewers read, editors change, admins delete.*
 6. Respondent renderer (scrolling + multi-page), spam protection, file upload.
+   *Done; notes below.*
 7. Submit, save and resume.
 8. Builder (outline + live preview, reorder, duplicate, undo/redo) and logic tester.
 9. Docket inbox and response detail (status, assignee, notes, activity).
@@ -169,6 +170,39 @@ Each step is a separate commit you can review.
   overrides that for a local trial of a production build only.
 - `pnpm --filter web db:seed` publishes the household-benefits example at
   `/f/household-benefits` in the seeded workspace.
+
+**Step 6 notes**
+
+- **Renderer** (`@platform/docket/ui/renderer`): one React component used by
+  the respondent page (and later the builder preview). It runs the shared engine
+  on every change, so visibility, required state and calculated values update
+  as people type. One page scrolls; several pages become steps with Back and
+  Continue. "Continue" checks only that step.
+- **Errors**: shown after Continue or Submit, never while someone is still
+  typing. A summary at the top lists each problem as "Label: message" with a
+  link to the field, and takes focus; fields show the message inline, with
+  `aria-invalid` and `aria-describedby`. Problems disappear as they're fixed.
+  Errors the server finds are shown the same way, on their step.
+- **Accessibility**: labels and fieldsets for every control, "(optional)" on
+  optional questions, 44px targets, visible focus, focus moved to each new
+  step's heading, `autocomplete` tokens for personal details (new optional
+  field property, WCAG 1.3.5), plain-text content blocks (no HTML is ever
+  interpreted). axe-core finds no WCAG 2.2 AA violations on the example form.
+- **Uploads** go to `/api/f/<slug>/files` as soon as a file is chosen. The
+  server checks the field, size (the form's limit, 10 MB by default, 25 MB at
+  most), type, and that PDFs and common images really are what they claim by
+  their first bytes. Files are stored unattached and removed after a day unless
+  a submitted response refers to them (step 7).
+- **Spam** (no third party, nothing kept about people): a hidden honeypot
+  field; a signed "form shown at" stamp, so instant or forged submissions are
+  dropped; a per-form, per-visitor hourly limit keyed by an HMAC of the IP
+  address (the address itself isn't stored); and, when the form's `captcha`
+  setting is `altcha`, a proof-of-work challenge the browser solves in the
+  background in about a second, with no puzzle for the person. Bots caught by
+  the honeypot or the stamp get the normal confirmation and nothing is saved;
+  people who might be caught (rate limit, expired page) get a message saying
+  what to do. Limits are in memory, which suits a single self-hosted server.
+- Blank answers are no longer stored (unanswered means absent, DECIDE-6).
 
 Steps 1–3 don't depend on the database or the platform, so they can proceed
 while §4 is decided.

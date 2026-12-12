@@ -4,8 +4,9 @@ import { createMemoryBilling } from "@platform/billing";
 import { ModuleRegistry } from "@platform/core";
 import { connect, type DbHandle } from "@platform/db";
 import { docketModule } from "@platform/docket/module";
-import { createFormService, type FormService } from "@platform/docket/server";
-import { cookies } from "next/headers";
+import { createFormService, createUploadService, spam, type FormService, type UploadService } from "@platform/docket/server";
+import { createLocalStorage, type Storage } from "@platform/storage";
+import { cookies, headers } from "next/headers";
 
 /**
  * The platform's services for this process. Each is a stand-in (see
@@ -50,4 +51,35 @@ let formService: FormService | undefined;
 export function formsService(): FormService {
   formService ??= createFormService({ db: db(), auth: auth() });
   return formService;
+}
+
+let storageInstance: Storage | undefined;
+export function storage(): Storage {
+  storageInstance ??= createLocalStorage({ root: process.env.STORAGE_DIR ?? "./.data/files", secret: required("STORAGE_SECRET"), urlBase: "/api/files" });
+  return storageInstance;
+}
+
+let uploadService: UploadService | undefined;
+export function uploads(): UploadService {
+  uploadService ??= createUploadService({ db: db(), storage: storage() });
+  return uploadService;
+}
+
+/** Spam protection state for this process: secret, rate limits, used challenges. */
+export const spamGuard = {
+  secret: () => required("SPAM_SECRET"),
+  submissions: spam.createRateLimiter(),
+  uploads: spam.createRateLimiter(),
+  challenges: spam.createRateLimiter(),
+  replay: spam.createReplayGuard(),
+};
+
+/**
+ * The visitor's address, used only to make a rate-limit key (an HMAC, see
+ * spam.visitorKey) and never stored. Behind a reverse proxy, the first
+ * X-Forwarded-For entry is the visitor; run behind one that sets it.
+ */
+export async function visitorIp(): Promise<string> {
+  const h = await headers();
+  return h.get("x-forwarded-for")?.split(",")[0]?.trim() || h.get("x-real-ip") || "unknown";
 }

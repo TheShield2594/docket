@@ -11,7 +11,8 @@ on a docket with a status, an owner and a history.
   - `src/logic`: the expression language: parser, evaluator, functions, form analysis
   - `src/validate.ts`: full validation of a form definition (shape → structure → logic)
   - `src/engine`: form state shared by browser and server: visibility, required, calculated values, checks
-  - `src/server`: database tables (Drizzle), migrations and server services
+  - `src/server`: database tables (Drizzle), form, upload and spam-protection services
+  - `src/ui/renderer`: the respondent form (React), its styles and theme helpers
   - `drizzle/`: SQL migrations (generated, committed, never edited once released)
   - `fixtures/`: example forms used in tests and docs
 - `packages/platform-*`: **stand-ins** for shared platform services (`core`, `auth`,

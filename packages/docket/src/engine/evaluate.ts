@@ -203,7 +203,8 @@ export function evaluateForm(form: PreparedForm, answers: unknown, options: Eval
   const keep = (field: Field, s: FieldState, source: Raw, out: Record<string, unknown>) => {
     if (!s.visible || field.type === "content" || field.type === "group") return;
     let stored = field.type === "calculated" ? s.value : source[field.id];
-    if (stored === undefined || stored === null) return;
+    // Unanswered means absent (DECIDE-6): blank text and empty lists aren't stored either.
+    if (stored === undefined || stored === null || (typeof stored === "string" && stored.trim() === "") || (Array.isArray(stored) && stored.length === 0)) return;
     if (field.type === "email" && typeof stored === "string") stored = normaliseEmail(stored);
     out[field.id] = stored;
     if ((field.type === "single_choice" || field.type === "multi_choice") && field.allowOther) {
