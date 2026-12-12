@@ -4,8 +4,10 @@ import type { Change } from "@platform/docket/schema";
 import { Flash } from "@/app/(platform)/flash";
 import { orNotFound, requireSession } from "@/lib/guard";
 import { auth, formsService } from "@/lib/platform";
-import { changeSlug, deleteForm, publishForm, saveDraft, setClosed } from "../../actions";
-import { DraftEditor } from "./draft-editor";
+import { changeSlug, deleteForm, publishForm, setClosed } from "../../actions";
+import { BuilderHost } from "./builder-host";
+import "@platform/docket/ui/renderer.css";
+import "@platform/docket/ui/builder.css";
 
 export const dynamic = "force-dynamic";
 
@@ -32,10 +34,11 @@ export default async function FormPage({ params, searchParams }: Props) {
   const role = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role;
   const canEdit = role !== "viewer";
   const preview = canEdit ? await svc.previewPublish(session, formId) : null;
+  const publishedIds = canEdit ? await svc.publishedFieldIds(session, formId) : [];
   const versions = Array.from({ length: form.publishedVersion ?? 0 }, (_, i) => i + 1).reverse();
 
   return (
-    <>
+    <div className="wide">
       <p className="note">
         <Link href="/docket">Forms</Link> /
       </p>
@@ -97,21 +100,6 @@ export default async function FormPage({ params, searchParams }: Props) {
             </section>
           )}
 
-          {canEdit && (
-            <section className="panel" aria-labelledby="draft-h">
-              <h2 id="draft-h">Draft</h2>
-              <DraftEditor
-                action={saveDraft.bind(null, formId)}
-                initial={{
-                  json: JSON.stringify(form.draft, null, 2),
-                  draftUpdatedAt: form.draftUpdatedAt.toISOString(),
-                  message: null,
-                  errors: form.errors,
-                  warnings: form.warnings,
-                }}
-              />
-            </section>
-          )}
         </div>
 
         <aside>
@@ -164,6 +152,17 @@ export default async function FormPage({ params, searchParams }: Props) {
           )}
         </aside>
       </div>
-    </>
+
+      {canEdit ? (
+        <section aria-labelledby="builder-h" className="builder-wrap">
+          <h2 id="builder-h" className="builder-h">
+            Draft
+          </h2>
+          <BuilderHost formId={formId} initial={form.draft} draftUpdatedAt={form.draftUpdatedAt.toISOString()} publishedIds={publishedIds} />
+        </section>
+      ) : (
+        <p className="note">You can see this form&apos;s settings and exports. Editing needs the editor role.</p>
+      )}
+    </div>
   );
 }

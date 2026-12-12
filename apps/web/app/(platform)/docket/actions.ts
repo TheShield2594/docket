@@ -1,7 +1,7 @@
 "use server";
 
-import type { Issue } from "@platform/docket/schema";
 import { FormError } from "@platform/docket/server";
+import type { SaveDraftResult } from "@platform/docket/ui/builder";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { messageOf, requireSession } from "@/lib/guard";
@@ -35,37 +35,15 @@ export async function importForm(data: FormData) {
   redirect(`/docket/forms/${id}?notice=${encodeURIComponent("Imported as a draft. Review it, then publish.")}`);
 }
 
-export interface DraftState {
-  json: string;
-  draftUpdatedAt: string;
-  message: string | null;
-  errors: Issue[];
-  warnings: Issue[];
-}
-
-/** Used with useActionState, so the text stays in the editor when saving fails. */
-export async function saveDraft(formId: string, prev: DraftState, data: FormData): Promise<DraftState> {
+/** The builder's save. Returns problems instead of throwing, so the builder keeps the edits on screen. */
+export async function saveDraftDefinition(formId: string, definition: unknown, draftUpdatedAt: string): Promise<SaveDraftResult> {
   const session = await requireSession();
-  const json = text(data, "json");
-  let parsed: unknown;
   try {
-    parsed = JSON.parse(json);
-  } catch (e) {
-    return { ...prev, json, message: `That isn't valid JSON: ${(e as Error).message}`, errors: [], warnings: [] };
-  }
-  try {
-    const saved = await formsService().saveDraft(session, formId, parsed, text(data, "draftUpdatedAt"));
+    const saved = await formsService().saveDraft(session, formId, definition, draftUpdatedAt);
     revalidatePath(`/docket/forms/${formId}`);
-    return {
-      json: JSON.stringify(saved.draft, null, 2),
-      draftUpdatedAt: saved.draftUpdatedAt.toISOString(),
-      message: saved.errors.length ? "Saved. Fix the problems below before publishing." : "Saved.",
-      errors: saved.errors,
-      warnings: saved.warnings,
-    };
+    return { ok: true, draftUpdatedAt: saved.draftUpdatedAt.toISOString(), errors: saved.errors, warnings: saved.warnings };
   } catch (e) {
-    const issues = e instanceof FormError ? e.issues : [];
-    return { ...prev, json, message: messageOf(e), errors: issues, warnings: [] };
+    return { ok: false, message: messageOf(e), errors: e instanceof FormError ? e.issues : undefined };
   }
 }
 

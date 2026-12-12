@@ -12,7 +12,7 @@ import type { Database } from "@platform/db";
 import { and, asc, desc, eq, sql } from "drizzle-orm";
 import { diffForPublish, type PublishDiff } from "../schema/diff";
 import { CURRENT_SCHEMA_VERSION, formDefinitionSchema, type FormDefinition } from "../schema/form";
-import type { Issue } from "../schema/structure";
+import { indexForm, type Issue } from "../schema/structure";
 import type { PreparedForm } from "../engine/evaluate";
 import { validateFormDefinition } from "../validate";
 import { forms, formVersions, responses, type FormRow } from "./db/schema";
@@ -328,6 +328,19 @@ export function createFormService({ db, auth }: FormServiceDeps) {
     },
 
     /** The draft, or a published version, as JSON for download. */
+    /**
+     * Every field ID used by any published version. Responses are stored under
+     * these, so the builder locks them: renaming one would orphan its answers.
+     */
+    async publishedFieldIds(session: Session | null, formId: string): Promise<string[]> {
+      const s = allow(session, "viewer");
+      await load(s, formId);
+      const rows = await db.select({ definition: formVersions.definition }).from(formVersions).where(eq(formVersions.formId, formId));
+      const ids = new Set<string>();
+      for (const r of rows) for (const id of indexForm(r.definition).fields.keys()) ids.add(id);
+      return [...ids].sort();
+    },
+
     async exportJson(session: Session | null, formId: string, version?: number): Promise<{ filename: string; json: string }> {
       const s = allow(session, "viewer");
       const row = await load(s, formId);

@@ -1,0 +1,333 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import { checkAnswers } from "../../engine/check";
+import { evaluateForm, type LogicProblem, type PreparedForm } from "../../engine/evaluate";
+import type { FormDefinition, Theme } from "../../schema/form";
+import type { Issue } from "../../schema/structure";
+import { BoolProp, ListProp, NumberProp, SelectProp, TextProp } from "./controls";
+import { themeContrast } from "./contrast";
+import type { IssueIndex } from "./Inspector";
+import * as ops from "./ops";
+
+type Apply = (edit: (d: ops.Def) => ops.Def, key?: string) => string | null;
+
+const settingIssues = (issues: IssueIndex, block: string): Issue[] | undefined => {
+  const own = issues.get("form")?.get("settings");
+  return own?.filter((i) => i.path[1] === block);
+};
+
+/** Everything about the form that isn't a question: workflow, saving, receipts, spam, retention. */
+export function SettingsPanel({ def, issues, apply }: { def: FormDefinition; issues: IssueIndex; apply: Apply }) {
+  const s = def.settings;
+  return (
+    <div className="bd-inspector">
+      <div className="bd-inspector__head">
+        <p className="bd-kicker">Form settings</p>
+        <h2 className="bd-inspector__title">How the form behaves</h2>
+      </div>
+
+      <fieldset className="bd-fieldset">
+        <legend className="bd-legend">Layout</legend>
+        <SelectProp
+          label="Progress on multi-page forms"
+          value={s.display.progress}
+          options={[
+            { value: "steps", label: "Step 2 of 4" },
+            { value: "bar", label: "Step 2 of 4, with a bar" },
+            { value: "none", label: "Don't show" },
+          ]}
+          onChange={(v) => apply((d) => ops.updateSettings(d, "display", { progress: v ?? "steps" }))}
+        />
+        <p className="bd-hint">One page scrolls; several pages show as steps with Back and Continue.</p>
+        <TextProp
+          label="Time zone"
+          hint="For today() in logic and dates people see, e.g. America/Chicago or Europe/London. UTC if empty."
+          code
+          value={s.timezone}
+          issues={settingIssues(issues, "timezone")}
+          onChange={(v) => apply((d) => ops.setTimezone(d, v || undefined), "settings.timezone")}
+        />
+      </fieldset>
+
+      <fieldset className="bd-fieldset">
+        <legend className="bd-legend">Save and finish later</legend>
+        <BoolProp label="Let people save and come back with a private link" value={s.saveAndResume.enabled} onChange={(v) => apply((d) => ops.updateSettings(d, "saveAndResume", { enabled: v }))} />
+        <NumberProp
+          label="Links work for (days)"
+          step={1}
+          value={s.saveAndResume.expiresDays}
+          issues={settingIssues(issues, "saveAndResume")}
+          onChange={(v) => apply((d) => ops.updateSettings(d, "saveAndResume", { expiresDays: v ?? 30 }), "settings.expires")}
+        />
+      </fieldset>
+
+      <fieldset className="bd-fieldset">
+        <legend className="bd-legend">After submitting</legend>
+        <TextProp
+          label="Thank-you heading"
+          value={s.confirmation.title}
+          issues={settingIssues(issues, "confirmation")}
+          onChange={(v) => apply((d) => ops.updateSettings(d, "confirmation", { title: v }), "settings.ctitle")}
+        />
+        <TextProp
+          label="Thank-you message"
+          multiline
+          hint="Say what happens next and when. Use {{ question_id }} to include an answer."
+          value={s.confirmation.message}
+          onChange={(v) => apply((d) => ops.updateSettings(d, "confirmation", { message: v }), "settings.cmessage")}
+        />
+        <BoolProp label="Offer a printable copy of the answers" value={s.receipt.enabled} onChange={(v) => apply((d) => ops.updateSettings(d, "receipt", { enabled: v }))} />
+        <BoolProp
+          label="Include the answers in the copy"
+          disabled={!s.receipt.enabled}
+          value={s.receipt.includeAnswers}
+          onChange={(v) => apply((d) => ops.updateSettings(d, "receipt", { includeAnswers: v }))}
+        />
+      </fieldset>
+
+      <fieldset className="bd-fieldset">
+        <legend className="bd-legend">Inbox workflow</legend>
+        <ListProp
+          label="Stages"
+          hint="IDs in order, separated by commas. New responses start at the first."
+          value={s.docket.statuses}
+          issues={settingIssues(issues, "docket")}
+          onChange={(v) => apply((d) => ops.updateSettings(d, "docket", { statuses: v ?? [] }), "settings.statuses")}
+        />
+        <ListProp label="Decisions" value={s.docket.outcomes} onChange={(v) => apply((d) => ops.updateSettings(d, "docket", { outcomes: v ?? [] }), "settings.outcomes")} />
+        <ListProp
+          label="Decisions that need a reason"
+          value={s.docket.reasonRequiredFor}
+          onChange={(v) => apply((d) => ops.updateSettings(d, "docket", { reasonRequiredFor: v ?? [] }), "settings.reasons")}
+        />
+      </fieldset>
+
+      <fieldset className="bd-fieldset">
+        <legend className="bd-legend">Keeping data</legend>
+        <NumberProp
+          label="Delete responses after (days)"
+          hint="Counted from submission. Leave empty to keep responses until someone deletes them."
+          step={1}
+          value={s.retention.deleteAfterDays ?? undefined}
+          issues={settingIssues(issues, "retention")}
+          onChange={(v) => apply((d) => ops.updateSettings(d, "retention", { deleteAfterDays: v ?? null }), "settings.retention")}
+        />
+      </fieldset>
+
+      <fieldset className="bd-fieldset">
+        <legend className="bd-legend">Spam protection</legend>
+        <BoolProp label="Hidden trap field for bots" value={s.spam.honeypot} onChange={(v) => apply((d) => ops.updateSettings(d, "spam", { honeypot: v }))} />
+        <NumberProp
+          label="Responses per hour from one connection"
+          step={1}
+          value={s.spam.rateLimitPerHour}
+          issues={settingIssues(issues, "spam")}
+          onChange={(v) => apply((d) => ops.updateSettings(d, "spam", { rateLimitPerHour: v ?? 20 }), "settings.rate")}
+        />
+        <SelectProp
+          label="Browser check"
+          hint="A short calculation the browser does in the background. No third party, no puzzles for people."
+          value={s.spam.captcha}
+          options={[
+            { value: "none", label: "Off" },
+            { value: "altcha", label: "On" },
+          ]}
+          onChange={(v) => apply((d) => ops.updateSettings(d, "spam", { captcha: v ?? "none" }))}
+        />
+      </fieldset>
+
+      <fieldset className="bd-fieldset">
+        <legend className="bd-legend">Branding</legend>
+        <BoolProp label="Show “Made with Docket” at the bottom" value={s.branding.showFooter} onChange={(v) => apply((d) => ops.updateSettings(d, "branding", { showFooter: v }))} />
+      </fieldset>
+    </div>
+  );
+}
+
+const COLOR_LABELS: Record<keyof Theme["colors"], string> = {
+  primary: "Main colour (buttons, links)",
+  background: "Page background",
+  surface: "Panels",
+  text: "Text",
+  muted: "Secondary text",
+  error: "Errors",
+};
+
+/** Colours and corners for the respondent page, with a contrast check against WCAG 2.2 AA. */
+export function ThemePanel({ def, apply }: { def: FormDefinition; apply: Apply }) {
+  const colors = def.theme.colors;
+  const checks = themeContrast(colors);
+  const failing = checks.filter((c) => !c.ok);
+  return (
+    <div className="bd-inspector">
+      <div className="bd-inspector__head">
+        <p className="bd-kicker">Theme</p>
+        <h2 className="bd-inspector__title">How the form looks</h2>
+      </div>
+      <fieldset className="bd-fieldset">
+        <legend className="bd-legend">Colours</legend>
+        {(Object.keys(COLOR_LABELS) as (keyof Theme["colors"])[]).map((key) => (
+          <ColorProp key={key} label={COLOR_LABELS[key]} value={colors[key]} onChange={(v) => apply((d) => ops.updateTheme(d, { colors: { [key]: v } }), `theme.${key}`)} />
+        ))}
+      </fieldset>
+      <SelectProp<Theme["radius"]>
+        label="Corners"
+        value={def.theme.radius}
+        options={[
+          { value: "none", label: "Square" },
+          { value: "sm", label: "Slightly rounded" },
+          { value: "md", label: "Rounded" },
+          { value: "lg", label: "Very rounded" },
+        ]}
+        onChange={(v) => apply((d) => ops.updateTheme(d, { radius: v ?? "md" }))}
+      />
+      <p className="bd-hint">Text uses the reader's own system font. Fonts are never loaded from other sites.</p>
+
+      <section className="bd-contrast" aria-labelledby="bd-contrast-h">
+        <h3 id="bd-contrast-h" className="bd-legend">
+          Contrast check
+        </h3>
+        <p className={failing.length ? "bd-problem" : "bd-ok"} role="status">
+          {failing.length ? `${failing.length} of ${checks.length} colour pairs are too faint to read easily (WCAG 2.2 AA).` : "Every colour pair is easy to read (WCAG 2.2 AA)."}
+        </p>
+        <ul className="bd-contrast__list">
+          {checks.map((c) => (
+            <li key={c.pair} className={c.ok ? undefined : "bd-contrast--fail"}>
+              <span>{c.pair}</span>
+              <span className="bd-mono">
+                {c.ratio.toFixed(2)}:1 {c.ok ? "" : `(needs ${c.needs}:1)`}
+              </span>
+            </li>
+          ))}
+        </ul>
+        <button type="button" className="bd-button" onClick={() => apply((d) => ops.updateTheme(d, { colors: { ...DEFAULT_COLORS }, radius: "md" }))}>
+          Reset to the default theme
+        </button>
+      </section>
+    </div>
+  );
+}
+
+const DEFAULT_COLORS: Theme["colors"] = { primary: "#2F5D50", background: "#FFFFFF", surface: "#F6F7F5", text: "#1B1F1D", muted: "#5B635F", error: "#B3261E" };
+
+function ColorProp({ label, value, onChange }: { label: string; value: string; onChange(v: string): void }) {
+  const [text, setText] = useState(value);
+  // Undo, redo or a reset changed the colour: show it.
+  useEffect(() => setText(value), [value]);
+  const id = `bd-color-${label.replace(/\W+/g, "-").toLowerCase()}`;
+  return (
+    <div className="bd-prop bd-color">
+      <label htmlFor={id} className="bd-label">
+        {label}
+      </label>
+      <div className="bd-color__row">
+        <input type="color" aria-label={`${label}: picker`} value={value.toLowerCase()} onChange={(e) => {
+          setText(e.target.value.toUpperCase());
+          onChange(e.target.value.toUpperCase());
+        }} />
+        <input
+          id={id}
+          className="bd-input bd-input--code bd-input--short"
+          value={text}
+          spellCheck={false}
+          onChange={(e) => {
+            setText(e.target.value);
+            if (/^#[0-9A-Fa-f]{6}$/.test(e.target.value)) onChange(e.target.value.toUpperCase());
+          }}
+        />
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Try answers in the preview and see what the logic does: which questions
+ * show, which are required, what calculated values come to, and what would be
+ * refused on submit. Uses the same engine as the server.
+ */
+export function LogicTester({ prepared, answers, today, onToday, onReset }: { prepared: PreparedForm; answers: unknown; today: string; onToday(v: string): void; onReset(): void }) {
+  const { state, problems, refused } = useMemo(() => {
+    const problems: LogicProblem[] = [];
+    const state = evaluateForm(prepared, answers, { today, report: (p) => problems.push(p) });
+    return { state, problems, refused: checkAnswers(prepared, state, answers) };
+  }, [prepared, answers, today]);
+  const fields = [...prepared.index.fields.values()].filter((e) => e.field.type !== "content" && !e.group);
+  const shown = (v: unknown) => (v === null || v === undefined ? "—" : typeof v === "string" ? v : JSON.stringify(v));
+
+  return (
+    <div className="bd-tester">
+      <p className="bd-hint">Fill in the preview and watch the logic here. Nothing is sent or saved.</p>
+      <div className="bd-tester__tools">
+        <div className="bd-prop">
+          <label htmlFor="bd-today" className="bd-label">
+            Pretend today is
+          </label>
+          <input id="bd-today" type="date" className="bd-input bd-input--short" value={today} onChange={(e) => e.target.value && onToday(e.target.value)} />
+        </div>
+        <button type="button" className="bd-button" onClick={onReset}>
+          Clear the answers
+        </button>
+      </div>
+
+      {problems.length > 0 && (
+        <section aria-labelledby="bd-tester-problems">
+          <h3 id="bd-tester-problems" className="bd-legend">
+            Logic problems ({problems.length})
+          </h3>
+          <ul className="bd-problems">
+            {problems.map((p, i) => (
+              <li key={i} className="bd-problem">
+                <span className="bd-mono">{p.fieldId}</span> {p.where}: {p.message}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      <table className="bd-table bd-tester__table">
+        <caption className="bd-legend">Questions with these answers</caption>
+        <thead>
+          <tr>
+            <th scope="col">ID</th>
+            <th scope="col">Shown</th>
+            <th scope="col">Required</th>
+            <th scope="col">Value</th>
+          </tr>
+        </thead>
+        <tbody>
+          {fields.map(({ field }) => {
+            const s = state.fields[field.id];
+            return (
+              <tr key={field.id} className={s?.visible ? undefined : "bd-dim"}>
+                <th scope="row" className="bd-mono">
+                  {field.id}
+                </th>
+                <td>{s?.visible ? "Yes" : "No"}</td>
+                <td>{s?.required ? "Yes" : "No"}</td>
+                <td className="bd-mono bd-value">{field.type === "group" ? `${state.rows[field.id]?.length ?? 0} rows` : shown(s?.value)}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+
+      <section aria-labelledby="bd-tester-refused">
+        <h3 id="bd-tester-refused" className="bd-legend">
+          On submit
+        </h3>
+        {refused.length === 0 ? (
+          <p className="bd-ok">These answers would be accepted.</p>
+        ) : (
+          <ul className="bd-problems">
+            {refused.map((e, i) => (
+              <li key={i} className="bd-problem bd-problem--warning">
+                <span className="bd-mono">{e.key}</span>: {e.message}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </div>
+  );
+}

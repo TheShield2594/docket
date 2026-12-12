@@ -12,7 +12,9 @@
     "./module": "./src/module.ts",
     "./migrations": "./src/server/migrations.ts",
     "./ui/renderer": "./src/ui/renderer/index.ts",
-    "./ui/renderer.css": "./src/ui/renderer/renderer.css"
+    "./ui/renderer.css": "./src/ui/renderer/renderer.css",
+    "./ui/builder": "./src/ui/builder/index.ts",
+    "./ui/builder.css": "./src/ui/builder/builder.css"
   },
   "scripts": {
     "test": "vitest run",

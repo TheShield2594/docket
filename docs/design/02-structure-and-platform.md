@@ -144,6 +144,7 @@ Each step is a separate commit you can review.
 7. Submit, save and resume.
    *Done; notes below.*
 8. Builder (outline + live preview, reorder, duplicate, undo/redo) and logic tester.
+   *Done; notes below.*
 9. Docket inbox and response detail (status, assignee, notes, activity).
 10. CSV/JSON export, basic theming.
 
@@ -241,3 +242,29 @@ while §4 is decided.
 - **Clean-up**: `pnpm --filter web db:cleanup` (run hourly from cron or a
   timer) removes expired links, unfinished responses left with no link, and
   uploads never attached to a response.
+
+**Step 8 notes**
+
+- **Builder** (`@platform/docket/ui/builder`) replaces the temporary JSON
+  editor. Two panes: on the left an outline (pages → sections → questions,
+  with problem counts) and a property editor for whatever is selected; on the
+  right the real respondent renderer as a live preview, and the logic tester.
+  Settings, Theme and JSON are tabs beside Questions.
+- **Edits are pure functions** (`ui/builder/ops.ts`) that return a new
+  definition, so undo/redo keeps whole copies (100 steps; typing in one box is
+  one step). Ctrl/Cmd+Z, Shift+Z and S work; text boxes keep their own undo.
+- **Reordering**: drag in the outline, or Move up / Move down (which crosses
+  into the next section), so it works without a mouse.
+- **IDs**: new questions get unique IDs; an ID can be renamed until a
+  published version uses it, then it's locked (`publishedFieldIds`).
+- **Problems** from validation are shown on the property they're about, counted
+  in the outline, and summarised in the toolbar. While the draft has errors the
+  preview keeps showing the last version without any.
+- **Logic tester**: fill in the preview and see, for every question, whether
+  it's shown and required and its value, logic problems, and what would be
+  refused on submit. "Pretend today is" tests date rules. Nothing is sent: the
+  preview's submit, save and uploads stay in the browser.
+- **Saving** sends the whole draft with the `draftUpdatedAt` it was loaded
+  with, so someone else's newer save is never overwritten silently. Leaving
+  with unsaved changes asks first.
+- Reusable blocks wait for phase 2 (see the issues).

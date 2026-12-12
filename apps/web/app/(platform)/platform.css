@@ -58,3 +58,9 @@ button.danger { border-color: #e5766c; color: #f3a59e; }
 .meta { display: flex; flex-wrap: wrap; gap: 8px 24px; color: var(--muted); margin: -12px 0 24px; }
 .cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 360px); gap: 24px; align-items: start; }
 @media (max-width: 900px) { .cols { grid-template-columns: 1fr; } }
+main:has(> .wide) { max-width: 1680px; }
+.wide > .cols { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.wide > .cols > aside { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 0 24px; align-items: start; }
+@media (max-width: 900px) { .wide > .cols { grid-template-columns: 1fr; } }
+.builder-h { font-size: 17px; margin: 8px 0 0; }
+.changes-details summary { cursor: pointer; color: var(--muted); }

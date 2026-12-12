@@ -59,13 +59,18 @@ export interface FormRendererProps {
   resumeToken?: string | null | undefined;
   stamp: string;
   honeypotName: string;
-  /** Where to POST a file (multipart: `fieldId`, `file`). Must answer with a FileRef, or `{ error }`. */
+  /**
+   * Where to POST a file (multipart: `fieldId`, `file`). Must answer with a FileRef, or `{ error }`.
+   * Empty in the builder's preview: files are then only listed, never sent.
+   */
   uploadUrl: string;
   /** Where to GET a proof-of-work challenge, when the form uses one. */
   challengeUrl?: string | undefined;
   onSubmit(submission: RendererSubmission): Promise<SubmitResult>;
   /** Shown above the form while it's being filled in (not on the confirmation), e.g. "Welcome back". */
   notice?: ReactNode;
+  /** Called with the answers whenever they change (the builder's logic tester uses this). */
+  onAnswersChange?: ((answers: Answers) => void) | undefined;
   /** Offers "Save and finish later" when given. */
   onSave?: ((request: SaveRequest) => Promise<SaveResult>) | undefined;
 }
@@ -77,6 +82,8 @@ export function FormRenderer(props: FormRendererProps) {
   const prepared: PreparedForm = useMemo(() => ({ definition, index: indexForm(definition), order }), [definition, order]);
   const [answers, setAnswers] = useState<Answers>(props.initialAnswers ?? {});
   const state = useMemo(() => evaluateForm(prepared, answers, { today }), [prepared, answers, today]);
+  const { onAnswersChange } = props;
+  useEffect(() => onAnswersChange?.(answers), [answers, onAnswersChange]);
 
   const pages = definition.pages.filter((p) => state.pages[p.id]?.visible);
   const mode: Mode = definition.pages.length > 1 ? "steps" : "scroll";
@@ -172,6 +179,7 @@ export function FormRenderer(props: FormRendererProps) {
     async upload(field: FileField, file: File): Promise<FileRef> {
       const max = (field.maxSizeMb ?? 10) * 1024 * 1024;
       if (file.size > max) throw new Error(`"${file.name}" is bigger than ${field.maxSizeMb ?? 10} MB. Choose a smaller file.`);
+      if (!props.uploadUrl) return { fileId: `preview_${Math.random().toString(36).slice(2, 10)}`, name: file.name, size: file.size, mimeType: file.type || "application/octet-stream" };
       const body = new FormData();
       body.set("fieldId", field.id);
       body.set("file", file);
