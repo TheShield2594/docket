@@ -214,15 +214,30 @@ empty value renders as nothing.
   "spam": { "honeypot": true, "rateLimitPerHour": 20, "captcha": "none" }, // "none" | "altcha" (self-hosted proof of work)
   "branding": { "showFooter": true },  // "Made with Docket"; free to turn off
   "docket": {
-    "statuses": ["new", "in_review", "approved", "rejected", "done"],
+    "statuses": ["new", "in_review"],    // open workflow stages
+    "outcomes": ["approved", "rejected"],// decisions; kept when a response is closed
+    "reasonRequiredFor": ["rejected"],   // outcomes that need a written reason
     "defaultAssignee": null
   }
 }
 ```
 
-`docket.statuses` defaults to the five you listed. Storing the list per form
-means custom statuses could come later without a data migration, but the
-v1 UI uses the defaults only.
+**Status, outcome and closed are separate (approved change, 2026-12-11).**
+The original single list (new → in review → approved/rejected → done) lost the
+decision when a response moved to "done". Caseworkers need both "what was
+decided" and "is this finished", so a response now carries:
+
+- `status`: its open stage, one of `docket.statuses` (default new, in review);
+- `outcome`: the decision, one of `docket.outcomes`, or `null`;
+- `outcomeReason`: required for outcomes in `docket.reasonRequiredFor`;
+- `closedAt`: set when the case is closed. Closing never clears the outcome.
+
+The inbox groups responses as **New · In review · Decided · Closed** (see
+`docketGroup()`); `all`, `decided` and `closed` are reserved and can't be used as
+a status or outcome ID. Recording an outcome is confirmed, can be undone for 10
+seconds, and only then sends any notification to the applicant. Storing the lists
+per form means custom stages and outcomes need no data migration; the v1 UI uses
+the defaults.
 
 ### 2.7 Theme (design tokens)
 
@@ -254,7 +269,10 @@ portable part is `data`, and everything else is docket metadata.
   "workspaceId": "wsp_…",
 
   "state": "submitted",              // filling lifecycle: "partial" | "submitted"
-  "status": "in_review",             // docket workflow status; set only once submitted
+  "status": "in_review",             // open workflow stage; set only once submitted
+  "outcome": null,                   // "approved" | "rejected" | null (undecided)
+  "outcomeReason": null,             // required for "rejected"
+  "closedAt": null,                  // set when closed; keeps status and outcome
   "assigneeId": "usr_…",             // a workspace member, or null
   "revision": 1,                     // increments on each respondent edit (phase 2)
 
@@ -286,7 +304,8 @@ Stored alongside, not inside, the response (each is its own collection; see §5)
 - **Revisions:** the full `data` snapshot for each earlier revision, so an edit
   never overwrites.
 - **Activity log:** append-only events: `submitted`, `status_changed`,
-  `assigned`, `note_added`, `edited`, `exported`, `webhook_delivered`/`failed`.
+  `outcome_recorded` (with reason and whether the applicant was notified),
+  `outcome_undone`, `closed`, `reopened`, `assigned`, `note_added`, `edited`, `exported`, `webhook_delivered`/`failed`.
 - **Notes:** internal comments, never shown to the respondent.
 - **Resume tokens:** only a hash of the token is stored, with an expiry. The
   link or code is shown once to the respondent (or emailed if they choose).
@@ -443,7 +462,7 @@ a piped confirmation.
     },
     "spam": { "honeypot": true, "rateLimitPerHour": 20, "captcha": "none" },
     "branding": { "showFooter": true },
-    "docket": { "statuses": ["new", "in_review", "approved", "rejected", "done"], "defaultAssignee": null }
+    "docket": { "statuses": ["new", "in_review"], "outcomes": ["approved", "rejected"], "reasonRequiredFor": ["rejected"], "defaultAssignee": null }
   },
   "theme": {
     "colors": { "primary": "#2F5D50", "background": "#FFFFFF", "surface": "#F6F7F5", "text": "#1B1F1D", "muted": "#5B635F", "error": "#B3261E" },
@@ -472,6 +491,9 @@ Points worth noticing:
   "workspaceId": "wsp_01J9…",
   "state": "submitted",
   "status": "new",
+  "outcome": null,
+  "outcomeReason": null,
+  "closedAt": null,
   "assigneeId": null,
   "revision": 1,
   "data": {
@@ -518,7 +540,7 @@ response, and a repeating group becomes numbered column groups up to the
 largest row count in the export:
 
 ```
-response_id, submitted_at, status, assignee, first_name, …, dependents_count,
+response_id, submitted_at, status, outcome, outcome_reason, closed_at, assignee, first_name, …, dependents_count,
 dependents_1_dep_name, dependents_1_dep_relationship, …, dependents_2_dep_name, …
 ```
 
@@ -577,7 +599,7 @@ These are hard to reverse once data exists.
 | # | Decision | My recommendation |
 |---|---|---|
 | **DECIDE-1** | **Field ID style.** (a) Readable slugs like `first_name`, editable until first publish, then frozen. (b) Opaque generated IDs (`f_7Hk2`) plus a separate editable "name" used in expressions. | **(a)**. Expressions, JSON exports and git diffs stay readable, and the freeze-on-publish rule gives the stability you asked for. (b) is safer against "I want to rename it" requests but makes raw data and expressions unreadable without tooling. |
-| **DECIDE-2** | **Database.** The `docket_` "collection" prefix suggests MongoDB. Is the platform on Mongo, or Postgres with JSONB (or something else)? Which ORM/driver? | Whatever the platform uses. Both suit this schema. On Postgres I'd use JSONB for `definition`/`data` with ordinary columns for `status`, `assigneeId`, `formId`, `formVersion`, `submittedAt`, so the docket view filters on indexed columns. |
+| **DECIDE-2** | **Database.** The `docket_` "collection" prefix suggests MongoDB. Is the platform on Mongo, or Postgres with JSONB (or something else)? Which ORM/driver? | Whatever the platform uses. Both suit this schema. On Postgres I'd use JSONB for `definition`/`data` with ordinary columns for `status`, `outcome`, `closedAt`, `assigneeId`, `formId`, `formVersion`, `submittedAt`, so the docket view filters on indexed columns. |
 | **DECIDE-3** | **Expression syntax**: word operators `and`/`or`/`not` with `==` (as in your example), rather than `&&`/`||`. | Words only, as above. One way to write things, and friendlier for non-developers. |
 | **DECIDE-4** | **Hidden field values**: drop them on submit (data reflects only what the respondent saw), or keep them? | **Drop.** Otherwise answers from a branch the respondent backed out of end up in exports. During filling they're kept client-side, so toggling a choice back doesn't wipe what they typed. |
 | **DECIDE-5** | **Phone storage**: as typed only, or also a normalised E.164 copy (adds `libphonenumber-js` min metadata, about 80 KB, loaded on the server only) | Store what was typed, add E.164 on the server only. No client cost. |

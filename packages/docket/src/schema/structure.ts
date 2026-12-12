@@ -2,6 +2,7 @@ import { checkPattern } from "./safe-pattern";
 import type { Field, GroupField } from "./fields";
 import { isChoiceField } from "./fields";
 import type { FormDefinition, Page, Section } from "./form";
+import { RESERVED_DOCKET_IDS } from "./form";
 import { isIsoDate, otherTextKey } from "./ids";
 
 export type IssuePath = (string | number)[];
@@ -110,10 +111,25 @@ export function checkStructure(def: FormDefinition): Issue[] {
     }
   }
 
-  const statuses = def.settings.docket.statuses;
-  if (new Set(statuses).size !== statuses.length) {
-    issues.push({ path: ["settings", "docket", "statuses"], code: "duplicate_status", message: "Statuses must be unique." });
+  const { statuses, outcomes, reasonRequiredFor } = def.settings.docket;
+  const docketPath = ["settings", "docket"];
+  const seen = new Set<string>();
+  for (const [key, ids] of [["statuses", statuses], ["outcomes", outcomes]] as const) {
+    ids.forEach((id, i) => {
+      if (seen.has(id)) {
+        issues.push({ path: [...docketPath, key, i], code: "duplicate_status", message: `"${id}" is used more than once across statuses and outcomes.` });
+      }
+      seen.add(id);
+      if ((RESERVED_DOCKET_IDS as readonly string[]).includes(id)) {
+        issues.push({ path: [...docketPath, key, i], code: "reserved_status", message: `"${id}" is reserved for the inbox's own groups.` });
+      }
+    });
   }
+  reasonRequiredFor.forEach((id, i) => {
+    if (!outcomes.includes(id)) {
+      issues.push({ path: [...docketPath, "reasonRequiredFor", i], code: "unknown_outcome", message: `"${id}" isn't one of this form's outcomes.` });
+    }
+  });
   const until = def.settings.respondentEdit.untilStatus;
   if (until !== undefined && !statuses.includes(until)) {
     issues.push({ path: ["settings", "respondentEdit", "untilStatus"], code: "unknown_status", message: `"${until}" isn't one of this form's statuses.` });

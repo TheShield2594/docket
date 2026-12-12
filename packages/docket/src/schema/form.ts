@@ -4,7 +4,12 @@ import { expressionSchema, fieldSchema, idSchema } from "./fields";
 /** Version of the Docket definition format itself (not a form's published version). */
 export const CURRENT_SCHEMA_VERSION = 1 as const;
 
-export const DEFAULT_STATUSES = ["new", "in_review", "approved", "rejected", "done"] as const;
+/** Workflow stages a response moves through while it is open. */
+export const DEFAULT_STATUSES = ["new", "in_review"] as const;
+/** Decisions a caseworker can record. Kept separately from the stage, and kept when the response is closed. */
+export const DEFAULT_OUTCOMES = ["approved", "rejected"] as const;
+/** Inbox groups derived from `outcome` and `closedAt` (and "all"). A form can't use these as a status or outcome ID. */
+export const RESERVED_DOCKET_IDS = ["all", "decided", "closed"] as const;
 
 export const sectionSchema = z.strictObject({
   id: idSchema,
@@ -51,7 +56,7 @@ export const settingsSchema = z.strictObject({
   respondentEdit: z
     .strictObject({
       enabled: z.boolean().default(false),
-      /** Respondents can edit until the response reaches this status. */
+      /** Respondents can edit until the response reaches this status. Editing also stops once an outcome is recorded or the response is closed. */
       untilStatus: z.string().optional(),
     })
     .prefault({}),
@@ -89,7 +94,10 @@ export const settingsSchema = z.strictObject({
     .prefault({}),
   docket: z
     .strictObject({
-      statuses: z.array(idSchema).min(2).max(20).default([...DEFAULT_STATUSES]),
+      statuses: z.array(idSchema).min(1).max(20).default([...DEFAULT_STATUSES]),
+      outcomes: z.array(idSchema).min(1).max(20).default([...DEFAULT_OUTCOMES]),
+      /** Outcomes that can't be recorded without a reason. */
+      reasonRequiredFor: z.array(idSchema).max(20).default(["rejected"]),
       defaultAssignee: z.string().max(200).nullable().default(null),
     })
     .prefault({}),
@@ -129,6 +137,7 @@ export const formDefinitionSchema = z.strictObject({
 export type Section = z.infer<typeof sectionSchema>;
 export type Page = z.infer<typeof pageSchema>;
 export type FormSettings = z.infer<typeof settingsSchema>;
+export type DocketSettings = FormSettings["docket"];
 export type Theme = z.infer<typeof themeSchema>;
 /** A parsed form definition, with defaults applied. */
 export type FormDefinition = z.output<typeof formDefinitionSchema>;

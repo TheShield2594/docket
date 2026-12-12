@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_STATUSES, fileRefSchema, formDefinitionSchema, isIsoDate, participantSchema, responseMetaSchema, storesValue, isChoiceField, FIELD_TYPES } from "../src/schema";
+import { DEFAULT_OUTCOMES, DEFAULT_STATUSES, fileRefSchema, formDefinitionSchema, isIsoDate, participantSchema, responseMetaSchema, storesValue, isChoiceField, FIELD_TYPES } from "../src/schema";
 import { form, formInput, householdInput } from "./helpers";
 
 const parse = (input: unknown) => formDefinitionSchema.safeParse(input);
@@ -22,7 +22,7 @@ describe("form definition shape", () => {
     expect(def.settings.branding.showFooter).toBe(true);
     expect(def.settings.retention.deleteAfterDays).toBe(null);
     expect(def.settings.confirmation).toEqual({ title: "Thank you", message: "Your response has been recorded.", redirectUrl: null });
-    expect(def.settings.docket.statuses).toEqual([...DEFAULT_STATUSES]);
+    expect(def.settings.docket).toEqual({ statuses: [...DEFAULT_STATUSES], outcomes: [...DEFAULT_OUTCOMES], reasonRequiredFor: ["rejected"], defaultAssignee: null });
     expect(def.theme).toMatchObject({ font: "system", radius: "md", colors: { primary: "#2F5D50" } });
   });
 
@@ -165,7 +165,10 @@ describe("settings and theme", () => {
   it("validates retention, statuses and limits", () => {
     expect(ok({ settings: { retention: { deleteAfterDays: 90 } } })).toBe(true);
     expect(ok({ settings: { retention: { deleteAfterDays: 0 } } })).toBe(false);
-    expect(ok({ settings: { docket: { statuses: ["new"] } } })).toBe(false);
+    expect(ok({ settings: { docket: { statuses: ["new"] } } })).toBe(true);
+    expect(ok({ settings: { docket: { statuses: [] } } })).toBe(false);
+    expect(ok({ settings: { docket: { outcomes: [] } } })).toBe(false);
+    expect(ok({ settings: { docket: { outcomes: ["Approved"] } } })).toBe(false);
     expect(ok({ settings: { docket: { statuses: ["new", "In Review"] } } })).toBe(false);
     expect(ok({ settings: { spam: { rateLimitPerHour: 0 } } })).toBe(false);
     expect(ok({ settings: { display: { mode: "one_at_a_time" } } })).toBe(true);

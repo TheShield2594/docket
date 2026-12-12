@@ -55,8 +55,14 @@ export interface ResponseRecord {
   formVersion: number;
   workspaceId: string;
   state: ResponseState;
-  /** Docket workflow status. `null` until submitted. */
+  /** Workflow stage while open (one of `settings.docket.statuses`). `null` until submitted. */
   status: string | null;
+  /** The decision (one of `settings.docket.outcomes`), or `null` while undecided. */
+  outcome: string | null;
+  /** Why the outcome was chosen. Required for outcomes in `settings.docket.reasonRequiredFor`. */
+  outcomeReason: string | null;
+  /** When the response was closed. Closing keeps `status` and `outcome` as they were. */
+  closedAt: string | null;
   assigneeId: string | null;
   revision: number;
   data: ResponseData;

@@ -75,9 +75,19 @@ describe("checkStructure", () => {
   });
 
   it("checks statuses", () => {
-    expect(codes(form([], { settings: { docket: { statuses: ["new", "new"] } } }))).toEqual(["duplicate_status @ settings.docket.statuses"]);
+    expect(codes(form([], { settings: { docket: { statuses: ["new", "new"] } } }))).toEqual(["duplicate_status @ settings.docket.statuses.1"]);
+    expect(codes(form([], { settings: { docket: { statuses: ["new", "approved"] } } }))).toEqual(["duplicate_status @ settings.docket.outcomes.0"]);
     expect(codes(form([], { settings: { respondentEdit: { enabled: true, untilStatus: "closed" } } }))).toEqual(["unknown_status @ settings.respondentEdit.untilStatus"]);
     expect(checkStructure(form([], { settings: { respondentEdit: { enabled: true, untilStatus: "in_review" } } }))).toEqual([]);
+  });
+
+  it("reserves the inbox's own groups and checks reason rules against outcomes", () => {
+    expect(codes(form([], { settings: { docket: { statuses: ["new", "closed"], outcomes: ["decided", "approved"], reasonRequiredFor: [] } } }))).toEqual([
+      "reserved_status @ settings.docket.statuses.1",
+      "reserved_status @ settings.docket.outcomes.0",
+    ]);
+    expect(codes(form([], { settings: { docket: { reasonRequiredFor: ["rejected", "denied"] } } }))).toEqual(["unknown_outcome @ settings.docket.reasonRequiredFor.1"]);
+    expect(checkStructure(form([], { settings: { docket: { outcomes: ["granted", "denied", "withdrawn"], reasonRequiredFor: ["denied", "withdrawn"] } } }))).toEqual([]);
   });
 });
 

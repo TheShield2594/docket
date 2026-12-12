@@ -271,10 +271,14 @@
     "docket": {
       "statuses": [
         "new",
-        "in_review",
+        "in_review"
+      ],
+      "outcomes": [
         "approved",
-        "rejected",
-        "done"
+        "rejected"
+      ],
+      "reasonRequiredFor": [
+        "rejected"
       ],
       "defaultAssignee": null
     }
