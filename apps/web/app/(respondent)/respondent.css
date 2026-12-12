@@ -1,0 +1,23 @@
+/* The respondent view: light, system fonts, theme tokens as custom properties.
+   Nothing here or in the page loads from another site. */
+:root {
+  color-scheme: light;
+  --dk-primary: #2f5d50;
+  --dk-background: #ffffff;
+  --dk-surface: #f6f7f5;
+  --dk-text: #1b1f1d;
+  --dk-muted: #5b635f;
+  --dk-error: #b3261e;
+  --dk-radius: 6px;
+  --dk-font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--dk-background); color: var(--dk-text); font: 17px/1.55 var(--dk-font); }
+.dk-skip { position: absolute; left: -9999px; }
+.dk-skip:focus { left: 16px; top: 8px; background: var(--dk-text); color: var(--dk-background); padding: 8px 12px; }
+.dk-header { height: 64px; display: flex; align-items: center; padding: 0 24px; border-bottom: 1px solid #d5d8d4; }
+.dk-main { max-width: 640px; margin: 0 auto; padding: 32px 24px 64px; }
+.dk-main h1 { font-size: 28px; line-height: 1.25; margin: 0 0 16px; }
+.dk-muted { color: var(--dk-muted); }
+.dk-footer { max-width: 640px; margin: 0 auto; padding: 24px; color: var(--dk-muted); font-size: 14px; }
+:focus-visible { outline: 3px solid var(--dk-primary); outline-offset: 2px; }

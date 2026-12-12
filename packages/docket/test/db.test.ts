@@ -8,7 +8,8 @@ import { connect, runMigrations, type DbHandle } from "@platform/db";
 import { newId } from "@platform/core";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { docketMigrations, fromResponseRecord, tables, toResponseRecord } from "../src/server";
+import { fromResponseRecord, tables, toResponseRecord } from "../src/server";
+import { docketMigrations } from "../src/server/migrations";
 import type { ResponseRecord } from "../src/schema";
 import { form } from "./helpers";
 

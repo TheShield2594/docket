@@ -17,6 +17,8 @@ on a docket with a status, an owner and a history.
 - `packages/platform-*`: **stand-ins** for shared platform services (`core`, `auth`,
   `billing`, `storage`, `db`). Each is an interface plus a small development
   version; the real platform replaces their insides without Docket changing.
+- `apps/web`: the Next.js host. Owner screens under `/docket`, respondent forms
+  under `/f/<slug>`, development sign-in at `/dev/sign-in`.
 - `docs/design`: design proposals and decisions
 
 ## Development
@@ -32,7 +34,7 @@ createdb docket && createdb docket_test
 ```
 
 ```bash
-cp .env.example .env.local
+cp .env.example apps/web/.env.local
 ```
 
 ```bash
@@ -47,6 +49,23 @@ The database tests use `TEST_DATABASE_URL` (default
 `postgres://docket:docket@localhost:5432/docket_test`) and **wipe that database's
 public schema** on every run. Without a reachable database they're skipped with a
 note.
+
+To run the app with the example form:
+
+```bash
+pnpm --filter web db:migrate
+```
+
+```bash
+pnpm --filter web db:seed
+```
+
+```bash
+pnpm --filter web dev
+```
+
+Then open http://localhost:3000, sign in as one of the seeded people, and see the
+form at http://localhost:3000/f/household-benefits.
 
 After changing `packages/docket/src/server/db/schema.ts`, generate a migration and commit it:
 

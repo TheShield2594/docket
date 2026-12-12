@@ -49,8 +49,10 @@ export interface DevAuthOptions {
   /** At least 32 characters; signs the cookie. */
   secret: string;
   members: Member[];
-  /** Defaults to `process.env.NODE_ENV`. The stand-in refuses to run in production. */
+  /** Defaults to `process.env.NODE_ENV`. The stand-in refuses to run in production… */
   env?: string | undefined;
+  /** …unless this is set, for a local trial of a production build. Never on a server others can reach. */
+  allowInProduction?: boolean;
 }
 
 export interface DevAuth extends Auth {
@@ -60,7 +62,7 @@ export interface DevAuth extends Auth {
 
 export function createDevAuth(options: DevAuthOptions): DevAuth {
   const env = "env" in options ? options.env : process.env.NODE_ENV;
-  if (env === "production") throw new Error("The development sign-in stand-in can't run in production. Connect the platform's real auth.");
+  if (env === "production" && !options.allowInProduction) throw new Error("The development sign-in stand-in can't run in production. Connect the platform's real auth.");
   if (options.secret.length < 32) throw new Error("The session secret must be at least 32 characters.");
 
   const sign = (userId: string) => createHmac("sha256", options.secret).update(userId).digest("base64url");

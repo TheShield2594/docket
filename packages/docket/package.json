@@ -9,7 +9,8 @@
     "./validate": "./src/validate.ts",
     "./engine": "./src/engine/index.ts",
     "./server": "./src/server/index.ts",
-    "./module": "./src/module.ts"
+    "./module": "./src/module.ts",
+    "./migrations": "./src/server/migrations.ts"
   },
   "scripts": {
     "test": "vitest run",

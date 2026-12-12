@@ -5,3 +5,5 @@ coverage/
 *.tsbuildinfo
 .env*
 !.env.example
+.data/
+next-env.d.ts

@@ -1,21 +1,13 @@
 /**
- * @platform/docket/server: database tables, migrations and (from step 5) the
+ * @platform/docket/server: database tables, row mapping and (from step 5) the
  * services the route handlers call. Server-only: never import this from the
  * respondent page or any client component.
  */
-import { fileURLToPath } from "node:url";
-import type { ModuleMigrations } from "@platform/db";
 import type { ResponseRecord } from "../schema/response";
 import type { NewResponseRow, ResponseRow } from "./db/schema";
 
 export * as tables from "./db/schema";
 export type * from "./db/schema";
-
-/** Docket's SQL migrations, for `runMigrations`. */
-export const docketMigrations: ModuleMigrations = {
-  moduleId: "docket",
-  folder: fileURLToPath(new URL("../../drizzle", import.meta.url)),
-};
 
 const iso = (d: Date | null): string | null => (d ? d.toISOString() : null);
 const date = (s: string | null): Date | null => (s ? new Date(s) : null);

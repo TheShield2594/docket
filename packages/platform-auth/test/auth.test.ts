@@ -39,5 +39,6 @@ describe("dev auth stand-in", () => {
     expect(() => createDevAuth({ secret, members: devMembers, env: "production" })).toThrow(/production/);
     expect(() => createDevAuth({ secret: "short", members: devMembers, env: "test" })).toThrow(/32/);
     expect(() => createDevAuth({ secret, members: devMembers })).not.toThrow();
+    expect(() => createDevAuth({ secret, members: devMembers, env: "production", allowInProduction: true })).not.toThrow();
   });
 });

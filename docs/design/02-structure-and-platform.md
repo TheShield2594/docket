@@ -134,13 +134,38 @@ Each step is a separate commit you can review.
    state, calculated values and validation errors. Tests. Shared by client and
    server. *Done: `evaluateForm`, `checkAnswers`, `processSubmission`.*
 4. Platform stand-ins + Next.js shell + database schema and migrations
-   (PostgreSQL + Drizzle, approved).
+   (PostgreSQL + Drizzle, approved). *Done; notes below.*
 5. Form CRUD, draft/publish with the structural diff.
 6. Respondent renderer (scrolling + multi-page), spam protection, file upload.
 7. Submit, save and resume.
 8. Builder (outline + live preview, reorder, duplicate, undo/redo) and logic tester.
 9. Docket inbox and response detail (status, assignee, notes, activity).
 10. CSV/JSON export, basic theming.
+
+**Step 4 notes**
+
+- Tables: `docket_forms`, `docket_form_versions`, `docket_responses`,
+  `docket_response_revisions`, `docket_response_activity`, `docket_response_notes`,
+  `docket_resume_tokens`, `docket_files`. Blocks and webhooks wait for phase 2.
+- The database enforces the rules that protect data, not just the app: a
+  response must point at a published version; partial responses have no
+  stage or decision; a reason needs an outcome; published versions and the
+  activity log are write-once (an UPDATE trigger refuses changes); a form with
+  responses can't be deleted until its responses are (retention does that).
+- Resume links store only a SHA-256 hash of the token.
+- Migrations live in `packages/docket/drizzle/`, are applied per module
+  (`docket_migrations` table) by `pnpm --filter web db:migrate`, and are exposed
+  through their own entry point, `@platform/docket/migrations`, so the app bundle
+  never includes them.
+- Respondent pages (`/f/…`) are a separate root layout with no platform
+  navigation or owner styles, and a Content-Security-Policy that allows nothing
+  but this server, so "no third-party scripts, fonts or trackers" is enforced
+  by the browser. `Referrer-Policy: no-referrer` everywhere.
+- Unknown, unpublished and malformed form links all give the same 404.
+- The development sign-in refuses to run in production. `PLATFORM_DEV_AUTH=allow`
+  overrides that for a local trial of a production build only.
+- `pnpm --filter web db:seed` publishes the household-benefits example at
+  `/f/household-benefits` in the seeded workspace.
 
 Steps 1–3 don't depend on the database or the platform, so they can proceed
 while §4 is decided.
