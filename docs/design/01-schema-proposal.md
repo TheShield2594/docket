@@ -620,6 +620,26 @@ change its data structure" turns into):
 5. Partial responses in progress when you publish continue on their original
    version, so a respondent's half-filled form never changes under them.
 
+How it's built (`diffForPublish` in `src/schema/diff.ts`, `publish` in
+`src/server/forms.ts`):
+
+- The type and group checks run against **every** published version, not just
+  the latest, so a field removed in v2 can't come back in v3 as a different type
+  under the same ID.
+- Two type changes keep the stored shape and are allowed with a note:
+  short text ↔ long text, and single choice ↔ dropdown.
+- Changes are listed as **Can't publish** (blocked), **Check before publishing**
+  (removed fields, options, stages or decisions) and **Also changing** (added
+  fields and options, newly required fields, new labels). Content blocks and
+  wording that doesn't change data aren't listed.
+- Publishing goes ahead only if the draft and the latest version are exactly
+  the ones that were reviewed. If anyone saved or published in between, you're
+  asked to review again.
+- A form needs at least one question to be published. Drafts can be saved with
+  problems; publishing can't.
+- Drafts are saved with a "last changed" check, so two people editing at once
+  can't silently overwrite each other.
+
 ---
 
 ## 6. Decisions I need from you

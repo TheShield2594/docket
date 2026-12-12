@@ -65,6 +65,9 @@ importers:
 
   packages/docket:
     dependencies:
+      '@platform/auth':
+        specifier: workspace:*
+        version: link:../platform-auth
       '@platform/core':
         specifier: workspace:*
         version: link:../platform-core

@@ -1,0 +1,169 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import type { Change } from "@platform/docket/schema";
+import { Flash } from "@/app/(platform)/flash";
+import { orNotFound, requireSession } from "@/lib/guard";
+import { auth, formsService } from "@/lib/platform";
+import { changeSlug, deleteForm, publishForm, saveDraft, setClosed } from "../../actions";
+import { DraftEditor } from "./draft-editor";
+
+export const dynamic = "force-dynamic";
+
+type Props = { params: Promise<{ formId: string }>; searchParams: Promise<Record<string, string | undefined>> };
+
+export async function generateMetadata({ params }: Props): Promise<Metadata> {
+  const session = await requireSession();
+  const form = await orNotFound(formsService().get(session, (await params).formId));
+  return { title: form.draft.title };
+}
+
+const GROUPS: { severity: Change["severity"]; title: string }[] = [
+  { severity: "blocked", title: "Can't publish" },
+  { severity: "warning", title: "Check before publishing" },
+  { severity: "info", title: "Also changing" },
+];
+
+export default async function FormPage({ params, searchParams }: Props) {
+  const session = await requireSession();
+  const { formId } = await params;
+  const { notice, error } = await searchParams;
+  const svc = formsService();
+  const form = await orNotFound(svc.get(session, formId));
+  const role = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role;
+  const canEdit = role !== "viewer";
+  const preview = canEdit ? await svc.previewPublish(session, formId) : null;
+  const versions = Array.from({ length: form.publishedVersion ?? 0 }, (_, i) => i + 1).reverse();
+
+  return (
+    <>
+      <p className="note">
+        <Link href="/docket">Forms</Link> /
+      </p>
+      <h1>{form.draft.title}</h1>
+      <div className="meta">
+        <span>{form.closed ? "Closed" : form.publishedVersion ? `Live · version ${form.publishedVersion}` : "Draft, not published yet"}</span>
+        {form.publishedVersion ? (
+          <a href={`/f/${form.slug}`} target="_blank" rel="noreferrer">
+            /f/{form.slug}
+          </a>
+        ) : (
+          <span className="tag">/f/{form.slug}</span>
+        )}
+      </div>
+      <Flash notice={notice} error={error} />
+
+      <div className="cols">
+        <div>
+          {preview && (
+            <section className="panel" aria-labelledby="publish-h">
+              <h2 id="publish-h">Publish</h2>
+              {preview.errors.length > 0 ? (
+                <p>
+                  Fix {preview.errors.length === 1 ? "the problem" : `the ${preview.errors.length} problems`} in the draft before
+                  publishing.
+                </p>
+              ) : preview.diff.firstPublish ? (
+                <p>
+                  This will be the first version. After publishing, each field&apos;s ID is the name its answers are stored under, so
+                  changing a field&apos;s type later means adding a new field.
+                </p>
+              ) : preview.diff.changes.length === 0 ? (
+                <p>The draft&apos;s questions and data are the same as version {preview.basedOnVersion}. Publishing updates wording and layout only.</p>
+              ) : null}
+              {GROUPS.map(({ severity, title }) => {
+                const items = preview.diff.changes.filter((c) => c.severity === severity);
+                return items.length ? (
+                  <div key={severity}>
+                    <h3>{title}</h3>
+                    <ul className="changes">
+                      {items.map((c, i) => (
+                        <li key={i} className={severity}>
+                          {c.message}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null;
+              })}
+              <form action={publishForm.bind(null, formId)}>
+                <input type="hidden" name="draftUpdatedAt" value={preview.draftUpdatedAt} />
+                <input type="hidden" name="basedOnVersion" value={preview.basedOnVersion ?? ""} />
+                <p>
+                  <button type="submit" className="primary" disabled={!preview.canPublish}>
+                    Publish version {preview.nextVersion}
+                  </button>
+                </p>
+              </form>
+            </section>
+          )}
+
+          {canEdit && (
+            <section className="panel" aria-labelledby="draft-h">
+              <h2 id="draft-h">Draft</h2>
+              <DraftEditor
+                action={saveDraft.bind(null, formId)}
+                initial={{
+                  json: JSON.stringify(form.draft, null, 2),
+                  draftUpdatedAt: form.draftUpdatedAt.toISOString(),
+                  message: null,
+                  errors: form.errors,
+                  warnings: form.warnings,
+                }}
+              />
+            </section>
+          )}
+        </div>
+
+        <aside>
+          {canEdit && (
+            <section className="panel" aria-labelledby="link-h">
+              <h2 id="link-h">Link</h2>
+              <form action={changeSlug.bind(null, formId)} className="inline">
+                <label htmlFor="slug">/f/</label>
+                <input id="slug" name="slug" defaultValue={form.slug} pattern="[a-z0-9][a-z0-9\-]{1,62}[a-z0-9]" required />
+                <button type="submit">Change</button>
+              </form>
+              {form.publishedVersion ? <p className="note">Changing it stops the old link working straight away.</p> : null}
+              <form action={setClosed.bind(null, formId, !form.closed)}>
+                <p>
+                  <button type="submit">{form.closed ? "Reopen the form" : "Close the form"}</button>
+                </p>
+              </form>
+            </section>
+          )}
+
+          <section className="panel" aria-labelledby="export-h">
+            <h2 id="export-h">Export</h2>
+            <ul>
+              <li>
+                <a href={`/api/docket/forms/${formId}/export`}>Draft (JSON)</a>
+              </li>
+              {versions.map((v) => (
+                <li key={v}>
+                  <a href={`/api/docket/forms/${formId}/export?version=${v}`}>Version {v} (JSON)</a>
+                </li>
+              ))}
+            </ul>
+          </section>
+
+          {role === "admin" && (
+            <section className="panel" aria-labelledby="delete-h">
+              <h2 id="delete-h">Delete</h2>
+              <form action={deleteForm.bind(null, formId)}>
+                <p className="note">Only a form with no responses can be deleted. Its published versions go with it.</p>
+                <p>
+                  <label>
+                    <input type="checkbox" name="confirm" value="yes" /> Yes, delete this form
+                  </label>
+                </p>
+                <button type="submit" className="danger">
+                  Delete form
+                </button>
+              </form>
+            </section>
+          )}
+        </aside>
+      </div>
+    </>
+  );
+}

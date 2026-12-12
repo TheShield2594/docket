@@ -1,10 +1,9 @@
 /**
- * Runs Docket's migrations against a real PostgreSQL database and checks the
- * constraints that protect the data. Uses TEST_DATABASE_URL (default: the local
- * `docket_test` database) and wipes its public schema first. Skipped, with a
- * note, if no database is reachable.
+ * Runs Docket's migrations against a real PostgreSQL database (a throwaway one
+ * per run, see ./pg.ts) and checks the constraints that protect the data.
+ * Skipped, with a note, if no database server is reachable.
  */
-import { connect, runMigrations, type DbHandle } from "@platform/db";
+import { runMigrations } from "@platform/db";
 import { newId } from "@platform/core";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -12,22 +11,9 @@ import { fromResponseRecord, tables, toResponseRecord } from "../src/server";
 import { docketMigrations } from "../src/server/migrations";
 import type { ResponseRecord } from "../src/schema";
 import { form } from "./helpers";
+import { testDb, type TestDb } from "./pg";
 
-const url = process.env.TEST_DATABASE_URL ?? "postgres://docket:docket@localhost:5432/docket_test";
-
-async function reachable(): Promise<boolean> {
-  const probe = connect({ url, max: 1 });
-  try {
-    await probe.pool.query("select 1");
-    return true;
-  } catch {
-    console.warn(`Skipping database tests: no PostgreSQL at ${url.replace(/:[^:@/]+@/, ":***@")}.`);
-    return false;
-  } finally {
-    await probe.close();
-  }
-}
-const hasDb = await reachable();
+const h = (await testDb()) as TestDb;
 
 const definition = form([{ id: "name", type: "text", label: "Name", required: true }]);
 
@@ -69,19 +55,15 @@ async function pgCode(p: Promise<unknown>): Promise<string | undefined> {
   return undefined;
 }
 
-describe.skipIf(!hasDb)("database", () => {
-  let h: DbHandle;
+describe.skipIf(!h)("database", () => {
   let formId: string;
 
   beforeAll(async () => {
-    h = connect({ url, max: 2 });
-    await h.pool.query("DROP SCHEMA public CASCADE; CREATE SCHEMA public;");
-    await runMigrations(h.db, [docketMigrations]);
     formId = newId("frm");
     await h.db.insert(tables.forms).values({ id: formId, workspaceId: "wsp_test", slug: "household-benefits", draft: definition, createdBy: "usr_a" });
     await h.db.insert(tables.formVersions).values({ formId, version: 1, definition, publishedBy: "usr_a" });
   });
-  afterAll(() => h?.close());
+  afterAll(() => h?.drop());
 
   it("applies migrations once and is safe to run again", async () => {
     await runMigrations(h.db, [docketMigrations]);

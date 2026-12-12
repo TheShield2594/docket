@@ -19,11 +19,12 @@
     "db:generate": "drizzle-kit generate"
   },
   "dependencies": {
-    "zod": "^4.6.7",
+    "@platform/auth": "workspace:*",
     "@platform/core": "workspace:*",
     "@platform/db": "workspace:*",
     "drizzle-orm": "^0.45.4",
-    "pg": "^8.23.1"
+    "pg": "^8.23.1",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^22.20.8",

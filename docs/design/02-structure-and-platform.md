@@ -135,7 +135,10 @@ Each step is a separate commit you can review.
    server. *Done: `evaluateForm`, `checkAnswers`, `processSubmission`.*
 4. Platform stand-ins + Next.js shell + database schema and migrations
    (PostgreSQL + Drizzle, approved). *Done; notes below.*
-5. Form CRUD, draft/publish with the structural diff.
+5. Form CRUD, draft/publish with the structural diff. *Done: create, import and
+   export JSON, edit the draft (as JSON until the builder in step 8), review and
+   publish, close and reopen, change the link, delete (admin only, refused while
+   the form has responses). Roles: viewers read, editors change, admins delete.*
 6. Respondent renderer (scrolling + multi-page), spam protection, file upload.
 7. Submit, save and resume.
 8. Builder (outline + live preview, reorder, duplicate, undo/redo) and logic tester.

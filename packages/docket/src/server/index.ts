@@ -8,6 +8,7 @@ import type { NewResponseRow, ResponseRow } from "./db/schema";
 
 export * as tables from "./db/schema";
 export type * from "./db/schema";
+export * from "./forms";
 
 const iso = (d: Date | null): string | null => (d ? d.toISOString() : null);
 const date = (s: string | null): Date | null => (s ? new Date(s) : null);

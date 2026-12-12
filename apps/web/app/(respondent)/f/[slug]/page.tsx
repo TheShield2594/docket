@@ -1,16 +1,13 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { findPublishedForm } from "@/lib/forms";
+import { findPublishedForm } from "@platform/docket/server";
+import { db } from "@/lib/platform";
 
 export const dynamic = "force-dynamic";
 
 type Props = { params: Promise<{ slug: string }> };
 
-const SLUG = /^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$/;
-
-async function load(slug: string) {
-  return SLUG.test(slug) ? findPublishedForm(slug) : null;
-}
+const load = (slug: string) => findPublishedForm(db(), slug);
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const form = await load((await params).slug);

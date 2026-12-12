@@ -45,10 +45,10 @@ pnpm test
 pnpm typecheck
 ```
 
-The database tests use `TEST_DATABASE_URL` (default
-`postgres://docket:docket@localhost:5432/docket_test`) and **wipe that database's
-public schema** on every run. Without a reachable database they're skipped with a
-note.
+The database tests connect to the server in `TEST_DATABASE_URL` (default
+`postgres://docket:docket@localhost:5432/docket_test`), create a throwaway database
+per test file and drop it afterwards; the user needs permission to create
+databases. Without a reachable server they're skipped with a note.
 
 To run the app with the example form:
 

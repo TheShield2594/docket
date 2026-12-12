@@ -4,6 +4,7 @@ import { createMemoryBilling } from "@platform/billing";
 import { ModuleRegistry } from "@platform/core";
 import { connect, type DbHandle } from "@platform/db";
 import { docketModule } from "@platform/docket/module";
+import { createFormService, type FormService } from "@platform/docket/server";
 import { cookies } from "next/headers";
 
 /**
@@ -43,4 +44,10 @@ export const billing = createMemoryBilling();
 export async function currentSession(): Promise<Session | null> {
   const jar = await cookies();
   return auth().sessionFromCookie(jar.get(SESSION_COOKIE)?.value);
+}
+
+let formService: FormService | undefined;
+export function formsService(): FormService {
+  formService ??= createFormService({ db: db(), auth: auth() });
+  return formService;
 }
