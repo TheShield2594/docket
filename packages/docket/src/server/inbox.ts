@@ -13,6 +13,8 @@ import type { ResponseData } from "../schema/response";
 import { indexForm } from "../schema/structure";
 import { decisionProblem } from "../schema/workflow";
 import { files, formVersions, forms, responseActivity, responseNotes, responses, type ActivityRow, type FileRow, type NoteRow, type ResponseRow } from "./db/schema";
+import { answerColumns, exportFilename, toCsv, type ExportFormat } from "./export";
+import { toResponseRecord } from "./records";
 import { responseReference } from "./responses";
 
 export type InboxErrorCode = "not_found" | "invalid" | "conflict";
@@ -141,6 +143,35 @@ export function createInboxService({ db, auth }: { db: Database; auth: Auth }) {
     });
   }
 
+  /** The inbox's filters as SQL: `scope` without the group, `where` with it. */
+  function filterFor(s: Session, query: InboxQuery) {
+    const scope: SQL[] = [eq(responses.workspaceId, s.workspaceId), eq(responses.state, "submitted")];
+    if (query.formId) scope.push(eq(responses.formId, query.formId));
+    if (query.assignee === "me") scope.push(eq(responses.assigneeId, s.user.id));
+    else if (query.assignee === "none") scope.push(isNull(responses.assigneeId));
+    else if (query.assignee) scope.push(eq(responses.assigneeId, query.assignee));
+    const q = query.q?.trim().slice(0, 200);
+    if (q) {
+      const ref = q.replace(/[^A-Za-z0-9]/g, "").toUpperCase();
+      const words = `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+      const byRef = ref.length === 8 ? sql`upper(right(${responses.id}, 8)) = ${ref}` : sql`false`;
+      scope.push(or(byRef, ilike(sql`${responses.data}::text`, words))!);
+    }
+
+    const group = query.group ?? "open";
+    const groupWhere: SQL | undefined =
+      group === "all"
+        ? undefined
+        : group === "open"
+          ? isNull(responses.closedAt)
+          : group === "closed"
+            ? isNotNull(responses.closedAt)
+            : group === "decided"
+              ? and(isNotNull(responses.outcome), isNull(responses.closedAt))
+              : and(eq(responses.status, group), isNull(responses.outcome), isNull(responses.closedAt));
+    return { scope, where: and(...scope, groupWhere) };
+  }
+
   const mustBeOpen = (row: ResponseRow, doing: string) => {
     if (row.closedAt) throw new InboxError("conflict", `Reopen the response before ${doing}.`);
   };
@@ -150,31 +181,7 @@ export function createInboxService({ db, auth }: { db: Database; auth: Auth }) {
       const s = allow(session, "viewer");
       const page = Math.max(1, Math.floor(Number.isFinite(query.page) ? query.page! : 1));
 
-      const scope: SQL[] = [eq(responses.workspaceId, s.workspaceId), eq(responses.state, "submitted")];
-      if (query.formId) scope.push(eq(responses.formId, query.formId));
-      if (query.assignee === "me") scope.push(eq(responses.assigneeId, s.user.id));
-      else if (query.assignee === "none") scope.push(isNull(responses.assigneeId));
-      else if (query.assignee) scope.push(eq(responses.assigneeId, query.assignee));
-      const q = query.q?.trim().slice(0, 200);
-      if (q) {
-        const ref = q.replace(/[^A-Za-z0-9]/g, "").toUpperCase();
-        const words = `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
-        const byRef = ref.length === 8 ? sql`upper(right(${responses.id}, 8)) = ${ref}` : sql`false`;
-        scope.push(or(byRef, ilike(sql`${responses.data}::text`, words))!);
-      }
-
-      const group = query.group ?? "open";
-      const groupWhere: SQL | undefined =
-        group === "all"
-          ? undefined
-          : group === "open"
-            ? isNull(responses.closedAt)
-            : group === "closed"
-              ? isNotNull(responses.closedAt)
-              : group === "decided"
-                ? and(isNotNull(responses.outcome), isNull(responses.closedAt))
-                : and(eq(responses.status, group), isNull(responses.outcome), isNull(responses.closedAt));
-      const where = and(...scope, groupWhere);
+      const { scope, where } = filterFor(s, query);
 
       const decided = sql<boolean>`${responses.outcome} IS NOT NULL`;
       const closed = sql<boolean>`${responses.closedAt} IS NOT NULL`;
@@ -381,6 +388,69 @@ export function createInboxService({ db, auth }: { db: Database; auth: Auth }) {
         await tx.update(files).set({ responseId: null, createdAt: new Date(0) }).where(eq(files.responseId, id));
         await tx.delete(responses).where(eq(responses.id, id));
       });
+    },
+
+    /**
+     * Every response to a form matching the filters (default: all of them), as
+     * CSV or JSON. Editors and admins only. Each exported response gets an
+     * "exported" entry in its activity log, so there's a record of who took a copy.
+     */
+    async exportResponses(session: Session | null, formId: string, format: ExportFormat, query: Omit<InboxQuery, "formId" | "page"> = {}) {
+      const s = allow(session, "editor");
+      const [form] = await db
+        .select({ id: forms.id, slug: forms.slug, title: sql<string>`${forms.draft} ->> 'title'` })
+        .from(forms)
+        .where(and(eq(forms.id, formId), eq(forms.workspaceId, s.workspaceId)));
+      if (!form) throw new InboxError("not_found", "That form doesn't exist, or it's in another workspace.");
+      const { where } = filterFor(s, { group: "all", ...query, formId });
+      const rows = await db.select().from(responses).where(where).orderBy(asc(responses.submittedAt), asc(responses.id));
+      const now = new Date();
+      const name = namer(s);
+
+      let body: string;
+      if (format === "json") {
+        body = JSON.stringify(
+          { format: "docket.responses", formatVersion: 1, form: { id: form.id, title: form.title }, exportedAt: now.toISOString(), responses: rows.map(toResponseRecord) },
+          null,
+          2,
+        );
+      } else {
+        const versions = await db.select({ definition: formVersions.definition }).from(formVersions).where(eq(formVersions.formId, formId)).orderBy(desc(formVersions.version));
+        const answers = answerColumns(
+          versions.map((v) => v.definition),
+          rows.map((r) => r.data),
+        );
+        const iso = (d: Date | null) => (d ? d.toISOString() : "");
+        const fixed = ["reference", "response_id", "submitted_at", "form_version", "status", "outcome", "outcome_reason", "closed_at", "assignee", "over_limit"];
+        body = toCsv([
+          [...fixed, ...answers.headers],
+          ...rows.map((r) => [
+            responseReference(r.id),
+            r.id,
+            iso(r.submittedAt),
+            String(r.formVersion),
+            r.status ?? "",
+            r.outcome ?? "",
+            r.outcomeReason ?? "",
+            iso(r.closedAt),
+            name(r.assigneeId) ?? "",
+            String(r.overLimit),
+            ...answers.cells(r.data),
+          ]),
+        ]);
+      }
+
+      for (let i = 0; i < rows.length; i += 1000) {
+        await db.insert(responseActivity).values(
+          rows.slice(i, i + 1000).map((r) => ({ id: newId("act"), responseId: r.id, at: now, actorType: "user" as const, actorId: s.user.id, type: "exported", detail: { format } })),
+        );
+      }
+      return {
+        filename: exportFilename(form.slug, format, now),
+        contentType: format === "json" ? "application/json; charset=utf-8" : "text/csv; charset=utf-8",
+        body,
+        count: rows.length,
+      };
     },
 
     /** An uploaded file on a response in this workspace, for downloading. */

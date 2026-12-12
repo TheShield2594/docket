@@ -122,6 +122,23 @@ export default async function FormPage({ params, searchParams }: Props) {
 
           <section className="panel" aria-labelledby="export-h">
             <h2 id="export-h">Export</h2>
+            {canEdit && form.publishedVersion ? (
+              <>
+                <h3>Responses</h3>
+                <ul>
+                  <li>
+                    <a href={`/api/docket/forms/${formId}/responses?format=csv`}>All responses (CSV)</a>
+                  </li>
+                  <li>
+                    <a href={`/api/docket/forms/${formId}/responses?format=json`}>All responses (JSON)</a>
+                  </li>
+                  <li>
+                    <Link href={`/docket/responses?form=${formId}`}>Open them in Docket</Link>
+                  </li>
+                </ul>
+                <h3>Form definition</h3>
+              </>
+            ) : null}
             <ul>
               <li>
                 <a href={`/api/docket/forms/${formId}/export`}>Draft (JSON)</a>

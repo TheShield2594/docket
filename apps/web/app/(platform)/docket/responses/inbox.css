@@ -45,6 +45,7 @@ select { font: inherit; background: var(--bg); color: var(--text); border: 1px s
 .ib-shape--decided { background: var(--text); }
 .ib-shape--closed { border: 2px solid var(--muted); background: linear-gradient(var(--muted), var(--muted)) center / 100% 2px no-repeat; }
 
+.ib-export { margin: 16px 0 0; }
 .ib-pages { display: flex; justify-content: space-between; align-items: center; padding: 16px 0; }
 
 /* Phones: each response is a stacked card. */

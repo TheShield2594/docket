@@ -41,6 +41,13 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
     { id: "closed", label: "Closed" },
     { id: "all", label: "All" },
   ];
+  const canExport = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role !== "viewer";
+  const exportHref = (format: "csv" | "json") => {
+    const p = new URLSearchParams({ format, group });
+    if (assignee) p.set("assignee", assignee);
+    if (q) p.set("q", q);
+    return `/api/docket/forms/${formId}/responses?${p}`;
+  };
   const pages = Math.max(1, Math.ceil(result.total / result.pageSize));
   const filtered = Boolean(assignee || q);
 
@@ -171,6 +178,13 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
               })}
             </tbody>
           </table>
+          {formId && canExport && (
+            <p className="ib-export note">
+              Download these {result.total}: <a href={exportHref("csv")}>CSV</a> · <a href={exportHref("json")}>JSON</a>. Columns are named by question ID. Each
+              download is noted in the responses&apos; activity.
+            </p>
+          )}
+          {!formId && canExport && <p className="ib-export note">To download responses, choose a form above.</p>}
           {pages > 1 && (
             <nav className="ib-pages" aria-label="Pages">
               {result.page > 1 ? <Link href={href({ page: String(result.page - 1) })}>Newer</Link> : <span />}

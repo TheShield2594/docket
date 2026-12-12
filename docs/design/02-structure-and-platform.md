@@ -86,6 +86,7 @@ always saved and always visible.
 | `/docket/responses` | owner | the Docket inbox, every form (`?form=` narrows it to one) |
 | `/docket/forms/[formId]/responses` | owner | redirects to the inbox filtered to that form |
 | `/docket/responses/[responseId]` | owner | response detail, stage, decision, assignee, notes, activity |
+| `/api/docket/forms/[formId]/responses` | owner | download responses: `?format=csv\|json` plus the inbox filters (editors and admins) |
 | `/api/docket/files/[fileId]` | owner | download an uploaded file (workspace members only, always as an attachment) |
 | `/f/[slug]` | respondent | the public form |
 | `/f/[slug]/resume/[token]` | respondent | save-and-resume link |
@@ -150,6 +151,7 @@ Each step is a separate commit you can review.
 9. Docket inbox and response detail (status, assignee, notes, activity).
    *Done; notes below.*
 10. CSV/JSON export, basic theming.
+   *Done; notes below. Phase 1 is complete.*
 
 **Step 4 notes**
 
@@ -307,3 +309,28 @@ while §4 is decided.
   ring = later stage, square = decided, box with a bar = closed.
 - Left for later (GitHub issues): sortable columns, keyboard shortcuts, bulk
   actions, redacting answers, "waiting" days and target times.
+
+**Step 10 notes**
+
+- `inbox.exportResponses(session, formId, "csv" | "json", filters)`; the
+  download links are on the inbox (when a form is chosen, using the current
+  filters) and in the form's Export panel. Editors and admins only. Each
+  exported response gets an `exported` activity entry naming who took it.
+- CSV columns: `reference, response_id, submitted_at, form_version, status,
+  outcome, outcome_reason, closed_at, assignee, over_limit`, then one column
+  per field ID. Fields from every published version are included (newest
+  version's order, then fields only older versions had), so old responses
+  never lose a column. Questions with "Other" get an `<id>_other` column.
+  Repeating groups get numbered columns, `group.1.field`, `group.2.field`, up
+  to the most rows any exported response has.
+- Values are stored values (option values, ISO dates, `true`/`false`); lists
+  are joined with `; ` and files are listed by name. Text that a spreadsheet
+  would run as a formula gets a leading apostrophe. UTF-8 with a byte-order
+  mark and CRLF line ends, so Excel opens it correctly.
+- JSON is `{ format: "docket.responses", formatVersion: 1, form, exportedAt,
+  responses }`, each response in the portable response record format.
+- Theming: colours, corner radius and the font setting (system, or a font
+  self-hosted on the platform) are edited in the builder's Theme tab with a
+  contrast check, and applied to the respondent page as CSS variables. The
+  "Made with Docket" footer can be turned off on every plan. A logo needs an
+  upload flow for form assets and is left as a GitHub issue.

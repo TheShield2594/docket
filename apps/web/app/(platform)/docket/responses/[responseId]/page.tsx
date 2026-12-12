@@ -43,6 +43,8 @@ function describe(a: ResponseDetail["activity"][number], names: (id: string | nu
       return "Reopened";
     case "note_added":
       return "Added a note";
+    case "exported":
+      return `Downloaded it in an export (${String(d.format ?? "").toUpperCase()})`;
     case "over_limit":
       return "Arrived after the plan's limit was reached. It was saved and shown as normal.";
     default:
