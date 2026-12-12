@@ -84,7 +84,7 @@
 .dk-choice__other { grid-column: 2; margin-top: 4px; }
 
 .dk-calculated__value { display: block; font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.dk-content { margin: 0 0 24px; padding: 14px 16px; background: var(--dk-surface); border-left: 4px solid var(--dk-primary); border-radius: 0 var(--dk-radius) var(--dk-radius) 0; }
+.dk-content { margin: 0 0 24px; padding: 14px 16px; background: var(--dk-surface); border: 1px solid #d5d8d4; border-radius: var(--dk-radius); }
 .dk-content p { margin: 0 0 8px; }
 .dk-content p:last-child { margin-bottom: 0; }
 .dk-content__title { font-size: 17px; margin: 0 0 6px; }
@@ -117,7 +117,7 @@
 .dk-summary__list { margin: 0; padding-left: 20px; }
 .dk-summary__list a { color: var(--dk-error); font-weight: 600; }
 
-.dk-confirmation { padding: 24px; border-radius: var(--dk-radius); background: var(--dk-surface); border-left: 6px solid var(--dk-primary); }
+.dk-confirmation { padding: 24px; border-radius: var(--dk-radius); background: var(--dk-surface); border: 2px solid var(--dk-primary); }
 .dk-confirmation__title { margin: 0 0 8px; font-size: 26px; }
 .dk-confirmation__title:focus { outline: none; }
 
