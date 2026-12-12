@@ -1,6 +1,6 @@
 # Docket: folder structure and platform integration (proposal)
 
-Status: **structure in progress; the database choice (§4) awaits approval**.
+Status: **approved**: PostgreSQL + Drizzle (§4) and `/f/<slug>` respondent links (§3), decided 2026-12-12.
 
 Docket is the platform's first module, and no shared platform code exists yet. So
 this repo starts as the platform monorepo. Docket is one package in it, and the
@@ -89,16 +89,15 @@ always saved and always visible.
 | `/f/[slug]/resume/[token]` | respondent | save-and-resume link |
 | `/api/docket/…` | both | JSON API |
 
-The respondent URL uses the short `/f/` prefix rather than `/docket/`, so the
-product name stays out of what respondents see, as the brief asks. If you'd
-rather every Docket URL sit under `/docket`, `/docket/f/[slug]` works the same.
+**Decided (2026-12-12):** respondents use the short `/f/` prefix rather than
+`/docket/`, so the product name stays out of what they see, as the brief asks.
 
-## 4. [DECIDE-8] Database
+## 4. Database (DECIDE-8, decided 2026-12-12)
 
-There's no existing platform database to match, so this has to be chosen now.
+There's no existing platform database to match, so this had to be chosen now.
 It's the hardest decision to reverse in this project.
 
-**Recommendation: PostgreSQL with Drizzle ORM.**
+**Decided: PostgreSQL with Drizzle ORM.**
 
 - **Postgres**: self-hostable everywhere, and `JSONB` stores form definitions
   and nested response data well. The docket view's filters (status, assignee,
@@ -135,7 +134,7 @@ Each step is a separate commit you can review.
    state, calculated values and validation errors. Tests. Shared by client and
    server.
 4. Platform stand-ins + Next.js shell + database schema and migrations
-   (**after the database is approved**).
+   (PostgreSQL + Drizzle, approved).
 5. Form CRUD, draft/publish with the structural diff.
 6. Respondent renderer (scrolling + multi-page), spam protection, file upload.
 7. Submit, save and resume.
