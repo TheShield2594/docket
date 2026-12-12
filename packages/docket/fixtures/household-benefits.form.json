@@ -1,0 +1,307 @@
+{
+  "schemaVersion": 1,
+  "title": "Household benefits application",
+  "description": "Takes about 10 minutes. You can save and come back later.",
+  "pages": [
+    {
+      "id": "about_you",
+      "title": "About you",
+      "sections": [
+        {
+          "id": "applicant",
+          "title": "Applicant",
+          "fields": [
+            {
+              "id": "first_name",
+              "type": "text",
+              "label": "First name",
+              "autocomplete": "given-name",
+              "required": true,
+              "maxLength": 100,
+              "width": "half"
+            },
+            {
+              "id": "last_name",
+              "type": "text",
+              "label": "Last name",
+              "autocomplete": "family-name",
+              "required": true,
+              "maxLength": 100,
+              "width": "half"
+            },
+            {
+              "id": "email",
+              "type": "email",
+              "label": "Email",
+              "autocomplete": "email",
+              "required": true,
+              "prefill": {
+                "param": "email",
+                "user": "email"
+              }
+            },
+            {
+              "id": "phone",
+              "type": "phone",
+              "label": "Phone",
+              "autocomplete": "tel",
+              "defaultCountry": "US"
+            },
+            {
+              "id": "date_of_birth",
+              "type": "date",
+              "label": "Date of birth",
+              "autocomplete": "bday",
+              "required": true,
+              "max": "today()"
+            },
+            {
+              "id": "age",
+              "type": "calculated",
+              "label": "Age",
+              "expr": "years_between(date_of_birth, today())",
+              "format": "number",
+              "display": "hidden"
+            },
+            {
+              "id": "state",
+              "type": "dropdown",
+              "label": "State",
+              "required": true,
+              "searchable": true,
+              "options": [
+                {
+                  "value": "IL",
+                  "label": "Illinois"
+                },
+                {
+                  "value": "IN",
+                  "label": "Indiana"
+                },
+                {
+                  "value": "OH",
+                  "label": "Ohio"
+                }
+              ]
+            },
+            {
+              "id": "senior_note",
+              "type": "content",
+              "visibleIf": "age >= 65 and state == \"IN\"",
+              "body": "Because you're 65 or over and live in Indiana, you may also qualify for the senior utility credit. We'll check this for you."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "household",
+      "title": "Your household",
+      "sections": [
+        {
+          "id": "dependents_section",
+          "title": "Dependents",
+          "description": "Thanks, {{first_name}}. Now tell us who lives with you.",
+          "fields": [
+            {
+              "id": "has_dependents",
+              "type": "single_choice",
+              "label": "Does anyone depend on you financially?",
+              "required": true,
+              "options": [
+                {
+                  "value": "yes",
+                  "label": "Yes"
+                },
+                {
+                  "value": "no",
+                  "label": "No"
+                }
+              ]
+            },
+            {
+              "id": "dependents",
+              "type": "group",
+              "label": "Dependents",
+              "visibleIf": "has_dependents == \"yes\"",
+              "minRows": 1,
+              "maxRows": 12,
+              "addLabel": "Add another dependent",
+              "rowLabel": "Dependent {{$index + 1}}",
+              "fields": [
+                {
+                  "id": "dep_name",
+                  "type": "text",
+                  "label": "Full name",
+                  "required": true
+                },
+                {
+                  "id": "dep_relationship",
+                  "type": "dropdown",
+                  "label": "Relationship",
+                  "required": true,
+                  "options": [
+                    {
+                      "value": "child",
+                      "label": "Child"
+                    },
+                    {
+                      "value": "partner",
+                      "label": "Partner"
+                    },
+                    {
+                      "value": "parent",
+                      "label": "Parent"
+                    },
+                    {
+                      "value": "other",
+                      "label": "Other"
+                    }
+                  ]
+                },
+                {
+                  "id": "dep_dob",
+                  "type": "date",
+                  "label": "Date of birth",
+                  "required": true,
+                  "max": "today()"
+                },
+                {
+                  "id": "dep_age",
+                  "type": "calculated",
+                  "label": "Age",
+                  "expr": "years_between(dep_dob, today())",
+                  "format": "number",
+                  "display": "hidden"
+                },
+                {
+                  "id": "dep_school",
+                  "type": "text",
+                  "label": "School attended",
+                  "visibleIf": "dep_relationship == \"child\" and dep_age >= 5 and dep_age < 18",
+                  "required": true
+                }
+              ]
+            },
+            {
+              "id": "household_size",
+              "type": "calculated",
+              "label": "Household size",
+              "expr": "1 + count(dependents)",
+              "format": "number",
+              "display": "shown"
+            }
+          ]
+        },
+        {
+          "id": "income_section",
+          "title": "Income",
+          "fields": [
+            {
+              "id": "monthly_income",
+              "type": "number",
+              "label": "Total monthly household income",
+              "required": true,
+              "min": 0,
+              "prefix": "$"
+            },
+            {
+              "id": "income_per_person",
+              "type": "calculated",
+              "label": "Income per person",
+              "expr": "round(monthly_income / household_size, 2)",
+              "format": "currency",
+              "currency": "USD",
+              "display": "shown"
+            },
+            {
+              "id": "income_proof",
+              "type": "file",
+              "label": "Proof of income",
+              "description": "A recent pay stub or benefits letter.",
+              "requiredIf": "monthly_income > 0",
+              "accept": [
+                "application/pdf",
+                "image/jpeg",
+                "image/png"
+              ],
+              "maxSizeMb": 10,
+              "maxFiles": 3
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "review",
+      "title": "Consent",
+      "sections": [
+        {
+          "id": "consent_section",
+          "fields": [
+            {
+              "id": "consent",
+              "type": "checkbox",
+              "label": "Consent",
+              "required": true,
+              "checkedLabel": "I confirm the information above is true and complete."
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "settings": {
+    "display": {
+      "mode": "auto",
+      "progress": "steps"
+    },
+    "timezone": "America/Indiana/Indianapolis",
+    "saveAndResume": {
+      "enabled": true,
+      "expiresDays": 30
+    },
+    "receipt": {
+      "enabled": true,
+      "includeAnswers": true
+    },
+    "confirmation": {
+      "title": "Thanks, {{first_name}}",
+      "message": "We've received your application for a household of {{household_size}}. We'll be in touch within 5 working days."
+    },
+    "spam": {
+      "honeypot": true,
+      "rateLimitPerHour": 20,
+      "captcha": "none"
+    },
+    "branding": {
+      "showFooter": true
+    },
+    "docket": {
+      "statuses": [
+        "new",
+        "in_review"
+      ],
+      "outcomes": [
+        "approved",
+        "rejected"
+      ],
+      "reasonRequiredFor": [
+        "rejected"
+      ],
+      "defaultAssignee": null
+    }
+  },
+  "theme": {
+    "colors": {
+      "primary": "#2F5D50",
+      "background": "#FFFFFF",
+      "surface": "#F6F7F5",
+      "text": "#1B1F1D",
+      "muted": "#5B635F",
+      "error": "#B3261E"
+    },
+    "font": "system",
+    "radius": "md"
+  }
+}

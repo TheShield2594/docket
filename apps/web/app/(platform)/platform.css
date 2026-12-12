@@ -1,0 +1,66 @@
+/* Owner screens. Graphite plate palette from the approved mockups; system fonts until the
+   platform self-hosts its typefaces (never loaded from Google). */
+:root {
+  color-scheme: dark;
+  --bg: #0e0f0f;
+  --surface: #171918;
+  --line: #6a6d6a;
+  --text: #ecece8;
+  --muted: #a9aca8;
+  --accent: #e8b04a;
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 var(--font); }
+a { color: inherit; }
+.skip { position: absolute; left: -9999px; }
+.skip:focus { left: 16px; top: 8px; background: var(--text); color: var(--bg); padding: 8px 12px; z-index: 10; }
+.top { display: flex; align-items: center; gap: 24px; padding: 0 24px; height: 56px; border-bottom: 1px solid var(--line); }
+.top__brand { font-weight: 600; letter-spacing: 0.02em; }
+.top nav ul { display: flex; gap: 16px; list-style: none; margin: 0; padding: 0; }
+.top nav a { text-decoration: none; color: var(--muted); }
+.top nav a[aria-current="page"] { color: var(--text); box-shadow: inset 0 -2px var(--accent); }
+.top__who { margin-left: auto; color: var(--muted); font-size: 14px; }
+main { max-width: 1200px; margin: 0 auto; padding: 32px 24px; }
+h1 { font-size: 24px; margin: 0 0 24px; }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 12px; border-bottom: 1px solid var(--line); }
+th { color: var(--muted); font-weight: 500; font-size: 13px; }
+td.num { font-family: var(--mono); text-align: right; }
+.empty { border: 1px dashed var(--line); padding: 32px; color: var(--muted); }
+.tag { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+button { font: inherit; background: var(--surface); color: var(--text); border: 1px solid var(--line); padding: 10px 14px; cursor: pointer; }
+button:hover { border-color: var(--text); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.people { display: grid; gap: 12px; max-width: 420px; }
+.people button { width: 100%; text-align: left; }
+.note { color: var(--muted); font-size: 14px; }
+.tools { display: flex; flex-wrap: wrap; gap: 16px 32px; margin-bottom: 24px; }
+.inline { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.inline label { color: var(--muted); font-size: 14px; }
+input, textarea { font: inherit; background: var(--bg); color: var(--text); border: 1px solid var(--line); padding: 9px 10px; }
+input::placeholder, textarea::placeholder { color: #8d918c; }
+textarea { width: 100%; font-family: var(--mono); font-size: 13px; line-height: 1.5; }
+button:disabled { opacity: 0.5; cursor: not-allowed; }
+button.primary { background: var(--accent); color: var(--bg); border-color: var(--accent); font-weight: 600; }
+button.danger { border-color: #e5766c; color: #f3a59e; }
+.flash { border-left: 3px solid var(--accent); padding: 10px 14px; background: var(--surface); }
+.flash--error { border-left-color: #e5766c; }
+.panel { border: 1px solid var(--line); padding: 20px 24px; margin: 0 0 24px; }
+.panel h2 { font-size: 17px; margin: 0 0 12px; }
+.panel h3 { font-size: 14px; margin: 16px 0 6px; color: var(--muted); font-weight: 500; }
+.changes { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.changes li { padding: 8px 12px; background: var(--surface); border-left: 3px solid var(--line); }
+.changes li.blocked { border-left-color: #e5766c; }
+.changes li.warning { border-left-color: var(--accent); }
+.issue-path { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+.meta { display: flex; flex-wrap: wrap; gap: 8px 24px; color: var(--muted); margin: -12px 0 24px; }
+.cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 360px); gap: 24px; align-items: start; }
+@media (max-width: 900px) { .cols { grid-template-columns: 1fr; } }
+main:has(> .wide) { max-width: 1680px; }
+.wide > .cols { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.wide > .cols > aside { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 0 24px; align-items: start; }
+@media (max-width: 900px) { .wide > .cols { grid-template-columns: 1fr; } }
+.builder-h { font-size: 17px; margin: 8px 0 0; }
+.changes-details summary { cursor: pointer; color: var(--muted); }

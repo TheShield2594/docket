@@ -1,0 +1,108 @@
+import "server-only";
+import { createDevAuth, devMembers, SESSION_COOKIE, type Session } from "@platform/auth";
+import { createMemoryBilling } from "@platform/billing";
+import { ModuleRegistry } from "@platform/core";
+import { connect, type DbHandle } from "@platform/db";
+import { docketModule } from "@platform/docket/module";
+import {
+  createFormService,
+  createInboxService,
+  createResponseService,
+  createUploadService,
+  spam,
+  type FormService,
+  type InboxService,
+  type ResponseService,
+  type UploadService,
+} from "@platform/docket/server";
+import { createLocalStorage, type Storage } from "@platform/storage";
+import { cookies, headers } from "next/headers";
+
+/**
+ * The platform's services for this process. Each is a stand-in (see
+ * packages/platform-*) until the real platform exists.
+ */
+
+function required(name: string): string {
+  const value = process.env[name];
+  if (!value) throw new Error(`${name} isn't set. Copy .env.example to .env.local and fill it in.`);
+  return value;
+}
+
+const g = globalThis as typeof globalThis & { __platformDb?: DbHandle };
+
+/** One connection pool per process, kept across dev hot reloads. */
+export function db(): DbHandle["db"] {
+  g.__platformDb ??= connect({ url: required("DATABASE_URL") });
+  return g.__platformDb.db;
+}
+
+export const modules = new ModuleRegistry().register(docketModule);
+
+let authInstance: ReturnType<typeof createDevAuth> | undefined;
+export function auth() {
+  authInstance ??= createDevAuth({
+    secret: required("SESSION_SECRET"),
+    members: devMembers,
+    allowInProduction: process.env.PLATFORM_DEV_AUTH === "allow",
+  });
+  return authInstance;
+}
+
+export const billing = createMemoryBilling();
+
+/** The signed-in person, or null. */
+export async function currentSession(): Promise<Session | null> {
+  const jar = await cookies();
+  return auth().sessionFromCookie(jar.get(SESSION_COOKIE)?.value);
+}
+
+let formService: FormService | undefined;
+export function formsService(): FormService {
+  formService ??= createFormService({ db: db(), auth: auth() });
+  return formService;
+}
+
+let storageInstance: Storage | undefined;
+export function storage(): Storage {
+  storageInstance ??= createLocalStorage({ root: process.env.STORAGE_DIR ?? "./.data/files", secret: required("STORAGE_SECRET"), urlBase: "/api/files" });
+  return storageInstance;
+}
+
+let uploadService: UploadService | undefined;
+export function uploads(): UploadService {
+  uploadService ??= createUploadService({ db: db(), storage: storage() });
+  return uploadService;
+}
+
+let responseService: ResponseService | undefined;
+export function responses(): ResponseService {
+  responseService ??= createResponseService({ db: db(), billing });
+  return responseService;
+}
+
+let inboxService: InboxService | undefined;
+export function inbox(): InboxService {
+  inboxService ??= createInboxService({ db: db(), auth: auth() });
+  return inboxService;
+}
+
+/** Spam protection state for this process: secret, rate limits, used challenges. */
+export const spamGuard = {
+  secret: () => required("SPAM_SECRET"),
+  submissions: spam.createRateLimiter(),
+  saves: spam.createRateLimiter(),
+  uploads: spam.createRateLimiter(),
+  challenges: spam.createRateLimiter(),
+  replay: spam.createReplayGuard(),
+};
+
+/**
+ * The visitor's address, used only to make a rate-limit key (an HMAC, see
+ * spam.visitorKey) and never stored. Behind a reverse proxy, the first
+ * X-Forwarded-For entry is the visitor; run behind one that sets it.
+ */
+export async function visitorIp(): Promise<string> {
+  const h = await headers();
+  return h.get("x-forwarded-for")?.split(",")[0]?.trim() || h.get("x-real-ip") || "unknown";
+}

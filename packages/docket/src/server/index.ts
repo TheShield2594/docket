@@ -1,0 +1,15 @@
+/**
+ * @platform/docket/server: database tables, row mapping and (from step 5) the
+ * services the route handlers call. Server-only: never import this from the
+ * respondent page or any client component.
+ */
+export * as tables from "./db/schema";
+export type * from "./db/schema";
+export * from "./forms";
+export * from "./uploads";
+export * from "./responses";
+export * from "./inbox";
+export * as spam from "./spam";
+export { HONEYPOT_NAME } from "./spam";
+export * from "./export";
+export { fromResponseRecord, toResponseRecord } from "./records";

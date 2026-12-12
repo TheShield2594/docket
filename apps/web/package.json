@@ -1,0 +1,37 @@
+{
+  "name": "web",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "db:migrate": "tsx --env-file-if-exists=.env.local scripts/migrate.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "db:seed": "tsx --env-file-if-exists=.env.local scripts/seed-dev.ts",
+    "db:cleanup": "tsx --env-file-if-exists=.env.local scripts/cleanup.ts"
+  },
+  "dependencies": {
+    "@platform/auth": "workspace:*",
+    "@platform/billing": "workspace:*",
+    "@platform/core": "workspace:*",
+    "@platform/db": "workspace:*",
+    "@platform/docket": "workspace:*",
+    "@platform/storage": "workspace:*",
+    "drizzle-orm": "^0.45.4",
+    "next": "^16.5.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "server-only": "^0.0.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.2.3",
+    "tsx": "^4.21.0",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.12"
+  }
+}

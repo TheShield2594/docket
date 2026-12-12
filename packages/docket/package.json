@@ -1,0 +1,53 @@
+{
+  "name": "@platform/docket",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./schema": "./src/schema/index.ts",
+    "./logic": "./src/logic/index.ts",
+    "./validate": "./src/validate.ts",
+    "./engine": "./src/engine/index.ts",
+    "./server": "./src/server/index.ts",
+    "./module": "./src/module.ts",
+    "./migrations": "./src/server/migrations.ts",
+    "./ui/renderer": "./src/ui/renderer/index.ts",
+    "./ui/renderer.css": "./src/ui/renderer/renderer.css",
+    "./ui/builder": "./src/ui/builder/index.ts",
+    "./ui/builder.css": "./src/ui/builder/builder.css"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "typecheck": "tsc -p tsconfig.json",
+    "db:generate": "drizzle-kit generate"
+  },
+  "dependencies": {
+    "@platform/auth": "workspace:*",
+    "@platform/billing": "workspace:*",
+    "@platform/core": "workspace:*",
+    "@platform/db": "workspace:*",
+    "@platform/storage": "workspace:*",
+    "drizzle-orm": "^0.45.4",
+    "pg": "^8.23.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@testing-library/react": "^16.3.0",
+    "@testing-library/user-event": "^14.6.1",
+    "@types/node": "^22.20.8",
+    "@types/pg": "^8.23.1",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.2.3",
+    "@vitest/coverage-v8": "^4.1.12",
+    "drizzle-kit": "^0.31.11",
+    "jsdom": "^27.0.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.12"
+  },
+  "peerDependencies": {
+    "react": "^19.0.0"
+  }
+}

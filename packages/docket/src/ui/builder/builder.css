@@ -1,0 +1,139 @@
+/* Form builder (owner screens). Uses the platform's owner tokens (--bg, --surface, --line,
+   --text, --muted, --accent, --mono) with fallbacks, so it works inside any platform shell. */
+.bd {
+  --bd-bg: var(--bg, #0e0f0f);
+  --bd-surface: var(--surface, #171918);
+  --bd-raised: #202321;
+  --bd-line: var(--line, #6a6d6a);
+  --bd-text: var(--text, #ecece8);
+  --bd-muted: var(--muted, #a9aca8);
+  --bd-accent: var(--accent, #e8b04a);
+  --bd-error: #f3a59e;
+  --bd-ok: #9fd4b0;
+  --bd-mono: var(--mono, ui-monospace, Menlo, Consolas, monospace);
+  color: var(--bd-text);
+}
+.bd-visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.bd-mono { font-family: var(--bd-mono); font-size: 13px; }
+
+.bd-toolbar {
+  position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;
+  padding: 10px 0; margin-bottom: 16px; background: var(--bd-bg); border-bottom: 1px solid var(--bd-line);
+}
+.bd-toolbar__state { font-size: 14px; }
+.bd-toolbar__save { margin-left: auto; font-size: 14px; }
+
+.bd-button { font: inherit; font-size: 14px; min-height: 36px; padding: 6px 12px; background: var(--bd-surface); color: var(--bd-text); border: 1px solid var(--bd-line); cursor: pointer; }
+.bd-button:hover:not(:disabled) { border-color: var(--bd-text); }
+.bd-button:disabled { opacity: 0.5; cursor: not-allowed; }
+.bd-button--primary { background: var(--bd-accent); color: var(--bd-bg); border-color: var(--bd-accent); font-weight: 600; }
+.bd-button--danger { color: var(--bd-error); border-color: #a65a53; }
+.bd-icon { font: inherit; min-width: 32px; min-height: 32px; background: none; color: var(--bd-text); border: 1px solid transparent; cursor: pointer; }
+.bd-icon:hover:not(:disabled) { border-color: var(--bd-line); }
+.bd-icon:disabled { opacity: 0.35; cursor: not-allowed; }
+
+.bd-panes { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 24px; align-items: start; }
+.bd-pane { min-width: 0; }
+.bd-pane--view { position: sticky; top: 72px; max-height: calc(100vh - 88px); overflow: auto; }
+@media (max-width: 1100px) {
+  .bd-panes { grid-template-columns: 1fr; }
+  .bd-pane--view { position: static; max-height: none; }
+}
+
+.bd-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--bd-line); margin-bottom: 16px; }
+.bd-tab { font: inherit; font-size: 14px; padding: 10px 14px; background: none; color: var(--bd-muted); border: 0; cursor: pointer; }
+.bd-tab[aria-selected="true"] { color: var(--bd-text); box-shadow: inset 0 -2px var(--bd-accent); }
+.bd-tab:hover { color: var(--bd-text); }
+
+.bd-split { display: grid; grid-template-columns: minmax(220px, 0.85fr) minmax(0, 1.15fr); gap: 20px; align-items: start; }
+@media (max-width: 720px) { .bd-split { grid-template-columns: 1fr; } }
+
+/* Outline */
+.bd-outline { font-size: 14px; }
+.bd-tree { list-style: none; margin: 0; padding: 0 0 0 12px; border-left: 1px solid #3a3d3b; }
+.bd-outline > .bd-tree { padding-left: 0; border-left: 0; margin-top: 8px; }
+.bd-tree--fields { margin: 2px 0 8px; }
+.bd-node {
+  display: grid; grid-template-columns: auto 1fr; column-gap: 8px; width: 100%; text-align: left; font: inherit;
+  padding: 7px 10px; margin: 2px 0; background: none; color: var(--bd-text); border: 1px solid transparent; cursor: pointer;
+}
+.bd-node > :not(.bd-grip) { grid-column: 2; }
+.bd-node:hover { background: var(--bd-surface); }
+.bd-node[aria-current="true"] { background: var(--bd-raised); border-color: var(--bd-accent); }
+.bd-node--form .bd-node__text { font-weight: 600; }
+.bd-node--page .bd-node__text { font-weight: 600; }
+.bd-node--section .bd-node__text { color: var(--bd-muted); }
+.bd-node__text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bd-node__meta { color: var(--bd-muted); font-size: 12px; }
+.bd-grip { grid-row: span 3; color: var(--bd-muted); cursor: grab; letter-spacing: -2px; }
+.bd-badge { justify-self: start; margin-top: 4px; padding: 1px 6px; font-size: 12px; color: var(--bd-bg); background: var(--bd-error); }
+.bd-tree--fields > li[draggable="true"] { position: relative; }
+.bd-drop { box-shadow: inset 0 2px var(--bd-accent); }
+.bd-dropzone { min-height: 10px; color: var(--bd-muted); font-size: 13px; padding: 2px 10px; }
+
+/* Inspector */
+.bd-inspector { display: grid; gap: 4px; min-width: 0; }
+.bd-inspector__head { margin-bottom: 8px; }
+.bd-kicker { margin: 0; color: var(--bd-muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; }
+.bd-inspector__title { margin: 2px 0 0; font-size: 18px; overflow-wrap: anywhere; }
+.bd-prop { margin: 0 0 14px; }
+.bd-prop--inline { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.bd-prop--inline .bd-hint, .bd-prop--inline .bd-problems { flex-basis: 100%; }
+.bd-label { display: block; font-size: 14px; font-weight: 500; margin: 0 0 4px; }
+.bd-label--inline { margin: 0; font-weight: 400; }
+.bd-hint { color: var(--bd-muted); font-size: 13px; margin: 4px 0 0; }
+.bd-hint code, .bd-validations code { font-family: var(--bd-mono); font-size: 12px; color: var(--bd-text); }
+.bd-input {
+  width: 100%; font: inherit; font-size: 14px; padding: 8px 10px; min-height: 38px;
+  background: var(--bd-bg); color: var(--bd-text); border: 1px solid var(--bd-line);
+}
+.bd-input--code { font-family: var(--bd-mono); font-size: 13px; }
+.bd-input--short { max-width: 12em; }
+.bd-input[aria-invalid="true"] { border-color: var(--bd-error); }
+.bd-input[readonly] { color: var(--bd-muted); background: var(--bd-surface); }
+.bd-check { width: 18px; height: 18px; accent-color: var(--bd-accent); }
+.bd-fieldset { border: 0; border-top: 1px solid #3a3d3b; margin: 8px 0 0; padding: 14px 0 0; min-width: 0; }
+.bd-legend { padding: 0; font-size: 13px; font-weight: 600; color: var(--bd-muted); text-transform: uppercase; letter-spacing: 0.06em; margin: 0 0 10px; }
+.bd-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 14px; }
+.bd-add { margin: 4px 0 16px; padding: 12px; background: var(--bd-surface); border: 1px solid #3a3d3b; }
+.bd-add__row { display: flex; gap: 8px; }
+.bd-problems { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; }
+.bd-problem { color: var(--bd-error); font-size: 13px; margin: 0; }
+.bd-problem--warning { color: var(--bd-accent); }
+.bd-ok { color: var(--bd-ok); font-size: 14px; margin: 0; }
+.bd-warn { color: var(--bd-accent); }
+
+.bd-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.bd-table th, .bd-table td { padding: 4px 6px 4px 0; border: 0; text-align: left; vertical-align: top; }
+.bd-table thead th { color: var(--bd-muted); font-weight: 500; font-size: 12px; }
+.bd-row-actions { white-space: nowrap; }
+.bd-options { margin-bottom: 14px; }
+.bd-options .bd-button { margin-top: 6px; }
+.bd-validations { margin-top: 6px; }
+.bd-validation { padding: 10px 0; border-bottom: 1px solid #3a3d3b; margin-bottom: 8px; }
+
+/* Theme */
+.bd-color__row { display: flex; align-items: center; gap: 8px; }
+.bd-color input[type="color"] { width: 44px; height: 38px; padding: 2px; background: var(--bd-bg); border: 1px solid var(--bd-line); }
+.bd-contrast { margin-top: 12px; }
+.bd-contrast__list { list-style: none; margin: 10px 0 14px; padding: 0; display: grid; gap: 4px; font-size: 14px; }
+.bd-contrast__list li { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px solid #3a3d3b; }
+.bd-contrast--fail { color: var(--bd-error); }
+
+/* Preview and tester */
+.bd-preview { border: 1px solid var(--bd-line); }
+.bd-preview .dk-main { padding: 24px 20px 32px; }
+.bd-preview h1 { font-size: 26px; }
+.bd-stale { margin: -6px 0 10px; color: var(--bd-accent); }
+.bd-tester { font-size: 14px; }
+.bd-tester__tools { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin: 12px 0; }
+.bd-tester__tools .bd-prop { margin: 0; }
+.bd-tester__table { margin: 12px 0 16px; }
+.bd-tester__table caption { text-align: left; }
+.bd-tester__table th[scope="row"] { font-weight: 400; }
+.bd-dim { color: var(--bd-muted); }
+.bd-value { overflow-wrap: anywhere; max-width: 16em; }
+.bd-json { min-height: 420px; }
+
+@media (prefers-reduced-motion: reduce) { .bd * { transition: none !important; } }
+.bd-prop select.bd-input { max-width: 28em; }

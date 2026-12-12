@@ -1,0 +1,234 @@
+/**
+ * Docket's tables. Every name is prefixed `docket_`. Workspace and user IDs are
+ * plain text: the platform owns those records, and Docket never joins to them.
+ *
+ * Form definitions and response answers are JSONB (their shape is the Zod
+ * schema in `src/schema`). Everything the docket view filters or sorts on is an
+ * ordinary indexed column.
+ *
+ * After changing this file, generate a migration:
+ *   pnpm --filter @platform/docket db:generate
+ * and commit the SQL. Never edit a migration that has been released.
+ */
+import { sql } from "drizzle-orm";
+import {
+  boolean,
+  check,
+  foreignKey,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  primaryKey,
+  text,
+  timestamp,
+  uniqueIndex,
+} from "drizzle-orm/pg-core";
+import type { FormDefinition } from "../../schema/form";
+import type { Participant, ResponseData } from "../../schema/response";
+
+const at = (name: string) => timestamp(name, { withTimezone: true, mode: "date" });
+const created = () => at("created_at").notNull().defaultNow();
+
+/** A form. Owned by a workspace; `createdBy` is history and grants nothing. */
+export const forms = pgTable(
+  "docket_forms",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id").notNull(),
+    /** The respondent link `/f/<slug>`. Unique across the platform. */
+    slug: text("slug").notNull(),
+    /** The working copy. Editing only ever changes this. */
+    draft: jsonb("draft").$type<FormDefinition>().notNull(),
+    draftUpdatedAt: at("draft_updated_at").notNull().defaultNow(),
+    /** Latest published version number, or null if never published. */
+    publishedVersion: integer("published_version"),
+    /** Closed forms show their closed message and take no new responses. */
+    closed: boolean("closed").notNull().default(false),
+    createdBy: text("created_by").notNull(),
+    createdAt: created(),
+    updatedAt: at("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("docket_forms_slug_key").on(t.slug),
+    index("docket_forms_workspace_idx").on(t.workspaceId, t.updatedAt),
+    check("docket_forms_slug_format", sql`${t.slug} ~ '^[a-z0-9](?:[a-z0-9-]{1,62}[a-z0-9])$'`),
+    check("docket_forms_published_version_positive", sql`${t.publishedVersion} IS NULL OR ${t.publishedVersion} >= 1`),
+  ],
+);
+
+/** An immutable published snapshot. Rows are only ever inserted. */
+export const formVersions = pgTable(
+  "docket_form_versions",
+  {
+    formId: text("form_id")
+      .notNull()
+      .references(() => forms.id, { onDelete: "cascade" }),
+    version: integer("version").notNull(),
+    definition: jsonb("definition").$type<FormDefinition>().notNull(),
+    publishedBy: text("published_by").notNull(),
+    publishedAt: at("published_at").notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.formId, t.version] }), check("docket_form_versions_version_positive", sql`${t.version} >= 1`)],
+);
+
+/** One submission or in-progress attempt. See ResponseRecord. */
+export const responses = pgTable(
+  "docket_responses",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id").notNull(),
+    formId: text("form_id").notNull(),
+    /** The version it was filled against. Never changes. */
+    formVersion: integer("form_version").notNull(),
+    state: text("state", { enum: ["partial", "submitted"] }).notNull(),
+    status: text("status"),
+    outcome: text("outcome"),
+    outcomeReason: text("outcome_reason"),
+    closedAt: at("closed_at"),
+    assigneeId: text("assignee_id"),
+    revision: integer("revision").notNull().default(1),
+    data: jsonb("data").$type<ResponseData>().notNull().default({}),
+    participants: jsonb("participants").$type<Participant[]>().notNull().default([]),
+    startedAt: at("started_at").notNull().defaultNow(),
+    submittedAt: at("submitted_at"),
+    lastSavedAt: at("last_saved_at").notNull().defaultNow(),
+    lastPageId: text("last_page_id"),
+    prefilledFields: jsonb("prefilled_fields").$type<string[]>().notNull().default([]),
+    /** Saved after the workspace passed a plan limit. Still saved, still visible. */
+    overLimit: boolean("over_limit").notNull().default(false),
+    updatedAt: at("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    foreignKey({ name: "docket_responses_form_version_fk", columns: [t.formId, t.formVersion], foreignColumns: [formVersions.formId, formVersions.version] }).onDelete(
+      "restrict",
+    ),
+    // The inbox: newest submitted first, filtered by form, stage, decision, assignee.
+    index("docket_responses_inbox_idx").on(t.formId, t.submittedAt.desc()).where(sql`${t.state} = 'submitted'`),
+    index("docket_responses_status_idx").on(t.formId, t.status, t.outcome, t.closedAt),
+    index("docket_responses_assignee_idx").on(t.workspaceId, t.assigneeId),
+    // Retention clean-up of abandoned partials.
+    index("docket_responses_partial_idx").on(t.lastSavedAt).where(sql`${t.state} = 'partial'`),
+    check("docket_responses_state", sql`${t.state} IN ('partial', 'submitted')`),
+    check(
+      "docket_responses_submitted_fields",
+      sql`(${t.state} = 'partial' AND ${t.status} IS NULL AND ${t.submittedAt} IS NULL AND ${t.outcome} IS NULL AND ${t.closedAt} IS NULL)
+       OR (${t.state} = 'submitted' AND ${t.status} IS NOT NULL AND ${t.submittedAt} IS NOT NULL)`,
+    ),
+    check("docket_responses_reason_needs_outcome", sql`${t.outcomeReason} IS NULL OR ${t.outcome} IS NOT NULL`),
+    check("docket_responses_revision_positive", sql`${t.revision} >= 1`),
+    check("docket_responses_data_object", sql`jsonb_typeof(${t.data}) = 'object'`),
+  ],
+);
+
+/** Earlier answers, kept whenever a respondent edits a submitted response. */
+export const responseRevisions = pgTable(
+  "docket_response_revisions",
+  {
+    responseId: text("response_id")
+      .notNull()
+      .references(() => responses.id, { onDelete: "cascade" }),
+    revision: integer("revision").notNull(),
+    data: jsonb("data").$type<ResponseData>().notNull(),
+    /** A participant or user ID. */
+    editedBy: text("edited_by"),
+    editedAt: at("edited_at").notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.responseId, t.revision] })],
+);
+
+export const ACTOR_TYPES = ["user", "respondent", "system"] as const;
+
+/** Append-only history of a response: status changes, decisions, assignment, notes, edits. */
+export const responseActivity = pgTable(
+  "docket_response_activity",
+  {
+    id: text("id").primaryKey(),
+    responseId: text("response_id")
+      .notNull()
+      .references(() => responses.id, { onDelete: "cascade" }),
+    at: at("at").notNull().defaultNow(),
+    actorType: text("actor_type", { enum: ACTOR_TYPES }).notNull(),
+    /** User or participant ID; null for the system. */
+    actorId: text("actor_id"),
+    /** e.g. `submitted`, `status_changed`, `outcome_recorded`, `outcome_undone`, `assigned`, `closed`, `reopened`. */
+    type: text("type").notNull(),
+    detail: jsonb("detail").$type<Record<string, unknown>>().notNull().default({}),
+  },
+  (t) => [
+    index("docket_response_activity_response_idx").on(t.responseId, t.at),
+    check("docket_response_activity_actor", sql`${t.actorType} IN ('user', 'respondent', 'system')`),
+  ],
+);
+
+/** Internal notes. Never shown to the respondent. */
+export const responseNotes = pgTable(
+  "docket_response_notes",
+  {
+    id: text("id").primaryKey(),
+    responseId: text("response_id")
+      .notNull()
+      .references(() => responses.id, { onDelete: "cascade" }),
+    authorId: text("author_id").notNull(),
+    body: text("body").notNull(),
+    createdAt: created(),
+    editedAt: at("edited_at"),
+  },
+  (t) => [index("docket_response_notes_response_idx").on(t.responseId, t.createdAt), check("docket_response_notes_body", sql`length(${t.body}) BETWEEN 1 AND 10000`)],
+);
+
+/**
+ * Save-and-resume links. Only a SHA-256 hash of the token is stored, so a
+ * database leak can't be used to open someone's half-filled form.
+ */
+export const resumeTokens = pgTable(
+  "docket_resume_tokens",
+  {
+    tokenHash: text("token_hash").primaryKey(),
+    responseId: text("response_id")
+      .notNull()
+      .references(() => responses.id, { onDelete: "cascade" }),
+    expiresAt: at("expires_at").notNull(),
+    createdAt: created(),
+  },
+  (t) => [index("docket_resume_tokens_response_idx").on(t.responseId), index("docket_resume_tokens_expiry_idx").on(t.expiresAt)],
+);
+
+/**
+ * Uploaded files. `responseId` is null until the upload is attached to a
+ * response; unattached uploads older than a day are removed.
+ */
+export const files = pgTable(
+  "docket_files",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id").notNull(),
+    formId: text("form_id")
+      .notNull()
+      .references(() => forms.id, { onDelete: "cascade" }),
+    responseId: text("response_id").references(() => responses.id, { onDelete: "cascade" }),
+    fieldId: text("field_id").notNull(),
+    storageKey: text("storage_key").notNull(),
+    name: text("name").notNull(),
+    size: integer("size").notNull(),
+    mimeType: text("mime_type").notNull(),
+    /** SHA-256 of the content, hex. */
+    sha256: text("sha256").notNull(),
+    createdAt: created(),
+  },
+  (t) => [
+    uniqueIndex("docket_files_storage_key").on(t.storageKey),
+    index("docket_files_response_idx").on(t.responseId),
+    index("docket_files_orphan_idx").on(t.createdAt).where(sql`${t.responseId} IS NULL`),
+    check("docket_files_size", sql`${t.size} >= 0`),
+  ],
+);
+
+export type FormRow = typeof forms.$inferSelect;
+export type NewFormRow = typeof forms.$inferInsert;
+export type FormVersionRow = typeof formVersions.$inferSelect;
+export type ResponseRow = typeof responses.$inferSelect;
+export type NewResponseRow = typeof responses.$inferInsert;
+export type ActivityRow = typeof responseActivity.$inferSelect;
+export type NoteRow = typeof responseNotes.$inferSelect;
+export type FileRow = typeof files.$inferSelect;
