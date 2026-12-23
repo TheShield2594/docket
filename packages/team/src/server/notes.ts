@@ -20,9 +20,11 @@ const VERSION_EVERY_MS = 10 * 60_000;
 export function createNotes(core: Core) {
   const { db } = core;
   const notFound = () => new TeamError("not_found", "That note doesn't exist, or it's private.");
-  const visible = (s: Session) => and(eq(notes.workspaceId, s.workspaceId), or(eq(notes.isPrivate, false), eq(notes.createdBy, s.user.id)));
+  const visible = (s: Session) => and(eq(notes.workspaceId, s.workspaceId), or(eq(notes.isPrivate, false), eq(notes.createdBy, s.user.id), core.sharedWith(s, "note", notes.id)));
+  /** A private note that's been shared can be read, but is still only its owner's to change. */
+  const canChange = (s: Session, n: NoteRow) => !n.isPrivate || n.createdBy === s.user.id;
   const ref = (n: Pick<NoteRow, "id" | "title" | "isPrivate">): EntityRef => ({ kind: "note", id: n.id, title: n.title, detail: n.isPrivate ? "Private" : undefined, isPrivate: n.isPrivate, href: `/notes/${n.id}` });
-  const audience = (n: NoteRow) => (n.isPrivate ? [n.createdBy] : undefined);
+  const audience = async (tx: Tx, n: NoteRow) => (n.isPrivate ? [n.createdBy, ...(await core.shareAudience(tx, "note", n.id))] : undefined);
 
   core.register({
     kind: "note",
@@ -32,11 +34,16 @@ export function createNotes(core: Core) {
       const [n] = await tx.select().from(notes).where(and(eq(notes.id, id), visible(s)));
       return n ? { text: `${n.title}\n\n${outsideText(n.text)}` } : null;
     },
+    async owner(tx, s, id) {
+      const [n] = await tx.select().from(notes).where(and(eq(notes.id, id), visible(s)));
+      return n?.isPrivate ? n.createdBy : null;
+    },
   });
 
   async function lock(tx: Tx, s: Session, id: string): Promise<NoteRow> {
     const [row] = await tx.select().from(notes).where(and(eq(notes.id, id), visible(s))).for("update");
     if (!row) throw notFound();
+    if (!canChange(s, row)) throw new TeamError("invalid", `This note was shared with you to read. Only ${core.nameOf(s, row.createdBy)} can change it.`);
     return row;
   }
 
@@ -65,7 +72,7 @@ export function createNotes(core: Core) {
     await tx.insert(noteUpdates).values({ noteId: note.id, seq, data: update });
     await tx.update(notes).set({ seq, text, ...(text !== note.text ? { updatedAt: now, updatedBy: s.user.id } : {}) }).where(eq(notes.id, note.id));
     if (text !== note.text) await core.recordText(tx, s, { kind: "note", id: note.id }, text);
-    await core.emit(tx, s, "notes", note.id, audience(note));
+    await core.emit(tx, s, "notes", note.id, await audience(tx, note));
     return seq;
   }
 
@@ -73,12 +80,13 @@ export function createNotes(core: Core) {
     async list(session: Session | null, q?: string) {
       const s = core.allow(session, "viewer");
       const rows = await db
-        .select({ id: notes.id, title: notes.title, isPrivate: notes.isPrivate, updatedAt: notes.updatedAt, updatedBy: notes.updatedBy, start: sql<string>`left(${notes.text}, 400)` })
+        .select({ id: notes.id, title: notes.title, isPrivate: notes.isPrivate, createdBy: notes.createdBy, updatedAt: notes.updatedAt, updatedBy: notes.updatedBy, start: sql<string>`left(${notes.text}, 400)` })
         .from(notes)
         .where(and(visible(s), q?.trim() ? or(ilike(notes.title, like(q)), ilike(notes.text, like(q))) : undefined))
         .orderBy(desc(notes.updatedAt))
         .limit(300);
-      return rows.map((r) => ({ ...r, updatedByName: core.nameOf(s, r.updatedBy)! }));
+      const shared = await core.sharedOnes("note", rows.flatMap((r) => (r.isPrivate ? [r.id] : [])));
+      return rows.map((r) => ({ ...r, isShared: shared.has(r.id), updatedByName: core.nameOf(s, r.updatedBy)! }));
     },
 
     async create(session: Session | null, input: { title: string; text?: string | undefined; isPrivate?: boolean | undefined }): Promise<NoteRow> {
@@ -90,7 +98,7 @@ export function createNotes(core: Core) {
           const doc = new Y.Doc();
           doc.getText(NOTE_FIELD).insert(0, input.text);
           await append(tx, s, row!, doc, 0, Y.encodeStateAsUpdate(doc));
-        } else await core.emit(tx, s, "notes", row!.id, audience(row!));
+        } else await core.emit(tx, s, "notes", row!.id, await audience(tx, row!));
         return row!;
       });
     },
@@ -99,7 +107,7 @@ export function createNotes(core: Core) {
       const s = core.allow(session, "viewer");
       const [note] = await db.select().from(notes).where(and(eq(notes.id, id), visible(s)));
       if (!note) throw notFound();
-      return { note, linked: await core.linked(s, { kind: "note", id }) };
+      return { note, canChange: canChange(s, note), linked: await core.linked(s, { kind: "note", id }) };
     },
 
     async rename(session: Session | null, id: string, title: string): Promise<void> {
@@ -107,7 +115,7 @@ export function createNotes(core: Core) {
       await db.transaction(async (tx) => {
         const note = await lock(tx, s, id);
         await tx.update(notes).set({ title: required(title, "The title", LIMITS.title), updatedAt: new Date(), updatedBy: s.user.id }).where(eq(notes.id, id));
-        await core.emit(tx, s, "notes", id, audience(note));
+        await core.emit(tx, s, "notes", id, await audience(tx, note));
       });
     },
 
@@ -120,6 +128,8 @@ export function createNotes(core: Core) {
         await tx.update(notes).set({ isPrivate }).where(eq(notes.id, id));
         // Files added in it go too, unless someone has since put them in a place of their own.
         if (isPrivate && (await tx.update(files).set({ ownerId: s.user.id, noteId: null }).where(eq(files.noteId, id)).returning({ id: files.id })).length) await core.emit(tx, s, "files");
+        // Everyone can see it now, or nobody else can: either way it's not shared with anyone in particular.
+        await core.unshareAll(tx, "note", [id]);
         await core.emit(tx, s, "notes", id);
       });
     },
@@ -131,7 +141,7 @@ export function createNotes(core: Core) {
         if (note.createdBy !== s.user.id) core.allow(s, "admin");
         await core.forget(tx, "note", [id]);
         await tx.delete(notes).where(eq(notes.id, id));
-        await core.emit(tx, s, "notes", id, audience(note));
+        await core.emit(tx, s, "notes", id, await audience(tx, note));
       });
     },
 
@@ -166,7 +176,7 @@ export function createNotes(core: Core) {
       const [note] = await db.select().from(notes).where(and(eq(notes.id, id), visible(s)));
       if (!note) throw notFound();
       if (data.length > 6000) return;
-      await core.emit(db, s, "notes", id, audience(note), data);
+      await core.emit(db, s, "notes", id, await audience(db, note), data);
     },
 
     async versions(session: Session | null, id: string): Promise<(NoteVersionRow & { savedByName: string })[]> {
@@ -175,7 +185,8 @@ export function createNotes(core: Core) {
         .select({ v: noteVersions })
         .from(noteVersions)
         .innerJoin(notes, eq(notes.id, noteVersions.noteId))
-        .where(and(eq(notes.id, id), visible(s)))
+        // What a private note used to say wasn't what its owner shared.
+        .where(and(eq(notes.id, id), visible(s), or(eq(notes.isPrivate, false), eq(notes.createdBy, s.user.id))))
         .orderBy(desc(noteVersions.savedAt))
         .limit(100);
       return rows.map(({ v }) => ({ ...v, savedByName: core.nameOf(s, v.savedBy)! }));

@@ -1,6 +1,5 @@
 "use server";
 
-import { mentionToken } from "@platform/team/text";
 import { SIGN_IN_MINUTES, type SignInInput } from "@platform/team/server";
 import { cookies } from "next/headers";
 import { after } from "next/server";
@@ -49,16 +48,6 @@ export async function openThread(id: string, canEdit: boolean) {
 }
 export async function assignThread(id: string, data: FormData) {
   return attempt((s) => team().mail.assign(s, id, text(data, "assignee") || null));
-}
-export async function shareThread(id: string, title: string, data: FormData) {
-  let channel = "";
-  const result = await attempt(async (s) => {
-    channel = text(data, "channel");
-    const said = text(data, "body").trim();
-    await team().chat.post(s, channel, `${said ? `${said} ` : ""}${mentionToken({ label: title, kind: "thread", id })}`);
-  });
-  if (result.error) return result;
-  redirect(`/chat/${channel}`);
 }
 export async function checkMail() {
   return attempt((s) => team().mail.check(s));

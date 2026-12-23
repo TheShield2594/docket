@@ -45,6 +45,7 @@ export class NoteSync {
     window.addEventListener("team-live", this.#onLive);
     window.addEventListener("team-live-open", this.#pull);
     window.addEventListener("online", this.#wake);
+    window.addEventListener("pagehide", this.#flush);
     void this.#pull();
   }
 
@@ -53,10 +54,11 @@ export class NoteSync {
     window.removeEventListener("team-live", this.#onLive);
     window.removeEventListener("team-live-open", this.#pull);
     window.removeEventListener("online", this.#wake);
+    window.removeEventListener("pagehide", this.#flush);
     clearTimeout(this.#sendTimer);
     clearTimeout(this.#presenceTimer);
     // Leaving straight after typing: send what's left, and take our cursor off everyone's screen.
-    if (this.#queue.length) void fetch(this.#url, { method: "POST", headers, body: Y.mergeUpdates(this.#queue) as BodyInit, keepalive: true }).catch(() => {});
+    this.#flush();
     if (this.awareness.getLocalState()) {
       removeAwarenessStates(this.awareness, [this.doc.clientID], "gone");
       void this.#sendPresence();
@@ -66,6 +68,11 @@ export class NoteSync {
   get unsent(): boolean {
     return this.#queue.length > 0 || this.#sending;
   }
+
+  /** Sends what's left without waiting, as the page is going. It stays queued in case it isn't after all: sending it twice does no harm. */
+  #flush = () => {
+    if (this.#queue.length) void fetch(this.#url, { method: "POST", headers, body: Y.mergeUpdates(this.#queue) as BodyInit, keepalive: true }).catch(() => {});
+  };
 
   #onEdit = (update: Uint8Array, origin: unknown) => {
     if (origin === REMOTE) return;

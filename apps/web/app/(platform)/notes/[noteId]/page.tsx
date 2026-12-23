@@ -3,6 +3,7 @@ import Link from "@/components/link";
 import { ActionButton, ActionForm } from "@/components/forms";
 import { Linked } from "@/components/record";
 import { Rich } from "@/components/rich";
+import { SeenByBadge, Sharing } from "@/components/seen-by";
 import { Seen } from "@/components/shell";
 import { fullDate } from "@/lib/dates";
 import { orNotFound, requireSession } from "@/lib/guard";
@@ -22,9 +23,9 @@ export default async function NotePage({ params, searchParams }: Props) {
   const session = await requireSession();
   const { noteId: id } = await params;
   const { version: versionId } = await searchParams;
-  const [{ note, linked }, start, versions, tz] = await Promise.all([orNotFound(team().notes.get(session, id)), orNotFound(team().notes.pull(session, id, 0)), team().notes.versions(session, id), timeZone()]);
+  const [{ note, canChange, linked }, start, versions, seen, tz] = await Promise.all([orNotFound(team().notes.get(session, id)), orNotFound(team().notes.pull(session, id, 0)), team().notes.versions(session, id), orNotFound(team().shares.seenBy(session, { kind: "note", id })), timeZone()]);
   const role = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role;
-  const canEdit = role !== "viewer";
+  const canEdit = role !== "viewer" && canChange;
   const own = note.createdBy === session.user.id;
   const version = versions.find((v) => v.id === versionId);
   return (
@@ -33,8 +34,8 @@ export default async function NotePage({ params, searchParams }: Props) {
       <p className="crumb">
         <Link href="/notes" data-hotkey="u">
           Notes
-        </Link>
-        {note.isPrivate && " / only you"}
+        </Link>{" "}
+        <SeenByBadge seen={seen} />
       </p>
       {canEdit && !version ? (
         <ActionForm action={renameNote.bind(null, id)} auto className="retitle" key={note.title}>
@@ -59,25 +60,28 @@ export default async function NotePage({ params, searchParams }: Props) {
           )}
         </div>
         <aside className="record__side" aria-label="Details">
+          <Sharing session={session} about={{ kind: "note", id }} seen={seen} note="Files attached to it stay private." />
           <Linked items={linked} />
-          <section className="block" aria-labelledby="versions-h">
-            <h2 id="versions-h">Earlier versions</h2>
-            {versions.length === 0 ? (
-              <p className="note">Kept every ten minutes or so while the note is being changed.</p>
-            ) : (
-              <ul className="linked">
-                {versions.slice(0, 20).map((v) => (
-                  <li key={v.id}>
-                    <Link href={`/notes/${id}?version=${v.id}`} aria-current={v.id === versionId ? "page" : undefined}>
-                      <span>{fullDate(v.savedAt, tz)}</span>
-                      <span className="linked__detail">{v.savedByName}</span>
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-          {own && canEdit && <ActionButton action={setPrivate.bind(null, id, !note.isPrivate)}>{note.isPrivate ? "Share with the workspace" : "Make private"}</ActionButton>}
+          {canChange && (
+            <section className="block" aria-labelledby="versions-h">
+              <h2 id="versions-h">Earlier versions</h2>
+              {versions.length === 0 ? (
+                <p className="note">Kept every ten minutes or so while the note is being changed.</p>
+              ) : (
+                <ul className="linked">
+                  {versions.slice(0, 20).map((v) => (
+                    <li key={v.id}>
+                      <Link href={`/notes/${id}?version=${v.id}`} aria-current={v.id === versionId ? "page" : undefined}>
+                        <span>{fullDate(v.savedAt, tz)}</span>
+                        <span className="linked__detail">{v.savedByName}</span>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          )}
+          {own && canEdit && <ActionButton action={setPrivate.bind(null, id, !note.isPrivate)}>{note.isPrivate ? "Open to the whole workspace" : "Make private"}</ActionButton>}
           {canEdit && (own || role === "admin") && (
             <ActionButton action={deleteNote.bind(null, id)} className="quiet danger" confirm="Delete this note and its earlier versions? This can't be undone.">
               Delete note

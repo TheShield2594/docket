@@ -127,7 +127,31 @@ export function createChat(core: Core) {
     return clean;
   };
 
-  return {
+  /** Posts a message as part of a larger change. */
+  async function postIn(tx: Tx, s: Session, channelId: string, body: string, parentId?: string): Promise<MessageRow> {
+    const text = required(body, "The message", LIMITS.body);
+    const c = await mustSee(tx, s, channelId);
+    let root: MessageRow | undefined;
+    if (parentId) {
+      [root] = await tx.select().from(messages).where(and(eq(messages.id, parentId), eq(messages.channelId, c.id)));
+      if (!root) throw new TeamError("not_found", "The message you're replying to doesn't exist.");
+      if (root.parentId) [root] = await tx.select().from(messages).where(eq(messages.id, root.parentId));
+    }
+    await join(tx, c.id, [s.user.id]);
+    const [row] = await tx.insert(messages).values({ id: newId("msg"), workspaceId: s.workspaceId, channelId: c.id, parentId: root?.id ?? null, authorId: s.user.id, body: text, createdAt: new Date() }).returning();
+    const about = { kind: "message", id: row!.id };
+    const told = new Set(await core.recordText(tx, s, about, text));
+    if (c.type === "dm") {
+      for (const id of await membersOf(tx, c.id)) if (!told.has(id)) await core.notify(tx, s, id, "dm", { kind: "channel", id: c.id }, text);
+    } else if (root) {
+      const others = await tx.selectDistinct({ id: messages.authorId }).from(messages).where(and(eq(messages.parentId, root.id), isNull(messages.deletedAt)));
+      for (const id of new Set([root.authorId, ...others.map((o) => o.id)])) if (!told.has(id)) await core.notify(tx, s, id, "reply", { kind: "message", id: root.id }, text);
+    }
+    await core.emit(tx, s, "chat", c.id, await audience(tx, c));
+    return row!;
+  }
+
+  const service = {
     async channels(session: Session | null): Promise<ChannelView[]> {
       const s = core.allow(session, "viewer");
       const rows = await db.select().from(channels).where(visible(s)).orderBy(asc(channels.name), asc(channels.createdAt));
@@ -241,28 +265,7 @@ export function createChat(core: Core) {
 
     async post(session: Session | null, channelId: string, body: string, parentId?: string): Promise<MessageRow> {
       const s = core.allow(session, "viewer");
-      const text = required(body, "The message", LIMITS.body);
-      return db.transaction(async (tx) => {
-        const c = await mustSee(tx, s, channelId);
-        let root: MessageRow | undefined;
-        if (parentId) {
-          [root] = await tx.select().from(messages).where(and(eq(messages.id, parentId), eq(messages.channelId, c.id)));
-          if (!root) throw new TeamError("not_found", "The message you're replying to doesn't exist.");
-          if (root.parentId) [root] = await tx.select().from(messages).where(eq(messages.id, root.parentId));
-        }
-        await join(tx, c.id, [s.user.id]);
-        const [row] = await tx.insert(messages).values({ id: newId("msg"), workspaceId: s.workspaceId, channelId: c.id, parentId: root?.id ?? null, authorId: s.user.id, body: text, createdAt: new Date() }).returning();
-        const about = { kind: "message", id: row!.id };
-        const told = new Set(await core.recordText(tx, s, about, text));
-        if (c.type === "dm") {
-          for (const id of await membersOf(tx, c.id)) if (!told.has(id)) await core.notify(tx, s, id, "dm", { kind: "channel", id: c.id }, text);
-        } else if (root) {
-          const others = await tx.selectDistinct({ id: messages.authorId }).from(messages).where(and(eq(messages.parentId, root.id), isNull(messages.deletedAt)));
-          for (const id of new Set([root.authorId, ...others.map((o) => o.id)])) if (!told.has(id)) await core.notify(tx, s, id, "reply", { kind: "message", id: root.id }, text);
-        }
-        await core.emit(tx, s, "chat", c.id, await audience(tx, c));
-        return row!;
-      });
+      return db.transaction((tx) => postIn(tx, s, channelId, body, parentId));
     },
 
     async edit(session: Session | null, messageId: string, body: string): Promise<void> {
@@ -316,4 +319,5 @@ export function createChat(core: Core) {
       return changed.length > 0;
     },
   };
+  return { service, postIn, mustSee, label: hash };
 }

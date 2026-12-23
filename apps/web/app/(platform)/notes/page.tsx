@@ -46,7 +46,7 @@ export default async function NotesPage({ searchParams }: { searchParams: Promis
                 </span>
                 <span className="row__sub">{plainText(n.start) || "Empty"}</span>
               </Link>
-              {n.isPrivate && <span className="kind">only you</span>}
+              {n.isPrivate && <span className="kind">{n.createdBy !== session.user.id ? "shared with you" : n.isShared ? "shared in chat" : "only you"}</span>}
               <span className="row__who">{n.updatedByName}</span>
               <time dateTime={n.updatedAt.toISOString()} title={fullDate(n.updatedAt, tz)}>
                 {brief(n.updatedAt, tz)}

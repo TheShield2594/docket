@@ -12,6 +12,7 @@ import {
   setPendingShortcutPrefix,
   setShortcutsEnabled,
 } from "@/lib/shortcuts";
+import { openBeside, SPLIT_KEY } from "./split";
 import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
@@ -19,8 +20,11 @@ const KEY_ROWS: readonly [string, string][] = [
   ["⌘K / Ctrl K", "Search and commands"],
   ["/", "The same"],
   ["?", "This list"],
+  [SPLIT_KEY, "Split the window, or close the second half"],
+  ["F6", "Move between the two halves"],
   ["j / k", "Next or previous row"],
   ["o", "Open the focused row"],
+  ["⇧ O", "Open it beside this page"],
   ["e", "Done, archive or close"],
   ["r", "Reply"],
   ["u", "Back to the list"],
@@ -122,10 +126,10 @@ export function Commands() {
     }));
   }, [groups]);
 
-  const run = (item: PaletteItem | undefined) => {
+  const run = (item: PaletteItem | undefined, beside = false) => {
     if (!item) return;
     dialog.current?.close();
-    router.push(item.href);
+    if (!beside || !openBeside(item.href)) router.push(item.href);
   };
 
   useEffect(() => {
@@ -211,7 +215,8 @@ export function Commands() {
       }
       if (key === "o" && here >= 0) {
         e.preventDefault();
-        linkIn(rows[here]!)?.click();
+        const link = linkIn(rows[here]!);
+        if (!(e.shiftKey && link?.getAttribute("href") && openBeside(link.getAttribute("href")!))) link?.click();
         return;
       }
 
@@ -267,7 +272,7 @@ export function Commands() {
                 move(e.key === "ArrowDown" ? 1 : -1);
               } else if (e.key === "Enter") {
                 e.preventDefault();
-                run(activeItem);
+                run(activeItem, e.shiftKey);
               } else if (e.key === "Escape") {
                 e.preventDefault();
                 dialog.current?.close();
@@ -297,7 +302,7 @@ export function Commands() {
                     role="option"
                     aria-selected={index === at}
                     className="cmdk__item"
-                    onClick={() => run(item)}
+                    onClick={(e) => run(item, e.shiftKey)}
                     onMouseMove={() => index !== at && setActive(index)}
                   >
                     <span className="cmdk__kind">{item.kind}</span>
@@ -318,6 +323,9 @@ export function Commands() {
           </span>
           <span>
             <kbd>↵</kbd> open
+          </span>
+          <span>
+            <kbd>⇧ ↵</kbd> open beside
           </span>
           <span>
             <kbd>esc</kbd> close

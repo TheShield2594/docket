@@ -68,6 +68,23 @@ export const tasks = pgTable(
   ],
 );
 
+/**
+ * Private things shared with the people in a conversation, who can then read
+ * them for as long as they're in it. Things everyone can see have none.
+ */
+export const shares = pgTable(
+  "team_shares",
+  {
+    workspaceId: workspace(),
+    kind: text("kind").notNull(),
+    entityId: text("entity_id").notNull(),
+    channelId: text("channel_id").notNull().references(() => channels.id, { onDelete: "cascade" }),
+    sharedBy: text("shared_by").notNull(),
+    createdAt: created(),
+  },
+  (t) => [primaryKey({ columns: [t.kind, t.entityId, t.channelId] }), index("team_shares_channel_idx").on(t.channelId)],
+);
+
 /** A saved way of looking at tasks, shared with everyone. "Mine" in one means whoever is looking. */
 export const taskViews = pgTable(
   "team_task_views",

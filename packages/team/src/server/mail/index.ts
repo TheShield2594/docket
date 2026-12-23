@@ -16,7 +16,7 @@ import MailComposer from "nodemailer/lib/mail-composer";
 import { LIMITS, type EntityRef } from "../../model";
 import { EMAIL } from "../contacts";
 import { like, optional, required, TeamError, type Core, type Tx } from "../core";
-import { mailAttachments, mailboxes, mailMessages, mailThreads, senderText, type MailAddress, type MailAttachmentRow, type MailboxConfig, type MailboxRow, type MailMessageRow, type MailThreadRow, type OAuthProviderId } from "../db/schema";
+import { channelMembers, mailAttachments, mailboxes, mailMessages, mailThreads, senderText, type MailAddress, type MailAttachmentRow, type MailboxConfig, type MailboxRow, type MailMessageRow, type MailThreadRow, type OAuthProviderId, shares } from "../db/schema";
 import { createOAuth, SignedOut, type OAuthOptions, type Tokens } from "./oauth";
 import type { SecretBox } from "./secret";
 import { MailProblem, type FetchedMail, type MailAuth, type MailTransport } from "./transport";
@@ -36,6 +36,8 @@ export type MailboxView = Pick<MailboxRow, "id" | "name" | "address" | "ownerId"
 export type MailView = "inbox" | "mine" | "sent" | "archive";
 
 export interface ThreadListItem extends MailThreadRow {
+  /** From a personal mailbox, and shared in a conversation. */
+  isShared: boolean;
   people: string[];
   count: number;
   assigneeName: string | null;
@@ -183,7 +185,10 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
   const oauth = createOAuth(oauthOptions ?? { redirectUri: "", clients: {} });
   const notFound = () => new TeamError("not_found", "That mail doesn't exist, or it's in a mailbox you can't see.");
   const canSeeBox = (s: Session) => and(eq(mailboxes.workspaceId, s.workspaceId), or(isNull(mailboxes.ownerId), eq(mailboxes.ownerId, s.user.id)));
+  /** Conversations in those mailboxes, and any shared with this person from someone else's. */
+  const canRead = (s: Session) => and(eq(mailThreads.workspaceId, s.workspaceId), or(canSeeBox(s), core.sharedWith(s, "thread", mailThreads.id)));
   const audience = (b: MailboxRow) => (b.ownerId ? [b.ownerId] : undefined);
+  const readers = async (tx: Tx, b: MailboxRow, threadId: string) => (b.ownerId ? [b.ownerId, ...(await core.shareAudience(tx, "thread", threadId))] : undefined);
   const find = (tx: Tx) => tx.select({ t: mailThreads, b: mailboxes }).from(mailThreads).innerJoin(mailboxes, eq(mailboxes.id, mailThreads.mailboxId));
   const ref = ({ t, b }: { t: MailThreadRow; b: MailboxRow }): EntityRef => ({ kind: "thread", id: t.id, title: t.subject, detail: b.name, isPrivate: b.ownerId !== null, href: `/mail/${t.id}` });
   /**
@@ -224,10 +229,20 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
 
   core.register({
     kind: "thread",
-    resolve: async (tx, s, ids) => (await find(tx).where(and(canSeeBox(s), inArray(mailThreads.id, ids)))).map(ref),
-    search: async (s, q, limit) => (q ? (await searchThreads(canSeeBox(s), q, limit)).map(ref) : []),
+    resolve: async (tx, s, ids) => (await find(tx).where(and(canRead(s), inArray(mailThreads.id, ids)))).map(ref),
+    async search(s, q, limit) {
+      if (!q) return [];
+      // Looked up first: asking about each conversation in turn would keep the search from using its indexes.
+      const shared = await db.selectDistinct({ id: shares.entityId }).from(shares).innerJoin(channelMembers, eq(channelMembers.channelId, shares.channelId)).where(and(eq(shares.workspaceId, s.workspaceId), eq(shares.kind, "thread"), eq(channelMembers.userId, s.user.id)));
+      const where = shared.length ? or(canSeeBox(s), and(eq(mailboxes.workspaceId, s.workspaceId), inArray(mailThreads.id, shared.map((r) => r.id)))) : canSeeBox(s);
+      return (await searchThreads(where, q, limit)).map(ref);
+    },
+    async owner(tx, s, id) {
+      const [r] = await find(tx).where(and(canRead(s), eq(mailThreads.id, id)));
+      return r?.b.ownerId ?? null;
+    },
     async read(tx, s, id) {
-      const [r] = await find(tx).where(and(canSeeBox(s), eq(mailThreads.id, id)));
+      const [r] = await find(tx).where(and(canRead(s), eq(mailThreads.id, id)));
       if (!r) return null;
       const all = await tx.select().from(mailMessages).where(eq(mailMessages.threadId, id)).orderBy(asc(mailMessages.sentAt), asc(mailMessages.id));
       const who = (a: MailAddress) => (a.name ? `${a.name} <${a.address}>` : a.address);
@@ -246,6 +261,12 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
     if (!b) throw new TeamError("not_found", "That mailbox doesn't exist, or you can't see it.");
     return b;
   }
+  async function mustRead(tx: Tx, s: Session, id: string) {
+    const [r] = await find(tx).where(and(eq(mailThreads.id, id), canRead(s)));
+    if (!r) throw notFound();
+    return r;
+  }
+  /** In a mailbox this person works from, so theirs to answer and file. */
   async function mustSeeThread(tx: Tx, s: Session, id: string) {
     const [r] = await find(tx).where(and(eq(mailThreads.id, id), canSeeBox(s)));
     if (!r) throw notFound();
@@ -341,12 +362,12 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
       if (onAnswer) for (const a of m.attachments) if (isCalendar(a) && !answered) answered = await onAnswer(tx, box, m.from.address.toLowerCase(), noNul(Buffer.from(a.content).toString("utf8")), m.sentAt);
       // The event shows the answer, so the mail about it isn't one more thing to read.
       if (answered && (!parent || !wasUnread)) await tx.update(mailThreads).set({ unread: false }).where(eq(mailThreads.id, threadId));
-      if (answered) await core.emit(tx, { workspaceId: box.workspaceId }, "mail", threadId, audience(box));
+      if (answered) await core.emit(tx, { workspaceId: box.workspaceId }, "mail", threadId, await readers(tx, box, threadId));
       else if (!quiet) {
         const who = thread.assigneeId ?? box.ownerId;
         const system = { workspaceId: box.workspaceId };
         if (who) await core.notify(tx, system, who, "mail", { kind: "thread", id: threadId }, `${m.from.name || m.from.address}: ${snippet}`);
-        await core.emit(tx, system, "mail", threadId, audience(box));
+        await core.emit(tx, system, "mail", threadId, await readers(tx, box, threadId));
       }
       return true;
     };
@@ -510,7 +531,7 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
   async function finish(m: MailMessageRow, set: Partial<MailMessageRow>) {
     await db.update(mailMessages).set(set).where(eq(mailMessages.id, m.id));
     const [box] = await db.select().from(mailboxes).where(eq(mailboxes.id, m.mailboxId));
-    if (box) await core.emit(db, box, "mail", m.threadId, audience(box));
+    if (box) await core.emit(db, box, "mail", m.threadId, await readers(db, box, m.threadId));
   }
 
   /** Puts a message in the outbox, in a new thread or on the end of one. */
@@ -536,7 +557,7 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
       .values({ id, threadId, mailboxId: box.id, messageId: `<${id.toLowerCase()}@${box.address.split("@")[1]}>`, references, from: { name: box.ownerId ? s.user.name : box.name, address: box.address }, to: m.to, cc: m.cc ?? [], subject, text: m.text, sentAt: now, state: "queued", nextAttemptAt: now, authorId: s.user.id, calendar: m.calendar ?? null })
       .returning();
     await claim(tx, s, id, m.attachments ?? []);
-    await core.emit(tx, s, "mail", threadId, audience(box));
+    await core.emit(tx, s, "mail", threadId, await readers(tx, box, threadId));
     return row!;
   }
 
@@ -688,22 +709,23 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
       const rows = await (query.q?.trim() ? searchThreads(where, query.q, THREADS) : find(db).where(where).orderBy(desc(mailThreads.lastAt)).limit(THREADS));
       if (!rows.length) return [];
       const parts = await db.select({ threadId: mailMessages.threadId, from: mailMessages.from }).from(mailMessages).where(inArray(mailMessages.threadId, rows.map((r) => r.t.id))).orderBy(asc(mailMessages.sentAt));
+      const shared = await core.sharedOnes("thread", rows.flatMap((r) => (r.b.ownerId ? [r.t.id] : [])));
       return rows.map(({ t }) => {
         const own = parts.filter((p) => p.threadId === t.id);
-        return { ...t, people: [...new Set(own.map((p) => p.from.name || p.from.address))], count: own.length, assigneeName: core.nameOf(s, t.assigneeId) };
+        return { ...t, people: [...new Set(own.map((p) => p.from.name || p.from.address))], count: own.length, isShared: shared.has(t.id), assigneeName: core.nameOf(s, t.assigneeId) };
       });
     },
 
     async thread(session: Session | null, id: string) {
       const s = core.allow(session, "viewer");
-      const { t, b } = await mustSeeThread(db, s, id);
+      const { t, b } = await mustRead(db, s, id);
       const [rows, files, linked] = await Promise.all([
         db.select().from(mailMessages).where(eq(mailMessages.threadId, id)).orderBy(asc(mailMessages.sentAt), asc(mailMessages.id)),
         db.select({ a: mailAttachments }).from(mailAttachments).innerJoin(mailMessages, eq(mailMessages.id, mailAttachments.messageId)).where(eq(mailMessages.threadId, id)),
         core.linked(s, { kind: "thread", id }),
       ]);
       const messages: ThreadMessage[] = rows.map((m) => ({ ...m, authorName: core.nameOf(s, m.authorId), attachments: files.filter((f) => f.a.messageId === m.id).map((f) => f.a) }));
-      return { thread: t, mailbox: { id: b.id, name: b.name, address: b.address, shared: b.ownerId === null }, messages, linked };
+      return { thread: t, mailbox: { id: b.id, name: b.name, address: b.address, shared: b.ownerId === null, mine: b.ownerId === null || b.ownerId === s.user.id }, messages, linked };
     },
 
     /** Threads with this address in them, in mailboxes this person can see. */
@@ -721,7 +743,7 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
       const { t, b } = await mustSeeThread(db, s, id);
       if (t.unread === unread) return false;
       await db.update(mailThreads).set({ unread }).where(eq(mailThreads.id, id));
-      await core.emit(db, s, "mail", id, audience(b));
+      await core.emit(db, s, "mail", id, await readers(db, b, id));
       return true;
     },
 
@@ -729,7 +751,7 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
       const s = core.allow(session, "editor");
       const { b } = await mustSeeThread(db, s, id);
       await db.update(mailThreads).set({ archivedAt: archived ? new Date() : null, ...(archived ? { unread: false } : {}) }).where(eq(mailThreads.id, id));
-      await core.emit(db, s, "mail", id, audience(b));
+      await core.emit(db, s, "mail", id, await readers(db, b, id));
     },
 
     /** Gives a thread in a shared mailbox to someone, or to nobody. */
@@ -804,7 +826,7 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
       const s = core.allow(session, "viewer");
       const [r] = await db.select({ a: mailAttachments, threadId: mailMessages.threadId }).from(mailAttachments).innerJoin(mailMessages, eq(mailMessages.id, mailAttachments.messageId)).where(eq(mailAttachments.id, id));
       if (!r) throw notFound();
-      const { b } = await mustSeeThread(db, s, r.threadId);
+      const { b } = await mustRead(db, s, r.threadId);
       return { ...r.a, threadId: r.threadId, shared: b.ownerId === null };
     },
 

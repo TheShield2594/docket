@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 import { Commands } from "@/components/command-palette";
 import { Live, Nav, type NavEntry } from "@/components/shell";
+import { PANE_SCRIPT, Split, SplitButton } from "@/components/split";
 import { currentSession, modules, team } from "@/lib/platform";
 import "./platform.css";
 import "@/components/command-palette.css";
@@ -19,7 +20,10 @@ export default async function PlatformLayout({ children }: { children: ReactNode
     items = items.map((i) => ({ ...i, count: counts[i.href] ?? 0 }));
   }
   return (
-    <html lang="en">
+    <html lang="en" suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: PANE_SCRIPT }} />
+      </head>
       <body>
         <a className="skip" href="#main">
           Skip to content
@@ -35,12 +39,16 @@ export default async function PlatformLayout({ children }: { children: ReactNode
               Platform
             </span>
             {session && <Commands />}
+            {session && <SplitButton />}
             <nav aria-label="Apps">
               <Nav items={items} />
             </nav>
             <span className="side__who">{session ? <a href="/dev/sign-in">{session.user.name}</a> : <a href="/dev/sign-in">Sign in</a>}</span>
           </header>
-          <main id="main">{children}</main>
+          <main id="main" tabIndex={-1}>
+            {children}
+          </main>
+          {session && <Split />}
         </div>
         {session && <Live />}
       </body>

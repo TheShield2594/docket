@@ -13,6 +13,7 @@ import { createFiles } from "./files";
 import { createInbox } from "./inbox";
 import { createMail, type MailDeps, type OAuthOptions } from "./mail/index";
 import { createNotes } from "./notes";
+import { createShares } from "./shares";
 import { createTasks } from "./tasks";
 
 export interface TeamDeps {
@@ -31,10 +32,12 @@ export function createTeam({ db, auth, mail, calendars, billing, entities = [] }
   const core = createCore({ db, auth });
   const comments = createComments(core);
   const { service: mailService, invitations } = createMail(core, mail);
+  const chat = createChat(core);
   const team = {
     tasks: createTasks(core, comments),
     notes: createNotes(core),
-    chat: createChat(core),
+    chat: chat.service,
+    shares: createShares(core, chat),
     mail: mailService,
     files: createFiles(core, { storage: mail.storage, billing, mail: mailService }),
     contacts: createContacts(core, comments),
@@ -63,5 +66,6 @@ export type { FileItem, FileSpace, Upload } from "./files";
 export { NOTE_FIELD } from "./notes";
 export type { ChannelView, MessageView } from "./chat";
 export type { HistoryItem } from "./comments";
-export type { InboxItem } from "./inbox";
+export { INBOX_SHOW, type InboxItem, type InboxQuery, type InboxShow } from "./inbox";
+export type { SeenBy } from "./shares";
 export type { TaskListItem, TaskQuery } from "./tasks";

@@ -18,8 +18,8 @@ describe("respondent privacy headers", () => {
     expect(all.find((h) => h.key === "Permissions-Policy")!.value).toContain("browsing-topics=()");
   });
 
-  it("let nothing be framed but a file's preview, and that only by this site", async () => {
+  it("let only this site frame its pages, and nobody frame the respondent view", async () => {
     const framed = (await config.headers!()).flatMap((r) => r.headers.filter((h) => h.key === "X-Frame-Options").map((h) => [r.source, h.value]));
-    expect(framed).toEqual([["/:path*", "DENY"], ["/api/files/:id", "SAMEORIGIN"]]);
+    expect(framed).toEqual([["/:path*", "SAMEORIGIN"], ["/f/:path*", "DENY"]]);
   });
 });

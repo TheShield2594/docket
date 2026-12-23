@@ -65,6 +65,7 @@ export function createTasks(core: Core, comments: Comments) {
       const rows = await db.select().from(tasks).where(and(eq(tasks.workspaceId, s.workspaceId), match)).orderBy(sql`${tasks.finishedAt} IS NOT NULL`, desc(tasks.updatedAt)).limit(limit);
       return rows.map(ref);
     },
+    owner: async () => null,
     async read(tx, s, id) {
       const [t] = await tx.select().from(tasks).where(mine(s, id));
       if (!t) return null;

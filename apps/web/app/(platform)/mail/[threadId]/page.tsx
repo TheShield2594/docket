@@ -2,8 +2,8 @@ import type { MailAddress } from "@platform/team/server";
 import type { Metadata } from "next";
 import Link from "@/components/link";
 import { ActionButton, ActionForm } from "@/components/forms";
-import { MentionInput } from "@/components/mention-input";
 import { Linked, PeopleOptions } from "@/components/record";
+import { SeenByBadge, Sharing } from "@/components/seen-by";
 import { Seen } from "@/components/shell";
 import { bytes } from "@/lib/bytes";
 import { brief, fullDate } from "@/lib/dates";
@@ -14,7 +14,7 @@ import { timeZone } from "@/lib/time";
 import { addSender } from "../../contacts/actions";
 import { saveAttachment } from "../../files/actions";
 import { makeTaskFrom } from "../../tasks/actions";
-import { archiveAndLeave, assignThread, compose, markUnread, openThread, retry, setArchived, shareThread } from "../actions";
+import { archiveAndLeave, assignThread, compose, markUnread, openThread, retry, setArchived } from "../actions";
 import { Reply } from "./reply";
 
 type Props = { params: Promise<{ threadId: string }> };
@@ -29,9 +29,11 @@ const quoted = (a: MailAddress) => (a.name ? `"${a.name.replaceAll('"', "")}" <$
 export default async function ThreadPage({ params }: Props) {
   const session = await requireSession();
   const { threadId: id } = await params;
-  const [{ thread, mailbox, messages, linked }, channels, tz] = await Promise.all([orNotFound(team().mail.thread(session, id)), team().chat.channels(session), timeZone()]);
+  const [{ thread, mailbox, messages, linked }, seen, tz] = await Promise.all([orNotFound(team().mail.thread(session, id)), orNotFound(team().shares.seenBy(session, { kind: "thread", id })), timeZone()]);
   const members = auth().listWorkspaceMembers(session.workspaceId);
   const canEdit = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role !== "viewer";
+  // Someone else's mail, shared to read: answering and filing it stay with them.
+  const canAct = canEdit && mailbox.mine;
   const last = messages.filter((m) => m.state === "received").at(-1);
   const latest = last ?? messages.at(-1)!;
   const notUs = (a: MailAddress) => a.address !== mailbox.address;
@@ -42,21 +44,25 @@ export default async function ThreadPage({ params }: Props) {
 
   return (
     <div className="page">
-      <Seen action={openThread.bind(null, id, canEdit)} on={String(messages.length)} />
+      <Seen action={openThread.bind(null, id, canAct)} on={String(messages.length)} />
       <p className="crumb">
         <Link href="/mail" data-hotkey="u">
           Mail
         </Link>{" "}
-        / {mailbox.name}
+        / {mailbox.name} <SeenByBadge seen={seen} />
       </p>
       <header className="bar">
         <h1>{thread.subject}</h1>
         {canEdit && (
           <div className="push inline">
-            <ActionButton action={thread.archivedAt ? setArchived.bind(null, id, false) : archiveAndLeave.bind(null, id)} hotkey="e">
-              {thread.archivedAt ? "Move to inbox" : "Archive"}
-            </ActionButton>
-            <ActionButton action={markUnread.bind(null, id)}>Mark unread</ActionButton>
+            {canAct && (
+              <>
+                <ActionButton action={thread.archivedAt ? setArchived.bind(null, id, false) : archiveAndLeave.bind(null, id)} hotkey="e">
+                  {thread.archivedAt ? "Move to inbox" : "Archive"}
+                </ActionButton>
+                <ActionButton action={markUnread.bind(null, id)}>Mark unread</ActionButton>
+              </>
+            )}
             <ActionButton action={makeTaskFrom.bind(null, `thread:${id}`, !mailbox.shared)} {...(mailbox.shared ? {} : { confirm: "Make a task from this mail? Everyone in the workspace will see the task, with the newest message's text in it." })}>
               Make a task
             </ActionButton>
@@ -87,7 +93,7 @@ export default async function ThreadPage({ params }: Props) {
                     {m.state === "failed" && (
                       <p className="mails__state is-late" role="status">
                         Not sent. {m.error}{" "}
-                        {canEdit && (
+                        {canAct && (
                           <ActionButton action={retry.bind(null, m.id)} className="quiet">
                             Try again
                           </ActionButton>
@@ -123,7 +129,7 @@ export default async function ThreadPage({ params }: Props) {
               );
             })}
           </ol>
-          {canEdit && <Reply action={compose.bind(null, id)} mailboxId={mailbox.id} to={to.map(quoted).join(", ")} cc={everyone.map(quoted).join(", ")} />}
+          {canAct && <Reply action={compose.bind(null, id)} mailboxId={mailbox.id} to={to.map(quoted).join(", ")} cc={everyone.map(quoted).join(", ")} />}
         </div>
         <aside className="record__side" aria-label="Details">
           {mailbox.shared && (
@@ -166,26 +172,8 @@ export default async function ThreadPage({ params }: Props) {
               })}
             </ul>
           </section>
-          <Linked items={linked}>
-            <details className="edit">
-              <summary>Share in chat</summary>
-              <ActionForm action={shareThread.bind(null, id, thread.subject)} className="fields">
-                <label>
-                  Where
-                  <select name="channel" required>
-                    {channels.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.type === "dm" ? c.label : `#${c.name}`}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <MentionInput name="body" label="Say something" showLabel rows={2} />
-                {!mailbox.shared && <p className="note">This is a personal mailbox: others will see the subject, but can&apos;t open the mail.</p>}
-                <button>Share</button>
-              </ActionForm>
-            </details>
-          </Linked>
+          <Sharing session={session} about={{ kind: "thread", id }} seen={seen} note="That includes files, and messages that arrive in this conversation later." />
+          <Linked items={linked} />
         </aside>
       </div>
     </div>

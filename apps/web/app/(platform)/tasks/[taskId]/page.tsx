@@ -5,6 +5,7 @@ import { ActionButton, ActionForm } from "@/components/forms";
 import { MentionInput } from "@/components/mention-input";
 import { Discussion, Linked, PeopleOptions, TaskMark } from "@/components/record";
 import { Rich } from "@/components/rich";
+import { SeenByBadge, Sharing } from "@/components/seen-by";
 import { Seen } from "@/components/shell";
 import { orNotFound, requireSession } from "@/lib/guard";
 import { auth, team } from "@/lib/platform";
@@ -37,7 +38,7 @@ export default async function TaskPage({ params }: Props) {
         <Link href="/tasks" data-hotkey="u">
           Tasks
         </Link>{" "}
-        / {task.ref}
+        / {task.ref} <SeenByBadge seen={{ everyone: true }} />
       </p>
       <h1 className="titled">
         <TaskMark status={task.status} /> {task.title}
@@ -108,6 +109,7 @@ export default async function TaskPage({ params }: Props) {
               </label>
             </fieldset>
           </ActionForm>
+          <Sharing session={session} about={{ kind: "task", id }} seen={{ everyone: true }} />
           <Linked items={linked} />
           {(role === "admin" || (canEdit && task.createdBy === session.user.id)) && (
             <ActionButton action={deleteTask.bind(null, id)} className="quiet danger" confirm="Delete this task and its discussion? This can't be undone.">
