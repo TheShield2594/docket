@@ -108,6 +108,7 @@ describe("invitations as files", () => {
     // Made to be slow to read.
     const start = Date.now();
     expect(readAnswers("BEGIN:A\n".repeat(60_000))).toEqual([]);
+    expect(readAnswers(`BEGIN:VCALENDAR\nBEGIN:${"A".repeat(250_000)}\n${"A:\n".repeat(80_000)}`)).toEqual([]);
     readAnswers(`BEGIN:VCALENDAR\nMETHOD:REPLY\nBEGIN:VEVENT\n${"ATTENDEE;PARTSTAT=ACCEPTED:x\n".repeat(16_000)}UID:u\nEND:VEVENT\nEND:VCALENDAR`);
     expect(Date.now() - start).toBeLessThan(500);
   });

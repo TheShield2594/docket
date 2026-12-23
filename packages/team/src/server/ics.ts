@@ -185,6 +185,9 @@ export function readAnswers(file: string): IcsAnswer[] {
   const lines = file.replace(/\r\n|\r/g, "\n").replace(/\n[ \t]/g, "").split("\n");
   const out: IcsAnswer[] = [];
   const stack: string[] = [];
+  // Compared part by part: joining the names would copy them for every line, and a stranger picks how long they are.
+  const inCalendar = () => stack.length === 1 && stack[0] === "VCALENDAR";
+  const inEvent = () => stack.length === 2 && stack[0] === "VCALENDAR" && stack[1] === "VEVENT";
   let method = "";
   let event: { name: string; params: Record<string, string>; value: string }[] = [];
   for (const line of lines) {
@@ -194,11 +197,11 @@ export function readAnswers(file: string): IcsAnswer[] {
     const value = m[3]!;
     const params = Object.fromEntries([...m[2]!.matchAll(/;([A-Za-z0-9-]+)=("[^"]*"|[^;]*)/g)].map((x) => [x[1]!.toUpperCase(), x[2]!.replace(/^"|"$/g, "")]));
     if (name === "BEGIN") {
-      // Real files go three or four deep. Anyone can send one, and each line below looks at the whole stack.
+      // Real files go three or four deep.
       if (stack.push(value.trim().toUpperCase()) > 10) return [];
-      if (stack.join("/") === "VCALENDAR/VEVENT") event = [];
+      if (inEvent()) event = [];
     } else if (name === "END") {
-      if (stack.join("/") === "VCALENDAR/VEVENT") {
+      if (inEvent()) {
         const get = (n: string) => event.find((p) => p.name === n);
         const slot = get("RECURRENCE-ID");
         const stamped = get("DTSTAMP") && when(get("DTSTAMP")!.value, undefined, "UTC");
@@ -210,9 +213,9 @@ export function readAnswers(file: string): IcsAnswer[] {
         }
       }
       stack.pop();
-    } else if (stack.join("/") === "VCALENDAR") {
+    } else if (inCalendar()) {
       if (name === "METHOD") method = value.trim().toUpperCase();
-    } else if (stack.join("/") === "VCALENDAR/VEVENT") event.push({ name, params, value });
+    } else if (inEvent()) event.push({ name, params, value });
   }
   return method === "REPLY" ? out.slice(0, 50) : [];
 }
