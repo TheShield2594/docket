@@ -26,7 +26,7 @@ export function Message({ m, approvals, tz, canEdit, isAdmin, open, threadHref }
         </time>
         {m.editedAt && <span className="note"> edited</span>}
       </p>
-      <Rich text={m.body} base={3} />
+      <Rich text={m.body} base={3} plainLinks={!!m.guestName} />
       <Approved list={approvals.get(m.id)} tz={tz} />
       {m.reactions.length > 0 && (
         <p className="reacts">

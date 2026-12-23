@@ -190,6 +190,8 @@ export const spamGuard = {
   receipts: spam.createRateLimiter(),
   /** Booking pages: looking, and booking, by visitor and by address. */
   bookings: spam.createRateLimiter(),
+  /** What guests of a channel say, by guest. */
+  guests: spam.createRateLimiter(),
   replay: spam.createReplayGuard(),
 };
 

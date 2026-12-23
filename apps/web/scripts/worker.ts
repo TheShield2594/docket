@@ -3,6 +3,8 @@
  * Puts people out of calls they may no longer be in, and notices when a call is over.
  * Keeps events in step with people's connected calendars.
  * Sends receipts and news about form responses, if the platform sends mail.
+ * Asks GitHub how linked pull requests are going, where an admin has turned that on.
+ * Forgets guests whose time is up.
  * Deletes old questions to the assistant. It never calls an AI provider.
  * Also finishes deleting files that storage couldn't delete at the time, and removes
  * files attached to mail that was never sent.
@@ -80,6 +82,8 @@ await Promise.all([
   ...(docketMail ? [keep("Docket mail", () => docketMail.deliver()), keep("Docket summaries", () => docketMail.summarise(), 60_000), keep("Tidying Docket mail", () => docketMail.tidy(), 3_600_000)] : []),
   keep("Call worker", () => team.calls.sweep(), 10_000),
   keep("Calendar worker", () => team.calendars.syncAll()),
+  keep("GitHub worker", () => team.github.refresh()),
+  keep("Tidying guests", () => team.guests.tidy(), 3_600_000),
   // Apart from the rest and from each other: a file that can't be deleted mustn't stop mail.
   keep("Tidying files", () => team.files.tidy(), 60_000),
   keep("Tidying the assistant", () => team.assistant.tidy(), 60_000),

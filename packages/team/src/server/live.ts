@@ -18,11 +18,14 @@ type Listener = (e: LiveEvent & { data?: string | undefined }) => void;
 export interface LiveBus {
   /** Calls `listener` for events this person may see. Resolves once listening, and returns how to stop. */
   subscribe(s: Session, listener: Listener): Promise<() => void>;
+  /** Calls `listener` when anything happens in one channel, without saying what. For its guests. */
+  watchChannel(workspaceId: string, channelId: string, listener: () => void): Promise<() => void>;
   close(): Promise<void>;
 }
 
 export function createLiveBus({ pool }: Pick<DbHandle, "pool">): LiveBus {
   const listeners = new Map<Listener, Session>();
+  const watchers = new Map<() => void, string>();
   let client: Promise<{ release(destroy?: boolean): void }> | null = null;
   let closed = false;
 
@@ -36,6 +39,7 @@ export function createLiveBus({ pool }: Pick<DbHandle, "pool">): LiveBus {
     for (const [fn, s] of listeners) {
       if (s.workspaceId === e.w && (!e.to || e.to.includes(s.user.id))) fn({ topic: e.topic, id: e.id, data: e.data });
     }
+    if (e.topic === "chat") for (const [fn, where] of watchers) if (where === `${e.w} ${e.id}`) fn();
   }
 
   function listen() {
@@ -46,7 +50,7 @@ export function createLiveBus({ pool }: Pick<DbHandle, "pool">): LiveBus {
         client = null;
         c.release(true);
         const retry = () => {
-          if (!closed && listeners.size) listen().catch(() => setTimeout(retry, 2000).unref());
+          if (!closed && (listeners.size || watchers.size)) listen().catch(() => setTimeout(retry, 2000).unref());
         };
         setTimeout(retry, 500).unref();
       });
@@ -70,8 +74,20 @@ export function createLiveBus({ pool }: Pick<DbHandle, "pool">): LiveBus {
       }
       return () => void listeners.delete(listener);
     },
+    async watchChannel(workspaceId, channelId, listener) {
+      const fn = () => listener();
+      watchers.set(fn, `${workspaceId} ${channelId}`);
+      try {
+        await listen();
+      } catch (e) {
+        watchers.delete(fn);
+        throw e;
+      }
+      return () => void watchers.delete(fn);
+    },
     async close() {
       closed = true;
+      watchers.clear();
       listeners.clear();
       (await client?.catch(() => null))?.release(true);
       client = null;

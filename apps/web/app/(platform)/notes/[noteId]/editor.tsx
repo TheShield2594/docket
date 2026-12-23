@@ -17,6 +17,7 @@ import { DatabaseEmbed } from "@/components/database-embed";
 import { searchAll } from "@/components/mention-input";
 import { currentRefs, useRefs } from "@/components/refs";
 import { PickFiles } from "@/components/upload";
+import { findPulls, pullClass, readPull } from "@platform/team/pulls";
 import { colourOf } from "@/lib/colours";
 import { DocSync, STATE, type SyncState } from "@/lib/doc-sync";
 import { embedFrom } from "@/lib/embed";
@@ -92,6 +93,43 @@ const chips = ViewPlugin.fromClass(
     }
   },
   { decorations: (p) => p.set, provide: (p) => EditorView.atomicRanges.of((view) => view.plugin(p)?.set ?? Decoration.none) },
+);
+
+/** How a pull request is going, after its address. */
+class PullState extends WidgetType {
+  constructor(readonly it: EntityRef) {
+    super();
+  }
+  override eq(o: PullState) {
+    return o.it.detail === this.it.detail && o.it.title === this.it.title;
+  }
+  toDOM() {
+    const el = document.createElement("span");
+    el.className = pullClass(this.it.pull!);
+    el.textContent = this.it.detail ?? "";
+    el.title = this.it.title;
+    return el;
+  }
+}
+const addresses = new MatchDecorator({
+  regexp: /https:\/\/github\.com\/[^\s<>"')\]]*[^\s<>"')\].,;:!?]/g,
+  decorate: (add, _from, to, m) => {
+    const id = readPull(m[0]);
+    const it = id ? currentRefs().get(`pull:${id}`) : null;
+    if (it?.pull && it.pull.state !== "unknown") add(to, to, Decoration.widget({ widget: new PullState(it), side: 1 }));
+  },
+});
+const pullStates = ViewPlugin.fromClass(
+  class {
+    set: DecorationSet;
+    constructor(view: EditorView) {
+      this.set = addresses.createDeco(view);
+    }
+    update(u: ViewUpdate) {
+      this.set = u.transactions.some((t) => t.effects.some((e) => e.is(looked))) ? addresses.createDeco(u.view) : addresses.updateDeco(u, this.set);
+    }
+  },
+  { decorations: (p) => p.set },
 );
 
 /** Somewhere React can draw a database, inside the editor. */
@@ -204,8 +242,8 @@ export function NoteEditor({ id, start, user, canEdit, isPrivate }: { id: string
   const [error, setError] = useState<string>();
   const [places, setPlaces] = useState<Place[]>([]);
   const [picking, setPicking] = useState(false);
-  const taskKeys = useMemo(() => findMentions(text).flatMap((m) => (m.kind === "task" ? [`task:${m.id}`] : [])), [text]);
-  const refs = useRefs(taskKeys);
+  const keys = useMemo(() => [...findMentions(text).flatMap((m) => (m.kind === "task" ? [`task:${m.id}`] : [])), ...findPulls(text).map((id) => `pull:${id}`)], [text]);
+  const refs = useRefs(keys);
   useEffect(() => view.current?.dispatch({ effects: looked.of(null) }), [refs]);
   // The editor is made once, and calls whatever this is by then.
   const enter = useRef<(v: EditorView) => boolean>(() => false);
@@ -227,6 +265,7 @@ export function NoteEditor({ id, start, user, canEdit, isPrivate }: { id: string
           markdown(),
           look,
           chips,
+          pullStates,
           databases(setPlaces),
           pasting,
           autocompletion({ override: [mentions, commands], icons: false }),

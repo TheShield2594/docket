@@ -6,6 +6,8 @@
  * `parse` returns plain data, never HTML, so nothing anyone types can become markup.
  */
 
+import { kindLabel } from "../model";
+
 export interface Mention {
   label: string;
   kind: string;
@@ -64,6 +66,12 @@ export function plainText(text: string, max = 160): string {
 
 /** The text for people outside, who can't open what it links to: names in place of links, lines kept. */
 export const outsideText = (text: string): string => unembed(text).replace(new RegExp(MENTION, "g"), (_, label: string) => label).trim();
+
+/** The text for a guest, who mustn't learn what things here are called: people by name, anything else only by what it is. */
+export const guestText = (text: string): string =>
+  unembed(text)
+    .replace(new RegExp(MENTION, "g"), (_, label: string, kind: string) => (kind === "user" ? `@${label}` : `(${kindLabel(kind)} only members can see)`))
+    .trim();
 
 export type Inline =
   | { type: "text"; text: string }

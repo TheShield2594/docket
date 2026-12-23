@@ -14,6 +14,8 @@ import { createCore, type EntityProvider } from "./core";
 import { createDatabases } from "./databases";
 import { createEvents } from "./events";
 import { createFiles } from "./files";
+import { createGitHub } from "./github";
+import { createGuests } from "./guests";
 import { createInbox } from "./inbox";
 import { createMail, type MailDeps, type OAuthOptions } from "./mail/index";
 import { createCanvases, createNotes } from "./notes";
@@ -30,13 +32,15 @@ export interface TeamDeps {
   calls?: CallServer | undefined;
   /** Makes a connection to a language model. The assistant isn't offered without it. */
   model?: ((config: ModelConfig) => Model) | undefined;
+  /** Asks GitHub about pull requests. The real one unless given. */
+  fetch?: typeof fetch | undefined;
   /** Told how much the files take up. */
   billing: Billing;
   /** Things from other modules that can be linked, mentioned and searched. */
   entities?: EntityProvider[];
 }
 
-export function createTeam({ db, auth, mail, calendars, calls: callServer, model, billing, entities = [] }: TeamDeps) {
+export function createTeam({ db, auth, mail, calendars, calls: callServer, model, billing, fetch, entities = [] }: TeamDeps) {
   const core = createCore({ db, auth });
   const comments = createComments(core);
   const { service: mailService, invitations } = createMail(core, mail);
@@ -55,6 +59,8 @@ export function createTeam({ db, auth, mail, calendars, calls: callServer, model
       },
     },
     calls: calls.service,
+    guests: createGuests(core, chat),
+    github: createGitHub(core, { secrets: mail.secrets, fetch }),
     shares: createShares(core, chat),
     mail: mailService,
     files: createFiles(core, { storage: mail.storage, billing, mail: mailService }),
@@ -86,6 +92,8 @@ export type { EventItem, EventScope, GuestView } from "./events";
 export type { FileItem, FileSpace, Upload } from "./files";
 export { NOTE_FIELD } from "./notes";
 export type { ChannelView, MessageView } from "./chat";
+export type { GuestPage, GuestSaid, GuestView as ChannelGuest } from "./guests";
+export type { GitHubSettings, TaskPull } from "./github";
 export type { HistoryItem } from "./comments";
 export { INBOX_SHOW, type InboxItem, type InboxQuery, type InboxShow } from "./inbox";
 export type { AssistantSettings, DraftView, RunView } from "./assistant/index";

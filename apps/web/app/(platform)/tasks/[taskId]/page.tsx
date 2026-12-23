@@ -5,6 +5,7 @@ import { Approved } from "@/components/approved";
 import { ActionButton, ActionForm } from "@/components/forms";
 import { MentionInput } from "@/components/mention-input";
 import { Discussion, Linked, PeopleOptions, TaskMark } from "@/components/record";
+import { PullMark } from "@/components/pull-link";
 import { Rich } from "@/components/rich";
 import { SeenByBadge, Sharing } from "@/components/seen-by";
 import { Seen } from "@/components/shell";
@@ -13,6 +14,7 @@ import { auth, team } from "@/lib/platform";
 import { timeZone } from "@/lib/time";
 import { markSeen } from "../../inbox/actions";
 import { commentOnTask, deleteTask, updateTask } from "../actions";
+import { attachPull, detachPull } from "../github/actions";
 
 type Props = { params: Promise<{ taskId: string }> };
 
@@ -24,7 +26,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 export default async function TaskPage({ params }: Props) {
   const session = await requireSession();
   const { taskId: id } = await params;
-  const [{ task, history, linked }, projects, tz] = await Promise.all([orNotFound(team().tasks.get(session, id)), team().tasks.projects(session), timeZone()]);
+  const [{ task, history, linked }, projects, tz, pulls] = await Promise.all([orNotFound(team().tasks.get(session, id)), team().tasks.projects(session), timeZone(), orNotFound(team().github.ofTask(session, id))]);
   const members = auth().listWorkspaceMembers(session.workspaceId);
   const role = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role;
   const canEdit = role !== "viewer";
@@ -113,7 +115,35 @@ export default async function TaskPage({ params }: Props) {
             </fieldset>
           </ActionForm>
           <Sharing session={session} about={{ kind: "task", id }} seen={{ everyone: true }} />
-          <Linked items={linked} />
+          {(canEdit || pulls.length > 0) && (
+            <section className="block" aria-labelledby="pulls-h">
+              <h2 id="pulls-h">Pull requests</h2>
+              {pulls.length > 0 && (
+                <ul className="pulls">
+                  {pulls.map((p) => (
+                    <li key={p.id}>
+                      <a href={p.ref.href} target="_blank" rel="noopener noreferrer">
+                        {p.ref.title}
+                      </a>{" "}
+                      <PullMark it={p.ref} />
+                      {canEdit && p.attached && (
+                        <ActionButton action={detachPull.bind(null, id, p.id)} className="linky" aria-label={`Take off ${p.ref.title}`}>
+                          Take off
+                        </ActionButton>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {canEdit && (
+                <ActionForm action={attachPull.bind(null, id)} reset className="aside__add">
+                  <input name="address" type="url" required placeholder="https://github.com/…/pull/12" aria-label="Address of a pull request" autoComplete="off" />
+                  <button>Add</button>
+                </ActionForm>
+              )}
+            </section>
+          )}
+          <Linked items={linked.filter((l) => l.kind !== "pull")} />
           {(role === "admin" || (canEdit && task.createdBy === session.user.id)) && (
             <ActionButton action={deleteTask.bind(null, id)} className="quiet danger" confirm="Delete this task and its discussion? This can't be undone.">
               Delete task

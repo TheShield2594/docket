@@ -1,26 +1,36 @@
 import type { EntityRef } from "@platform/team/model";
 import { parse, parseInline, type Block, type Embed, type Inline } from "@platform/team/text";
+import { readPull } from "@platform/team/pulls";
 import { Fragment, type ReactNode } from "react";
+import { PullLink } from "./pull-link";
 import { TaskMark } from "./task-mark";
 
 /** Links go through /go, which finds the page as the person clicking. */
-function inline(nodes: Inline[]): ReactNode {
+function inline(nodes: Inline[], outside = false): ReactNode {
   return nodes.map((n, i) => {
     switch (n.type) {
       case "text":
         return <Fragment key={i}>{n.text}</Fragment>;
       case "strong":
-        return <strong key={i}>{inline(n.children)}</strong>;
+        return <strong key={i}>{inline(n.children, outside)}</strong>;
       case "em":
-        return <em key={i}>{inline(n.children)}</em>;
+        return <em key={i}>{inline(n.children, outside)}</em>;
       case "code":
         return <code key={i}>{n.text}</code>;
-      case "link":
+      case "link": {
+        const pull = outside ? null : readPull(n.href);
+        if (pull)
+          return (
+            <PullLink key={i} id={pull} href={n.href}>
+              {n.text === n.href ? undefined : n.text}
+            </PullLink>
+          );
         return (
           <a key={i} href={n.href} target="_blank" rel="noopener noreferrer nofollow">
             {n.text}
           </a>
         );
+      }
       case "mention":
         return (
           <a key={i} href={`/go/${n.kind}/${n.id}`} className={`chip chip--${n.kind === "user" ? "user" : "thing"}`}>
@@ -41,20 +51,20 @@ function taskOn(children: Inline[], refs: Refs | undefined): EntityRef | undefin
   return first?.type === "mention" && first.kind === "task" ? (refs?.get(`task:${first.id}`) ?? undefined) : undefined;
 }
 
-function block(b: Block, i: number, base: number, refs?: Refs, show?: (e: Embed) => ReactNode): ReactNode {
+function block(b: Block, i: number, base: number, refs?: Refs, show?: (e: Embed) => ReactNode, outside = false): ReactNode {
   switch (b.type) {
     case "heading": {
       const H = `h${Math.min(6, b.level + base)}` as "h2";
       return (
         <H key={i} data-level={b.level}>
-          {inline(b.children)}
+          {inline(b.children, outside)}
         </H>
       );
     }
     case "paragraph":
-      return <p key={i}>{inline(b.children)}</p>;
+      return <p key={i}>{inline(b.children, outside)}</p>;
     case "quote":
-      return <blockquote key={i}>{inline(b.children)}</blockquote>;
+      return <blockquote key={i}>{inline(b.children, outside)}</blockquote>;
     case "code":
       return (
         <pre key={i} tabIndex={0}>
@@ -79,7 +89,7 @@ function block(b: Block, i: number, base: number, refs?: Refs, show?: (e: Embed)
                     <span className="sr-only">{item.checked ? "Done: " : "To do: "}</span>
                   </span>
                 )}
-                {task?.done ? <span className="is-done">{inline(item.children)}</span> : inline(item.children)}
+                {task?.done ? <span className="is-done">{inline(item.children, outside)}</span> : inline(item.children, outside)}
               </li>
             );
           })}
@@ -97,10 +107,10 @@ function unlink(b: Block): Block {
 }
 
 /** What someone wrote, formatted. Never HTML: everything is built as elements. `base` is how deep its headings start. */
-export function Rich({ text, base = 2, refs, plainLinks = false, embed }: { text: string; base?: number; refs?: Refs; /** Shows links to other sites as text, for words nobody here wrote. */ plainLinks?: boolean; /** Shows a database in place. Without it, there's a link. */ embed?: (e: Embed) => ReactNode }) {
+export function Rich({ text, base = 2, refs, plainLinks = false, outside = false, embed }: { text: string; base?: number; refs?: Refs; /** Shows links to other sites as text, for words nobody here wrote. */ plainLinks?: boolean; /** For someone who isn't signed in: looks nothing up. */ outside?: boolean; /** Shows a database in place. Without it, there's a link. */ embed?: (e: Embed) => ReactNode }) {
   return (
     <div className="rich">
-      {parse(text).map((b, i) => block(plainLinks ? unlink(b) : b, i, base, refs, embed))}
+      {parse(text).map((b, i) => block(plainLinks ? unlink(b) : b, i, base, refs, embed, outside))}
     </div>
   );
 }

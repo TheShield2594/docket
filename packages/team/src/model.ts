@@ -1,11 +1,15 @@
 /** Names and limits shared by the server and the browser. No Node or database imports. */
 
 /** Things that can be linked, mentioned and searched. Other modules add kinds through `EntityProvider`. */
-export const TEAM_KINDS = ["task", "note", "canvas", "message", "channel", "thread", "contact", "event", "file", "database", "row", "call"] as const;
+export const TEAM_KINDS = ["task", "note", "canvas", "message", "channel", "thread", "contact", "event", "file", "database", "row", "call", "pull"] as const;
 export type TeamKind = (typeof TEAM_KINDS)[number];
 
 /** What a kind is called on screen. */
-export const kindLabel = (kind: string): string => ({ thread: "mail", user: "person" })[kind] ?? kind;
+export const kindLabel = (kind: string): string => ({ thread: "mail", user: "person", pull: "pull request" })[kind] ?? kind;
+
+/** `unknown` until GitHub has been asked, and `missing` when it says there's no such thing, or not for us. */
+export type PullState = "unknown" | "missing" | "open" | "draft" | "merged" | "closed";
+export type PullChecks = "none" | "pending" | "passing" | "failing";
 
 /** Something you can point at from anywhere, as one particular person may see it. */
 export interface EntityRef {
@@ -19,6 +23,8 @@ export interface EntityRef {
   done?: boolean | undefined;
   /** For tasks, so a line in a note can show how its task is going. */
   status?: TaskStatus | undefined;
+  /** For pull requests, how it's going, once that's known. */
+  pull?: { state: PullState; checks: PullChecks } | undefined;
   /** Set when not everyone in the workspace can see it. */
   isPrivate?: boolean | undefined;
 }
@@ -44,7 +50,7 @@ export const isPreviewable = (mime: string): boolean => mime === "application/pd
 export const isImage = (mime: string): boolean => ["image/png", "image/jpeg", "image/gif", "image/webp"].includes(mime);
 
 /** What a live event is about. Events carry IDs only; pages re-read what they may see. */
-export type LiveTopic = "tasks" | "notes" | "canvas" | "chat" | "mail" | "events" | "contacts" | "files" | "databases" | "inbox" | "assistant";
+export type LiveTopic = "tasks" | "notes" | "canvas" | "chat" | "mail" | "events" | "contacts" | "files" | "databases" | "inbox" | "assistant" | "pulls";
 export interface LiveEvent {
   topic: LiveTopic;
   id?: string | undefined;

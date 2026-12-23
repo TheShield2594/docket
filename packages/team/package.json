@@ -12,6 +12,7 @@
     "./tasks": "./src/tasks.ts",
     "./canvas": "./src/canvas.ts",
     "./diff": "./src/diff.ts",
+    "./pulls": "./src/pulls.ts",
     "./booking": "./src/booking.ts",
     "./table": "./src/table.ts",
     "./time": "./src/time.ts",

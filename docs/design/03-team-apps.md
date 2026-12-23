@@ -31,6 +31,8 @@ taken: no code, text or assets.
 | Files attached to something private | Whoever can see that thing |
 | Private notes and canvases | The person who made them, and whoever they share them with |
 | Private channels and direct messages | Their members, admins included only if added |
+| A channel with guests | Its guests too, from when they were invited unless they're given all of it. Nothing else here |
+| Titles and states of linked GitHub pull requests | Everyone in the workspace, whatever the repository. Never guests |
 | Personal mailboxes | Their owner, and for single conversations, whoever they share them with |
 | Shared mailboxes | Everyone in the workspace |
 | Calls | Whoever can see the channel, direct message or event they're in |
@@ -292,9 +294,41 @@ SEARCH_SPEED=1 pnpm --filter @platform/team exec vitest run test/search-speed.te
 - The worker and the app still use the development sign-in stand-in. Real sign-in
   has to be connected before this goes in front of anyone.
 
+## Guests in channels
+
+An editor can invite someone from outside into one channel, for up to 90 days. They get a link
+that works once; a new one replaces it. A guest isn't a member and never has a session, so nothing
+that asks for one can let them in. `server/guests.ts` is all they can reach, and each query there
+starts from the channel on their own row.
+
+- They read the channel and its threads, write, reply, and delete what they wrote. They can't
+  search, react, mention, link, attach, join calls, or open anything shared with the channel.
+- Mentions of people show as names. Anything else mentioned shows only as what kind of thing it
+  is, since its title could give something away.
+- What they write is plain text here: no mentions, no clickable links, and no pull requests looked up.
+- The channel says at the top who from outside can read it. Editors in it can end that at once.
+- Only hashes of links and cookies are kept. The cookie is only sent to that guest's own page.
+
+Bridges to WhatsApp and Matrix were looked at and not built: see `docs/messaging-bridges.md`.
+
+## GitHub pull requests
+
+Off until an admin turns it on under Tasks, GitHub. A pull request's address in a task, comment, note or
+message shows its title, whether it's open, a draft, merged or closed, and its checks. A task also lists
+those in its description and comments, and ones added by hand.
+
+- Only the worker asks GitHub, for what's linked to: every minute while checks run, every three while
+  it's open, daily once it's closed. Without a token that's every half hour, for public repositories only.
+  When GitHub says to wait, it waits. There are no webhooks, so nothing has to be reachable from GitHub.
+- If an admin chooses, a task is marked done when a pull request added to it or in its description is
+  seen being merged and none of its others is still open. Ones only mentioned in comments don't count.
+- The token is encrypted with `MAIL_SECRET`. Turning this off forgets it, and what was read with it.
+
 ## Not done yet
 
 - A link for guests to move a booking, and bookings copied to a connected calendar
+- Guests in more than one channel at once with one link, files from guests, and mail to invite them
+- Pull requests on GitHub Enterprise servers, or on other sites
 - Guests from outside, recording or transcripts in calls
 - Images and exports in canvases
 - Follow-up questions to the assistant, and changing a draft before approving it

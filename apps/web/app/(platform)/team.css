@@ -555,3 +555,19 @@ html[data-pane] .side > :not(dialog), html[data-pane] .skip { display: none; }
 .booking .edit { margin: 4px 0 0; }
 .booked { display: block; margin-top: 4px; white-space: pre-wrap; }
 .page:has(> #booking) > section { margin-top: 32px; }
+
+/* Pull requests, and guests */
+.pull { display: inline-block; margin-left: 4px; padding: 0 6px; border: 1px solid var(--line); border-radius: 2px; font-size: 12px; line-height: 18px; color: var(--muted); white-space: nowrap; }
+.pull--open, .pull--merged { color: var(--text); }
+.pull--failing { color: var(--bad); border-color: currentColor; }
+.pulls { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 8px; font-size: 14px; overflow-wrap: anywhere; }
+.pulls .pull { margin-left: 0; }
+.chat__guests { margin: 0; padding: 6px 24px; border-bottom: 1px solid var(--hair); font-size: 14px; color: var(--muted); }
+.guests { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--hair); }
+.guests h2 { font-size: 14px; margin: 0 0 8px; }
+.guests__tools { display: flex; gap: 14px; font-size: 13px; }
+.guests__link { display: grid; gap: 8px; font-size: 14px; }
+.pop__body p { white-space: normal; overflow: visible; }
+.guests__link { overflow-wrap: anywhere; }
+.guests__link input, .guests__link button { min-width: 0; justify-self: stretch; text-align: center; }
+.guests__link + .fields { margin-top: 16px; }

@@ -10,6 +10,7 @@ import { auth, team } from "@/lib/platform";
 import { timeZone } from "@/lib/time";
 import { addMembers, leave, post } from "../actions";
 import { ReadUpTo, Stream } from "../client";
+import { Guests } from "../guests";
 import { Message } from "../message";
 import { ChatSidebar } from "../sidebar";
 
@@ -27,12 +28,13 @@ export default async function ChannelPage({ params, searchParams }: Props) {
   const session = await requireSession();
   const { channelId } = await params;
   const { thread: threadId, before } = await searchParams;
-  const [channels, page, thread, tz, calling] = await Promise.all([
+  const [channels, page, thread, tz, calling, guests] = await Promise.all([
     team().chat.channels(session),
     orNotFound(team().chat.messages(session, channelId, before)),
     threadId ? orNotFound(team().chat.thread(session, channelId, threadId)) : null,
     timeZone(),
     team().calls.underWay(session, channelId),
+    orNotFound(team().guests.list(session, channelId)),
   ]);
   const channel = channels.find((c) => c.id === channelId);
   if (!channel) notFound();
@@ -60,6 +62,7 @@ export default async function ChannelPage({ params, searchParams }: Props) {
             <details className={team().calls.offered ? "pop" : "pop push"}>
               <summary>
                 {channel.memberIds.length} {channel.memberIds.length === 1 ? "person" : "people"}
+                {guests.length > 0 && `, ${guests.length} ${guests.length === 1 ? "guest" : "guests"}`}
               </summary>
               <div className="pop__body">
                 <ul>
@@ -85,10 +88,12 @@ export default async function ChannelPage({ params, searchParams }: Props) {
                     Leave channel
                   </ActionButton>
                 )}
+                <Guests channelId={channelId} title={title} guests={guests} canEdit={role !== "viewer"} tz={tz} />
               </div>
             </details>
           )}
         </header>
+        {guests.length > 0 && <p className="chat__guests">Guests from outside can read this channel: {guests.map((g) => g.name).join(", ")}.</p>}
         <Stream newest={before ? undefined : newest?.id} key={`${channelId}:${before ?? ""}`}>
           {page.more && (
             <p className="stream__more">

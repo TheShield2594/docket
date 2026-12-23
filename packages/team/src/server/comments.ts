@@ -6,6 +6,9 @@ import { LIMITS, type EntityRef, type LiveTopic } from "../model";
 import { required, type Core, type Pointer, type Tx } from "./core";
 import { activity, comments, type ActivityRow, type CommentRow } from "./db/schema";
 
+/** Who a change is by when a merged pull request made it. */
+export const GITHUB = "github";
+
 export type HistoryItem = ({ type: "comment"; at: Date; name: string } & { row: CommentRow }) | ({ type: "change"; at: Date; name: string } & { row: ActivityRow });
 
 export function createComments(core: Core) {
@@ -38,7 +41,7 @@ export function createComments(core: Core) {
         db.select().from(activity).where(and(eq(activity.kind, about.kind), eq(activity.entityId, about.id))).orderBy(asc(activity.at), asc(activity.id)),
       ]);
       const items: HistoryItem[] = [
-        ...changed.map((row) => ({ type: "change" as const, at: row.at, name: core.nameOf(s, row.actorId)!, row })),
+        ...changed.map((row) => ({ type: "change" as const, at: row.at, name: row.actorId === GITHUB ? "GitHub" : core.nameOf(s, row.actorId)!, row })),
         ...said.map((row) => ({ type: "comment" as const, at: row.createdAt, name: core.nameOf(s, row.authorId)!, row })),
       ];
       return items.sort((a, b) => a.at.getTime() - b.at.getTime());
