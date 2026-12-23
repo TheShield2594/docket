@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FormRenderer, type FormRendererProps, type SubmitResult } from "../src/ui/renderer";
@@ -369,6 +369,26 @@ describe("FormRenderer: save and finish later", () => {
     expect(await screen.findByText("Sent to ada@example.org.")).toBeTruthy();
     expect(onEmailLink.mock.calls.at(-1)![0]).toEqual({ email: "ada@example.org", token: "tok1", stamp: "1.sig", honeypot: "" });
     expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it("moves to the saved link as it appears, and not later while someone types", async () => {
+    const late: FrameRequestCallback[] = [];
+    const frames = vi.spyOn(window, "requestAnimationFrame").mockImplementation((f) => late.push(f));
+    try {
+      const { user } = setup({ onSave: async () => ({ ok: true as const, token: "tok1", path: "/f/x/resume/tok1", expiresAt: "2027-01-11T10:00:00Z" }), onEmailLink: async () => ({ ok: true as const }) }, twoPages);
+      const save = screen.getByRole("button", { name: "Save and finish later" });
+      await user.click(save);
+      const box = await screen.findByLabelText(/Email me this link/);
+      expect(document.activeElement?.className).toBe("dk-saved");
+      await user.type(box, "a");
+      late.forEach((f) => f(0));
+      expect(document.activeElement).toBe(box);
+      // Saving again goes there again.
+      await user.click(save);
+      await waitFor(() => expect(document.activeElement?.className).toBe("dk-saved"));
+    } finally {
+      frames.mockRestore();
+    }
   });
 
   it("reopens a saved attempt on the page it was left on", async () => {

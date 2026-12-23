@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { checkAnswers, type AnswerError } from "../../engine/check";
 import { evaluateForm, type PreparedForm, type RowRef } from "../../engine/evaluate";
 import type { FileField, GroupField } from "../../schema/fields";
@@ -115,6 +115,12 @@ export function FormRenderer(props: FormRendererProps) {
   const [saved, setSaved] = useState<{ url: string; expiresAt: string } | null>(null);
   const [saveProblem, setSaveProblem] = useState<string | null>(null);
   const savedRef = useRef<HTMLDivElement>(null);
+  /** How many times saving was tried. Each time, focus goes to how it went. */
+  const [saves, setSaves] = useState(0);
+  // As it appears, and not a moment later, when someone may be typing in it already.
+  useLayoutEffect(() => {
+    if (saves) savedRef.current?.focus();
+  }, [saves]);
   const [honeypot, setHoneypot] = useState("");
 
   const liveErrors = useMemo(
@@ -305,7 +311,7 @@ export function FormRenderer(props: FormRendererProps) {
       setSaveProblem("Your answers couldn't be saved. Check your connection and try again.");
     } finally {
       setSaving(false);
-      requestAnimationFrame(() => savedRef.current?.focus());
+      setSaves((n) => n + 1);
     }
   }
 
