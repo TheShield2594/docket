@@ -19,7 +19,7 @@ import {
 } from "@platform/docket/server";
 import { createLocalStorage, type Storage } from "@platform/storage";
 import { teamModules } from "@platform/team/modules";
-import { createLiveBus, createMailTransport, createSecretBox, createTeam, oauthFromEnv, type LiveBus, type Team } from "@platform/team/server";
+import { callServerFromEnv, createLiveBus, createMailTransport, createSecretBox, createTeam, oauthFromEnv, type LiveBus, type Team } from "@platform/team/server";
 import { cookies, headers } from "next/headers";
 
 /**
@@ -103,6 +103,7 @@ export function team(): Team {
     billing,
     mail: { storage: storage(), secrets: createSecretBox(required("MAIL_SECRET")), transport: createMailTransport(), oauth: oauthFromEnv(process.env) },
     calendars: oauthFromEnv(process.env, "calendar"),
+    calls: callServerFromEnv(process.env),
     entities: [
       {
         // Docket responses can be linked, mentioned and searched like anything else.

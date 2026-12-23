@@ -512,3 +512,4 @@ html[data-pane] .side > :not(dialog), html[data-pane] .skip { display: none; }
 .items__more summary { min-height: 32px; line-height: 32px; color: var(--muted); cursor: pointer; }
 .items__add { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 24px 48px; align-items: start; font-size: 14px; }
 .items__add form { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 16px; }
+.button--live { border-color: var(--accent); }

@@ -24,6 +24,8 @@ const told = (e: Event) => (e as CustomEvent<string>).detail;
 
 /** Opens a page in the other view: the second from the first, and the first from the second. False if there's no room for two. */
 export function openBeside(href: string): boolean {
+  // A call is a page of its own: nothing may frame it.
+  if (href.startsWith("/call/")) return false;
   const above = paneParent();
   if (!above && !window.matchMedia(WIDE).matches) return false;
   tell(above ?? window, above ? "split-main" : "split-open", href);

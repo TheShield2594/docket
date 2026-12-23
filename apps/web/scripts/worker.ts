@@ -1,5 +1,6 @@
 /**
  * Keeps mail moving: checks connected mailboxes and sends what's in the outbox.
+ * Puts people out of calls they may no longer be in, and notices when a call is over.
  * Keeps events in step with people's connected calendars.
  * Also finishes deleting files that storage couldn't delete at the time, and removes
  * files attached to mail that was never sent.
@@ -10,7 +11,7 @@ import { createDevAuth, devMembers } from "@platform/auth";
 import { createMemoryBilling } from "@platform/billing";
 import { connect } from "@platform/db";
 import { createLocalStorage } from "@platform/storage";
-import { createMailTransport, createSecretBox, createTeam, oauthFromEnv } from "@platform/team/server";
+import { callServerFromEnv, createMailTransport, createSecretBox, createTeam, oauthFromEnv } from "@platform/team/server";
 
 const need = (name: string): string => {
   const value = process.env[name];
@@ -32,6 +33,7 @@ const team = createTeam({
     oauth: oauthFromEnv(process.env),
   },
   calendars: oauthFromEnv(process.env, "calendar"),
+  calls: callServerFromEnv(process.env),
 });
 
 let stopping = false;
@@ -68,6 +70,7 @@ await Promise.all([
     nextCheck = Date.now() + 60_000;
     await team.mail.receiveAll();
   }),
+  keep("Call worker", () => team.calls.sweep(), 10_000),
   keep("Calendar worker", () => team.calendars.syncAll()),
   // Apart from the rest and from each other: a file that can't be deleted mustn't stop mail.
   keep("Tidying files", () => team.files.tidy(), 60_000),

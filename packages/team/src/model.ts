@@ -1,7 +1,7 @@
 /** Names and limits shared by the server and the browser. No Node or database imports. */
 
 /** Things that can be linked, mentioned and searched. Other modules add kinds through `EntityProvider`. */
-export const TEAM_KINDS = ["task", "note", "canvas", "message", "channel", "thread", "contact", "event", "file", "database", "row"] as const;
+export const TEAM_KINDS = ["task", "note", "canvas", "message", "channel", "thread", "contact", "event", "file", "database", "row", "call"] as const;
 export type TeamKind = (typeof TEAM_KINDS)[number];
 
 /** What a kind is called on screen. */

@@ -22,7 +22,7 @@ const respondentCsp = [
 const common = [
   { key: "Referrer-Policy", value: "no-referrer" },
   { key: "X-Content-Type-Options", value: "nosniff" },
-  { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=(), interest-cohort=(), browsing-topics=()" },
+  { key: "Permissions-Policy", value: "camera=(), microphone=(), display-capture=(), geolocation=(), interest-cohort=(), browsing-topics=()" },
 ];
 
 const config: NextConfig = {
@@ -34,6 +34,8 @@ const config: NextConfig = {
       // This site may frame its own pages: two apps side by side, and a file's preview.
       { source: "/:path*", headers: [...common, { key: "X-Frame-Options", value: "SAMEORIGIN" }] },
       { source: "/f/:path*", headers: [{ key: "Content-Security-Policy", value: respondentCsp }, { key: "X-Frame-Options", value: "DENY" }] },
+      // The one place a camera, microphone or screen can be used. Nothing may frame it.
+      { source: "/call/:path*", headers: [{ key: "Permissions-Policy", value: "camera=(self), microphone=(self), display-capture=(self), geolocation=(), interest-cohort=(), browsing-topics=()" }, { key: "X-Frame-Options", value: "DENY" }] },
       // Resume links carry a private token: never cache the page or let search engines keep it.
       {
         source: "/f/:slug/resume/:token",

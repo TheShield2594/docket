@@ -1,8 +1,9 @@
 /** @platform/team/server: the services behind the team apps. Server-only. */
-import type { Auth } from "@platform/auth";
+import type { Auth, Session } from "@platform/auth";
 import type { Billing } from "@platform/billing";
 import type { Database } from "@platform/db";
 import { createCalendars } from "./calendars/index";
+import { createCalls, type CallServer } from "./calls";
 import { createChat } from "./chat";
 import { createComments } from "./comments";
 import { createContacts } from "./contacts";
@@ -22,22 +23,32 @@ export interface TeamDeps {
   mail: MailDeps;
   /** Providers whose calendars people can connect. None are offered without this. */
   calendars?: OAuthOptions | undefined;
+  /** Carries calls. They aren't offered without it. */
+  calls?: CallServer | undefined;
   /** Told how much the files take up. */
   billing: Billing;
   /** Things from other modules that can be linked, mentioned and searched. */
   entities?: EntityProvider[];
 }
 
-export function createTeam({ db, auth, mail, calendars, billing, entities = [] }: TeamDeps) {
+export function createTeam({ db, auth, mail, calendars, calls: callServer, billing, entities = [] }: TeamDeps) {
   const core = createCore({ db, auth });
   const comments = createComments(core);
   const { service: mailService, invitations } = createMail(core, mail);
   const chat = createChat(core);
+  const calls = createCalls(core, chat, callServer);
   const team = {
     tasks: createTasks(core, comments),
     notes: createNotes(core),
     canvases: createCanvases(core),
-    chat: chat.service,
+    chat: {
+      ...chat.service,
+      async leave(session: Session | null, channelId: string): Promise<void> {
+        await chat.service.leave(session, channelId);
+        await calls.left(channelId);
+      },
+    },
+    calls: calls.service,
     shares: createShares(core, chat),
     mail: mailService,
     files: createFiles(core, { storage: mail.storage, billing, mail: mailService }),
@@ -58,6 +69,7 @@ export type Team = ReturnType<typeof createTeam>;
 export * as tables from "./db/schema";
 export type * from "./db/schema";
 export { TeamError, type EntityProvider, type Pointer } from "./core";
+export { callServerFromEnv, type CallServer } from "./calls";
 export { createLiveBus, type LiveBus } from "./live";
 export { createMailTransport, createSecretBox, MailProblem, oauthFromEnv, SIGN_IN_MINUTES, type MailboxView, type OAuthOptions, type SignInInput, type MailTransport, type MailView, type ThreadListItem, type ThreadMessage } from "./mail/index";
 export type { DatabaseItem, RowView } from "./databases";

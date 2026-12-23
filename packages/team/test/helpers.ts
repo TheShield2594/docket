@@ -7,13 +7,13 @@ import { createMemoryBilling } from "@platform/billing";
 import { connect, runMigrations } from "@platform/db";
 import { createLocalStorage } from "@platform/storage";
 import pg from "pg";
-import { createSecretBox, createTeam, type MailTransport, type OAuthOptions } from "../src/server";
+import { createSecretBox, createTeam, type CallServer, type MailTransport, type OAuthOptions } from "../src/server";
 import { teamMigrations } from "../src/server/migrations";
 
 const adminUrl = process.env.TEST_DATABASE_URL ?? "postgres://docket:docket@localhost:5432/docket_test";
 
 /** A throwaway database with the team apps on it, or null without a PostgreSQL server. */
-export async function setup(transport: MailTransport = noTransport, oauth?: OAuthOptions, calendars?: OAuthOptions) {
+export async function setup(transport: MailTransport = noTransport, oauth?: OAuthOptions, calendars?: OAuthOptions, calls?: CallServer) {
   const admin = new pg.Client({ connectionString: adminUrl });
   try {
     await admin.connect();
@@ -35,7 +35,7 @@ export async function setup(transport: MailTransport = noTransport, oauth?: OAut
   const root = await mkdtemp(join(tmpdir(), "team-"));
   const storage = createLocalStorage({ root, secret: "x".repeat(32), urlBase: "/f" });
   const billing = createMemoryBilling();
-  const team = createTeam({ db: h.db, auth, billing, mail: { storage, secrets: createSecretBox("m".repeat(32)), transport, oauth, anyPort: true }, calendars });
+  const team = createTeam({ db: h.db, auth, billing, mail: { storage, secrets: createSecretBox("m".repeat(32)), transport, oauth, anyPort: true }, calendars, calls });
   return {
     ...h,
     team,

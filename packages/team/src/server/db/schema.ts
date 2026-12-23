@@ -85,6 +85,18 @@ export const shares = pgTable(
   (t) => [primaryKey({ columns: [t.kind, t.entityId, t.channelId] }), index("team_shares_channel_idx").on(t.channelId)],
 );
 
+/** Calls under way. One is held in a channel or event, and has its ID. */
+export const calls = pgTable("team_calls", {
+  id: text("id").primaryKey(),
+  workspaceId: workspace(),
+  kind: text("kind").notNull(),
+  startedBy: text("started_by").notNull(),
+  createdAt: created(),
+  /** When someone was last known to be in it. */
+  seenAt: at("seen_at").notNull().defaultNow(),
+});
+export type CallRow = typeof calls.$inferSelect;
+
 /** A saved way of looking at tasks, shared with everyone. "Mine" in one means whoever is looking. */
 export const taskViews = pgTable(
   "team_task_views",
