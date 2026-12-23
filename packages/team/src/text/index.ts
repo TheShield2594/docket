@@ -32,7 +32,7 @@ export function findMentions(text: string): Mention[] {
 /** The text as one plain line, for previews and notifications. */
 export function plainText(text: string, max = 160): string {
   const flat = text
-    .replace(new RegExp(MENTION, "g"), "@$1")
+    .replace(new RegExp(MENTION, "g"), (_, label: string, kind: string) => (kind === "user" ? `@${label}` : label))
     .replace(/^\s*(?:#{1,4}|>|[-*]|\d+\.)\s+(?:\[[ xX]\]\s+)?/gm, "")
     .replace(/[*`]+/g, "")
     .replace(/\s+/g, " ")

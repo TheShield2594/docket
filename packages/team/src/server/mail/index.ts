@@ -121,7 +121,7 @@ export function createMail(core: Core, { storage, secrets, transport, anyPort = 
   const canSeeBox = (s: Session) => and(eq(mailboxes.workspaceId, s.workspaceId), or(isNull(mailboxes.ownerId), eq(mailboxes.ownerId, s.user.id)));
   const audience = (b: MailboxRow) => (b.ownerId ? [b.ownerId] : undefined);
   const find = (tx: Tx) => tx.select({ t: mailThreads, b: mailboxes }).from(mailThreads).innerJoin(mailboxes, eq(mailboxes.id, mailThreads.mailboxId));
-  const ref = ({ t, b }: { t: MailThreadRow; b: MailboxRow }): EntityRef => ({ kind: "thread", id: t.id, title: t.subject, detail: `Mail · ${b.name}`, href: `/mail/${t.id}` });
+  const ref = ({ t, b }: { t: MailThreadRow; b: MailboxRow }): EntityRef => ({ kind: "thread", id: t.id, title: t.subject, detail: b.name, href: `/mail/${t.id}` });
   const matching = (q: string) => or(ilike(mailThreads.subject, like(q)), exists(db.select({ x: sql`1` }).from(mailMessages).where(and(eq(mailMessages.threadId, mailThreads.id), or(ilike(mailMessages.text, like(q)), ilike(sql`${mailMessages.from}::text`, like(q)))))));
 
   core.register({

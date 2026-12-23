@@ -20,7 +20,7 @@ export function createNotes(core: Core) {
   const { db } = core;
   const notFound = () => new TeamError("not_found", "That note doesn't exist, or it's private.");
   const visible = (s: Session) => and(eq(notes.workspaceId, s.workspaceId), or(eq(notes.isPrivate, false), eq(notes.createdBy, s.user.id)));
-  const ref = (n: Pick<NoteRow, "id" | "title" | "isPrivate">): EntityRef => ({ kind: "note", id: n.id, title: n.title, detail: n.isPrivate ? "Private note" : "Note", href: `/notes/${n.id}` });
+  const ref = (n: Pick<NoteRow, "id" | "title" | "isPrivate">): EntityRef => ({ kind: "note", id: n.id, title: n.title, detail: n.isPrivate ? "Private" : undefined, href: `/notes/${n.id}` });
   const audience = (n: NoteRow) => (n.isPrivate ? [n.createdBy] : undefined);
 
   core.register({

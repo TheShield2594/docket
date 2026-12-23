@@ -18,7 +18,7 @@ export function createEvents(core: Core) {
   const { db } = core;
   const notFound = () => new TeamError("not_found", "That event doesn't exist, or it's in another workspace.");
   const mine = (s: Session, id: string) => and(eq(events.id, id), eq(events.workspaceId, s.workspaceId));
-  const ref = (e: EventRow): EntityRef => ({ kind: "event", id: e.id, title: e.title, detail: `Event · ${e.startsAt.toISOString().slice(0, 10)}`, href: `/calendar/${e.id}` });
+  const ref = (e: EventRow): EntityRef => ({ kind: "event", id: e.id, title: e.title, detail: e.startsAt.toISOString().slice(0, 10), href: `/calendar/${e.id}` });
 
   core.register({
     kind: "event",

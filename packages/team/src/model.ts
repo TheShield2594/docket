@@ -4,6 +4,9 @@
 export const TEAM_KINDS = ["task", "note", "message", "channel", "thread", "contact", "event"] as const;
 export type TeamKind = (typeof TEAM_KINDS)[number];
 
+/** What a kind is called on screen. */
+export const kindLabel = (kind: string): string => ({ thread: "mail", user: "person" })[kind] ?? kind;
+
 /** Something you can point at from anywhere, as one particular person may see it. */
 export interface EntityRef {
   kind: string;
