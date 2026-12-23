@@ -3,8 +3,9 @@ import Link from "next/link";
 import { Flash } from "@/app/(platform)/flash";
 import { orNotFound, requireSession } from "@/lib/guard";
 import { auth, formsService, inbox } from "@/lib/platform";
-import { humanise, shortDate, standing } from "./labels";
+import { humanise, shortDate } from "./labels";
 import "./inbox.css";
+import { TriageTable } from "./triage";
 
 export const metadata: Metadata = { title: "Docket" };
 export const dynamic = "force-dynamic";
@@ -41,7 +42,8 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
     { id: "closed", label: "Closed" },
     { id: "all", label: "All" },
   ];
-  const canExport = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role !== "viewer";
+  const canEdit = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role !== "viewer";
+  const canExport = canEdit;
   const exportHref = (format: "csv" | "json") => {
     const p = new URLSearchParams({ format, group });
     if (assignee) p.set("assignee", assignee);
@@ -123,7 +125,12 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
       {result.rows.length === 0 ? (
         <div className="empty">
           {result.counts.all === 0 && !filtered ? (
-            <p>No responses yet. They appear here as soon as someone submits a published form.</p>
+            <>
+              <p>No responses yet. They appear here as soon as someone submits a published form.</p>
+              <p className="ib-empty-keys">
+                Press <kbd>?</kbd> for all shortcuts. With responses here: <kbd>j</kbd>/<kbd>k</kbd> move, <kbd>o</kbd> open, <kbd>x</kbd> select{canEdit ? <>, <kbd>e</kbd> close</> : null}.
+              </p>
+            </>
           ) : (
             <>
               <p>Nothing matches here.</p>
@@ -131,53 +138,34 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
                 {filtered && <Link href={href({ assignee: undefined, q: undefined, page: undefined })}>Clear the filters</Link>}
                 {group !== "all" && (result.counts.all ?? 0) > 0 && <Link href={href({ group: "all", page: undefined })}>Look in all {result.counts.all}</Link>}
               </p>
+              <p className="ib-empty-keys">
+                Press <kbd>?</kbd> for all shortcuts. With responses here: <kbd>j</kbd>/<kbd>k</kbd> move, <kbd>o</kbd> open, <kbd>x</kbd> select{canEdit ? <>, <kbd>e</kbd> close</> : null}.
+              </p>
             </>
           )}
         </div>
       ) : (
         <>
-          <table className="ib-table">
-            <caption className="sr-only">
-              {result.total} {result.total === 1 ? "response" : "responses"}, newest first
-            </caption>
-            <thead>
-              <tr>
-                <th scope="col">Where it stands</th>
-                <th scope="col">Respondent</th>
-                <th scope="col">Reference</th>
-                {!formId && <th scope="col">Form</th>}
-                <th scope="col">Assigned to</th>
-                <th scope="col">Submitted</th>
-              </tr>
-            </thead>
-            <tbody>
-              {result.rows.map((r) => {
-                const s = standing(r);
-                return (
-                  <tr key={r.id}>
-                    <td className="ib-standing-cell">
-                      <span className="ib-standing">
-                        <span className={`ib-shape ib-shape--${s.shape}`} aria-hidden="true" />
-                        {s.text}
-                        {r.overLimit && <span className="ib-tag">over limit</span>}
-                      </span>
-                    </td>
-                    <td className="ib-who">
-                      <Link href={`/docket/responses/${r.id}`} className="ib-open">
-                        {r.summary || "No name given"}
-                      </Link>
-                    </td>
-                    <td className="tag">{r.reference}</td>
-                    {!formId && <td className="ib-form">{r.formTitle}</td>}
-                    <td className={r.assigneeName ? undefined : "ib-none"}>{r.assigneeName ?? "Nobody"}</td>
-                    <td>
-                      <time dateTime={r.submittedAt.toISOString()}>{shortDate(r.submittedAt)}</time>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+          <TriageTable
+            canEdit={canEdit}
+            currentUserId={session.user.id}
+            showForm={!formId}
+            rows={result.rows.map((r) => ({
+              id: r.id,
+              reference: r.reference,
+              formTitle: r.formTitle,
+              status: r.status,
+              firstStage: r.firstStage,
+              outcome: r.outcome,
+              closed: r.closed,
+              assigneeId: r.assigneeId,
+              assigneeName: r.assigneeName,
+              summary: r.summary,
+              overLimit: r.overLimit,
+              submittedAt: r.submittedAt.toISOString(),
+              submittedLabel: shortDate(r.submittedAt),
+            }))}
+          />
           {formId && canExport && (
             <p className="ib-export note">
               Download these {result.total}: <a href={exportHref("csv")}>CSV</a> · <a href={exportHref("json")}>JSON</a>. Columns are named by question ID. Each

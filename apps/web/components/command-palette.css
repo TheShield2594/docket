@@ -1,0 +1,32 @@
+/* Command palette and shortcut sheet. Kept beside the component so the shared
+   team stylesheet stays untouched. */
+.cmdk { width: min(680px, calc(100vw - 32px)); max-height: min(70vh, 560px); margin: 12vh auto auto; padding: 0; display: flex; flex-direction: column; overflow: hidden; background: #141515; color: var(--text); border: 1px solid var(--line); border-radius: 2px; box-shadow: 0 24px 80px rgb(0 0 0 / 50%); }
+.cmdk:not([open]) { display: none; }
+.cmdk__search { display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--hair); }
+.cmdk__search input { flex: 1; min-width: 0; width: 100%; height: 52px; border: 0; background: none; padding: 0 16px; font-size: 16px; outline-offset: -2px; }
+.cmdk__status { flex: none; padding-right: 16px; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.cmdk__status--error { color: var(--bad); }
+.cmdk__list { flex: 1; min-height: 0; overflow-y: auto; padding: 6px; }
+.cmdk__empty { margin: 0; padding: 16px 10px; color: var(--muted); font-size: 14px; }
+.cmdk__group + .cmdk__group { margin-top: 4px; }
+.cmdk__group-title { padding: 8px 8px 4px; font-family: var(--mono); font-size: 11px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+.cmdk__item { display: flex; align-items: baseline; gap: 10px; padding: 8px; border-radius: 2px; cursor: pointer; font-size: 14px; }
+.cmdk__item[aria-selected="true"] { background: #2a2c2b; }
+.cmdk__kind { width: 62px; flex: none; font-family: var(--mono); font-size: 12px; color: var(--faint); }
+.cmdk__title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cmdk__detail { margin-left: auto; max-width: 45%; color: var(--muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cmdk__item[aria-selected="true"] .cmdk__kind, .cmdk__item[aria-selected="true"] .is-done { color: var(--muted); }
+.cmdk__shortcut { margin-left: auto; flex: none; }
+.cmdk__hint { display: flex; flex-wrap: wrap; gap: 16px; border-top: 1px solid var(--hair); padding: 8px 12px; color: var(--muted); font-size: 12px; }
+.cmdk__hint kbd { margin-right: 2px; }
+
+.cmdk-help { width: min(660px, calc(100vw - 32px)); max-height: min(80vh, 640px); margin: 10vh auto auto; padding: 24px; overflow-y: auto; }
+.cmdk-help:not([open]) { display: none; }
+.cmdk-help h2 { margin: 0 0 16px; }
+.cmdk-help__cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0 32px; margin-bottom: 16px; }
+.cmdk-help dl { margin: 0; }
+.cmdk-help dl div { display: flex; gap: 12px; padding: 5px 0; }
+.cmdk-help dt { flex: none; min-width: 76px; }
+.cmdk-help dd { margin: 0; color: var(--muted); font-size: 14px; }
+.cmdk-help__check { display: flex; align-items: center; gap: 8px; min-height: 28px; font-size: 14px; }
+.cmdk-help form { margin-top: 16px; }

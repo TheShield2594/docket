@@ -78,3 +78,51 @@ export async function removeResponse(id: string, data: FormData) {
   revalidatePath("/docket/responses");
   redirect(`/docket/responses?notice=${encodeURIComponent("The response was deleted.")}`);
 }
+
+export interface BulkResult {
+  notice?: string;
+  error?: string;
+}
+
+function count(n: number, noun: string): string {
+  return `${n} ${noun}${n === 1 ? "" : "s"}`;
+}
+
+/** Closes the chosen responses in the inbox list without leaving it. */
+export async function closeSelected(ids: string[]): Promise<BulkResult> {
+  const session = await requireSession();
+  try {
+    const { changed, skipped } = await inbox().closeMany(session, ids);
+    revalidatePath("/docket/responses");
+    if (!changed.length) return { notice: "Nothing to close there." };
+    return { notice: skipped.length ? `Closed ${count(changed.length, "response")}. ${count(skipped.length, "response")} already closed.` : `Closed ${count(changed.length, "response")}.` };
+  } catch (e) {
+    return { error: messageOf(e) };
+  }
+}
+
+/** Reopens the chosen responses in the inbox list without leaving it. */
+export async function reopenSelected(ids: string[]): Promise<BulkResult> {
+  const session = await requireSession();
+  try {
+    const { changed, skipped } = await inbox().reopenMany(session, ids);
+    revalidatePath("/docket/responses");
+    if (!changed.length) return { notice: "Nothing to reopen there." };
+    return { notice: skipped.length ? `Reopened ${count(changed.length, "response")}. ${count(skipped.length, "response")} were already open.` : `Reopened ${count(changed.length, "response")}.` };
+  } catch (e) {
+    return { error: messageOf(e) };
+  }
+}
+
+/** Assigns the chosen responses to the signed-in person from the inbox list. */
+export async function assignSelectedToMe(ids: string[]): Promise<BulkResult> {
+  const session = await requireSession();
+  try {
+    const { changed } = await inbox().assignMany(session, ids, session.user.id);
+    revalidatePath("/docket/responses");
+    if (!changed.length) return { notice: "Those are already assigned to you." };
+    return { notice: `Assigned ${count(changed.length, "response")} to you.` };
+  } catch (e) {
+    return { error: messageOf(e) };
+  }
+}

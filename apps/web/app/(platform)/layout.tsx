@@ -1,8 +1,10 @@
 import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
-import { Commands, Live, Nav, type NavEntry } from "@/components/shell";
+import { Commands } from "@/components/command-palette";
+import { Live, Nav, type NavEntry } from "@/components/shell";
 import { currentSession, modules, team } from "@/lib/platform";
 import "./platform.css";
+import "@/components/command-palette.css";
 import "./team.css";
 
 export const metadata: Metadata = { title: { default: "Platform", template: "%s · Platform" }, robots: { index: false } };

@@ -346,6 +346,75 @@ export function createInboxService({ db, auth }: { db: Database; auth: Auth }) {
       });
     },
 
+    /** Closes several responses in one transaction; already-closed or missing ones are skipped. */
+    async closeMany(session: Session | null, ids: string[]) {
+      const s = allow(session, "editor");
+      const wanted = [...new Set(ids)].slice(0, 200);
+      return db.transaction(async (tx) => {
+        const changed: string[] = [];
+        const skipped: string[] = [];
+        const at = new Date();
+        for (const id of wanted) {
+          const [row] = await tx.select().from(responses).where(mine(s, id)).for("update");
+          if (!row || row.closedAt) {
+            skipped.push(id);
+            continue;
+          }
+          await tx.update(responses).set({ closedAt: at, updatedAt: at }).where(eq(responses.id, id));
+          await tx.insert(responseActivity).values({ id: newId("act"), responseId: id, at, actorType: "user", actorId: s.user.id, type: "closed", detail: {} });
+          changed.push(id);
+        }
+        return { changed, skipped };
+      });
+    },
+
+    /** Reopens several responses in one transaction; already-open or missing ones are skipped. */
+    async reopenMany(session: Session | null, ids: string[]) {
+      const s = allow(session, "editor");
+      const wanted = [...new Set(ids)].slice(0, 200);
+      return db.transaction(async (tx) => {
+        const changed: string[] = [];
+        const skipped: string[] = [];
+        const at = new Date();
+        for (const id of wanted) {
+          const [row] = await tx.select().from(responses).where(mine(s, id)).for("update");
+          if (!row || !row.closedAt) {
+            skipped.push(id);
+            continue;
+          }
+          await tx.update(responses).set({ closedAt: null, updatedAt: at }).where(eq(responses.id, id));
+          await tx.insert(responseActivity).values({ id: newId("act"), responseId: id, at, actorType: "user", actorId: s.user.id, type: "reopened", detail: {} });
+          changed.push(id);
+        }
+        return { changed, skipped };
+      });
+    },
+
+    /** Assigns several responses to one workspace member (or nobody), in one transaction. */
+    async assignMany(session: Session | null, ids: string[], userId: string | null) {
+      const s = allow(session, "editor");
+      if (userId && !auth.listWorkspaceMembers(s.workspaceId).some((m) => m.user.id === userId)) {
+        throw new InboxError("invalid", "That person isn't in this workspace.");
+      }
+      const wanted = [...new Set(ids)].slice(0, 200);
+      return db.transaction(async (tx) => {
+        const changed: string[] = [];
+        const skipped: string[] = [];
+        const at = new Date();
+        for (const id of wanted) {
+          const [row] = await tx.select().from(responses).where(mine(s, id)).for("update");
+          if (!row || row.assigneeId === userId) {
+            skipped.push(id);
+            continue;
+          }
+          await tx.update(responses).set({ assigneeId: userId, updatedAt: at }).where(eq(responses.id, id));
+          await tx.insert(responseActivity).values({ id: newId("act"), responseId: id, at, actorType: "user", actorId: s.user.id, type: "assigned", detail: { from: row.assigneeId, to: userId } });
+          changed.push(id);
+        }
+        return { changed, skipped };
+      });
+    },
+
     /** Internal notes are for the team. They are never shown to the respondent. */
     async addNote(session: Session | null, id: string, body: string) {
       const s = allow(session, "editor");
