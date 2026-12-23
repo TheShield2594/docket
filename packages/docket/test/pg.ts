@@ -20,7 +20,9 @@ export async function testDb(): Promise<TestDb | null> {
   const admin = new pg.Client({ connectionString: adminUrl });
   try {
     await admin.connect();
-  } catch {
+  } catch (e) {
+    // Skipped tests would look like passing ones there.
+    if (process.env.CI) throw e;
     console.warn(`Skipping database tests: no PostgreSQL at ${adminUrl.replace(/:[^:@/]+@/, ":***@")}.`);
     return null;
   }
