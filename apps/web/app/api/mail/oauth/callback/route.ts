@@ -11,7 +11,7 @@ export async function GET(request: Request) {
   const ticket = jar.get(SIGN_IN_COOKIE)?.value;
   jar.delete({ name: SIGN_IN_COOKIE, path: "/api/mail/oauth" });
   const session = await currentSession();
-  if (!session) redirect("/dev/sign-in");
+  if (!session) redirect("/sign-in");
   let to = "/mail/settings?connected=1";
   try {
     await team().mail.finishSignIn(session, ticket, { state: q.get("state"), code: q.get("code"), error: q.get("error") });

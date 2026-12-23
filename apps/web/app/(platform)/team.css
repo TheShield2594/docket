@@ -571,3 +571,5 @@ html[data-pane] .side > :not(dialog), html[data-pane] .skip { display: none; }
 .guests__link { overflow-wrap: anywhere; }
 .guests__link input, .guests__link button { min-width: 0; justify-self: stretch; text-align: center; }
 .guests__link + .fields { margin-top: 16px; }
+
+.sign-in { max-width: 360px; }

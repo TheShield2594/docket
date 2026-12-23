@@ -3,10 +3,13 @@
  *
  * STAND-IN: `createDevAuth` signs a cookie naming one of a few seeded users,
  * so you can switch between people while developing (e.g. to try assigning a
- * response). It refuses to start in production. Modules depend only on the
- * `Auth` interface.
+ * response). It refuses to start in production, where people sign in with a
+ * password (see people.ts). Modules depend only on the `Auth` interface.
  */
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { createPeopleAuth, type PeopleAuth } from "./people";
+
+export * from "./people";
 
 export type Role = "viewer" | "editor" | "admin";
 
@@ -41,7 +44,7 @@ export interface Auth {
   listWorkspaceMembers(workspaceId: string): Member[];
 }
 
-const RANK: Record<Role, number> = { viewer: 0, editor: 1, admin: 2 };
+export const RANK: Record<Role, number> = { viewer: 0, editor: 1, admin: 2 };
 
 export const SESSION_COOKIE = "platform_session";
 
@@ -62,7 +65,7 @@ export interface DevAuth extends Auth {
 
 export function createDevAuth(options: DevAuthOptions): DevAuth {
   const env = "env" in options ? options.env : process.env.NODE_ENV;
-  if (env === "production" && !options.allowInProduction) throw new Error("The development sign-in stand-in can't run in production. Connect the platform's real auth.");
+  if (env === "production" && !options.allowInProduction) throw new Error("The development sign-in stand-in can't run in production. Set PLATFORM_PEOPLE_FILE: see docs/docker.md.");
   if (options.secret.length < 32) throw new Error("The session secret must be at least 32 characters.");
 
   const sign = (userId: string) => createHmac("sha256", options.secret).update(userId).digest("base64url");
@@ -97,6 +100,14 @@ export function createDevAuth(options: DevAuthOptions): DevAuth {
       return options.members.filter((m) => m.workspaceId === workspaceId);
     },
   };
+}
+
+/** People from a file if there's a setting for one, and otherwise the stand-in. The same for the web app and the worker. */
+export function authFromEnv(env: Record<string, string | undefined>): PeopleAuth | DevAuth {
+  const secret = env.SESSION_SECRET;
+  if (!secret) throw new Error("SESSION_SECRET isn't set.");
+  if (env.PLATFORM_PEOPLE_FILE) return createPeopleAuth({ secret, file: env.PLATFORM_PEOPLE_FILE });
+  return createDevAuth({ secret, members: devMembers, env: env.NODE_ENV, allowInProduction: env.PLATFORM_DEV_AUTH === "allow" });
 }
 
 /** Seeded people for development: one workspace with a caseworker team. */

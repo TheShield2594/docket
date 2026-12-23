@@ -11,7 +11,7 @@
  * Run it beside the web app, as a service: `pnpm --filter web worker`.
  * Several can run at once; no message is sent twice, and no calendar is synced by two.
  */
-import { createDevAuth, devMembers } from "@platform/auth";
+import { authFromEnv } from "@platform/auth";
 import { createMemoryBilling } from "@platform/billing";
 import { connect } from "@platform/db";
 import { createOutbox } from "@platform/docket/server";
@@ -28,7 +28,8 @@ const need = (name: string): string => {
 
 const h = connect({ url: need("DATABASE_URL"), max: 5 });
 // Only used to look up who to notify.
-const auth = createDevAuth({ secret: need("SESSION_SECRET"), members: devMembers, allowInProduction: process.env.PLATFORM_DEV_AUTH === "allow" });
+need("SESSION_SECRET");
+const auth = authFromEnv(process.env);
 const mail = mailFromEnv(process.env);
 const docketMail = mail && createOutbox({ db: h.db, auth, mail, baseUrl: need("APP_URL"), secret: need("MAIL_SECRET") });
 const team = createTeam({

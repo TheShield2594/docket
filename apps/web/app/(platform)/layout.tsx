@@ -46,7 +46,7 @@ export default async function PlatformLayout({ children }: { children: ReactNode
             <nav aria-label="Apps">
               <Nav items={items} />
             </nav>
-            <span className="side__who">{session ? <a href="/dev/sign-in">{session.user.name}</a> : <a href="/dev/sign-in">Sign in</a>}</span>
+            <span className="side__who">{session ? <a href="/sign-in">{session.user.name}</a> : <a href="/sign-in">Sign in</a>}</span>
           </header>
           <main id="main" tabIndex={-1}>
             {children}

@@ -1,5 +1,5 @@
 import "server-only";
-import { createDevAuth, devMembers, SESSION_COOKIE, type Session } from "@platform/auth";
+import { authFromEnv, SESSION_COOKIE, type Session } from "@platform/auth";
 import { createMemoryBilling } from "@platform/billing";
 import { ModuleRegistry } from "@platform/core";
 import { connect, type DbHandle } from "@platform/db";
@@ -51,15 +51,8 @@ export const live = (): LiveBus => (g.__platformLive ??= createLiveBus(database(
 
 export const modules = [...teamModules, docketModule].reduce((r, m) => r.register(m), new ModuleRegistry());
 
-let authInstance: ReturnType<typeof createDevAuth> | undefined;
-export function auth() {
-  authInstance ??= createDevAuth({
-    secret: required("SESSION_SECRET"),
-    members: devMembers,
-    allowInProduction: process.env.PLATFORM_DEV_AUTH === "allow",
-  });
-  return authInstance;
-}
+let authInstance: ReturnType<typeof authFromEnv> | undefined;
+export const auth = () => (authInstance ??= authFromEnv(process.env));
 
 export const billing = createMemoryBilling();
 
@@ -192,6 +185,8 @@ export const spamGuard = {
   bookings: spam.createRateLimiter(),
   /** What guests of a channel say, by guest. */
   guests: spam.createRateLimiter(),
+  /** Signing in, by visitor, and by visitor and address. */
+  signIns: spam.createRateLimiter(),
   replay: spam.createReplayGuard(),
 };
 

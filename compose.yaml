@@ -1,0 +1,86 @@
+# The whole platform on one server: see docs/docker.md.
+name: docket
+
+x-app: &app
+  image: docket
+  # Settings from .env, including optional ones such as mail and calls. Those below come first.
+  env_file: .env
+  init: true
+  restart: unless-stopped
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+  volumes: ["data:/data"]
+  environment: &env
+    DATABASE_URL: postgres://docket:${POSTGRES_PASSWORD:?Run docker/setup.sh first}@db:5432/docket
+    NODE_ENV: production
+    STORAGE_DIR: /data/files
+    PLATFORM_PEOPLE_FILE: /data/people.json
+    # Nobody may be able to sign in without a password here.
+    PLATFORM_DEV_AUTH: ""
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: docket
+      POSTGRES_DB: docket
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run docker/setup.sh first}
+    volumes: ["db:/var/lib/postgresql/data"]
+    healthcheck:
+      # By address: while it's first set up it only answers on its socket.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U docket -d docket"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+
+  migrate:
+    <<: *app
+    build: .
+    command: migrate
+    restart: "no"
+    depends_on:
+      db: { condition: service_healthy }
+
+  web:
+    <<: *app
+    command: web
+    # Only from this machine. Others come in through Caddy, or a proxy of your own.
+    ports: ["127.0.0.1:${PORT:-3000}:3000"]
+    depends_on: &ready
+      db: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+
+  worker:
+    <<: *app
+    command: worker
+    depends_on: *ready
+
+  clean-up:
+    <<: *app
+    command: clean-up
+    depends_on: *ready
+
+  caddy:
+    image: caddy:2-alpine
+    profiles: [https]
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+    ports: ["80:80", "443:443", "443:443/udp"]
+    volumes:
+      - ./docker/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy:/data
+    depends_on:
+      web: { condition: service_healthy }
+
+volumes:
+  db:
+  data:
+  caddy:
