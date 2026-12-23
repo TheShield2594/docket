@@ -262,9 +262,11 @@ export function createCalendars(core: Core, { secrets, oauth: options }: { secre
     try {
       await apply(c, s, await ask(c, (t) => api.update(t, e.externalId!, fields, e.remote!.etag)), sent);
     } catch (x) {
-      if (!again || !(x instanceof CalendarProblem) || x.kind !== "changed") throw x;
-      // Changed there since we read it, and ours was refused, so nothing there is ours. Take that in first, so theirs wins, then send what's left.
+      if (!(x instanceof CalendarProblem) || x.kind !== "changed") throw x;
+      // Changed there since we read it, and ours was refused, so nothing there is ours.
       await guarded(c, (tx) => tx.update(events).set({ sending: null }).where(eq(events.id, e.id)));
+      if (!again) throw x;
+      // Take that in first, so theirs wins, then send what's left.
       await apply(c, s, await ask(c, (t) => api.get(t, e.externalId!)));
       const [now] = await db.select().from(events).where(and(eq(events.id, e.id), inCalendar(c), dirty));
       if (now) await sendChange(c, s, api, now, false);

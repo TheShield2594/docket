@@ -282,6 +282,22 @@ describe.skipIf(!h).each(["google", "microsoft"] as const)("a connected %s calen
       await sync();
       expect(theirs.title).toBe("Both");
       expect((await team.events.get(maria, e.id)).event.title).toBe("Both");
+      // Nor when it's refused twice in a row.
+      await change(e.id, { title: "Twice" });
+      site.next.push(
+        { method: "PATCH", answer: () => void touch(theirs, { body: "x" }) },
+        {
+          method: "PATCH",
+          answer: async () => {
+            touch(theirs, { title: "Twice" });
+            await change(e.id, { title: "Newest" });
+          },
+        },
+      );
+      await sync();
+      await sync();
+      expect(theirs.title).toBe("Twice");
+      expect((await team.events.get(maria, e.id)).event.title).toBe("Twice");
       await team.events.remove(maria, e.id);
       await sync();
     });
