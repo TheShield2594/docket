@@ -319,6 +319,8 @@ export const mailMessages = pgTable(
     nextAttemptAt: at("next_attempt_at"),
     /** The member who wrote it, for outgoing mail. */
     authorId: text("author_id"),
+    /** An invitation sent along with it. */
+    calendar: jsonb("calendar").$type<{ method: "REQUEST" | "CANCEL"; ics: string }>(),
   },
   (t) => [
     uniqueIndex("team_mail_messages_id_key").on(t.mailboxId, t.messageId),
@@ -368,10 +370,59 @@ export const events = pgTable(
     startsAt: at("starts_at").notNull(),
     endsAt: at("ends_at").notNull(),
     attendees: jsonb("attendees").$type<string[]>().notNull().default([]),
+    /** Whose clock a repeating event keeps to. */
+    tz: text("tz").notNull().default("UTC"),
+    /** An iCalendar RRULE. This row is then the first time, and stands for them all. */
+    rule: text("rule"),
+    /** When the last time ends. Null when it doesn't repeat. */
+    seriesEndsAt: at("series_ends_at"),
+    /** When times that were removed would have started. */
+    exdates: jsonb("exdates").$type<string[]>().notNull().default([]),
+    /** One time of a repeating event that was changed on its own, and when it was going to start. */
+    seriesId: text("series_id").references((): AnyPgColumn => events.id, { onDelete: "cascade" }),
+    slot: at("slot"),
+    /** How calendars elsewhere know it. */
+    uid: text("uid").notNull(),
+    /** Goes up with every change guests are told about. */
+    sequence: integer("sequence").notNull().default(0),
+    /** What `sequence` was when it last moved. Answers from before that are out of date. */
+    movedSequence: integer("moved_sequence").notNull().default(0),
+    /** Where invitations go out from, once someone outside is invited. */
+    mailboxId: text("mailbox_id").references(() => mailboxes.id, { onDelete: "set null" }),
     createdBy: text("created_by").notNull(),
     createdAt: created(),
   },
-  (t) => [index("team_events_time_idx").on(t.workspaceId, t.startsAt), check("team_events_order", sql`${t.endsAt} > ${t.startsAt}`)],
+  (t) => [
+    index("team_events_time_idx").on(t.workspaceId, t.startsAt),
+    index("team_events_series_idx").on(t.workspaceId, t.seriesEndsAt).where(sql`${t.rule} IS NOT NULL`),
+    uniqueIndex("team_events_slot_key").on(t.seriesId, t.slot),
+    index("team_events_uid_idx").on(t.uid),
+    check("team_events_order", sql`${t.endsAt} > ${t.startsAt}`),
+    check("team_events_slot", sql`(${t.seriesId} IS NULL) = (${t.slot} IS NULL) AND (${t.seriesId} IS NULL OR ${t.rule} IS NULL)`),
+    check("team_events_rule", sql`(${t.rule} IS NULL) = (${t.seriesEndsAt} IS NULL)`),
+  ],
+);
+
+export const GUEST_STATUSES = ["asked", "accepted", "tentative", "declined"] as const;
+export type GuestStatus = (typeof GUEST_STATUSES)[number];
+
+/** People outside the workspace, invited by mail to an event and all its times. */
+export const eventGuests = pgTable(
+  "team_event_guests",
+  {
+    eventId: text("event_id").notNull().references(() => events.id, { onDelete: "cascade" }),
+    /** Lowercase. */
+    email: text("email").notNull(),
+    name: text("name").notNull().default(""),
+    status: text("status", { enum: GUEST_STATUSES }).notNull().default("asked"),
+    /** When they answered, by their own calendar. */
+    answeredAt: at("answered_at"),
+    /** Answers for single times of a repeating event, by when the time was going to start. */
+    slots: jsonb("slots").$type<Record<string, { status: GuestStatus; at: string }>>().notNull().default({}),
+    /** The conversation their invitation started. */
+    threadId: text("thread_id").references(() => mailThreads.id, { onDelete: "set null" }),
+  },
+  (t) => [primaryKey({ columns: [t.eventId, t.email] })],
 );
 
 /* ---- Across apps ---- */
@@ -392,7 +443,7 @@ export const links = pgTable(
   (t) => [primaryKey({ columns: [t.fromKind, t.fromId, t.toKind, t.toId, t.source] }), index("team_links_to_idx").on(t.workspaceId, t.toKind, t.toId)],
 );
 
-export const NOTIFICATION_TYPES = ["mention", "assigned", "comment", "reply", "dm", "mail", "invited"] as const;
+export const NOTIFICATION_TYPES = ["mention", "assigned", "comment", "reply", "dm", "mail", "invited", "answered"] as const;
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
 
 export const notifications = pgTable(
@@ -435,4 +486,5 @@ export type MailMessageRow = typeof mailMessages.$inferSelect;
 export type MailAttachmentRow = typeof mailAttachments.$inferSelect;
 export type ContactRow = typeof contacts.$inferSelect;
 export type EventRow = typeof events.$inferSelect;
+export type EventGuestRow = typeof eventGuests.$inferSelect;
 export type NotificationRow = typeof notifications.$inferSelect;

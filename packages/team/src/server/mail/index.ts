@@ -85,6 +85,18 @@ interface Incoming {
   sentAt: Date;
   attachments: { name: string; mimeType: string; content: Uint8Array }[];
 }
+/** A message for the outbox. */
+interface Outgoing {
+  to: MailAddress[];
+  cc?: MailAddress[] | undefined;
+  subject: string;
+  text: string;
+  /** Carries on this thread, which must be in the same mailbox. */
+  threadId?: string | null | undefined;
+  calendar?: MailMessageRow["calendar"] | undefined;
+}
+/** Told about calendar files that arrive. True if it was an answer to an invitation, and is dealt with. */
+export type AnswerHandler = (tx: Tx, box: MailboxRow, from: string, file: string, sentAt: Date) => Promise<boolean>;
 
 const PORTS = { imap: [143, 993], smtp: [25, 465, 587, 2525] };
 const MAX_ATTEMPTS = 6;
@@ -93,6 +105,7 @@ const MAX_HTML = 2_000_000;
 export const SIGN_IN_MINUTES = 15;
 /** An access token this close to its end is replaced before use. */
 const FRESH_MS = 5 * 60_000;
+const isCalendar = (a: { name: string; mimeType: string }) => /^(text\/calendar|application\/ics)/i.test(a.mimeType) || /\.ics$/i.test(a.name);
 const noNul = (s: string) => s.replaceAll("\0", "");
 
 /** Splits "Ada <ada@x.org>, bob@y.org". Throws on anything that isn't an address. */
@@ -159,6 +172,8 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
     search: async (s, q, limit) => (q ? (await find(db).where(and(canSeeBox(s), matching(q))).orderBy(desc(mailThreads.lastAt)).limit(limit)).map(ref) : []),
   });
 
+  let onAnswer: AnswerHandler | undefined;
+
   async function mustSeeBox(tx: Tx, s: Session, id: string): Promise<MailboxRow> {
     const [b] = await tx.select().from(mailboxes).where(and(eq(mailboxes.id, id), canSeeBox(s)));
     if (!b) throw new TeamError("not_found", "That mailbox doesn't exist, or you can't see it.");
@@ -191,9 +206,10 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
       const [dup] = await tx.select({ id: mailMessages.id }).from(mailMessages).where(and(eq(mailMessages.mailboxId, box.id), eq(mailMessages.messageId, m.messageId)));
       if (dup) return false;
 
-      const [parent] = m.references.length ? await tx.select({ threadId: mailMessages.threadId }).from(mailMessages).where(and(eq(mailMessages.mailboxId, box.id), inArray(mailMessages.messageId, m.references))).limit(1) : [];
+      const [parent] = m.references.length ? await tx.select({ threadId: mailMessages.threadId, unread: mailThreads.unread }).from(mailMessages).innerJoin(mailThreads, eq(mailThreads.id, mailMessages.threadId)).where(and(eq(mailMessages.mailboxId, box.id), inArray(mailMessages.messageId, m.references))).limit(1) : [];
       const snippet = m.text.replace(/\s+/g, " ").trim().slice(0, 200);
       const threadId = parent?.threadId ?? newId("thr");
+      const wasUnread = parent?.unread ?? false;
       let thread: MailThreadRow;
       if (parent) {
         const [t] = await tx
@@ -208,7 +224,12 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
       }
       await tx.insert(mailMessages).values({ id, threadId, mailboxId: box.id, messageId: m.messageId, references: m.references, from: m.from, to: m.to, cc: m.cc, subject: m.subject, text: m.text, sentAt: m.sentAt, state: "received" });
       if (files.length) await tx.insert(mailAttachments).values(files);
-      if (!quiet) {
+      let answered = false;
+      if (onAnswer) for (const a of m.attachments) if (isCalendar(a) && !answered) answered = await onAnswer(tx, box, m.from.address.toLowerCase(), noNul(Buffer.from(a.content).toString("utf8")), m.sentAt);
+      // The event shows the answer, so the mail about it isn't one more thing to read.
+      if (answered && (!parent || !wasUnread)) await tx.update(mailThreads).set({ unread: false }).where(eq(mailThreads.id, threadId));
+      if (answered) await core.emit(tx, { workspaceId: box.workspaceId }, "mail", threadId, audience(box));
+      else if (!quiet) {
         const who = thread.assigneeId ?? box.ownerId;
         const system = { workspaceId: box.workspaceId };
         if (who) await core.notify(tx, system, who, "mail", { kind: "thread", id: threadId }, `${m.from.name || m.from.address}: ${snippet}`);
@@ -309,7 +330,8 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
       to: m.to,
       cc: m.cc,
       subject: m.subject,
-      text: m.text + quote,
+      text: m.calendar ? m.text : m.text + quote,
+      ...(m.calendar ? { icalEvent: { method: m.calendar.method, filename: "invite.ics", content: m.calendar.ics } } : {}),
       ...(m.references.length ? { inReplyTo: m.references.at(-1)!, references: m.references } : {}),
       disableFileAccess: true,
       disableUrlAccess: true,
@@ -325,7 +347,33 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
     if (box) await core.emit(db, box, "mail", m.threadId, audience(box));
   }
 
-  return {
+  /** Puts a message in the outbox, in a new thread or on the end of one. */
+  async function queue(tx: Tx, s: Session, box: MailboxRow, m: Outgoing): Promise<MailMessageRow> {
+    const now = new Date();
+    const snippet = m.text.replace(/\s+/g, " ").trim().slice(0, 200);
+    let subject = m.subject;
+    let references: string[] = [];
+    let threadId = m.threadId;
+    if (threadId) {
+      const earlier = await tx.select({ id: mailMessages.messageId, state: mailMessages.state }).from(mailMessages).where(eq(mailMessages.threadId, threadId)).orderBy(asc(mailMessages.sentAt));
+      const last = earlier.filter((x) => x.state === "received").at(-1) ?? earlier.at(-1);
+      references = [...earlier.map((x) => x.id).filter((x) => x !== last?.id).slice(-49), ...(last ? [last.id] : [])];
+      const [t] = await tx.update(mailThreads).set({ snippet, lastAt: now, unread: false }).where(eq(mailThreads.id, threadId)).returning();
+      subject ||= /^re:/i.test(t!.subject) ? t!.subject : `Re: ${t!.subject}`;
+    } else {
+      threadId = newId("thr");
+      await tx.insert(mailThreads).values({ id: threadId, workspaceId: s.workspaceId, mailboxId: box.id, subject: subject || "(no subject)", snippet, lastAt: now, unread: false });
+    }
+    const id = newId("mms");
+    const [row] = await tx
+      .insert(mailMessages)
+      .values({ id, threadId, mailboxId: box.id, messageId: `<${id.toLowerCase()}@${box.address.split("@")[1]}>`, references, from: { name: box.ownerId ? s.user.name : box.name, address: box.address }, to: m.to, cc: m.cc ?? [], subject, text: m.text, sentAt: now, state: "queued", nextAttemptAt: now, authorId: s.user.id, calendar: m.calendar ?? null })
+      .returning();
+    await core.emit(tx, s, "mail", threadId, audience(box));
+    return row!;
+  }
+
+  const service = {
     async mailboxes(session: Session | null): Promise<MailboxView[]> {
       const s = core.allow(session, "viewer");
       const rows = await db
@@ -545,30 +593,12 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
       const text = noNul(required(input.text, "The message", LIMITS.body * 5));
       return db.transaction(async (tx) => {
         const box = await mustSeeBox(tx, s, input.mailboxId);
-        const now = new Date();
-        const snippet = text.replace(/\s+/g, " ").slice(0, 200);
-        let threadId = input.threadId;
-        let references: string[] = [];
-        let subject = optional(input.subject, "The subject", 500).replace(/[\r\n]+/g, " ");
-        if (threadId) {
-          const { t } = await mustSeeThread(tx, s, threadId);
+        const subject = optional(input.subject, "The subject", 500).replace(/[\r\n]+/g, " ");
+        if (input.threadId) {
+          const { t } = await mustSeeThread(tx, s, input.threadId);
           if (t.mailboxId !== box.id) throw new TeamError("invalid", "Reply from the mailbox the message came to.");
-          const earlier = await tx.select({ id: mailMessages.messageId, state: mailMessages.state }).from(mailMessages).where(eq(mailMessages.threadId, threadId)).orderBy(asc(mailMessages.sentAt));
-          const last = earlier.filter((m) => m.state === "received").at(-1) ?? earlier.at(-1);
-          references = [...earlier.map((m) => m.id).filter((x) => x !== last?.id).slice(-49), ...(last ? [last.id] : [])];
-          subject ||= /^re:/i.test(t.subject) ? t.subject : `Re: ${t.subject}`;
-          await tx.update(mailThreads).set({ snippet, lastAt: now, unread: false }).where(eq(mailThreads.id, threadId));
-        } else {
-          threadId = newId("thr");
-          await tx.insert(mailThreads).values({ id: threadId, workspaceId: s.workspaceId, mailboxId: box.id, subject: subject || "(no subject)", snippet, lastAt: now, unread: false });
         }
-        const id = newId("mms");
-        const [row] = await tx
-          .insert(mailMessages)
-          .values({ id, threadId, mailboxId: box.id, messageId: `<${id.toLowerCase()}@${box.address.split("@")[1]}>`, references, from: { name: box.ownerId ? s.user.name : box.name, address: box.address }, to, cc, subject, text, sentAt: now, state: "queued", nextAttemptAt: now, authorId: s.user.id })
-          .returning();
-        await core.emit(tx, s, "mail", threadId, audience(box));
-        return row!;
+        return queue(tx, s, box, { to, cc, subject, text, threadId: input.threadId });
       });
     },
 
@@ -628,4 +658,17 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
       }
     },
   };
+
+  return {
+    service,
+    /** For the calendar, which sends invitations and hears the answers. */
+    invitations: {
+      queue,
+      mustSeeBox,
+      onAnswer(handler: AnswerHandler) {
+        onAnswer = handler;
+      },
+    },
+  };
 }
+export type Invitations = ReturnType<typeof createMail>["invitations"];

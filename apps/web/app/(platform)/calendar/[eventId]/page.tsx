@@ -1,3 +1,4 @@
+import type { EventScope, GuestView } from "@platform/team/server";
 import type { Metadata } from "next";
 import Link from "@/components/link";
 import { ActionButton } from "@/components/forms";
@@ -12,24 +13,43 @@ import { markSeen } from "../../inbox/actions";
 import { deleteEvent } from "../actions";
 import { EventForm } from "../form";
 
-type Props = { params: Promise<{ eventId: string }> };
+type Props = { params: Promise<{ eventId: string }>; searchParams: Promise<Record<string, string | undefined>> };
 
-export async function generateMetadata({ params }: Props): Promise<Metadata> {
-  return { title: (await orNotFound(team().events.get(await requireSession(), (await params).eventId))).event.title };
+const ANSWERS: Record<GuestView["status"], string> = { asked: "no answer yet", accepted: "coming", tentative: "might come", declined: "not coming" };
+
+async function load({ params, searchParams }: Props) {
+  const session = await requireSession();
+  const { at } = await searchParams;
+  return { session, ...(await orNotFound(team().events.get(session, (await params).eventId, at ? new Date(at) : undefined))) };
 }
 
-export default async function EventPage({ params }: Props) {
-  const session = await requireSession();
-  const { eventId: id } = await params;
-  const [{ event: e, linked }, tz] = await Promise.all([orNotFound(team().events.get(session, id)), timeZone()]);
+export async function generateMetadata(props: Props): Promise<Metadata> {
+  return { title: (await load(props)).event.title };
+}
+
+export default async function EventPage(props: Props) {
+  const [{ session, event: e, series, guests, mailbox, locked, linked }, tz] = await Promise.all([load(props), timeZone()]);
   const members = auth().listWorkspaceMembers(session.workspaceId);
   const role = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role;
+  const boxes = role === "viewer" ? [] : (await team().mail.mailboxes(session)).filter((b) => b.transport === "imap");
   const sameDay = dayOf(e.startsAt, tz) === dayOf(e.endsAt, tz);
+  const month = `/calendar?month=${dayOf(e.startsAt, tz).slice(0, 7)}`;
+  // A time changed on its own has its own page; the others are this event at a time.
+  const own = e.seriesId !== null;
+  const at = own ? null : (e.at?.toISOString() ?? null);
+  // A repeating event keeps to one clock, so that's the one to change it by.
+  const zone = series?.tz ?? tz;
+  const told = guests.length === 0 ? "" : locked ? " Guests won't be told: they were invited from a mailbox you don't use." : mailbox ? " Guests will be told." : " Guests won't be told: the mailbox that invited them is gone.";
+  const remove = (scope: EventScope, label: string, ask: string) => (
+    <ActionButton action={deleteEvent.bind(null, e.id, scope, at, month)} className="quiet danger" confirm={`${ask}${told}`}>
+      {label}
+    </ActionButton>
+  );
   return (
     <div className="page">
-      <Seen action={markSeen.bind(null, [{ kind: "event", id }])} on={id} />
+      <Seen action={markSeen.bind(null, [{ kind: "event", id: e.id }])} on={e.id} />
       <p className="crumb">
-        <Link href={`/calendar?month=${dayOf(e.startsAt, tz).slice(0, 7)}`} data-hotkey="u">
+        <Link href={month} data-hotkey="u">
           Calendar
         </Link>
       </p>
@@ -43,6 +63,20 @@ export default async function EventPage({ params }: Props) {
                 {fullDate(e.startsAt, tz)} to {sameDay ? timeOnly(e.endsAt, tz) : fullDate(e.endsAt, tz)}
               </dd>
             </div>
+            {series && (
+              <div>
+                <dt>Repeats</dt>
+                <dd>
+                  {series.text}
+                  {series.tz !== tz && ` (${series.tz.replaceAll("_", " ")} time)`}
+                  {own && (
+                    <>
+                      . This time was changed on its own. <Link href={`/calendar/${series.id}`}>See the next one</Link>
+                    </>
+                  )}
+                </dd>
+              </div>
+            )}
             {e.location && (
               <div>
                 <dt>Where</dt>
@@ -55,19 +89,51 @@ export default async function EventPage({ params }: Props) {
             </div>
           </dl>
           {e.body && <Rich text={e.body} />}
-          {role !== "viewer" && (
-            <details className="edit">
+          {role !== "viewer" && !locked && (
+            <details className="edit" key={e.href}>
               <summary>Edit event</summary>
-              <EventForm id={id} tz={tz} members={members} value={{ title: e.title, location: e.location, body: e.body, starts: localInput(e.startsAt, tz), ends: localInput(e.endsAt, tz), attendees: e.attendees }} />
+              <EventForm
+                id={e.id}
+                at={at}
+                tz={zone}
+                boxes={boxes}
+                members={members}
+                value={{ title: e.title, location: e.location, body: e.body, starts: localInput(e.startsAt, zone), ends: localInput(e.endsAt, zone), attendees: e.attendees }}
+                series={own ? null : { repeat: series?.repeat ?? null, guests: guests.map((g) => (g.name ? `${g.name.replace(/[",;<>]/g, "")} <${g.email}>` : g.email)).join("\n"), mailbox: mailbox?.id ?? null }}
+              />
             </details>
           )}
+          {role !== "viewer" && locked && <p className="note">Guests were invited to this from a mailbox you don&apos;t use, so only people who use it can change this event.</p>}
         </div>
         <aside className="record__side" aria-label="Details">
+          {guests.length > 0 && (
+            <section className="block" aria-labelledby="guests-h">
+              <h2 id="guests-h">Guests</h2>
+              <ul className="linked">
+                {guests.map((g) => (
+                  <li key={g.email} className="linked__plain">
+                    <span>{g.name || g.email}</span>
+                    <span className={`answer answer--${g.status}`}>{ANSWERS[g.status]}</span>
+                    {g.name && <span className="linked__detail">{g.email}</span>}
+                    {g.problem && <span className="form-error">The last mail to them didn&apos;t go out: {g.problem}</span>}
+                    {g.threadId && (
+                      <Link href={`/mail/${g.threadId}`} aria-label={`Mail with ${g.name || g.email}`}>
+                        Mail
+                      </Link>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
           <Linked items={linked} />
-          {(role === "admin" || (role === "editor" && e.createdBy === session.user.id)) && (
-            <ActionButton action={deleteEvent.bind(null, id)} className="quiet danger" confirm="Delete this event for everyone?">
-              Delete event
-            </ActionButton>
+          {(role === "admin" || (role === "editor" && e.createdBy === session.user.id && !locked)) && (
+            <div className="stack">
+              {!series && remove("all", "Delete event", "Delete this event for everyone?")}
+              {series && remove("this", "Delete this time", "Delete this one time for everyone? The others stay.")}
+              {series && !own && remove("following", "Delete this and later times", "Delete this time and every later one, for everyone?")}
+              {series && !own && remove("all", "Delete all times", "Delete every time of this event, past ones too, for everyone?")}
+            </div>
           )}
         </aside>
       </div>

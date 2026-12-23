@@ -40,6 +40,9 @@ export function plainText(text: string, max = 160): string {
   return flat.length > max ? `${flat.slice(0, max - 1).trimEnd()}…` : flat;
 }
 
+/** The text for people outside, who can't open what it links to: names in place of links, lines kept. */
+export const outsideText = (text: string): string => text.replace(new RegExp(MENTION, "g"), (_, label: string) => label).trim();
+
 export type Inline =
   | { type: "text"; text: string }
   | { type: "strong" | "em"; children: Inline[] }

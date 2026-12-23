@@ -305,6 +305,16 @@ details[open] > summary > .mails__peek { visibility: hidden; }
 
 .files li { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
 
+/* Calendar */
+.answer { font-size: 13px; color: var(--muted); }
+.answer--accepted { color: var(--text); }
+.answer--accepted::before { content: "✓ "; }
+.answer--declined { text-decoration: line-through; }
+.fields .options { display: flex; flex-wrap: wrap; gap: 4px 20px; }
+.fields .options legend { margin-bottom: 4px; }
+.linked__plain a { padding: 0; border: 0; text-decoration: underline; }
+.stack { display: grid; justify-items: start; gap: 4px; }
+
 /* Files */
 .drop { outline: 2px dashed transparent; outline-offset: 8px; }
 .drop.is-over { outline-color: var(--text); }

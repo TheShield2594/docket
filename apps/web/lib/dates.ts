@@ -1,48 +1,8 @@
 /** Dates in a person's own time zone. Days are `YYYY-MM-DD` strings. */
 
-export function validZone(tz: string | undefined): string {
-  if (!tz) return "UTC";
-  try {
-    return new Intl.DateTimeFormat("en-GB", { timeZone: tz }).resolvedOptions().timeZone;
-  } catch {
-    return "UTC";
-  }
-}
+import { addDays, dayOf } from "@platform/team/time";
 
-function parts(d: Date, tz: string): Record<string, string> {
-  const f = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
-  return Object.fromEntries(f.formatToParts(d).map((p) => [p.type, p.value]));
-}
-
-export function dayOf(d: Date, tz: string): string {
-  const p = parts(d, tz);
-  return `${p.year}-${p.month}-${p.day}`;
-}
-
-/** For `<input type="datetime-local">`. */
-export function localInput(d: Date, tz: string): string {
-  const p = parts(d, tz);
-  return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`;
-}
-
-/** The moment a wall-clock time such as `2026-12-23T09:30` happens in `tz`. */
-export function fromLocal(value: string, tz: string): Date {
-  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)) return new Date(NaN);
-  const wanted = Date.parse(`${value}:00Z`);
-  const offset = (at: number) => {
-    const p = parts(new Date(at), tz);
-    return Date.parse(`${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}:${p.second}Z`) - at;
-  };
-  // Twice, because the first guess can land on the other side of a clock change.
-  const guess = wanted - offset(wanted);
-  return new Date(wanted - offset(guess));
-}
-
-export function addDays(day: string, n: number): string {
-  const d = new Date(`${day}T00:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + n);
-  return d.toISOString().slice(0, 10);
-}
+export { addDays, dayOf, fromLocal, localInput, validZone } from "@platform/team/time";
 
 /** The weeks (Monday first) that cover a month such as `2026-12`. */
 export function monthWeeks(month: string): string[][] {

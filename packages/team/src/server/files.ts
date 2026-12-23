@@ -30,7 +30,7 @@ export interface Upload {
 export interface FilesDeps {
   storage: Storage;
   billing: Billing;
-  mail: Pick<ReturnType<typeof createMail>, "attachment">;
+  mail: Pick<ReturnType<typeof createMail>["service"], "attachment">;
 }
 
 export function createFiles(core: Core, { storage, billing, mail }: FilesDeps) {

@@ -8,7 +8,9 @@
     "./modules": "./src/modules.ts",
     "./migrations": "./src/server/migrations.ts",
     "./text": "./src/text/index.ts",
-    "./model": "./src/model.ts"
+    "./model": "./src/model.ts",
+    "./time": "./src/time.ts",
+    "./repeat": "./src/repeat.ts"
   },
   "scripts": {
     "test": "vitest run",
@@ -35,6 +37,7 @@
     "@types/pg": "^8.23.1",
     "@types/smtp-server": "^3.5.13",
     "drizzle-kit": "^0.31.11",
+    "ical.js": "^2.2.1",
     "smtp-server": "^3.23.1",
     "typescript": "^5.9.3",
     "vitest": "^4.1.12"

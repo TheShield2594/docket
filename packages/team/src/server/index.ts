@@ -26,7 +26,7 @@ export interface TeamDeps {
 export function createTeam({ db, auth, mail, billing, entities = [] }: TeamDeps) {
   const core = createCore({ db, auth });
   const comments = createComments(core);
-  const mailService = createMail(core, mail);
+  const { service: mailService, invitations } = createMail(core, mail);
   const team = {
     tasks: createTasks(core, comments),
     notes: createNotes(core),
@@ -34,7 +34,7 @@ export function createTeam({ db, auth, mail, billing, entities = [] }: TeamDeps)
     mail: mailService,
     files: createFiles(core, { storage: mail.storage, billing, mail: mailService }),
     contacts: createContacts(core, comments),
-    events: createEvents(core),
+    events: createEvents(core, invitations),
     inbox: createInbox(core),
     search: core.search,
     linked: core.linked,
@@ -50,6 +50,7 @@ export type * from "./db/schema";
 export { TeamError, type EntityProvider, type Pointer } from "./core";
 export { createLiveBus, type LiveBus } from "./live";
 export { createMailTransport, createSecretBox, MailProblem, oauthFromEnv, SIGN_IN_MINUTES, type MailboxView, type OAuthOptions, type SignInInput, type MailTransport, type MailView, type ThreadListItem, type ThreadMessage } from "./mail/index";
+export type { EventItem, EventScope, GuestView } from "./events";
 export type { FileItem, FileSpace, Upload } from "./files";
 export { NOTE_FIELD } from "./notes";
 export type { ChannelView, MessageView } from "./chat";

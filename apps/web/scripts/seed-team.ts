@@ -60,7 +60,7 @@ export async function seedTeam(h: DbHandle, env: { SESSION_SECRET: string; STORA
   await team.contacts.create(maria, { name: "Priya Nair", company: "Northside Housing", role: "Caseworker", email: "priya@northside.example.test", stage: "active", ownerId: james.user.id, about: "Refers most of our housing cases. Prefers a call before noon." });
   await team.contacts.create(james, { name: "Tom Achebe", company: "City Print", role: "Accounts", email: "tom@cityprint.example.test", stage: "talking", ownerId: maria.user.id });
 
-  await team.events.create(maria, { title: "Weekly intake meeting", location: "Big room", body: `Notes: ${link("note", note)}`, startsAt: time(1, "10:00"), endsAt: time(1, "10:45"), attendees: [maria.user.id, james.user.id] });
+  await team.events.create(maria, { title: "Weekly intake meeting", location: "Big room", body: `Notes: ${link("note", note)}`, startsAt: time(1, "10:00"), endsAt: time(1, "10:45"), attendees: [maria.user.id, james.user.id], repeat: { freq: "weekly", every: 1, count: 12 } });
   await team.events.create(james, { title: "Form training", location: "Front desk", body: "", startsAt: time(5, "13:00"), endsAt: time(5, "14:30"), attendees: [james.user.id] });
   return true;
 }
