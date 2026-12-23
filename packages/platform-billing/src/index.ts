@@ -25,6 +25,8 @@ export interface UsageResult {
 export interface Billing {
   getEntitlement(workspaceId: string, moduleId: string): Promise<Entitlement>;
   recordUsage(workspaceId: string, moduleId: string, metric: string, amount?: number): Promise<UsageResult>;
+  /** Takes back usage that's no longer there, such as deleted files. Never goes below zero. */
+  releaseUsage(workspaceId: string, moduleId: string, metric: string, amount: number): Promise<UsageResult>;
 }
 
 export interface MemoryBillingOptions {
@@ -36,6 +38,17 @@ export function createMemoryBilling(options: MemoryBillingOptions = {}): Billing
   const limits = options.limits ?? {};
   const usage = new Map<string, number>();
 
+  function change(workspaceId: string, moduleId: string, metric: string, by: number): UsageResult {
+    const key = `${workspaceId}/${moduleId}.${metric}`;
+    const used = Math.max(0, (usage.get(key) ?? 0) + by);
+    usage.set(key, used);
+    const limit = limits[`${moduleId}.${metric}`];
+    return { used, overLimit: limit !== undefined && used > limit };
+  }
+  const check = (amount: number) => {
+    if (!Number.isFinite(amount) || amount < 0) throw new Error("Usage amount must be a non-negative number.");
+  };
+
   return {
     async getEntitlement(_workspaceId, moduleId) {
       const prefix = `${moduleId}.`;
@@ -46,12 +59,13 @@ export function createMemoryBilling(options: MemoryBillingOptions = {}): Billing
     },
 
     async recordUsage(workspaceId, moduleId, metric, amount = 1) {
-      if (!Number.isFinite(amount) || amount < 0) throw new Error("Usage amount must be a non-negative number.");
-      const key = `${workspaceId}/${moduleId}.${metric}`;
-      const used = (usage.get(key) ?? 0) + amount;
-      usage.set(key, used);
-      const limit = limits[`${moduleId}.${metric}`];
-      return { used, overLimit: limit !== undefined && used > limit };
+      check(amount);
+      return change(workspaceId, moduleId, metric, amount);
+    },
+
+    async releaseUsage(workspaceId, moduleId, metric, amount) {
+      check(amount);
+      return change(workspaceId, moduleId, metric, -amount);
     },
   };
 }

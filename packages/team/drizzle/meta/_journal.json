@@ -8,6 +8,41 @@
       "when": 1798000384141,
       "tag": "0000_init",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1798032978532,
+      "tag": "0001_mail_oauth",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798033187211,
+      "tag": "0002_files",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1798033807847,
+      "tag": "0003_calendar",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1798034345460,
+      "tag": "0004_databases",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798036625045,
+      "tag": "0005_review_fixes",
+      "breakpoints": true
     }
   ]
 }

@@ -17,6 +17,14 @@ describe("memory billing stand-in", () => {
     expect(await billing.recordUsage("wsp_b", "docket", "responses", 2)).toEqual({ used: 2, overLimit: false });
   });
 
+  it("takes usage back, never below zero", async () => {
+    const billing = createMemoryBilling({ limits: { "files.storage_bytes": 10 } });
+    expect(await billing.recordUsage("w", "files", "storage_bytes", 12)).toEqual({ used: 12, overLimit: true });
+    expect(await billing.releaseUsage("w", "files", "storage_bytes", 5)).toEqual({ used: 7, overLimit: false });
+    expect(await billing.releaseUsage("w", "files", "storage_bytes", 50)).toEqual({ used: 0, overLimit: false });
+    await expect(billing.releaseUsage("w", "files", "storage_bytes", -1)).rejects.toThrow(/non-negative/);
+  });
+
   it("rejects negative amounts", async () => {
     await expect(createMemoryBilling().recordUsage("w", "docket", "responses", -1)).rejects.toThrow(/non-negative/);
   });

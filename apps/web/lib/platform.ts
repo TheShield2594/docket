@@ -19,7 +19,7 @@ import {
 } from "@platform/docket/server";
 import { createLocalStorage, type Storage } from "@platform/storage";
 import { teamModules } from "@platform/team/modules";
-import { createLiveBus, createMailTransport, createSecretBox, createTeam, type LiveBus, type Team } from "@platform/team/server";
+import { createLiveBus, createMailTransport, createSecretBox, createTeam, oauthFromEnv, type LiveBus, type Team } from "@platform/team/server";
 import { cookies, headers } from "next/headers";
 
 /**
@@ -95,12 +95,13 @@ export function inbox(): InboxService {
 }
 
 let teamInstance: Team | undefined;
-/** Mail, tasks, notes, chat, calendar, contacts and the inbox. */
+/** Mail, tasks, notes, files, chat, calendar, contacts and the inbox. */
 export function team(): Team {
   teamInstance ??= createTeam({
     db: db(),
     auth: auth(),
-    mail: { storage: storage(), secrets: createSecretBox(required("MAIL_SECRET")), transport: createMailTransport() },
+    billing,
+    mail: { storage: storage(), secrets: createSecretBox(required("MAIL_SECRET")), transport: createMailTransport(), oauth: oauthFromEnv(process.env) },
     entities: [
       {
         // Docket responses can be linked, mentioned and searched like anything else.

@@ -5,12 +5,14 @@ import { ActionButton, ActionForm } from "@/components/forms";
 import { MentionInput } from "@/components/mention-input";
 import { Linked, PeopleOptions } from "@/components/record";
 import { Seen } from "@/components/shell";
+import { bytes } from "@/lib/bytes";
 import { brief, fullDate } from "@/lib/dates";
 import { orNotFound, requireSession } from "@/lib/guard";
 import { auth, team } from "@/lib/platform";
 import { splitQuote } from "@/lib/quote";
 import { timeZone } from "@/lib/time";
 import { addSender } from "../../contacts/actions";
+import { saveAttachment } from "../../files/actions";
 import { archiveAndLeave, assignThread, compose, markUnread, openThread, retry, setArchived, shareThread } from "../actions";
 import { Reply } from "./reply";
 
@@ -22,7 +24,6 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
 const show = (a: MailAddress) => (a.name ? `${a.name} <${a.address}>` : a.address);
 const quoted = (a: MailAddress) => (a.name ? `"${a.name.replaceAll('"', "")}" <${a.address}>` : a.address);
-const bytes = (n: number) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${Math.round(n / 1024)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
 
 export default async function ThreadPage({ params }: Props) {
   const session = await requireSession();
@@ -107,6 +108,11 @@ export default async function ThreadPage({ params }: Props) {
                               {a.name}
                             </a>{" "}
                             <span className="count">{bytes(a.size)}</span>
+                            {canEdit && (
+                              <ActionButton action={saveAttachment.bind(null, a.id)} className="quiet" aria-label={`Save to files: ${a.name}`}>
+                                Save to files
+                              </ActionButton>
+                            )}
                           </li>
                         ))}
                       </ul>

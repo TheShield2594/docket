@@ -1,0 +1,118 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useRef, useState, type ReactNode } from "react";
+import { sendFile, uploadUrl, type Uploaded } from "../lib/send-file";
+
+/** A button that opens the file picker and hands over what's chosen, one file at a time. */
+export function PickFiles({ children, onFile, multiple = false, className, accept, onBusy }: { children: ReactNode; onFile: (f: File) => Promise<string | void>; multiple?: boolean; className?: string; accept?: string; onBusy?: (busy: boolean) => void }) {
+  const input = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState("");
+  const [said, setSaid] = useState("");
+  const [errors, setErrors] = useState<string[]>([]);
+  return (
+    <>
+      <button type="button" className={className} disabled={!!busy} onClick={() => input.current!.click()}>
+        {children}
+      </button>
+      <input
+        ref={input}
+        type="file"
+        hidden
+        multiple={multiple}
+        accept={accept}
+        onChange={async (e) => {
+          const chosen = [...(e.target.files ?? [])];
+          e.target.value = "";
+          setErrors([]);
+          setSaid("");
+          onBusy?.(true);
+          for (const f of chosen) {
+            setBusy(f.name);
+            try {
+              setSaid((await onFile(f)) ?? "");
+            } catch (x) {
+              setErrors((all) => [...all, x instanceof Error ? x.message : "That didn't work. Try again."]);
+            }
+          }
+          setBusy("");
+          onBusy?.(false);
+        }}
+      />
+      <span className="note" role="status">
+        {busy ? `Uploading ${busy}…` : said}
+      </span>
+      {errors.length > 0 && (
+        <span className="form-error" role="alert">
+          {errors.join(" ")}
+        </span>
+      )}
+    </>
+  );
+}
+
+const OVER = "Saved. The workspace is now over its storage allowance.";
+
+/** Uploads into a folder or space, from the button or by dropping files on the list. */
+export function UploadArea({ where, children }: { where: Record<string, string>; children: ReactNode }) {
+  const router = useRouter();
+  const [over, setOver] = useState(false);
+  const [dropped, setDropped] = useState<{ busy?: string; errors: string[] }>({ errors: [] });
+  const send = async (f: File) => {
+    const r = await sendFile<Uploaded>(uploadUrl(f.name, where), f);
+    router.refresh();
+    return r.overLimit ? OVER : undefined;
+  };
+  return (
+    <div
+      className={over ? "drop is-over" : "drop"}
+      onDragOver={(e) => {
+        if (!e.dataTransfer.types.includes("Files")) return;
+        e.preventDefault();
+        setOver(true);
+      }}
+      onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node) && setOver(false)}
+      onDrop={async (e) => {
+        if (!e.dataTransfer.types.includes("Files")) return;
+        e.preventDefault();
+        setOver(false);
+        const errors: string[] = [];
+        for (const f of [...e.dataTransfer.files]) {
+          setDropped({ busy: f.name, errors });
+          await send(f).catch((x: unknown) => errors.push(x instanceof Error ? x.message : `“${f.name}” couldn't be uploaded.`));
+        }
+        setDropped({ errors });
+      }}
+    >
+      <p className="inline">
+        <PickFiles onFile={send} multiple className="button--primary">
+          Upload files
+        </PickFiles>
+        <span className="note">{dropped.busy ? `Uploading ${dropped.busy}…` : "or drop them here"}</span>
+      </p>
+      {dropped.errors.length > 0 && (
+        <p className="form-error" role="alert">
+          {dropped.errors.join(" ")}
+        </p>
+      )}
+      {children}
+    </div>
+  );
+}
+
+export function NewVersion({ id }: { id: string }) {
+  const router = useRouter();
+  return (
+    <p className="inline">
+      <PickFiles
+        onFile={async (f) => {
+          const { overLimit } = await sendFile<{ overLimit: boolean }>(`/api/files/${id}`, f);
+          router.refresh();
+          return overLimit ? OVER : "Saved as the newest version.";
+        }}
+      >
+        Upload a new version
+      </PickFiles>
+    </p>
+  );
+}

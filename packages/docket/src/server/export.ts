@@ -10,6 +10,8 @@ import { otherTextKey } from "../schema/ids";
 import type { FileRef, ResponseData, Row } from "../schema/response";
 import { indexForm } from "../schema/structure";
 
+export { csvField, toCsv } from "@platform/core";
+
 export type ExportFormat = "csv" | "json";
 
 /** A field that holds an answer: not a note, not a group (groups are spread into columns). */
@@ -92,22 +94,6 @@ export function cellText(value: unknown): string {
   if (value === undefined || value === null) return "";
   if (Array.isArray(value)) return value.map((v) => (typeof v === "object" && v !== null ? (v as FileRef).name : String(v))).join("; ");
   return String(value);
-}
-
-/**
- * One CSV field. Text that a spreadsheet would run as a formula (starting
- * with = + - @, tab or carriage return) gets a leading apostrophe, so a
- * respondent can't plant a formula in the owner's spreadsheet. Numbers are
- * left alone.
- */
-export function csvField(value: string): string {
-  const safe = /^[=+\-@\t\r]/.test(value) && !/^[+-]?\d+(\.\d+)?$/.test(value) ? `'${value}` : value;
-  return /[",\r\n]/.test(safe) || safe !== safe.trim() ? `"${safe.replace(/"/g, '""')}"` : safe;
-}
-
-/** RFC 4180 CSV with CRLF line ends and a byte-order mark so spreadsheet apps read it as UTF-8. */
-export function toCsv(rows: string[][]): string {
-  return "﻿" + rows.map((r) => r.map(csvField).join(",")).join("\r\n") + "\r\n";
 }
 
 /** `household-benefits-responses-2026-12-12.csv` */

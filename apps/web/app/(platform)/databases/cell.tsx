@@ -1,0 +1,297 @@
+"use client";
+
+import { kindLabel, type EntityRef } from "@platform/team/model";
+import { GONE, type CellValue, type TableField } from "@platform/team/table";
+import { useEffect, useId, useRef, useState, useTransition, type KeyboardEvent } from "react";
+import { reach } from "@/components/forms";
+import Link from "@/components/link";
+import { searchAll, toRaw, toVisible } from "@/components/mention-input";
+import { setCell } from "./actions";
+
+export interface Person {
+  id: string;
+  name: string;
+}
+interface Props {
+  databaseId: string;
+  rowId: string;
+  field: TableField;
+  value: CellValue | undefined;
+  /** What a link points at, if this person may see it. */
+  target?: EntityRef | undefined;
+  people: Person[];
+  /** For screen readers: the field and the row. */
+  label: string;
+  /** Room for several lines. */
+  long?: boolean;
+  onError(message: string | undefined): void;
+}
+
+/** One value that saves itself when it changes. */
+export function Cell({ databaseId, rowId, field, value, target, people, label, long = false, onError }: Props) {
+  const [, start] = useTransition();
+  const [bad, setBad] = useState(false);
+  const save = (v: CellValue | null) =>
+    new Promise<boolean>((done) =>
+      start(async () => {
+        const error = (await reach(() => setCell(databaseId, rowId, field.id, v)))?.error;
+        setBad(!!error);
+        onError(error);
+        done(!error);
+      }),
+    );
+  const same = { "aria-label": label, "aria-invalid": bad || undefined };
+  switch (field.type) {
+    case "checkbox":
+      return <Tick {...same} value={value === true} save={(v) => save(v || null)} />;
+    case "choice":
+    case "person": {
+      const options = field.type === "choice" ? (field.options ?? []) : people;
+      const gone = value !== undefined && !options.some((o) => o.id === value);
+      return <Pick {...same} value={String(value ?? "")} options={gone ? [...options, { id: String(value), name: "Former member" }] : options} save={(v) => save(v || null)} />;
+    }
+    case "link":
+      return <LinkTo label={label} value={value as string | undefined} target={target} save={save} />;
+    default:
+      return <Typed {...same} type={field.type} value={value === undefined ? "" : String(value)} long={long} save={(v) => save(v || null)} />;
+  }
+}
+
+type Common = { "aria-label": string; "aria-invalid": true | undefined };
+
+type Save<T> = (v: T) => Promise<boolean>;
+
+/**
+ * What's shown follows the server, except while it has something unsaved in it.
+ * An edit made while an earlier one is being saved isn't replaced by that one.
+ */
+function useDraft<T>(server: T, save: Save<T>) {
+  const [draft, setDraft] = useState(server);
+  const [base, setBase] = useState(server);
+  const [dirty, setDirty] = useState(false);
+  const latest = useRef(server);
+  const edits = useRef(0);
+  const sent = useRef(0);
+  useEffect(() => void (latest.current = server));
+  if (server !== base) {
+    setBase(server);
+    if (!dirty) setDraft(server);
+  }
+  return {
+    draft,
+    dirty,
+    edit(v: T) {
+      edits.current++;
+      setDirty(true);
+      setDraft(v);
+    },
+    /** Saves the last edit, unless that's been done. */
+    submit(v: T) {
+      if (sent.current === edits.current) return;
+      const mine = (sent.current = edits.current);
+      const before = latest.current;
+      void save(v).then((ok) => {
+        if (edits.current !== mine) return;
+        if (!ok) return void (sent.current = -1);
+        setDirty(false);
+        // The server may have tidied it up.
+        if (latest.current !== before) setDraft(latest.current);
+      });
+    },
+    undo() {
+      sent.current = ++edits.current;
+      setDirty(false);
+      setDraft(latest.current);
+    },
+  };
+}
+
+function Typed({ value, save, type, long, ...rest }: Common & { value: string; save: Save<string>; type: "text" | "number" | "date"; long: boolean }) {
+  // Mentions are typed and shown as @names, and saved with their IDs.
+  const seen = type === "text" ? toVisible(value) : { text: value, tokens: new Map<string, string>() };
+  const { draft, dirty, edit, submit, undo } = useDraft(seen.text, (v) => save(toRaw(v, seen.tokens)));
+  const props = {
+    ...rest,
+    value: draft,
+    onChange: (e: { target: { value: string } }) => edit(e.target.value),
+    onBlur: () => submit(draft),
+    onKeyDown: (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || !dirty) return;
+      e.stopPropagation();
+      undo();
+    },
+  };
+  // A one-line box would drop the line breaks.
+  if (type === "text" && (long || draft.includes("\n"))) return <textarea {...props} rows={long ? 3 : 1} maxLength={5000} />;
+  return <input {...props} type={type === "date" ? "date" : "text"} inputMode={type === "number" ? "decimal" : undefined} className={type === "number" ? "is-number" : undefined} maxLength={type === "date" ? undefined : 5000} autoComplete="off" />;
+}
+
+function Tick({ value, save, ...rest }: Common & { value: boolean; save: Save<boolean> }) {
+  const { draft, edit, submit } = useDraft(value, save);
+  return (
+    <input
+      {...rest}
+      type="checkbox"
+      checked={draft}
+      onChange={(e) => {
+        edit(e.target.checked);
+        submit(e.target.checked);
+      }}
+    />
+  );
+}
+
+function Pick({ value, options, save, ...rest }: Common & { value: string; options: { id: string; name: string }[]; save: Save<string> }) {
+  const { draft, edit, submit } = useDraft(value, save);
+  const waiting = useRef<ReturnType<typeof setTimeout>>(undefined);
+  // If the field has become another kind meanwhile, this choice means nothing to it.
+  useEffect(() => () => clearTimeout(waiting.current), []);
+  return (
+    <select
+      {...rest}
+      value={draft}
+      onBlur={() => {
+        clearTimeout(waiting.current);
+        submit(draft);
+      }}
+      onChange={(e) => {
+        const v = e.target.value;
+        edit(v);
+        // Going through the list with the arrow keys isn't choosing each one on the way: wait for a pause.
+        clearTimeout(waiting.current);
+        waiting.current = setTimeout(() => submit(v), 500);
+      }}
+    >
+      <option value="">–</option>
+      {options.map((o) => (
+        <option key={o.id} value={o.id}>
+          {o.name}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+function LinkTo({ label, value, target, save }: { label: string; value: string | undefined; target: EntityRef | undefined; save(v: string | null): void }) {
+  const [picking, setPicking] = useState(false);
+  const [chosen, setChosen] = useState<{ value: string | undefined; target?: EntityRef } | null>(null);
+  const box = useRef<HTMLSpanElement>(null);
+  const refocus = useRef(false);
+  // Until the page has caught up, show what was just chosen.
+  if (chosen && chosen.value === value) setChosen(null);
+  const now = chosen ? chosen.value : value;
+  const shown = chosen ? chosen.target : target;
+  useEffect(() => {
+    if (!refocus.current) return;
+    refocus.current = false;
+    box.current?.querySelector<HTMLElement>("a, button")?.focus();
+  });
+  if (picking)
+    return (
+      <LinkPicker
+        label={label}
+        onDone={(e, back) => {
+          refocus.current = back;
+          setPicking(false);
+          if (!e) return;
+          setChosen({ value: `${e.kind}:${e.id}`, target: e });
+          save(`${e.kind}:${e.id}`);
+        }}
+      />
+    );
+  return (
+    <span ref={box} className="cell__link">
+      {now ? (
+        <>
+          {shown ? (
+            <Link href={shown.href} className={shown.done ? "is-done" : undefined}>
+              {shown.title}
+            </Link>
+          ) : (
+            <span className="note">{GONE}</span>
+          )}
+          <button
+            type="button"
+            className="quiet"
+            aria-label={`Remove link: ${label}`}
+            onClick={() => {
+              refocus.current = true;
+              setChosen({ value: undefined });
+              save(null);
+            }}
+          >
+            ×
+          </button>
+        </>
+      ) : (
+        <button type="button" className="quiet" aria-label={`Link… ${label}`} onClick={() => setPicking(true)}>
+          Link…
+        </button>
+      )}
+    </span>
+  );
+}
+
+function LinkPicker({ label, onDone }: { label: string; onDone(e: EntityRef | null, back: boolean): void }) {
+  const id = useId();
+  const [q, setQ] = useState("");
+  const [found, setFound] = useState<EntityRef[]>([]);
+  const [active, setActive] = useState(0);
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => input.current?.focus(), []);
+  useEffect(() => {
+    const stop = new AbortController();
+    const t = setTimeout(() => {
+      searchAll(q, stop.signal).then(
+        (r) => {
+          setFound(r.slice(0, 8));
+          setActive(0);
+        },
+        () => {},
+      );
+    }, 120);
+    return () => {
+      clearTimeout(t);
+      stop.abort();
+    };
+  }, [q]);
+  return (
+    <span className="cell__pick">
+      <input
+        ref={input}
+        role="combobox"
+        aria-label={label}
+        aria-expanded={found.length > 0}
+        aria-autocomplete="list"
+        aria-controls={`${id}-list`}
+        aria-activedescendant={found.length ? `${id}-${active}` : undefined}
+        placeholder="Search…"
+        value={q}
+        onChange={(e) => setQ(e.target.value)}
+        onBlur={() => onDone(null, false)}
+        onKeyDown={(e) => {
+          if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+            e.preventDefault();
+            if (found.length) setActive((active + (e.key === "ArrowDown" ? 1 : found.length - 1)) % found.length);
+          } else if (e.key === "Enter") {
+            e.preventDefault();
+            e.stopPropagation();
+            if (found[active]) onDone(found[active], true);
+          } else if (e.key === "Escape") {
+            e.stopPropagation();
+            onDone(null, true);
+          }
+        }}
+      />
+      <ul className="menu" role="listbox" id={`${id}-list`} aria-label="Things to link to" hidden={!found.length}>
+        {found.map((e, i) => (
+          <li key={`${e.kind}:${e.id}`} id={`${id}-${i}`} role="option" aria-selected={i === active} onMouseDown={(ev) => (ev.preventDefault(), onDone(e, true))}>
+            <span className="kind">{kindLabel(e.kind)}</span>
+            <span className="menu__title">{e.title}</span>
+            <span className="menu__detail">{e.detail}</span>
+          </li>
+        ))}
+      </ul>
+    </span>
+  );
+}

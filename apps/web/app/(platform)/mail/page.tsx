@@ -53,7 +53,7 @@ export default async function MailPage({ searchParams }: { searchParams: Promise
       </header>
       {problems.map((b) => (
         <p key={b.id} className="flash flash--error" role="status">
-          {b.name}: {b.lastError}
+          {b.name}: {b.lastError} {b.signedOut && canEdit && <Link href="/mail/settings">Connect it again</Link>}
         </p>
       ))}
       <div className="with-aside">

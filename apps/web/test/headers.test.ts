@@ -17,4 +17,9 @@ describe("respondent privacy headers", () => {
     expect(all).toContainEqual({ key: "Referrer-Policy", value: "no-referrer" });
     expect(all.find((h) => h.key === "Permissions-Policy")!.value).toContain("browsing-topics=()");
   });
+
+  it("let nothing be framed but a file's preview, and that only by this site", async () => {
+    const framed = (await config.headers!()).flatMap((r) => r.headers.filter((h) => h.key === "X-Frame-Options").map((h) => [r.source, h.value]));
+    expect(framed).toEqual([["/:path*", "DENY"], ["/api/files/:id", "SAMEORIGIN"]]);
+  });
 });

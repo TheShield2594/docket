@@ -4,6 +4,8 @@ import { kindLabel, type EntityRef } from "@platform/team/model";
 import { findMentions, mentionToken } from "@platform/team/text";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
+import { sendFile, uploadUrl } from "../lib/send-file";
+import { PickFiles } from "./upload";
 
 /** What people type is `@Label`; what's saved is a token with the ID. This keeps the two in step. */
 export function toVisible(raw: string): { text: string; tokens: Map<string, string> } {
@@ -46,9 +48,11 @@ interface Props {
   autoFocus?: boolean;
   /** Enter sends, Shift+Enter starts a new line. */
   enterSends?: boolean;
+  /** Offers to attach files, kept in Files where the same people can see them: "shared", "private" or a channel's ID. */
+  attach?: string | undefined;
 }
 
-export function MentionInput({ name, label, showLabel, defaultValue = "", placeholder, rows = 3, required, autoFocus, enterSends }: Props) {
+export function MentionInput({ name, label, showLabel, defaultValue = "", placeholder, rows = 3, required, autoFocus, enterSends, attach }: Props) {
   const id = useId();
   const box = useRef<HTMLTextAreaElement>(null);
   const initial = useMemo(() => toVisible(defaultValue), [defaultValue]);
@@ -57,6 +61,21 @@ export function MentionInput({ name, label, showLabel, defaultValue = "", placeh
   const [menu, setMenu] = useState<{ start: number; q: string } | null>(null);
   const [found, setFound] = useState<EntityRef[]>([]);
   const [active, setActive] = useState(0);
+  const [uploading, setUploading] = useState(false);
+  const [early, setEarly] = useState(false);
+
+  // Sending now would leave the file out. Caught on the form itself, before React hears of it.
+  useEffect(() => {
+    const form = box.current?.form;
+    if (!uploading || !form) return setEarly(false);
+    const wait = (e: Event) => {
+      e.preventDefault();
+      e.stopPropagation();
+      setEarly(true);
+    };
+    form.addEventListener("submit", wait);
+    return () => form.removeEventListener("submit", wait);
+  }, [uploading]);
 
   useEffect(() => {
     const form = box.current?.form;
@@ -102,11 +121,25 @@ export function MentionInput({ name, label, showLabel, defaultValue = "", placeh
     setMenu(m ? { start: before.length - m[1]!.length - 1, q: m[1]! } : null);
   }
 
-  function choose(e: EntityRef) {
-    const el = box.current!;
+  /** What to type for a thing, remembering its ID. */
+  function visible(e: Pick<EntityRef, "kind" | "id" | "title">): string {
     const token = mentionToken({ label: e.title, kind: e.kind, id: e.id });
     const shown = uniqueLabel(tokens.current, findMentions(token)[0]!.label, token);
     tokens.current.set(shown, token);
+    return shown;
+  }
+
+  async function attachFile(f: File) {
+    const file = await sendFile(uploadUrl(f.name, { home: attach! }), f);
+    const shown = visible({ kind: "file", id: file.id, title: file.name });
+    setText((now) => `${now}${now && !/\s$/.test(now) ? " " : ""}@${shown} `);
+    box.current?.focus();
+    return file.overLimit ? "Attached. The workspace is now over its storage allowance." : undefined;
+  }
+
+  function choose(e: EntityRef) {
+    const el = box.current!;
+    const shown = visible(e);
     const head = `${text.slice(0, menu!.start)}@${shown} `;
     // Now, not on the next frame: whoever is typing doesn't stop for the menu.
     flushSync(() => {
@@ -162,6 +195,16 @@ export function MentionInput({ name, label, showLabel, defaultValue = "", placeh
           }
         }}
       />
+      {attach && (
+        <div className="mention__attach">
+          <PickFiles onFile={attachFile} onBusy={setUploading} multiple className="quiet">
+            Attach files
+          </PickFiles>
+          <span className="note" role="status">
+            {early && "Send it once the file is attached."}
+          </span>
+        </div>
+      )}
       <input type="hidden" name={name} value={toRaw(text, tokens.current)} />
       {open && (
         <ul className="menu" role="listbox" id={`${id}-list`} aria-label="Mention">

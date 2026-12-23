@@ -1,10 +1,13 @@
 "use server";
 
 import { mentionToken } from "@platform/team/text";
+import { SIGN_IN_MINUTES, type SignInInput } from "@platform/team/server";
+import { cookies } from "next/headers";
 import { after } from "next/server";
 import { redirect } from "next/navigation";
 import { attempt, maybe, text } from "@/lib/actions";
 import { requireSession } from "@/lib/guard";
+import { SIGN_IN_COOKIE } from "@/lib/mail";
 import { team } from "@/lib/platform";
 
 /** Sends the outbox once the page has been answered, so nobody waits for a mail server. */
@@ -60,7 +63,23 @@ export async function shareThread(id: string, title: string, data: FormData) {
 export async function checkMail() {
   return attempt((s) => team().mail.check(s));
 }
+/** Sends the person to their mail provider to sign in. They come back to /api/mail/oauth/callback. */
+async function signIn(input: SignInInput) {
+  let to = "";
+  const result = await attempt(async (s) => {
+    const { url, ticket } = await team().mail.startSignIn(s, input);
+    (await cookies()).set(SIGN_IN_COOKIE, ticket, { httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", path: "/api/mail/oauth", maxAge: SIGN_IN_MINUTES * 60 });
+    to = url;
+  });
+  if (result.error) return result;
+  redirect(to);
+}
+export async function reconnectMailbox(id: string) {
+  return signIn({ mailboxId: id });
+}
 export async function addMailbox(data: FormData) {
+  const kind = text(data, "kind");
+  if (kind !== "imap" && kind !== "local") return signIn({ provider: kind, name: text(data, "name"), shared: data.get("shared") === "on" });
   const server = (kind: "imap" | "smtp", direct: number) => {
     const port = Number(text(data, `${kind}Port`));
     return { host: text(data, `${kind}Host`).trim(), port, secure: port === direct };
@@ -70,7 +89,7 @@ export async function addMailbox(data: FormData) {
       name: text(data, "name"),
       address: text(data, "address"),
       shared: data.get("shared") === "on",
-      server: data.get("kind") === "imap" ? { user: text(data, "user").trim(), password: text(data, "password"), imap: server("imap", 993), smtp: server("smtp", 465) } : undefined,
+      server: kind === "imap" ? { user: text(data, "user").trim(), password: text(data, "password"), imap: server("imap", 993), smtp: server("smtp", 465) } : undefined,
     }),
   );
   if (result.error) return result;

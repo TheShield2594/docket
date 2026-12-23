@@ -38,7 +38,7 @@ export function Nav({ items }: { items: NavEntry[] }) {
 export type LiveDetail = LiveEvent & { data?: string };
 /** Everything but these topics only matters on its own pages; these also change the counts in the sidebar. */
 const EVERYWHERE: LiveTopic[] = ["inbox", "chat", "mail"];
-const PAGES: Record<string, string[]> = { tasks: ["/tasks", "/calendar"], notes: ["/notes"], events: ["/calendar"], contacts: ["/contacts", "/mail"] };
+const PAGES: Record<string, string[]> = { tasks: ["/tasks", "/calendar"], notes: ["/notes"], events: ["/calendar"], contacts: ["/contacts", "/mail"], files: ["/files"], databases: ["/databases"] };
 
 /** Keeps the page current. One connection, dropped while the tab is hidden. */
 export function Live() {
@@ -105,7 +105,7 @@ export function Live() {
   return null;
 }
 
-const GO: Record<string, [string, string]> = { i: ["/inbox", "Inbox"], m: ["/mail", "Mail"], t: ["/tasks", "Tasks"], n: ["/notes", "Notes"], c: ["/chat", "Chat"], a: ["/calendar", "Calendar"], p: ["/contacts", "Contacts"], d: ["/docket/responses", "Docket"] };
+const GO: Record<string, [string, string]> = { i: ["/inbox", "Inbox"], m: ["/mail", "Mail"], t: ["/tasks", "Tasks"], n: ["/notes", "Notes"], f: ["/files", "Files"], c: ["/chat", "Chat"], a: ["/calendar", "Calendar"], p: ["/contacts", "Contacts"], b: ["/databases", "Databases"], d: ["/docket/responses", "Docket"] };
 const CREATE: Record<string, [string, string]> = { t: ["/tasks/new", "New task"], n: ["/notes?new=1", "New note"], m: ["/mail/new", "New mail"], e: ["/calendar/new", "New event"], p: ["/contacts?new=1", "New contact"] };
 const LIST: [string, string][] = [["j", "Next row"], ["k", "Previous row"], ["o", "Open"], ["e", "Done, or archive"], ["r", "Reply"], ["u", "Back to the list"]];
 

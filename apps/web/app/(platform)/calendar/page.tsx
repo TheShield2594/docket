@@ -75,8 +75,8 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
                     </p>
                     <ul>
                       {d.events.map((e) => (
-                        <li key={e.id}>
-                          <Link href={`/calendar/${e.id}`} className={e.attendees.includes(session.user.id) ? "cal__event is-mine" : "cal__event"}>
+                        <li key={e.href}>
+                          <Link href={e.href} className={e.attendees.includes(session.user.id) ? "cal__event is-mine" : "cal__event"}>
                             {dayOf(e.startsAt, tz) === day && <time dateTime={e.startsAt.toISOString()}>{timeOnly(e.startsAt, tz)}</time>} {e.title}
                           </Link>
                         </li>

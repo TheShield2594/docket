@@ -1,5 +1,6 @@
 /** Demo data for the team apps, made through the same services people use. Safe to run again. */
 import { createDevAuth, devMembers, type Session } from "@platform/auth";
+import { createMemoryBilling } from "@platform/billing";
 import type { DbHandle } from "@platform/db";
 import { createLocalStorage } from "@platform/storage";
 import { mentionToken } from "@platform/team/text";
@@ -9,6 +10,7 @@ export async function seedTeam(h: DbHandle, env: { SESSION_SECRET: string; STORA
   const team = createTeam({
     db: h.db,
     auth: createDevAuth({ secret: env.SESSION_SECRET, members: devMembers }),
+    billing: createMemoryBilling(),
     mail: { storage: createLocalStorage({ root: env.STORAGE_DIR ?? "./.data/files", secret: env.STORAGE_SECRET, urlBase: "/api/files" }), secrets: createSecretBox(env.MAIL_SECRET), transport: createMailTransport() },
   });
   const [maria, james] = devMembers.map((m): Session => ({ user: m.user, workspaceId: m.workspaceId })) as [Session, Session];
@@ -44,6 +46,21 @@ export async function seedTeam(h: DbHandle, env: { SESSION_SECRET: string; STORA
   const dm = await team.chat.openDm(james, [maria.user.id]);
   await team.chat.post(james, dm.id, "Have you got ten minutes this afternoon?");
 
+  const forms = await team.files.createFolder(maria, { name: "Printed forms" });
+  await team.files.upload(maria, { name: "Phone script.txt", bytes: new TextEncoder().encode("Say your name and the team. Ask for the reference.\n"), folderId: forms.id });
+
+  const kit = await team.databases.create(maria, "Equipment");
+  const state = await team.databases.addField(maria, kit.id, { name: "State", type: "choice", options: ["Working", "Being repaired", "Lost"] });
+  const holder = await team.databases.addField(maria, kit.id, { name: "Who has it", type: "person" });
+  const cost = await team.databases.addField(maria, kit.id, { name: "Cost", type: "number" });
+  const check = await team.databases.addField(maria, kit.id, { name: "Next check", type: "date" });
+  const about = await team.databases.addField(maria, kit.id, { name: "About", type: "link" });
+  const [working, repair] = state.options!;
+  await team.databases.addRow(maria, kit.id, { name: "Front desk printer", data: { [state.id]: repair!.id, [cost.id]: 249.5, [check.id]: day(4), [about.id]: `task:${phones.id}` } });
+  await team.databases.addRow(maria, kit.id, { name: "Laptop 7", data: { [state.id]: working!.id, [holder.id]: james.user.id, [cost.id]: 780, [check.id]: day(90) } });
+  await team.databases.addRow(james, kit.id, { name: "Projector", data: { [state.id]: working!.id, [cost.id]: 420 } });
+  await team.databases.saveView(maria, kit.id, { name: "By state", config: { layout: "board", filters: [], groupBy: state.id } });
+
   const box = await team.mail.addMailbox(maria, { name: "Benefits", address: "benefits@docket.internal", shared: true });
   await team.mail.addMailbox(maria, { name: "Maria", address: "maria@docket.internal", shared: false });
   const own = await team.mail.addMailbox(james, { name: "James", address: "james@docket.internal", shared: false });
@@ -55,7 +72,7 @@ export async function seedTeam(h: DbHandle, env: { SESSION_SECRET: string; STORA
   await team.contacts.create(maria, { name: "Priya Nair", company: "Northside Housing", role: "Caseworker", email: "priya@northside.example.test", stage: "active", ownerId: james.user.id, about: "Refers most of our housing cases. Prefers a call before noon." });
   await team.contacts.create(james, { name: "Tom Achebe", company: "City Print", role: "Accounts", email: "tom@cityprint.example.test", stage: "talking", ownerId: maria.user.id });
 
-  await team.events.create(maria, { title: "Weekly intake meeting", location: "Big room", body: `Notes: ${link("note", note)}`, startsAt: time(1, "10:00"), endsAt: time(1, "10:45"), attendees: [maria.user.id, james.user.id] });
+  await team.events.create(maria, { title: "Weekly intake meeting", location: "Big room", body: `Notes: ${link("note", note)}`, startsAt: time(1, "10:00"), endsAt: time(1, "10:45"), attendees: [maria.user.id, james.user.id], repeat: { freq: "weekly", every: 1, count: 12 } });
   await team.events.create(james, { title: "Form training", location: "Front desk", body: "", startsAt: time(5, "13:00"), endsAt: time(5, "14:30"), attendees: [james.user.id] });
   return true;
 }

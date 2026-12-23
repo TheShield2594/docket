@@ -16,15 +16,23 @@ import MailComposer from "nodemailer/lib/mail-composer";
 import { LIMITS, type EntityRef } from "../../model";
 import { EMAIL } from "../contacts";
 import { like, optional, required, TeamError, type Core, type Tx } from "../core";
-import { mailAttachments, mailboxes, mailMessages, mailThreads, type MailAddress, type MailAttachmentRow, type MailboxConfig, type MailboxRow, type MailMessageRow, type MailThreadRow } from "../db/schema";
+import { mailAttachments, mailboxes, mailMessages, mailThreads, type MailAddress, type MailAttachmentRow, type MailboxConfig, type MailboxRow, type MailMessageRow, type MailThreadRow, type OAuthProviderId } from "../db/schema";
+import { createOAuth, SignedOut, type OAuthOptions, type Tokens } from "./oauth";
 import type { SecretBox } from "./secret";
-import { MailProblem, type FetchedMail, type MailTransport } from "./transport";
+import { MailProblem, type FetchedMail, type MailAuth, type MailTransport } from "./transport";
 
+export { oauthFromEnv, type OAuthOptions } from "./oauth";
 export { createSecretBox, type SecretBox } from "./secret";
-export { createMailTransport, MailProblem, type MailTransport } from "./transport";
+export { createMailTransport, MailProblem, type MailAuth, type MailTransport } from "./transport";
 
 /** A mailbox without its password or server details. */
-export type MailboxView = Pick<MailboxRow, "id" | "name" | "address" | "ownerId" | "transport" | "lastSyncAt" | "lastError"> & { unread: number };
+export type MailboxView = Pick<MailboxRow, "id" | "name" | "address" | "ownerId" | "transport" | "lastSyncAt" | "lastError"> & {
+  unread: number;
+  /** Where it's signed in, if not with a password. */
+  provider: OAuthProviderId | null;
+  /** The provider has withdrawn access, so it has to be connected again. */
+  signedOut: boolean;
+};
 export type MailView = "inbox" | "mine" | "sent" | "archive";
 
 export interface ThreadListItem extends MailThreadRow {
@@ -42,6 +50,20 @@ export interface MailboxInput {
   shared: boolean;
   /** Leave out for a mailbox that only works inside this platform. */
   server?: (MailboxConfig & { password: string }) | undefined;
+}
+/** Connecting an account at its provider: a new mailbox, or one that's here already. */
+export type SignInInput = { provider: string; name: string; shared: boolean } | { mailboxId: string };
+/** What's kept, sealed, in the person's browser while they're at the provider. */
+interface Ticket {
+  provider: OAuthProviderId;
+  state: string;
+  verifier: string;
+  userId: string;
+  workspaceId: string;
+  expires: number;
+  mailboxId?: string | undefined;
+  name?: string | undefined;
+  shared?: boolean | undefined;
 }
 export interface ComposeInput {
   mailboxId: string;
@@ -63,10 +85,27 @@ interface Incoming {
   sentAt: Date;
   attachments: { name: string; mimeType: string; content: Uint8Array }[];
 }
+/** A message for the outbox. */
+interface Outgoing {
+  to: MailAddress[];
+  cc?: MailAddress[] | undefined;
+  subject: string;
+  text: string;
+  /** Carries on this thread, which must be in the same mailbox. */
+  threadId?: string | null | undefined;
+  calendar?: MailMessageRow["calendar"] | undefined;
+}
+/** Told about calendar files that arrive. True if it was an answer to an invitation, and is dealt with. */
+export type AnswerHandler = (tx: Tx, box: MailboxRow, from: string, file: string, sentAt: Date) => Promise<boolean>;
 
 const PORTS = { imap: [143, 993], smtp: [25, 465, 587, 2525] };
 const MAX_ATTEMPTS = 6;
 const MAX_HTML = 2_000_000;
+/** How long someone has to sign in at the provider. */
+export const SIGN_IN_MINUTES = 15;
+/** An access token this close to its end is replaced before use. */
+const FRESH_MS = 5 * 60_000;
+const isCalendar = (a: { name: string; mimeType: string }) => /^(text\/calendar|application\/ics)/i.test(a.mimeType) || /\.ics$/i.test(a.name);
 const noNul = (s: string) => s.replaceAll("\0", "");
 
 /** Splits "Ada <ada@x.org>, bob@y.org". Throws on anything that isn't an address. */
@@ -111,12 +150,15 @@ export interface MailDeps {
   storage: Storage;
   secrets: SecretBox;
   transport: MailTransport;
+  /** Providers people can sign in to. None are offered without this. */
+  oauth?: OAuthOptions | undefined;
   /** Allows any port, for tests. */
   anyPort?: boolean;
 }
 
-export function createMail(core: Core, { storage, secrets, transport, anyPort = false }: MailDeps) {
+export function createMail(core: Core, { storage, secrets, transport, oauth: oauthOptions, anyPort = false }: MailDeps) {
   const { db } = core;
+  const oauth = createOAuth(oauthOptions ?? { redirectUri: "", clients: {} });
   const notFound = () => new TeamError("not_found", "That mail doesn't exist, or it's in a mailbox you can't see.");
   const canSeeBox = (s: Session) => and(eq(mailboxes.workspaceId, s.workspaceId), or(isNull(mailboxes.ownerId), eq(mailboxes.ownerId, s.user.id)));
   const audience = (b: MailboxRow) => (b.ownerId ? [b.ownerId] : undefined);
@@ -129,6 +171,8 @@ export function createMail(core: Core, { storage, secrets, transport, anyPort = 
     resolve: async (tx, s, ids) => (await find(tx).where(and(canSeeBox(s), inArray(mailThreads.id, ids)))).map(ref),
     search: async (s, q, limit) => (q ? (await find(db).where(and(canSeeBox(s), matching(q))).orderBy(desc(mailThreads.lastAt)).limit(limit)).map(ref) : []),
   });
+
+  let onAnswer: AnswerHandler | undefined;
 
   async function mustSeeBox(tx: Tx, s: Session, id: string): Promise<MailboxRow> {
     const [b] = await tx.select().from(mailboxes).where(and(eq(mailboxes.id, id), canSeeBox(s)));
@@ -162,9 +206,10 @@ export function createMail(core: Core, { storage, secrets, transport, anyPort = 
       const [dup] = await tx.select({ id: mailMessages.id }).from(mailMessages).where(and(eq(mailMessages.mailboxId, box.id), eq(mailMessages.messageId, m.messageId)));
       if (dup) return false;
 
-      const [parent] = m.references.length ? await tx.select({ threadId: mailMessages.threadId }).from(mailMessages).where(and(eq(mailMessages.mailboxId, box.id), inArray(mailMessages.messageId, m.references))).limit(1) : [];
+      const [parent] = m.references.length ? await tx.select({ threadId: mailMessages.threadId, unread: mailThreads.unread }).from(mailMessages).innerJoin(mailThreads, eq(mailThreads.id, mailMessages.threadId)).where(and(eq(mailMessages.mailboxId, box.id), inArray(mailMessages.messageId, m.references))).limit(1) : [];
       const snippet = m.text.replace(/\s+/g, " ").trim().slice(0, 200);
       const threadId = parent?.threadId ?? newId("thr");
+      const wasUnread = parent?.unread ?? false;
       let thread: MailThreadRow;
       if (parent) {
         const [t] = await tx
@@ -179,7 +224,12 @@ export function createMail(core: Core, { storage, secrets, transport, anyPort = 
       }
       await tx.insert(mailMessages).values({ id, threadId, mailboxId: box.id, messageId: m.messageId, references: m.references, from: m.from, to: m.to, cc: m.cc, subject: m.subject, text: m.text, sentAt: m.sentAt, state: "received" });
       if (files.length) await tx.insert(mailAttachments).values(files);
-      if (!quiet) {
+      let answered = false;
+      if (onAnswer) for (const a of m.attachments) if (isCalendar(a) && !answered) answered = await onAnswer(tx, box, m.from.address.toLowerCase(), noNul(Buffer.from(a.content).toString("utf8")), m.sentAt);
+      // The event shows the answer, so the mail about it isn't one more thing to read.
+      if (answered && (!parent || !wasUnread)) await tx.update(mailThreads).set({ unread: false }).where(eq(mailThreads.id, threadId));
+      if (answered) await core.emit(tx, { workspaceId: box.workspaceId }, "mail", threadId, audience(box));
+      else if (!quiet) {
         const who = thread.assigneeId ?? box.ownerId;
         const system = { workspaceId: box.workspaceId };
         if (who) await core.notify(tx, system, who, "mail", { kind: "thread", id: threadId }, `${m.from.name || m.from.address}: ${snippet}`);
@@ -189,18 +239,68 @@ export function createMail(core: Core, { storage, secrets, transport, anyPort = 
     });
   }
 
+  const sealed = (id: string, t: Tokens) => ({ ...(t.refreshToken ? { secret: secrets.seal(t.refreshToken, id) } : {}), accessSecret: secrets.seal(t.accessToken, `${id}/access`), accessExpiresAt: t.expiresAt });
+  const signedOut = (provider: OAuthProviderId) => new MailProblem(`${oauth.nameOf(provider)} no longer allows access to this account. Connect it again to carry on; the mail already here stays.`, true, true);
+
+  /** An access token for the mailbox, renewed when it's about to run out or `not` is the current one. */
+  async function accessToken(id: string, not?: string): Promise<string> {
+    // The row is held while renewing: two renewals at once could each cancel the other's token.
+    const result = await db.transaction(async (tx) => {
+      const [box] = await tx.select().from(mailboxes).where(eq(mailboxes.id, id)).for("update");
+      if (!box) throw new MailProblem("This mailbox has been removed.", true);
+      const provider = box.config!.oauth!;
+      if (box.signedOutAt) return signedOut(provider);
+      if (box.accessSecret && box.accessExpiresAt && box.accessExpiresAt.getTime() - Date.now() > FRESH_MS) {
+        const current = secrets.open(box.accessSecret, `${id}/access`);
+        if (current !== not) return current;
+      }
+      try {
+        const t = await oauth.refresh(provider, secrets.open(box.secret!, id));
+        await tx.update(mailboxes).set(sealed(id, t)).where(eq(mailboxes.id, id));
+        return t.accessToken;
+      } catch (e) {
+        if (!(e instanceof SignedOut)) throw e;
+        const problem = signedOut(provider);
+        await tx.update(mailboxes).set({ signedOutAt: new Date(), lastError: problem.message, accessSecret: null, accessExpiresAt: null }).where(eq(mailboxes.id, id));
+        return problem;
+      }
+    });
+    if (typeof result !== "string") throw result;
+    return result;
+  }
+
+  /** Runs `use` signed in to the account. An access token that's refused is renewed once: it may have been withdrawn early. */
+  async function signedIn<T>(box: MailboxRow, use: (auth: MailAuth) => Promise<T>): Promise<T> {
+    const provider = box.config!.oauth;
+    if (!provider) return use({ password: secrets.open(box.secret!, box.id) });
+    const first = await accessToken(box.id);
+    try {
+      return await use({ accessToken: first });
+    } catch (e) {
+      if (!(e instanceof MailProblem) || !e.refused) throw e;
+    }
+    const second = await accessToken(box.id, first);
+    try {
+      return await use({ accessToken: second });
+    } catch (e) {
+      if (e instanceof MailProblem && e.refused) throw new MailProblem(`${oauth.nameOf(provider)} accepted the sign-in, but its mail server didn't. IMAP or SMTP may be turned off for this account.`, true);
+      throw e;
+    }
+  }
+
   async function receive(box: MailboxRow): Promise<void> {
-    if (box.transport === "local") return;
+    if (box.transport === "local" || box.signedOutAt) return;
     let problem: string | null = null;
     try {
       // The first time brings in a month of old mail: don't notify anyone about it.
       const first = box.lastSyncAt === null;
-      await transport.receive(box.config!, secrets.open(box.secret!, box.id), box, async (m, uidValidity) => {
+      const each = async (m: FetchedMail, uidValidity: string) => {
         const incoming: Incoming = m.source
           ? fromParsed(await simpleParser(m.source, { maxHtmlLengthToParse: MAX_HTML }), m)
           : { messageId: m.envelope.messageId || `<uid-${m.uid}-${uidValidity}@unknown>`, references: [], from: { name: "", address: m.envelope.from || "unknown" }, to: [], cc: [], subject: m.envelope.subject, text: "This message is too large to show here. Open it in your mail account.", sentAt: m.envelope.date, attachments: [] };
         await ingest(box, incoming, first, { uid: m.uid, uidValidity });
-      });
+      };
+      await signedIn(box, (auth) => transport.receive(box.config!, auth, box, each));
     } catch (e) {
       problem = e instanceof MailProblem ? e.message : "Something went wrong while checking this mailbox. It will be tried again.";
       if (!(e instanceof MailProblem)) console.error(`Mail sync failed for ${box.id}:`, e);
@@ -230,14 +330,15 @@ export function createMail(core: Core, { storage, secrets, transport, anyPort = 
       to: m.to,
       cc: m.cc,
       subject: m.subject,
-      text: m.text + quote,
+      text: m.calendar ? m.text : m.text + quote,
+      ...(m.calendar ? { icalEvent: { method: m.calendar.method, filename: "invite.ics", content: m.calendar.ics } } : {}),
       ...(m.references.length ? { inReplyTo: m.references.at(-1)!, references: m.references } : {}),
       disableFileAccess: true,
       disableUrlAccess: true,
     })
       .compile()
       .build();
-    await transport.send(box!.config!, secrets.open(box!.secret!, box!.id), { from: box!.address, to: recipients }, raw);
+    await signedIn(box!, (auth) => transport.send(box!.config!, auth, { from: box!.address, to: recipients }, raw));
   }
 
   async function finish(m: MailMessageRow, set: Partial<MailMessageRow>) {
@@ -246,7 +347,33 @@ export function createMail(core: Core, { storage, secrets, transport, anyPort = 
     if (box) await core.emit(db, box, "mail", m.threadId, audience(box));
   }
 
-  return {
+  /** Puts a message in the outbox, in a new thread or on the end of one. */
+  async function queue(tx: Tx, s: Session, box: MailboxRow, m: Outgoing): Promise<MailMessageRow> {
+    const now = new Date();
+    const snippet = m.text.replace(/\s+/g, " ").trim().slice(0, 200);
+    let subject = m.subject;
+    let references: string[] = [];
+    let threadId = m.threadId;
+    if (threadId) {
+      const earlier = await tx.select({ id: mailMessages.messageId, state: mailMessages.state }).from(mailMessages).where(eq(mailMessages.threadId, threadId)).orderBy(asc(mailMessages.sentAt));
+      const last = earlier.filter((x) => x.state === "received").at(-1) ?? earlier.at(-1);
+      references = [...earlier.map((x) => x.id).filter((x) => x !== last?.id).slice(-49), ...(last ? [last.id] : [])];
+      const [t] = await tx.update(mailThreads).set({ snippet, lastAt: now, unread: false }).where(eq(mailThreads.id, threadId)).returning();
+      subject ||= /^re:/i.test(t!.subject) ? t!.subject : `Re: ${t!.subject}`;
+    } else {
+      threadId = newId("thr");
+      await tx.insert(mailThreads).values({ id: threadId, workspaceId: s.workspaceId, mailboxId: box.id, subject: subject || "(no subject)", snippet, lastAt: now, unread: false });
+    }
+    const id = newId("mms");
+    const [row] = await tx
+      .insert(mailMessages)
+      .values({ id, threadId, mailboxId: box.id, messageId: `<${id.toLowerCase()}@${box.address.split("@")[1]}>`, references, from: { name: box.ownerId ? s.user.name : box.name, address: box.address }, to: m.to, cc: m.cc ?? [], subject, text: m.text, sentAt: now, state: "queued", nextAttemptAt: now, authorId: s.user.id, calendar: m.calendar ?? null })
+      .returning();
+    await core.emit(tx, s, "mail", threadId, audience(box));
+    return row!;
+  }
+
+  const service = {
     async mailboxes(session: Session | null): Promise<MailboxView[]> {
       const s = core.allow(session, "viewer");
       const rows = await db
@@ -256,7 +383,7 @@ export function createMail(core: Core, { storage, secrets, transport, anyPort = 
         .where(canSeeBox(s))
         .groupBy(mailboxes.id)
         .orderBy(sql`${mailboxes.ownerId} IS NULL`, asc(mailboxes.name));
-      return rows.map(({ b, unread }) => ({ id: b.id, name: b.name, address: b.address, ownerId: b.ownerId, transport: b.transport, lastSyncAt: b.lastSyncAt, lastError: b.lastError, unread }));
+      return rows.map(({ b, unread }) => ({ id: b.id, name: b.name, address: b.address, ownerId: b.ownerId, transport: b.transport, lastSyncAt: b.lastSyncAt, lastError: b.lastError, unread, provider: b.config?.oauth ?? null, signedOut: b.signedOutAt !== null }));
     },
 
     /** Editors connect their own mail; admins set up shared mailboxes. */
@@ -277,7 +404,7 @@ export function createMail(core: Core, { storage, secrets, transport, anyPort = 
         required(config.user, "The user name", 254);
         required(password, "The password", 1000);
         try {
-          await transport.verify(config, password);
+          await transport.verify(config, { password });
         } catch (e) {
           if (e instanceof MailProblem) throw new TeamError("invalid", e.message);
           throw e;
@@ -288,6 +415,83 @@ export function createMail(core: Core, { storage, secrets, transport, anyPort = 
       if (!rows.length) throw new TeamError("conflict", "That mailbox is already here.");
       await core.emit(db, s, "mail", undefined, input.shared ? undefined : [s.user.id]);
       return id;
+    },
+
+    /** Providers whoever runs the server has set up. */
+    signInProviders: () => oauth.list(),
+
+    /**
+     * Starts connecting an account at its provider. Send the person to `url`,
+     * keep `ticket` in their browser, and give it back to `finishSignIn`.
+     */
+    async startSignIn(session: Session | null, input: SignInInput): Promise<{ url: string; ticket: string }> {
+      const s = core.allow(session, "editor");
+      let known: Pick<Ticket, "provider" | "mailboxId" | "name" | "shared">;
+      let hint: string | undefined;
+      if ("mailboxId" in input) {
+        const box = await mustSeeBox(db, s, input.mailboxId);
+        if (!box.ownerId) core.allow(s, "admin");
+        if (!box.config?.oauth) throw new TeamError("invalid", "This mailbox signs in with a password.");
+        known = { provider: box.config.oauth, mailboxId: box.id };
+        hint = box.address;
+      } else {
+        if (input.shared) core.allow(s, "admin");
+        known = { provider: input.provider as OAuthProviderId, name: required(input.name, "The name", 80), shared: input.shared };
+      }
+      if (!oauth.list().some((p) => p.id === known.provider)) throw new TeamError("invalid", "Signing in to that kind of account isn't set up on this server.");
+      const { url, state, verifier } = oauth.start(known.provider, hint);
+      const ticket: Ticket = { ...known, state, verifier, userId: s.user.id, workspaceId: s.workspaceId, expires: Date.now() + SIGN_IN_MINUTES * 60_000 };
+      return { url, ticket: secrets.seal(JSON.stringify(ticket), "mail-sign-in") };
+    },
+
+    /** Finishes connecting, with what the provider sent the person back with. Returns the mailbox's ID. */
+    async finishSignIn(session: Session | null, sealedTicket: string | undefined, back: { state?: string | null; code?: string | null; error?: string | null }): Promise<string> {
+      const s = core.allow(session, "editor");
+      const again = () => new TeamError("invalid", "That sign-in wasn't started here, or it took too long. Start again.");
+      let t: Ticket;
+      try {
+        t = JSON.parse(secrets.open(sealedTicket ?? "", "mail-sign-in")) as Ticket;
+      } catch {
+        throw again();
+      }
+      if (t.userId !== s.user.id || t.workspaceId !== s.workspaceId || t.expires < Date.now() || !back.state || !oauth.sameState(back.state, t.state)) throw again();
+      if (back.error || !back.code) throw new TeamError("invalid", "The account wasn't connected: the sign-in was cancelled or refused.");
+      if (t.shared) core.allow(s, "admin");
+
+      try {
+        const got = await oauth.exchange(t.provider, back.code, t.verifier);
+        const [address] = parseAddresses(got.address, "The account's address");
+        const config: MailboxConfig = { user: got.address, oauth: t.provider, ...oauth.servers(t.provider) };
+        let box: MailboxRow | undefined;
+        if (t.mailboxId) {
+          box = await mustSeeBox(db, s, t.mailboxId);
+          if (!box.ownerId) core.allow(s, "admin");
+          if (box.config?.oauth !== t.provider || box.address !== address!.address) throw new TeamError("invalid", `That was ${address!.address}. Sign in as ${box.address} to connect this mailbox again.`);
+        }
+        try {
+          await transport.verify(config, { accessToken: got.accessToken });
+        } catch (e) {
+          if (e instanceof MailProblem && e.refused) throw new MailProblem(`${oauth.nameOf(t.provider)} accepted the sign-in, but its mail server didn't. IMAP or SMTP may be turned off for this account.`, true);
+          throw e;
+        }
+        const id = box?.id ?? newId("mbx");
+        const connected = { config, ...sealed(id, got) };
+        if (box) await db.update(mailboxes).set({ ...connected, signedOutAt: null, lastError: null }).where(eq(mailboxes.id, id));
+        else {
+          const rows = await db
+            .insert(mailboxes)
+            .values({ id, workspaceId: s.workspaceId, name: t.name!, address: address!.address, ownerId: t.shared ? null : s.user.id, createdBy: s.user.id, transport: "imap", ...connected })
+            .onConflictDoNothing()
+            .returning({ id: mailboxes.id });
+          if (!rows.length) throw new TeamError("conflict", "That mailbox is already here. If it needs connecting again, use “Connect again” beside it.");
+        }
+        await core.emit(db, s, "mail", undefined, (box ? box.ownerId === null : t.shared) ? undefined : [s.user.id]);
+        return id;
+      } catch (e) {
+        if (e instanceof SignedOut) throw again();
+        if (e instanceof MailProblem) throw new TeamError("invalid", e.message);
+        throw e;
+      }
     },
 
     /** Removes a mailbox and its mail from here. The mail account itself isn't touched. */
@@ -389,30 +593,12 @@ export function createMail(core: Core, { storage, secrets, transport, anyPort = 
       const text = noNul(required(input.text, "The message", LIMITS.body * 5));
       return db.transaction(async (tx) => {
         const box = await mustSeeBox(tx, s, input.mailboxId);
-        const now = new Date();
-        const snippet = text.replace(/\s+/g, " ").slice(0, 200);
-        let threadId = input.threadId;
-        let references: string[] = [];
-        let subject = optional(input.subject, "The subject", 500).replace(/[\r\n]+/g, " ");
-        if (threadId) {
-          const { t } = await mustSeeThread(tx, s, threadId);
+        const subject = optional(input.subject, "The subject", 500).replace(/[\r\n]+/g, " ");
+        if (input.threadId) {
+          const { t } = await mustSeeThread(tx, s, input.threadId);
           if (t.mailboxId !== box.id) throw new TeamError("invalid", "Reply from the mailbox the message came to.");
-          const earlier = await tx.select({ id: mailMessages.messageId, state: mailMessages.state }).from(mailMessages).where(eq(mailMessages.threadId, threadId)).orderBy(asc(mailMessages.sentAt));
-          const last = earlier.filter((m) => m.state === "received").at(-1) ?? earlier.at(-1);
-          references = [...earlier.map((m) => m.id).filter((x) => x !== last?.id).slice(-49), ...(last ? [last.id] : [])];
-          subject ||= /^re:/i.test(t.subject) ? t.subject : `Re: ${t.subject}`;
-          await tx.update(mailThreads).set({ snippet, lastAt: now, unread: false }).where(eq(mailThreads.id, threadId));
-        } else {
-          threadId = newId("thr");
-          await tx.insert(mailThreads).values({ id: threadId, workspaceId: s.workspaceId, mailboxId: box.id, subject: subject || "(no subject)", snippet, lastAt: now, unread: false });
         }
-        const id = newId("mms");
-        const [row] = await tx
-          .insert(mailMessages)
-          .values({ id, threadId, mailboxId: box.id, messageId: `<${id.toLowerCase()}@${box.address.split("@")[1]}>`, references, from: { name: box.ownerId ? s.user.name : box.name, address: box.address }, to, cc, subject, text, sentAt: now, state: "queued", nextAttemptAt: now, authorId: s.user.id })
-          .returning();
-        await core.emit(tx, s, "mail", threadId, audience(box));
-        return row!;
+        return queue(tx, s, box, { to, cc, subject, text, threadId: input.threadId });
       });
     },
 
@@ -425,12 +611,12 @@ export function createMail(core: Core, { storage, secrets, transport, anyPort = 
       await db.update(mailMessages).set({ state: "queued", attempts: 0, error: null, nextAttemptAt: new Date() }).where(and(eq(mailMessages.id, messageId), eq(mailMessages.state, "failed")));
     },
 
-    async attachment(session: Session | null, id: string): Promise<MailAttachmentRow> {
+    async attachment(session: Session | null, id: string): Promise<MailAttachmentRow & { threadId: string; shared: boolean }> {
       const s = core.allow(session, "viewer");
       const [r] = await db.select({ a: mailAttachments, threadId: mailMessages.threadId }).from(mailAttachments).innerJoin(mailMessages, eq(mailMessages.id, mailAttachments.messageId)).where(eq(mailAttachments.id, id));
       if (!r) throw notFound();
-      await mustSeeThread(db, s, r.threadId);
-      return r.a;
+      const { b } = await mustSeeThread(db, s, r.threadId);
+      return { ...r.a, threadId: r.threadId, shared: b.ownerId === null };
     },
 
     /** Checks the mailboxes this person can see for new mail. */
@@ -472,4 +658,17 @@ export function createMail(core: Core, { storage, secrets, transport, anyPort = 
       }
     },
   };
+
+  return {
+    service,
+    /** For the calendar, which sends invitations and hears the answers. */
+    invitations: {
+      queue,
+      mustSeeBox,
+      onAnswer(handler: AnswerHandler) {
+        onAnswer = handler;
+      },
+    },
+  };
 }
+export type Invitations = ReturnType<typeof createMail>["invitations"];

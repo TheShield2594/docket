@@ -7,6 +7,7 @@
  */
 
 export { newId, idTime, isId } from "./ids";
+export { csvField, csvText, parseCsv, toCsv } from "./csv";
 
 /** A link the shell shows in the platform navigation. */
 export interface NavItem {

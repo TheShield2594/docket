@@ -29,7 +29,7 @@ export default async function NewTask({ searchParams }: { searchParams: Promise<
           Title
           <input name="title" required maxLength={200} defaultValue={(p.title ?? source?.title ?? "").slice(0, 200)} autoFocus autoComplete="off" />
         </label>
-        <MentionInput name="body" label="Description" showLabel rows={6} placeholder="Optional. Markdown works, and @ links things." />
+        <MentionInput name="body" label="Description" showLabel rows={6} attach="shared" placeholder="Optional. Markdown works, and @ links things." />
         <div className="fields__row">
           <label>
             Assigned to

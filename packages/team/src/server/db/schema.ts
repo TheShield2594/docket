@@ -8,6 +8,7 @@
 import { sql } from "drizzle-orm";
 import { boolean, check, customType, date, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, type AnyPgColumn } from "drizzle-orm/pg-core";
 import { CONTACT_STAGES, TASK_STATUSES } from "../../model";
+import type { RowData, TableField, ViewConfig } from "../../table";
 
 const at = (name: string) => timestamp(name, { withTimezone: true, mode: "date", precision: 3 });
 const created = () => at("created_at").notNull().defaultNow();
@@ -169,6 +170,72 @@ export const reactions = pgTable(
   (t) => [primaryKey({ columns: [t.messageId, t.userId, t.emoji] })],
 );
 
+/* ---- Files ---- */
+
+export const folders = pgTable(
+  "team_folders",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: workspace(),
+    parentId: text("parent_id").references((): AnyPgColumn => folders.id),
+    name: text("name").notNull(),
+    /** Null when everyone in the workspace can see it; otherwise only this person can. The same for everything inside. */
+    ownerId: text("owner_id"),
+    createdBy: text("created_by").notNull(),
+    createdAt: created(),
+  },
+  (t) => [index("team_folders_parent_idx").on(t.workspaceId, t.parentId)],
+);
+
+export const files = pgTable(
+  "team_files",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: workspace(),
+    /** Null at the top level. */
+    folderId: text("folder_id").references(() => folders.id),
+    /** As on folders. */
+    ownerId: text("owner_id"),
+    /** Added in a private channel or direct message: only the people in it can see the file. */
+    channelId: text("channel_id").references(() => channels.id),
+    /** Added in this note while everyone could see it. Making the note private takes the file with it. */
+    noteId: text("note_id").references((): AnyPgColumn => notes.id, { onDelete: "set null" }),
+    name: text("name").notNull(),
+    /** Of the newest version, as its content shows, not as its name or sender claims. */
+    mimeType: text("mime_type").notNull(),
+    size: integer("size").notNull(),
+    version: integer("version").notNull().default(1),
+    createdBy: text("created_by").notNull(),
+    createdAt: created(),
+    updatedBy: text("updated_by").notNull(),
+    updatedAt: at("updated_at").notNull().defaultNow(),
+  },
+  (t) => [index("team_files_folder_idx").on(t.workspaceId, t.folderId), index("team_files_channel_idx").on(t.channelId), index("team_files_note_idx").on(t.noteId), check("team_files_place", sql`${t.channelId} IS NULL OR (${t.folderId} IS NULL AND ${t.ownerId} IS NULL)`)],
+);
+
+/** Every version kept, the newest included. Each counts towards storage. */
+export const fileVersions = pgTable(
+  "team_file_versions",
+  {
+    fileId: text("file_id").notNull().references(() => files.id, { onDelete: "cascade" }),
+    number: integer("number").notNull(),
+    storageKey: text("storage_key").notNull(),
+    mimeType: text("mime_type").notNull(),
+    size: integer("size").notNull(),
+    createdBy: text("created_by").notNull(),
+    createdAt: created(),
+  },
+  (t) => [primaryKey({ columns: [t.fileId, t.number] })],
+);
+
+/** Content of deleted files that's still to be removed from storage, and stop counting. */
+export const fileLeftovers = pgTable("team_file_leftovers", {
+  storageKey: text("storage_key").primaryKey(),
+  workspaceId: workspace(),
+  size: integer("size").notNull(),
+  createdAt: created(),
+});
+
 /* ---- Mail ---- */
 
 export interface MailServer {
@@ -177,8 +244,11 @@ export interface MailServer {
   /** TLS from the first byte; otherwise STARTTLS is required. */
   secure: boolean;
 }
+export type OAuthProviderId = "google" | "microsoft";
 export interface MailboxConfig {
   user: string;
+  /** Signed in at this provider, instead of with a password. */
+  oauth?: OAuthProviderId | undefined;
   imap: MailServer;
   smtp: MailServer;
 }
@@ -199,8 +269,13 @@ export const mailboxes = pgTable(
     /** `local` mailboxes only reach other mailboxes on this platform. */
     transport: text("transport", { enum: ["local", "imap"] }).notNull(),
     config: jsonb("config").$type<MailboxConfig>(),
-    /** The password, encrypted with MAIL_SECRET. */
+    /** The password or refresh token, encrypted with MAIL_SECRET. */
     secret: text("secret"),
+    /** A short-lived access token, encrypted the same way, for accounts signed in at their provider. */
+    accessSecret: text("access_secret"),
+    accessExpiresAt: at("access_expires_at"),
+    /** Set when the provider stops honouring the sign-in, until someone connects it again. */
+    signedOutAt: at("signed_out_at"),
     uidValidity: text("uid_validity"),
     lastUid: integer("last_uid").notNull().default(0),
     lastSyncAt: at("last_sync_at"),
@@ -255,6 +330,8 @@ export const mailMessages = pgTable(
     nextAttemptAt: at("next_attempt_at"),
     /** The member who wrote it, for outgoing mail. */
     authorId: text("author_id"),
+    /** An invitation sent along with it. */
+    calendar: jsonb("calendar").$type<{ method: "REQUEST" | "CANCEL"; ics: string }>(),
   },
   (t) => [
     uniqueIndex("team_mail_messages_id_key").on(t.mailboxId, t.messageId),
@@ -304,10 +381,108 @@ export const events = pgTable(
     startsAt: at("starts_at").notNull(),
     endsAt: at("ends_at").notNull(),
     attendees: jsonb("attendees").$type<string[]>().notNull().default([]),
+    /** Whose clock a repeating event keeps to. */
+    tz: text("tz").notNull().default("UTC"),
+    /** An iCalendar RRULE. This row is then the first time, and stands for them all. */
+    rule: text("rule"),
+    /** When the last time ends. Null when it doesn't repeat. */
+    seriesEndsAt: at("series_ends_at"),
+    /** When times that were removed would have started. */
+    exdates: jsonb("exdates").$type<string[]>().notNull().default([]),
+    /** One time of a repeating event that was changed on its own, and when it was going to start. */
+    seriesId: text("series_id").references((): AnyPgColumn => events.id, { onDelete: "cascade" }),
+    slot: at("slot"),
+    /** How calendars elsewhere know it. */
+    uid: text("uid").notNull(),
+    /** Goes up with every change guests are told about. */
+    sequence: integer("sequence").notNull().default(0),
+    /** What `sequence` was when it last moved. Answers from before that are out of date. */
+    movedSequence: integer("moved_sequence").notNull().default(0),
+    /** Where invitations go out from, once someone outside is invited. */
+    mailboxId: text("mailbox_id").references(() => mailboxes.id, { onDelete: "set null" }),
     createdBy: text("created_by").notNull(),
     createdAt: created(),
   },
-  (t) => [index("team_events_time_idx").on(t.workspaceId, t.startsAt), check("team_events_order", sql`${t.endsAt} > ${t.startsAt}`)],
+  (t) => [
+    index("team_events_time_idx").on(t.workspaceId, t.startsAt),
+    index("team_events_series_idx").on(t.workspaceId, t.seriesEndsAt).where(sql`${t.rule} IS NOT NULL`),
+    uniqueIndex("team_events_slot_key").on(t.seriesId, t.slot),
+    index("team_events_uid_idx").on(t.uid),
+    check("team_events_order", sql`${t.endsAt} > ${t.startsAt}`),
+    check("team_events_slot", sql`(${t.seriesId} IS NULL) = (${t.slot} IS NULL) AND (${t.seriesId} IS NULL OR ${t.rule} IS NULL)`),
+    check("team_events_rule", sql`(${t.rule} IS NULL) = (${t.seriesEndsAt} IS NULL)`),
+  ],
+);
+
+export const GUEST_STATUSES = ["asked", "accepted", "tentative", "declined"] as const;
+export type GuestStatus = (typeof GUEST_STATUSES)[number];
+
+/** People outside the workspace, invited by mail to an event and all its times. */
+export const eventGuests = pgTable(
+  "team_event_guests",
+  {
+    eventId: text("event_id").notNull().references(() => events.id, { onDelete: "cascade" }),
+    /** Lowercase. */
+    email: text("email").notNull(),
+    name: text("name").notNull().default(""),
+    status: text("status", { enum: GUEST_STATUSES }).notNull().default("asked"),
+    /** When they answered, by their own calendar. */
+    answeredAt: at("answered_at"),
+    /** Answers for single times of a repeating event, by when the time was going to start. */
+    slots: jsonb("slots").$type<Record<string, { status: GuestStatus; at: string }>>().notNull().default({}),
+    /** The conversation their invitation started. */
+    threadId: text("thread_id").references(() => mailThreads.id, { onDelete: "set null" }),
+  },
+  (t) => [primaryKey({ columns: [t.eventId, t.email] })],
+);
+
+/* ---- Databases ---- */
+
+/** A table people make for themselves: anything that isn't a task or a contact. */
+export const databases = pgTable(
+  "team_databases",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: workspace(),
+    name: text("name").notNull(),
+    /** In the order they're shown. Every row also has a name. */
+    fields: jsonb("fields").$type<TableField[]>().notNull().default([]),
+    createdBy: text("created_by").notNull(),
+    createdAt: created(),
+  },
+  (t) => [index("team_databases_workspace_idx").on(t.workspaceId)],
+);
+
+export const tableRows = pgTable(
+  "team_rows",
+  {
+    id: text("id").primaryKey(),
+    databaseId: text("database_id").notNull().references(() => databases.id, { onDelete: "cascade" }),
+    /** Counts up in the order rows were added. */
+    number: integer("number").notNull(),
+    name: text("name").notNull().default(""),
+    /** By field ID. Always matches the fields' types: changing one rewrites the rows. */
+    data: jsonb("data").$type<RowData>().notNull().default({}),
+    /** What search looks through. */
+    search: text("search").notNull().default(""),
+    createdBy: text("created_by").notNull(),
+    createdAt: created(),
+    updatedAt: at("updated_at").notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("team_rows_number_key").on(t.databaseId, t.number)],
+);
+
+/** A saved way of looking at a database, shared with everyone. */
+export const tableViews = pgTable(
+  "team_views",
+  {
+    id: text("id").primaryKey(),
+    databaseId: text("database_id").notNull().references(() => databases.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    config: jsonb("config").$type<ViewConfig>().notNull(),
+    createdAt: created(),
+  },
+  (t) => [index("team_views_database_idx").on(t.databaseId)],
 );
 
 /* ---- Across apps ---- */
@@ -328,7 +503,7 @@ export const links = pgTable(
   (t) => [primaryKey({ columns: [t.fromKind, t.fromId, t.toKind, t.toId, t.source] }), index("team_links_to_idx").on(t.workspaceId, t.toKind, t.toId)],
 );
 
-export const NOTIFICATION_TYPES = ["mention", "assigned", "comment", "reply", "dm", "mail", "invited"] as const;
+export const NOTIFICATION_TYPES = ["mention", "assigned", "comment", "reply", "dm", "mail", "invited", "answered"] as const;
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
 
 export const notifications = pgTable(
@@ -360,6 +535,9 @@ export type CommentRow = typeof comments.$inferSelect;
 export type ActivityRow = typeof activity.$inferSelect;
 export type NoteRow = typeof notes.$inferSelect;
 export type NoteVersionRow = typeof noteVersions.$inferSelect;
+export type FolderRow = typeof folders.$inferSelect;
+export type FileRow = typeof files.$inferSelect;
+export type FileVersionRow = typeof fileVersions.$inferSelect;
 export type ChannelRow = typeof channels.$inferSelect;
 export type MessageRow = typeof messages.$inferSelect;
 export type MailboxRow = typeof mailboxes.$inferSelect;
@@ -368,4 +546,8 @@ export type MailMessageRow = typeof mailMessages.$inferSelect;
 export type MailAttachmentRow = typeof mailAttachments.$inferSelect;
 export type ContactRow = typeof contacts.$inferSelect;
 export type EventRow = typeof events.$inferSelect;
+export type EventGuestRow = typeof eventGuests.$inferSelect;
+export type DatabaseRow = typeof databases.$inferSelect;
+export type TableRow = typeof tableRows.$inferSelect;
+export type TableViewRow = typeof tableViews.$inferSelect;
 export type NotificationRow = typeof notifications.$inferSelect;
