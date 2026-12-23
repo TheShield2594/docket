@@ -11,7 +11,7 @@ import { setup, type Setup } from "./helpers";
 const server = { user: "desk", password: "hunter2-secret", imap: { host: "mail.test", port: 993, secure: true }, smtp: { host: "mail.test", port: 465, secure: true } };
 
 /** Stands in for a mail account. */
-const account = { inbox: [] as string[], validity: "1", sent: [] as { envelope: { from: string; to: string[] }; raw: Buffer }[], fail: null as MailProblem | null, away: null as MailProblem | null, checks: 0 };
+const account = { inbox: [] as string[], validity: "1", sent: [] as { envelope: { from: string; to: string[] }; raw: Buffer }[], fail: null as MailProblem | null, away: null as MailProblem | null, checks: 0, during: null as (() => Promise<unknown>) | null };
 const transport: MailTransport = {
   verify: async (_c, auth) => {
     if (!("password" in auth) || auth.password !== server.password) throw new MailProblem("Wrong password.", true);
@@ -20,6 +20,7 @@ const transport: MailTransport = {
     expect(auth).toEqual({ password: server.password });
     account.checks++;
     if (account.away) throw account.away;
+    await account.during?.();
     const last = cursor.uidValidity === account.validity ? cursor.lastUid : 0;
     for (const [i, raw] of account.inbox.entries()) {
       const m: FetchedMail = { uid: i + 1, source: Buffer.from(raw), envelope: { from: "", subject: "", messageId: "", date: new Date() } };
@@ -217,6 +218,33 @@ describe.skipIf(!h)("mail", () => {
     await team.mail.check(maria);
   });
 
+  it("keeps hold of a mailbox during a long check, and stops if another check took over", async () => {
+    const box = async () => (await h.pool.query("select held_until held, last_uid uid from team_mailboxes where id = $1", [desk])).rows[0];
+    const before = await box();
+    account.inbox.push(eml({ "Message-ID": "<slow@x.org>", Subject: "Slow" }, "x"));
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      account.during = async () => {
+        const { held } = await box();
+        vi.advanceTimersByTime(60_000);
+        await vi.waitFor(async () => expect((await box()).held.getTime()).toBeGreaterThan(held.getTime()));
+        await h.pool.query("update team_mailboxes set held_until = '2100-01-01' where id = $1", [desk]);
+      };
+      await team.mail.check(maria);
+      // Nothing it brought is kept, and the other check still has the mailbox.
+      expect(await box()).toEqual({ held: new Date("2100-01-01T00:00:00Z"), uid: before.uid });
+      await h.pool.query("update team_mailboxes set held_until = null where id = $1", [desk]);
+      account.during = async () => {
+        vi.advanceTimersByTime(60_000);
+      };
+      await team.mail.check(maria);
+      expect(await box()).toEqual({ held: null, uid: account.inbox.length });
+    } finally {
+      account.during = null;
+      vi.useRealTimers();
+    }
+  });
+
   it("finds a short conversation behind a very long one", async () => {
     const thread = (id: string) => h.pool.query("insert into team_mail_threads (id, workspace_id, mailbox_id, subject, last_at) select $1, workspace_id, id, 'Plain', now() from team_mailboxes where id = $2", [id, desk]);
     const fill = (id: string, n: number, ago: string) => h.pool.query("insert into team_mail_messages (id, thread_id, mailbox_id, message_id, sender, text, sent_at, state) select $1 || i, $1, $2, '<' || $1 || i || '>', '{\"name\":\"\",\"address\":\"a@x.org\"}', 'quokka', now() - $4::interval, 'received' from generate_series(1, $3::int) i", [id, desk, n, ago]);
@@ -225,7 +253,12 @@ describe.skipIf(!h)("mail", () => {
     await fill("long", 1001, "1 minute");
     await fill("short", 1, "1 day");
     expect((await team.search(maria, "quokka")).map((x) => x.id).sort()).toEqual(["long", "short"]);
-    await h.pool.query("delete from team_mail_threads where id in ('long', 'short')");
+    // Also when there are plenty of others to show, and it was answered since with something else.
+    await h.pool.query("update team_mail_threads set last_at = now() - interval '2 days' where id = 'long'");
+    await h.pool.query("insert into team_mail_threads (id, workspace_id, mailbox_id, subject, last_at) select 'many' || i, workspace_id, id, 'Plain', now() - interval '1 hour' from team_mailboxes, generate_series(1, 20) i where id = $1", [desk]);
+    await h.pool.query("update team_mail_messages set thread_id = 'many' || (1 + right(id, 1)::int) where thread_id = 'long'");
+    expect((await team.search(maria, "quokka")).map((x) => x.id)).toContain("short");
+    await h.pool.query("delete from team_mail_threads where id in ('long', 'short') or id like 'many%'");
   });
 
   it("delivers between local mailboxes", async () => {

@@ -28,7 +28,7 @@ const site = {
   withdrawn: false,
   calls: [] as { method: string; url: URL; body: Record<string, any> }[],
   /** Answers the next matching request differently. "lost" does as asked, but the answer never arrives. */
-  next: [] as { method: string; answer: "lost" | Response | (() => void) }[],
+  next: [] as { method: string; answer: "lost" | Response | (() => unknown) }[],
 };
 const touch = (e: Entry, c: Partial<Entry> = {}) => Object.assign(e, c, { seq: ++site.seq });
 function put(c: Partial<Entry> & { title: string; start: string }): Entry {
@@ -119,7 +119,7 @@ const send: typeof fetch = async (input, init) => {
   site.calls.push({ method, url, body });
   const i = site.next.findIndex((x) => x.method === method);
   const odd = i < 0 ? undefined : site.next.splice(i, 1)[0]!.answer;
-  if (typeof odd === "function") odd();
+  if (typeof odd === "function") await odd();
   else if (odd && odd !== "lost") return odd;
   const answer = (url.host === "graph.microsoft.com" ? microsoft : google).answer(method, url, body, new Headers(init!.headers).get("if-match"));
   if (odd === "lost") throw new TypeError("fetch failed");
@@ -277,10 +277,10 @@ describe.skipIf(!h).each(["google", "microsoft"] as const)("a connected %s calen
   it("stops when another sync has taken over", async () => {
     await team.events.create(maria, { title: "Taken", startsAt: new Date(soon(4)), endsAt: new Date(soon(4, 11)), calendarId: id });
     const taken = new Date(Date.now() + 60_000);
-    let told = Promise.resolve() as Promise<unknown>;
-    site.next.push({ method: "POST", answer: () => void (told = pool.query("update team_calendars set held_until = $1", [taken])) });
+    site.next.push({ method: "POST", answer: () => pool.query("update team_calendars set held_until = $1", [taken]) });
     await sync();
-    await told;
+    // What it heard back too late isn't written down.
+    expect((await pool.query("select external_id from team_events where title = 'Taken'")).rows).toEqual([{ external_id: null }]);
     expect((await pool.query("select held_until from team_calendars")).rows[0].held_until).toEqual(taken);
     await pool.query("update team_calendars set held_until = null");
     await sync();

@@ -186,24 +186,32 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
   /**
    * Conversations matching a search, newest first. Subjects and messages are
    * looked through apart, as together no index could be used. Each side has the
-   * whole of `where`, so nothing a person may not see is ever fetched. Normally the
-   * newest thousand messages that match are considered.
+   * whole of `where`, so nothing a person may not see is ever fetched.
    */
   async function searchThreads(where: SQL | undefined, q: string, limit: number) {
-    const matching = () =>
+    const matches = or(ilike(mailMessages.text, like(q)), ilike(senderText(mailMessages.from), like(q)));
+    let [bySubject, byMessage] = await Promise.all([
+      db.select({ id: mailThreads.id }).from(mailThreads).innerJoin(mailboxes, eq(mailboxes.id, mailThreads.mailboxId)).where(and(where, ilike(mailThreads.subject, like(q)))).orderBy(desc(mailThreads.lastAt)).limit(limit),
       db
         .select({ id: mailMessages.threadId })
         .from(mailMessages)
         .innerJoin(mailThreads, eq(mailThreads.id, mailMessages.threadId))
         .innerJoin(mailboxes, eq(mailboxes.id, mailThreads.mailboxId))
-        .where(and(where, or(ilike(mailMessages.text, like(q)), ilike(senderText(mailMessages.from), like(q)))));
-    let [bySubject, byMessage] = await Promise.all([
-      db.select({ id: mailThreads.id }).from(mailThreads).innerJoin(mailboxes, eq(mailboxes.id, mailThreads.mailboxId)).where(and(where, ilike(mailThreads.subject, like(q)))).orderBy(desc(mailThreads.lastAt)).limit(limit),
-      matching().orderBy(desc(mailMessages.sentAt)).limit(MAX_MATCHES),
+        .where(and(where, matches))
+        .orderBy(desc(mailMessages.sentAt))
+        .limit(MAX_MATCHES),
     ]);
-    // A few long conversations can use all of those up. Then look at every match, so shorter ones aren't left out.
-    if (byMessage.length === MAX_MATCHES && new Set(byMessage.map((r) => r.id)).size < limit)
-      byMessage = await matching().groupBy(mailMessages.threadId, mailThreads.lastAt).orderBy(desc(mailThreads.lastAt)).limit(limit);
+    // With more matches than that, going through conversations from the newest finds enough of them soon, and misses none.
+    // The offset has them sorted before any is looked into; otherwise PostgreSQL reads every match first.
+    if (byMessage.length === MAX_MATCHES) {
+      const newest = db.select({ id: mailThreads.id, lastAt: mailThreads.lastAt }).from(mailThreads).innerJoin(mailboxes, eq(mailboxes.id, mailThreads.mailboxId)).where(where).orderBy(desc(mailThreads.lastAt)).offset(sql`0` as never).as("newest");
+      byMessage = await db
+        .select({ id: newest.id })
+        .from(newest)
+        .where(exists(db.select({ x: sql`1` }).from(mailMessages).where(and(eq(mailMessages.threadId, newest.id), matches)).offset(sql`0` as never)))
+        .orderBy(desc(newest.lastAt))
+        .limit(limit);
+    }
     const ids = [...new Set([...bySubject, ...byMessage].map((r) => r.id))];
     return ids.length ? find(db).where(and(where, inArray(mailThreads.id, ids))).orderBy(desc(mailThreads.lastAt)).limit(limit) : [];
   }
@@ -273,8 +281,13 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
       });
   }
 
-  /** Stores a message that arrived. False if it was already here. */
-  async function ingest(box: MailboxRow, m: Incoming, quiet: boolean, cursor?: { uid: number; uidValidity: string }): Promise<boolean> {
+  /** Another check took over the mailbox, or it's gone. */
+  class Stopped extends Error {}
+  /** The mailbox, while a check holds it: `holds` has every time that check has held it until. */
+  const heldBy = (id: string, holds: Date[]) => and(eq(mailboxes.id, id), inArray(mailboxes.heldUntil, holds));
+
+  /** Stores a message that arrived. False if it was already here. Stops if the check that brought it no longer holds the mailbox. */
+  async function ingest(box: MailboxRow, m: Incoming, quiet: boolean, cursor?: { uid: number; uidValidity: string; holds: Date[] }): Promise<boolean> {
     const id = newId("mms");
     // Files first: if saving the message then fails, an unused file is left behind, never a missing one.
     const known = await db.select({ id: mailMessages.id }).from(mailMessages).where(and(eq(mailMessages.mailboxId, box.id), eq(mailMessages.messageId, m.messageId)));
@@ -287,7 +300,10 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
     return db.transaction(async (tx) => {
       // Holding the mailbox's row keeps two syncs from splitting one conversation.
       await tx.select({ id: mailboxes.id }).from(mailboxes).where(eq(mailboxes.id, box.id)).for("update");
-      if (cursor) await tx.update(mailboxes).set({ uidValidity: cursor.uidValidity, lastUid: cursor.uid, heldUntil: new Date(Date.now() + HOLD_MS) }).where(eq(mailboxes.id, box.id));
+      if (cursor) {
+        const kept = await tx.update(mailboxes).set({ uidValidity: cursor.uidValidity, lastUid: cursor.uid }).where(heldBy(box.id, cursor.holds)).returning({ id: mailboxes.id });
+        if (!kept.length) throw new Stopped();
+      }
       const [dup] = await tx.select({ id: mailMessages.id }).from(mailMessages).where(and(eq(mailMessages.mailboxId, box.id), eq(mailMessages.messageId, m.messageId)));
       if (dup) return false;
 
@@ -376,18 +392,25 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
   /** Checks a mailbox that's due, or with `now` one that's waiting after a failure too. One being checked already, or checked since it was `seen`, is left alone. */
   async function receive(seen: Pick<MailboxRow, "id" | "failures" | "lastSyncAt">, now = false): Promise<void> {
     const time = new Date();
+    const holds = [new Date(Date.now() + HOLD_MS)];
     const [box] = await db
       .update(mailboxes)
-      .set({ heldUntil: new Date(Date.now() + HOLD_MS) })
+      .set({ heldUntil: holds[0] })
       .where(and(eq(mailboxes.id, seen.id), eq(mailboxes.failures, seen.failures), seen.lastSyncAt ? eq(mailboxes.lastSyncAt, seen.lastSyncAt) : isNull(mailboxes.lastSyncAt), eq(mailboxes.transport, "imap"), isNull(mailboxes.signedOutAt), or(isNull(mailboxes.heldUntil), lte(mailboxes.heldUntil, time)), now ? undefined : or(isNull(mailboxes.nextSyncAt), lte(mailboxes.nextSyncAt, time))))
       .returning();
     if (!box) return;
+    // Held for as long as the check goes on: one big message can take a slow server longer than a hold lasts.
+    const holding = setInterval(() => {
+      const heldUntil = new Date(Date.now() + HOLD_MS);
+      holds.push(heldUntil);
+      db.update(mailboxes).set({ heldUntil }).where(heldBy(box.id, holds)).catch((e) => console.error(`Couldn't keep hold of ${box.id}:`, e));
+    }, HOLD_MS / 5);
     let problem: string | null = null;
     try {
       // The first time brings in a month of old mail: don't notify anyone about it.
       const first = box.lastSyncAt === null;
       const each = async (m: FetchedMail, uidValidity: string) => {
-        const cursor = { uid: m.uid, uidValidity };
+        const cursor = { uid: m.uid, uidValidity, holds };
         const instead = (text: string): Incoming => ({ messageId: usableId(m.envelope.messageId) || `<uid-${m.uid}-${uidValidity}@unknown>`, references: [], from: { name: "", address: noNul(m.envelope.from).slice(0, 320) || "unknown" }, to: [], cc: [], subject: noNul(m.envelope.subject), text, sentAt: m.envelope.date, attachments: [] });
         if (!m.source) return void (await ingest(box, instead("This message is too large to show here. Open it in your mail account."), first, cursor));
         // One message that can't be read mustn't keep every later one from arriving.
@@ -410,14 +433,17 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
       };
       await signedIn(box, (auth) => transport.receive(box.config!, auth, box, each));
     } catch (e) {
+      if (e instanceof Stopped) return;
       problem = e instanceof MailProblem ? e.message : "Something went wrong while checking this mailbox. It will be tried again.";
       if (!(e instanceof MailProblem)) console.error(`Mail sync failed for ${box.id}:`, e);
+    } finally {
+      clearInterval(holding);
     }
     const failures = problem ? box.failures + 1 : 0;
     await db
       .update(mailboxes)
       .set({ lastError: problem, failures, heldUntil: null, nextSyncAt: problem ? new Date(Date.now() + Math.min(60_000 * 2 ** (failures - 1), MAX_WAIT)) : null, ...(problem ? {} : { lastSyncAt: new Date() }) })
-      .where(eq(mailboxes.id, box.id));
+      .where(heldBy(box.id, holds));
     await core.emit(db, box, "mail", undefined, audience(box));
   }
 

@@ -121,11 +121,19 @@ export function createCalendars(core: Core, { secrets, oauth: options }: { secre
     return run(second);
   }
 
-  /** Keeps the calendar from being disconnected until this is done. */
+  /**
+   * For a change this sync makes: stops if the calendar is gone, or another sync has
+   * taken over since, and keeps both from happening until the change is saved.
+   */
   async function held(tx: Tx, c: CalendarRow): Promise<void> {
-    const [still] = await tx.select({ id: calendars.id }).from(calendars).where(eq(calendars.id, c.id)).for("key share");
+    const [still] = await tx.select({ id: calendars.id }).from(calendars).where(ours(c)).for("share");
     if (!still) throw new Stopped();
   }
+  const guarded = <T>(c: CalendarRow, run: (tx: Tx) => Promise<T>): Promise<T> =>
+    db.transaction(async (tx) => {
+      await held(tx, c);
+      return run(tx);
+    });
 
   const emit = (tx: Tx, c: CalendarRow, e: EventRow) => core.emit(tx, c, "events", e.id, e.ownerId ? [e.ownerId] : undefined);
 
@@ -140,7 +148,7 @@ export function createCalendars(core: Core, { secrets, oauth: options }: { secre
    * told it, so its echo isn't taken for a change of theirs.
    */
   async function apply(c: CalendarRow, s: Session, item: RemoteItem, sent?: SentEvent): Promise<void> {
-    await db.transaction(async (tx) => {
+    await guarded(c, async (tx) => {
       const [e] = await tx.select().from(events).where(and(inCalendar(c), eq(events.externalId, item.id))).for("update");
       const theirs = item.event;
       if (!theirs) return void (e && (await drop(tx, c, e)));
@@ -148,7 +156,6 @@ export function createCalendars(core: Core, { secrets, oauth: options }: { secre
         // Deleted here a moment ago, or outside the time we look at.
         const [deleted] = await tx.select().from(calendarDeletions).where(and(eq(calendarDeletions.calendarId, c.id), eq(calendarDeletions.externalId, item.id)));
         if (deleted || Date.parse(theirs.endsAt) < Date.now() - BEHIND || Date.parse(theirs.startsAt) > Date.now() + AHEAD) return;
-        await held(tx, c);
         const id = newId("evt");
         const [made] = await tx
           .insert(events)
@@ -188,13 +195,15 @@ export function createCalendars(core: Core, { secrets, oauth: options }: { secre
     for (const k of ["title", "body", "location"] as const) if (tried[k] !== undefined && squash(tried[k]) === squash(theirs[k])) out[k] = theirs[k];
     return tried.startsAt !== undefined && sameTime({ ...theirs, ...tried }, theirs) ? { ...out, startsAt: theirs.startsAt, endsAt: theirs.endsAt, allDay: theirs.allDay } : out;
   }
-  const trying = (e: EventRow, sending: SentEvent) => db.update(events).set({ sending }).where(eq(events.id, e.id));
+  const trying = (c: CalendarRow, e: EventRow, sending: SentEvent) => guarded(c, (tx) => tx.update(events).set({ sending }).where(eq(events.id, e.id)));
 
   /** What couldn't be sent, and won't be until it's changed again. Anything else is tried again later. */
   async function giveUp(c: CalendarRow, e: EventRow, problem: unknown): Promise<void> {
     if (!(problem instanceof CalendarProblem) || !["denied", "invalid"].includes(problem.kind)) throw problem;
-    await db.update(events).set({ syncedRev: e.rev, sending: null, syncError: `${problem.message} It's different there.` }).where(eq(events.id, e.id));
-    await emit(db, c, e);
+    await guarded(c, async (tx) => {
+      await tx.update(events).set({ syncedRev: e.rev, sending: null, syncError: `${problem.message} It's different there.` }).where(eq(events.id, e.id));
+      await emit(tx, c, e);
+    });
   }
 
   /** Adds events made here. Returns what they're called there. */
@@ -204,19 +213,18 @@ export function createCalendars(core: Core, { secrets, oauth: options }: { secre
       // Again exactly as before, if we didn't hear back: it may be there already. Anything newer follows as a change.
       const first: SentEvent = e.sending ?? { rev: e.rev, fields: outside(e) };
       try {
-        if (!e.sending) await trying(e, first);
+        if (!e.sending) await trying(c, e, first);
         const item = await ask(c, (t) => api.create(t, e.id, first.fields as EventFields));
-        const [still] = await db.update(events).set({ externalId: item.id }).where(and(eq(events.id, e.id), inCalendar(c))).returning({ id: events.id });
+        const still = await guarded(c, async (tx) => {
+          const [here] = await tx.update(events).set({ externalId: item.id }).where(and(eq(events.id, e.id), inCalendar(c))).returning({ id: events.id });
+          // Deleted here meanwhile.
+          if (!here) await tx.insert(calendarDeletions).values({ eventId: e.id, calendarId: c.id, externalId: item.id }).onConflictDoUpdate({ target: calendarDeletions.eventId, set: { externalId: item.id } });
+          return here;
+        });
         if (still) {
           made.push(item.id);
           const s = who(c);
           if (s) await apply(c, s, item, first);
-        } else {
-          // Deleted here meanwhile, or the calendar was disconnected.
-          await db.transaction(async (tx) => {
-            await held(tx, c);
-            await tx.insert(calendarDeletions).values({ eventId: e.id, calendarId: c.id, externalId: item.id }).onConflictDoUpdate({ target: calendarDeletions.eventId, set: { externalId: item.id } });
-          });
         }
       } catch (x) {
         await giveUp(c, e, x);
@@ -235,16 +243,16 @@ export function createCalendars(core: Core, { secrets, oauth: options }: { secre
         // It won't be deleted there, so bring it back rather than leave the two different.
         if (e.kind !== "missing") await db.update(calendars).set({ cursor: null }).where(ours(c));
       }
-      await db.delete(calendarDeletions).where(eq(calendarDeletions.eventId, d.eventId));
+      await guarded(c, (tx) => tx.delete(calendarDeletions).where(eq(calendarDeletions.eventId, d.eventId)));
     }
   }
 
   async function sendChange(c: CalendarRow, s: Session, api: CalendarApi, e: EventRow, again = true): Promise<void> {
     const fields = difference(outside(e), e.remote!);
     if (e.remote!.keepBody) delete fields.body;
-    if (!Object.keys(fields).length) return void (await db.update(events).set({ syncedRev: e.rev, sending: null, syncError: null }).where(eq(events.id, e.id)));
+    if (!Object.keys(fields).length) return void (await guarded(c, (tx) => tx.update(events).set({ syncedRev: e.rev, sending: null, syncError: null }).where(eq(events.id, e.id))));
     const sent = { rev: e.rev, fields };
-    await trying(e, sent);
+    await trying(c, e, sent);
     try {
       await apply(c, s, await ask(c, (t) => api.update(t, e.externalId!, fields, e.remote!.etag)), sent);
     } catch (x) {
