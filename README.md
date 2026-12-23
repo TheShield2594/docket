@@ -18,6 +18,7 @@ where every response becomes an item with a status, an owner and a history.
 - `packages/team`: `@platform/team`, the team apps
   - `src/server`: tables and one service per app; `core.ts` holds what they share
     (who may do what, links, mentions, notifications, search, live updates)
+  - `src/server/calendars`: keeping events in step with Google and Outlook calendars
   - `src/server/mail`: IMAP and SMTP, the outbox, signing in with Google and
     Microsoft, calendar invitations, and encryption of saved passwords
   - `src/text`: formatting and mentions, parsed to data and never to HTML
@@ -26,7 +27,8 @@ where every response becomes an item with a status, an owner and a history.
   version; the real platform replaces their insides without Docket changing.
 - `apps/web`: the Next.js host. Team apps at `/inbox`, `/mail`, `/tasks` and so on,
   Docket under `/docket`, respondent forms under `/f/<slug>`, development sign-in
-  at `/dev/sign-in`. `scripts/worker.ts` is the mail worker.
+  at `/dev/sign-in`. `scripts/worker.ts` is the worker for mail
+  and connected calendars.
 - `docs/design`: design proposals and decisions
 
 ## Development

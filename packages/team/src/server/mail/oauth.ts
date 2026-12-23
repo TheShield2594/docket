@@ -1,5 +1,5 @@
 /**
- * Signing in to a mail account at its provider (OAuth 2.0, authorisation code
+ * Signing in to a mail account or a calendar at its provider (OAuth 2.0, authorisation code
  * with PKCE and `state`), so this platform never sees the password.
  *
  * Nothing a provider answers is ever put in an error or a log: an answer can
@@ -26,7 +26,7 @@ export interface OAuthClient {
   tenant?: string | undefined;
 }
 export interface OAuthOptions {
-  /** Where providers send people back to: `https://<this platform>/api/mail/oauth/callback`. */
+  /** Where providers send people back to: `https://<this platform>/api/mail/oauth/callback`, or `/api/calendar/…` for calendars. */
   redirectUri: string;
   clients: Partial<Record<OAuthProviderId, OAuthClient>>;
   /** For tests. */
@@ -53,13 +53,17 @@ export class SignedOut extends Error {
 const TIMEOUT = 20_000;
 const TENANT = /^[a-z0-9.-]{1,100}$/i;
 
-function provider(id: OAuthProviderId, client: OAuthClient): Provider {
+/** What someone is signing in for. Each asks for no more than it needs. */
+export type OAuthPurpose = "mail" | "calendar";
+
+function provider(id: OAuthProviderId, client: OAuthClient, purpose: OAuthPurpose): Provider {
+  const calendar = purpose === "calendar";
   if (id === "google")
     return {
       name: "Google",
       authorize: "https://accounts.google.com/o/oauth2/v2/auth",
       token: "https://oauth2.googleapis.com/token",
-      scope: "openid email https://mail.google.com/",
+      scope: `openid email ${calendar ? "https://www.googleapis.com/auth/calendar.events" : "https://mail.google.com/"}`,
       params: { access_type: "offline", prompt: "consent" },
       servers: { imap: { host: "imap.gmail.com", port: 993, secure: true }, smtp: { host: "smtp.gmail.com", port: 465, secure: true } },
     };
@@ -70,20 +74,29 @@ function provider(id: OAuthProviderId, client: OAuthClient): Provider {
     name: "Microsoft",
     authorize: `${base}/authorize`,
     token: `${base}/token`,
-    scope: "openid email profile offline_access https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send",
+    scope: `openid email profile offline_access ${calendar ? "https://graph.microsoft.com/Calendars.ReadWrite" : "https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send"}`,
     params: { prompt: "select_account" },
     servers: { imap: { host: "outlook.office365.com", port: 993, secure: true }, smtp: { host: "smtp.office365.com", port: 587, secure: false } },
   };
 }
 
-/** Reads the providers whoever runs the server has set up. */
-export function oauthFromEnv(env: Record<string, string | undefined>): OAuthOptions | undefined {
+/**
+ * Reads the providers whoever runs the server has set up. Calendars are offered
+ * only when `CALENDAR_PROVIDERS` names them, as the app at the provider needs
+ * another permission and address for it.
+ */
+export function oauthFromEnv(env: Record<string, string | undefined>, purpose: OAuthPurpose = "mail"): OAuthOptions | undefined {
   const clients: OAuthOptions["clients"] = {};
   if (env.MAIL_GOOGLE_CLIENT_ID) clients.google = { clientId: env.MAIL_GOOGLE_CLIENT_ID, clientSecret: env.MAIL_GOOGLE_CLIENT_SECRET };
   if (env.MAIL_MICROSOFT_CLIENT_ID) clients.microsoft = { clientId: env.MAIL_MICROSOFT_CLIENT_ID, clientSecret: env.MAIL_MICROSOFT_CLIENT_SECRET, tenant: env.MAIL_MICROSOFT_TENANT };
+  if (purpose === "calendar") {
+    const wanted = (env.CALENDAR_PROVIDERS ?? "").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean);
+    for (const id of wanted) if (!(id in clients)) throw new Error(`CALENDAR_PROVIDERS names "${id}", which has no client ID set. It can be google, microsoft or both.`);
+    for (const id of Object.keys(clients) as OAuthProviderId[]) if (!wanted.includes(id)) delete clients[id];
+  }
   if (!Object.keys(clients).length) return undefined;
-  if (!env.APP_URL) throw new Error("APP_URL must be set for people to sign in to Google or Microsoft mail.");
-  return { redirectUri: new URL("/api/mail/oauth/callback", env.APP_URL).toString(), clients };
+  if (!env.APP_URL) throw new Error("APP_URL must be set for people to sign in to Google or Microsoft.");
+  return { redirectUri: new URL(`/api/${purpose}/oauth/callback`, env.APP_URL).toString(), clients };
 }
 
 const same = (a: string, b: string) => {
@@ -91,8 +104,8 @@ const same = (a: string, b: string) => {
   return x.length === y.length && timingSafeEqual(x, y);
 };
 
-export function createOAuth({ redirectUri, clients, fetch: send = fetch }: OAuthOptions) {
-  const providers = new Map((Object.entries(clients) as [OAuthProviderId, OAuthClient][]).map(([id, client]) => [id, { client, ...provider(id, client) }]));
+export function createOAuth({ redirectUri, clients, fetch: send = fetch }: OAuthOptions, purpose: OAuthPurpose = "mail") {
+  const providers = new Map((Object.entries(clients) as [OAuthProviderId, OAuthClient][]).map(([id, client]) => [id, { client, ...provider(id, client, purpose) }]));
 
   function must(id: OAuthProviderId) {
     const p = providers.get(id);

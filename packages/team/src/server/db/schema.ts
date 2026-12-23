@@ -402,6 +402,66 @@ export const contacts = pgTable(
   (t) => [uniqueIndex("team_contacts_email_key").on(t.workspaceId, t.email), searchable("team_contacts_name_search", t.name), searchable("team_contacts_email_search", t.email), searchable("team_contacts_company_search", t.company), check("team_contacts_stage", sql`${t.stage} IN ('lead', 'talking', 'active', 'past')`)],
 );
 
+/** What another calendar says about an event. Times are ISO strings; an all-day event goes from midnight to midnight UTC. */
+export interface EventFields {
+  title: string;
+  body: string;
+  location: string;
+  startsAt: string;
+  endsAt: string;
+  allDay: boolean;
+}
+export interface RemoteEvent extends EventFields {
+  /** Can't be changed from here at all: someone else's meeting, say. */
+  locked: boolean;
+  /** Changing the details from here would lose something, such as the link to join. */
+  keepBody: boolean;
+  /** Its page in that calendar. */
+  url: string | null;
+}
+
+/** Someone's calendar elsewhere, kept in step with events here. Always personal. */
+export const calendars = pgTable(
+  "team_calendars",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: workspace(),
+    ownerId: text("owner_id").notNull(),
+    provider: text("provider").$type<OAuthProviderId>().notNull(),
+    address: text("address").notNull(),
+    /** The refresh token and a short-lived access token, encrypted with MAIL_SECRET. */
+    secret: text("secret").notNull(),
+    accessSecret: text("access_secret"),
+    accessExpiresAt: at("access_expires_at"),
+    /** Set when the provider stops honouring the sign-in, until its owner connects it again. */
+    signedOutAt: at("signed_out_at"),
+    /** Where the provider says to carry on from. Null to read everything again. */
+    cursor: text("cursor"),
+    /** Events up to here are read. It moves on when everything is read again. */
+    windowEnd: at("window_end"),
+    lastSyncAt: at("last_sync_at"),
+    lastError: text("last_error"),
+    failures: integer("failures").notNull().default(0),
+    nextSyncAt: at("next_sync_at"),
+    /** Being synced now, until then at the latest. */
+    heldUntil: at("held_until"),
+    createdAt: created(),
+  },
+  (t) => [uniqueIndex("team_calendars_address_key").on(t.workspaceId, t.ownerId, t.provider, t.address)],
+);
+
+/** Events deleted here that still have to be deleted in the calendar they came from. */
+export const calendarDeletions = pgTable(
+  "team_calendar_deletions",
+  {
+    eventId: text("event_id").primaryKey(),
+    calendarId: text("calendar_id").notNull().references(() => calendars.id, { onDelete: "cascade" }),
+    /** Null if it was still on its way there. */
+    externalId: text("external_id"),
+  },
+  (t) => [index("team_calendar_deletions_calendar_idx").on(t.calendarId)],
+);
+
 export const events = pgTable(
   "team_events",
   {
@@ -413,6 +473,20 @@ export const events = pgTable(
     startsAt: at("starts_at").notNull(),
     endsAt: at("ends_at").notNull(),
     attendees: jsonb("attendees").$type<string[]>().notNull().default([]),
+    /** Null when everyone in the workspace can see it; otherwise only this person can. The same for every time of a repeating event. */
+    ownerId: text("owner_id"),
+    /** From midnight to midnight UTC, whatever anyone's time zone. */
+    allDay: boolean("all_day").notNull().default(false),
+    /** The connected calendar it's also in, and what it's called there once it is. */
+    calendarId: text("calendar_id").references(() => calendars.id, { onDelete: "set null" }),
+    externalId: text("external_id"),
+    /** What that calendar said last. Comparing with it shows which side changed what. */
+    remote: jsonb("remote").$type<RemoteEvent>(),
+    /** Goes up with every change here. Not the same as `syncedRev` when there's something to send. */
+    rev: integer("rev").notNull().default(0),
+    syncedRev: integer("synced_rev").notNull().default(0),
+    /** Why the last change wasn't accepted there. */
+    syncError: text("sync_error"),
     /** Whose clock a repeating event keeps to. */
     tz: text("tz").notNull().default("UTC"),
     /** An iCalendar RRULE. This row is then the first time, and stands for them all. */
@@ -440,6 +514,8 @@ export const events = pgTable(
     index("team_events_series_idx").on(t.workspaceId, t.seriesEndsAt).where(sql`${t.rule} IS NOT NULL`),
     uniqueIndex("team_events_slot_key").on(t.seriesId, t.slot),
     index("team_events_uid_idx").on(t.uid),
+    uniqueIndex("team_events_external_key").on(t.calendarId, t.externalId),
+    check("team_events_calendar", sql`${t.calendarId} IS NULL OR (${t.rule} IS NULL AND ${t.seriesId} IS NULL)`),
     searchable("team_events_title_search", t.title),
     check("team_events_order", sql`${t.endsAt} > ${t.startsAt}`),
     check("team_events_slot", sql`(${t.seriesId} IS NULL) = (${t.slot} IS NULL) AND (${t.seriesId} IS NULL OR ${t.rule} IS NULL)`),
@@ -579,6 +655,7 @@ export type MailMessageRow = typeof mailMessages.$inferSelect;
 export type MailAttachmentRow = typeof mailAttachments.$inferSelect;
 export type ContactRow = typeof contacts.$inferSelect;
 export type EventRow = typeof events.$inferSelect;
+export type CalendarRow = typeof calendars.$inferSelect;
 export type EventGuestRow = typeof eventGuests.$inferSelect;
 export type DatabaseRow = typeof databases.$inferSelect;
 export type TableRow = typeof tableRows.$inferSelect;

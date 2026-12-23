@@ -16,11 +16,12 @@ export default async function NewEvent({ searchParams }: { searchParams: Promise
   const start = new Date(Math.ceil(Date.now() / hour) * hour);
   const [a, b] = [localInput(start, tz), localInput(new Date(start.getTime() + hour), tz)];
   const on = (v: string) => (day && /^\d{4}-\d{2}-\d{2}$/.test(day) && day !== dayOf(start, tz) ? `${day}T${v === a ? "09:00" : "10:00"}` : v);
-  const boxes = (await team().mail.mailboxes(session)).filter((b) => b.transport === "imap");
+  const [mailboxes, calendars] = await Promise.all([team().mail.mailboxes(session), team().calendars.list(session)]);
+  const boxes = mailboxes.filter((b) => b.transport === "imap");
   return (
     <div className="page page--narrow">
       <h1>New event</h1>
-      <EventForm id={null} tz={tz} boxes={boxes} members={auth().listWorkspaceMembers(session.workspaceId)} value={{ title: "", location: "", body: "", starts: on(a), ends: on(b), attendees: [session.user.id] }} />
+      <EventForm id={null} tz={tz} boxes={boxes} calendars={calendars.filter((c) => !c.signedOut).map(({ id, name, address }) => ({ id, name, address }))} members={auth().listWorkspaceMembers(session.workspaceId)} value={{ title: "", location: "", body: "", starts: on(a), ends: on(b), attendees: [session.user.id] }} />
     </div>
   );
 }

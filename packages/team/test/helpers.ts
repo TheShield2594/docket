@@ -13,7 +13,7 @@ import { teamMigrations } from "../src/server/migrations";
 const adminUrl = process.env.TEST_DATABASE_URL ?? "postgres://docket:docket@localhost:5432/docket_test";
 
 /** A throwaway database with the team apps on it, or null without a PostgreSQL server. */
-export async function setup(transport: MailTransport = noTransport, oauth?: OAuthOptions) {
+export async function setup(transport: MailTransport = noTransport, oauth?: OAuthOptions, calendars?: OAuthOptions) {
   const admin = new pg.Client({ connectionString: adminUrl });
   try {
     await admin.connect();
@@ -35,7 +35,7 @@ export async function setup(transport: MailTransport = noTransport, oauth?: OAut
   const root = await mkdtemp(join(tmpdir(), "team-"));
   const storage = createLocalStorage({ root, secret: "x".repeat(32), urlBase: "/f" });
   const billing = createMemoryBilling();
-  const team = createTeam({ db: h.db, auth, billing, mail: { storage, secrets: createSecretBox("m".repeat(32)), transport, oauth, anyPort: true } });
+  const team = createTeam({ db: h.db, auth, billing, mail: { storage, secrets: createSecretBox("m".repeat(32)), transport, oauth, anyPort: true }, calendars });
   return {
     ...h,
     team,

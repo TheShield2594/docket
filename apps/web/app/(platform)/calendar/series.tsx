@@ -15,7 +15,7 @@ export interface SeriesValue {
 }
 
 /** What belongs to every time of an event: how it repeats, and who's invited. Changing just one time leaves these out. */
-export function Series({ value, repeating, boxes }: { value: SeriesValue; repeating: boolean; boxes: { id: string; address: string }[] }) {
+export function Series({ value, repeating, boxes, canInvite }: { value: SeriesValue; repeating: boolean; boxes: { id: string; address: string }[]; canInvite: boolean }) {
   const [scope, setScope] = useState(repeating ? "this" : "all");
   const [freq, setFreq] = useState<Repeat["freq"] | "">(value.repeat?.freq ?? "");
   const [stops, setStops] = useState(value.repeat?.count ? "count" : "until");
@@ -72,7 +72,7 @@ export function Series({ value, repeating, boxes }: { value: SeriesValue; repeat
             )}
           </div>
           {repeating && <p className="note">Times you changed or deleted on their own stay that way, unless the event no longer happens then.</p>}
-          {boxes.length === 0 && !value.guests ? (
+          {!canInvite && !value.guests ? null : boxes.length === 0 && !value.guests ? (
             <p className="note">
               To invite people outside the workspace, <Link href="/mail/settings">connect a mailbox</Link> first.
             </p>

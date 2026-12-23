@@ -24,6 +24,7 @@ taken: no code, text or assets.
 | Thing | Who can see it |
 |---|---|
 | Tasks, contacts, events, databases, notes, public channels | Everyone in the workspace |
+| Events marked "Only me", and events from a connected calendar until they're shared | Only their owner. Not even an admin |
 | Files and folders in Shared | Everyone in the workspace |
 | Files and folders in Only me | Only the person who put them there |
 | Files attached to something private | Whoever can see that thing |
@@ -81,6 +82,31 @@ is left out.
 - Guests are invited to every time of a repeating event, not to single ones.
 - Only people who can use the mailbox can change an event with guests. An admin can
   still delete it, but then guests aren't told.
+
+### Connected calendars
+
+People can keep their Google or Outlook calendar in step with events here. Setting it up
+is in [mail-sign-in.md](../mail-sign-in.md#calendars).
+
+- **How:** the Google Calendar API and Microsoft Graph, because both say what changed since
+  last time. CalDAV would need another way for Outlook, and a feed is one-way.
+- **What:** the main calendar, both ways, from 30 days ago to a year ahead. The worker syncs
+  about every two minutes, and sends changes made here within seconds. After a problem it
+  waits longer each time, up to an hour, or as long as the provider asks.
+- **Which side wins:** what each side changed is compared with what the calendar said last.
+  Changes to different things are both kept. If both changed the same thing, the connected
+  calendar wins. An event deleted on either side is deleted on both.
+- **Privacy:** events that come in are seen only by their owner, in pages, search, links and
+  notifications, until the owner shares them one by one. Once shared, everyone can see them
+  but only the owner can change them.
+- **Repeating events** arrive as separate events, one for each time.
+- **What can't be changed here:** other people's meetings, and the details of a Teams meeting,
+  where changing them would lose the link to join.
+- **Disconnecting** deletes the stored sign-in and the owner's private copies here. Shared
+  events, and any that never reached the calendar, stay as ordinary events. The calendar
+  itself isn't touched.
+
+This was tested against stand-ins for both services, not yet against real accounts.
 
 ## Databases
 
@@ -158,5 +184,6 @@ SEARCH_SPEED=1 pnpm --filter @platform/team exec vitest run test/search-speed.te
 ## Not done yet
 
 - Calls and video, AI agents, and a canvas
-- Syncing with Google or Outlook calendars, and answering invitations sent from them
+- Changing how an event repeats, or who outside is invited, in a connected calendar; answering
+  invitations sent from one; and calendars other than the main one of an account
 - Email or push notifications outside the app

@@ -1,9 +1,10 @@
 /**
  * Keeps mail moving: checks connected mailboxes and sends what's in the outbox.
+ * Keeps events in step with people's connected calendars.
  * Also finishes deleting files that storage couldn't delete at the time, and removes
  * files attached to mail that was never sent.
  * Run it beside the web app, as a service: `pnpm --filter web worker`.
- * Several can run at once; no message is sent twice.
+ * Several can run at once; no message is sent twice, and no calendar is synced by two.
  */
 import { createDevAuth, devMembers } from "@platform/auth";
 import { createMemoryBilling } from "@platform/billing";
@@ -18,7 +19,7 @@ const need = (name: string): string => {
   process.exit(1);
 };
 
-const h = connect({ url: need("DATABASE_URL"), max: 3 });
+const h = connect({ url: need("DATABASE_URL"), max: 5 });
 const team = createTeam({
   db: h.db,
   // Only used to look up who to notify.
@@ -30,35 +31,45 @@ const team = createTeam({
     transport: createMailTransport(),
     oauth: oauthFromEnv(process.env),
   },
+  calendars: oauthFromEnv(process.env, "calendar"),
 });
 
 let stopping = false;
-let wake = () => {};
+const wakes = new Set<() => void>();
 for (const signal of ["SIGINT", "SIGTERM"] as const)
   process.on(signal, () => {
     stopping = true;
-    wake();
+    for (const wake of wakes) wake();
   });
 const wait = (ms: number) =>
   new Promise<void>((resolve) => {
-    const t = setTimeout(resolve, ms);
-    wake = () => (clearTimeout(t), resolve());
+    const done = () => (clearTimeout(t), wakes.delete(done), resolve());
+    const t = setTimeout(done, ms);
+    wakes.add(done);
   });
+/** Runs something every few seconds until the worker stops. Each on its own, so a slow mailbox doesn't hold up calendars. */
+async function keep(what: string, run: () => Promise<unknown>): Promise<void> {
+  while (!stopping) {
+    try {
+      await run();
+    } catch (e) {
+      console.error(`${what}:`, e);
+    }
+    if (!stopping) await wait(5_000);
+  }
+}
 
 console.log("Mail worker started.");
 let nextCheck = 0;
-while (!stopping) {
-  try {
+await Promise.all([
+  keep("Mail worker", async () => {
     await team.mail.deliver();
-    if (Date.now() >= nextCheck) {
-      nextCheck = Date.now() + 60_000;
-      await team.files.tidy();
-      await team.mail.tidy();
-      await team.mail.receiveAll();
-    }
-  } catch (e) {
-    console.error("Mail worker:", e);
-  }
-  if (!stopping) await wait(5_000);
-}
+    if (Date.now() < nextCheck) return;
+    nextCheck = Date.now() + 60_000;
+    await team.files.tidy();
+    await team.mail.tidy();
+    await team.mail.receiveAll();
+  }),
+  keep("Calendar worker", () => team.calendars.syncAll()),
+]);
 await h.close();

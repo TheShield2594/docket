@@ -15,6 +15,7 @@ import { EventForm } from "../form";
 
 type Props = { params: Promise<{ eventId: string }>; searchParams: Promise<Record<string, string | undefined>> };
 
+const longDay = (day: string) => new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }).format(new Date(`${day}T12:00:00Z`));
 const ANSWERS: Record<GuestView["status"], string> = { asked: "no answer yet", accepted: "coming", tentative: "might come", declined: "not coming" };
 
 async function load({ params, searchParams }: Props) {
@@ -28,10 +29,14 @@ export async function generateMetadata(props: Props): Promise<Metadata> {
 }
 
 export default async function EventPage(props: Props) {
-  const [{ session, event: e, series, guests, mailbox, locked, linked }, tz] = await Promise.all([load(props), timeZone()]);
+  const [{ session, event: e, series, guests, mailbox, locked, calendar, linked }, tz] = await Promise.all([load(props), timeZone()]);
   const members = auth().listWorkspaceMembers(session.workspaceId);
   const role = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role;
   const boxes = role === "viewer" ? [] : (await team().mail.mailboxes(session)).filter((b) => b.transport === "imap");
+  const isPrivate = e.ownerId !== null;
+  // The last day of an all-day event is the one before it ends.
+  const [firstDay, lastDay] = [dayOf(e.startsAt, "UTC"), dayOf(new Date(e.endsAt.getTime() - 1), "UTC")];
+  const theirs = calendar !== null && !calendar.mine;
   const sameDay = dayOf(e.startsAt, tz) === dayOf(e.endsAt, tz);
   const month = `/calendar?month=${dayOf(e.startsAt, tz).slice(0, 7)}`;
   // A time changed on its own has its own page; the others are this event at a time.
@@ -60,7 +65,7 @@ export default async function EventPage(props: Props) {
             <div>
               <dt>When</dt>
               <dd>
-                {fullDate(e.startsAt, tz)} to {sameDay ? timeOnly(e.endsAt, tz) : fullDate(e.endsAt, tz)}
+                {e.allDay ? `${longDay(firstDay)}${lastDay === firstDay ? "" : ` to ${longDay(lastDay)}`}, all day` : `${fullDate(e.startsAt, tz)} to ${sameDay ? timeOnly(e.endsAt, tz) : fullDate(e.endsAt, tz)}`}
               </dd>
             </div>
             {series && (
@@ -87,19 +92,44 @@ export default async function EventPage(props: Props) {
               <dt>Who</dt>
               <dd>{e.attendees.map((a) => members.find((m) => m.user.id === a)?.user.name ?? "Former member").join(", ") || "Nobody yet"}</dd>
             </div>
+            <div>
+              <dt>Seen by</dt>
+              <dd>{isPrivate ? "Only you" : "Everyone in the workspace"}</dd>
+            </div>
+            {calendar && (
+              <div>
+                <dt>Calendar</dt>
+                <dd>
+                  {calendar.mine ? `Your ${calendar.name} Calendar (${calendar.address})` : `${calendar.owner}'s ${calendar.name} Calendar`}
+                  {calendar.url && (
+                    <>
+                      . <a href={calendar.url} target="_blank" rel="noreferrer">Open it there</a>
+                    </>
+                  )}
+                </dd>
+              </div>
+            )}
           </dl>
           {e.body && <Rich text={e.body} />}
-          {role !== "viewer" && !locked && (
+          {calendar?.mine && calendar.problem && <p className="form-error">Your last change didn&apos;t reach {calendar.name}. {calendar.problem}</p>}
+          {calendar?.mine && calendar.waiting && <p className="note">Your last change is on its way to {calendar.name}.</p>}
+          {role !== "viewer" && theirs && <p className="note">This is in {calendar.owner}&apos;s own calendar, so only they can change it.</p>}
+          {role !== "viewer" && calendar?.mine && (calendar.locked || calendar.keepBody) && <p className="note">{calendar.locked ? `${calendar.name} only lets this event be changed there. You can still choose who sees it here.` : `The details can only be changed in ${calendar.name}. The rest can be changed here.`}</p>}
+          {role !== "viewer" && !locked && !theirs && (
             <details className="edit" key={e.href}>
-              <summary>Edit event</summary>
+              <summary>{calendar?.locked ? "Choose who sees it" : "Edit event"}</summary>
               <EventForm
                 id={e.id}
                 at={at}
                 tz={zone}
                 boxes={boxes}
                 members={members}
-                value={{ title: e.title, location: e.location, body: e.body, starts: localInput(e.startsAt, zone), ends: localInput(e.endsAt, zone), attendees: e.attendees }}
-                series={own ? null : { repeat: series?.repeat ?? null, guests: guests.map((g) => (g.name ? `${g.name.replace(/[",;<>]/g, "")} <${g.email}>` : g.email)).join("\n"), mailbox: mailbox?.id ?? null }}
+                value={{ title: e.title, location: e.location, body: e.body, starts: e.allDay ? firstDay : localInput(e.startsAt, zone), ends: e.allDay ? lastDay : localInput(e.endsAt, zone), attendees: e.attendees }}
+                allDay={e.allDay}
+                isPrivate={isPrivate}
+                canHide={!own && e.createdBy === session.user.id}
+                fixed={calendar?.locked ? "all" : calendar?.keepBody ? "body" : undefined}
+                series={own || calendar ? null : { repeat: series?.repeat ?? null, guests: guests.map((g) => (g.name ? `${g.name.replace(/[",;<>]/g, "")} <${g.email}>` : g.email)).join("\n"), mailbox: mailbox?.id ?? null }}
               />
             </details>
           )}
@@ -127,9 +157,9 @@ export default async function EventPage(props: Props) {
             </section>
           )}
           <Linked items={linked} />
-          {(role === "admin" || (role === "editor" && e.createdBy === session.user.id && !locked)) && (
+          {!theirs && !calendar?.locked && (role === "admin" || (role === "editor" && e.createdBy === session.user.id && !locked)) && (
             <div className="stack">
-              {!series && remove("all", "Delete event", "Delete this event for everyone?")}
+              {!series && remove("all", "Delete event", calendar ? `Delete this event here and in your ${calendar.name} Calendar?` : isPrivate ? "Delete this event?" : "Delete this event for everyone?")}
               {series && remove("this", "Delete this time", "Delete this one time for everyone? The others stay.")}
               {series && !own && remove("following", "Delete this and later times", "Delete this time and every later one, for everyone?")}
               {series && !own && remove("all", "Delete all times", "Delete every time of this event, past ones too, for everyone?")}
