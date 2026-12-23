@@ -526,3 +526,25 @@ html[data-pane] .side > :not(dialog), html[data-pane] .skip { display: none; }
 .sent pre { max-height: 320px; overflow: auto; margin: 0; padding: 12px; border: 1px solid var(--hair); background: var(--surface); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .approved { margin: 0 0 12px; color: var(--muted); font-size: 13px; }
 .asked ~ section { margin-top: 32px; }
+
+/* Databases shown in notes */
+.embed { margin: 0 0 12px; }
+.embed.note { padding: 12px; border: 1px dashed var(--line); }
+.embed__head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin: 0 0 6px; font-size: 14px; }
+.embed .grid { max-height: 440px; overflow: auto; line-height: 1.4; }
+.embed .grid :is(th, td) { padding: 8px 10px; }
+.embed .grid thead th { position: sticky; top: 0; }
+.embed .grid tbody th { color: var(--text); }
+.embed .board__col { min-height: 0; line-height: 1.4; }
+.board__name { display: flex; margin: 0 0 8px; font-size: 14px; font-weight: 500; }
+.board__name .count { margin-left: auto; }
+.editor__embed { contain: inline-size; padding: 4px 0 8px; white-space: normal; cursor: default; }
+
+/* Going through a note's versions */
+.scrub { display: flex; align-items: center; gap: 12px; }
+.scrub input { flex: 1; min-width: 0; min-height: 40px; accent-color: var(--text); }
+.scrub__when { margin: 4px 0 12px; }
+.diff { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; }
+.diff ins { background: #17351f; color: #a9e0b6; text-decoration: none; }
+.diff del { background: #3b1c1a; color: #f0aaa3; }
+.diff__gap { display: block; margin: 8px 0; padding: 4px 0; border-block: 1px dashed var(--hair); color: var(--muted); font-size: 13px; text-align: center; }

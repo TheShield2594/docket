@@ -11,6 +11,7 @@
     "./model": "./src/model.ts",
     "./tasks": "./src/tasks.ts",
     "./canvas": "./src/canvas.ts",
+    "./diff": "./src/diff.ts",
     "./table": "./src/table.ts",
     "./time": "./src/time.ts",
     "./repeat": "./src/repeat.ts"

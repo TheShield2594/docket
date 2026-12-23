@@ -16,8 +16,7 @@ taken: no code, text or assets.
   search their things). Docket's responses do this in `apps/web/lib/platform.ts`.
 - **Live updates** use PostgreSQL `LISTEN/NOTIFY` and server-sent events, with no
   extra service. Events carry IDs only; each page re-reads what its viewer may see.
-- **Notes and canvases** are Yjs documents. Edits merge, including those made offline while the
-  page stays open. A version is kept at most every ten minutes.
+- **Notes and canvases** are Yjs documents. Edits merge, including those made offline.
 - **Text is never turned into HTML.** It's parsed to data and rendered as elements.
 
 ## Who sees what
@@ -45,6 +44,25 @@ is left out.
 people in a channel or direct message. They can read it, not change it. Who can see it
 follows who is in the conversation now, so leaving it, being taken out or the owner
 stopping sharing ends that at once. Each page says who can see it.
+
+## Notes
+
+- **Versions.** At most every ten minutes while a note is being changed, what it said before is
+  kept. A slider goes through them, showing what changed in each, how it differs from now, or
+  how it looked. Any can be put back, which is itself an edit that others' work merges with, or
+  copied into a new note. A copy of a private note is private.
+- **Offline.** What hasn't reached the server is also kept in the browser (IndexedDB), so closing
+  the page or a crash loses nothing. It's sent the next time the platform is opened here by the
+  same person, in whatever app, and deleted from the browser once the server has it. Only unsent
+  edits are kept, never whole notes, but they aren't encrypted: on a shared computer, go back
+  online before leaving it. Edits the server still refuses after 30 days are dropped.
+  Opening a page takes a connection: notes can't be opened while offline yet.
+- **Databases in a note.** `/database`, or pasting the address of a database's page on an empty
+  line, shows its rows there as a table or a board. It's written
+  `!@[Name](database:id){view=…}`, or with filters in the braces as they are in the address. Rows
+  are read as whoever is looking and again whenever something changes, up to 100 of them. A link
+  to something they may not see says so without naming it, and so does a database that's gone.
+  Rows are changed in the database itself.
 
 ## Getting around
 

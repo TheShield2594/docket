@@ -1,5 +1,5 @@
 import type { EntityRef } from "@platform/team/model";
-import { parse, parseInline, type Block, type Inline } from "@platform/team/text";
+import { parse, parseInline, type Block, type Embed, type Inline } from "@platform/team/text";
 import { Fragment, type ReactNode } from "react";
 import { TaskMark } from "./task-mark";
 
@@ -41,7 +41,7 @@ function taskOn(children: Inline[], refs: Refs | undefined): EntityRef | undefin
   return first?.type === "mention" && first.kind === "task" ? (refs?.get(`task:${first.id}`) ?? undefined) : undefined;
 }
 
-function block(b: Block, i: number, base: number, refs?: Refs): ReactNode {
+function block(b: Block, i: number, base: number, refs?: Refs, show?: (e: Embed) => ReactNode): ReactNode {
   switch (b.type) {
     case "heading": {
       const H = `h${Math.min(6, b.level + base)}` as "h2";
@@ -61,6 +61,8 @@ function block(b: Block, i: number, base: number, refs?: Refs): ReactNode {
           <code>{b.text}</code>
         </pre>
       );
+    case "embed":
+      return show ? <Fragment key={i}>{show(b)}</Fragment> : <p key={i}>{inline([{ type: "mention", kind: "database", id: b.id, label: b.label }])}</p>;
     case "rule":
       return <hr key={i} />;
     case "list": {
@@ -95,10 +97,10 @@ function unlink(b: Block): Block {
 }
 
 /** What someone wrote, formatted. Never HTML: everything is built as elements. `base` is how deep its headings start. */
-export function Rich({ text, base = 2, refs, plainLinks = false }: { text: string; base?: number; refs?: Refs; /** Shows links to other sites as text, for words nobody here wrote. */ plainLinks?: boolean }) {
+export function Rich({ text, base = 2, refs, plainLinks = false, embed }: { text: string; base?: number; refs?: Refs; /** Shows links to other sites as text, for words nobody here wrote. */ plainLinks?: boolean; /** Shows a database in place. Without it, there's a link. */ embed?: (e: Embed) => ReactNode }) {
   return (
     <div className="rich">
-      {parse(text).map((b, i) => block(plainLinks ? unlink(b) : b, i, base, refs))}
+      {parse(text).map((b, i) => block(plainLinks ? unlink(b) : b, i, base, refs, embed))}
     </div>
   );
 }

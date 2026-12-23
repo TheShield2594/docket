@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 import { Commands } from "@/components/command-palette";
+import { SendLeftovers } from "@/components/leftovers";
 import { Live, Nav, type NavEntry } from "@/components/shell";
 import { PANE_SCRIPT, Split, SplitButton } from "@/components/split";
 import { auth, currentSession, modules, team } from "@/lib/platform";
@@ -53,6 +54,7 @@ export default async function PlatformLayout({ children }: { children: ReactNode
           {session && <Split />}
         </div>
         {session && <Live />}
+        {session && <SendLeftovers user={session.user.id} />}
       </body>
     </html>
   );

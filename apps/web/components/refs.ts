@@ -11,7 +11,7 @@ import type { LiveDetail } from "./shell";
  */
 export type Refs = ReadonlyMap<string, EntityRef | null>;
 
-const TOPIC: Record<string, LiveTopic> = { task: "tasks", note: "notes", canvas: "canvas", event: "events", contact: "contacts", file: "files", row: "databases", database: "databases", thread: "mail", message: "chat", channel: "chat" };
+export const TOPIC: Record<string, LiveTopic> = { task: "tasks", note: "notes", canvas: "canvas", event: "events", contact: "contacts", file: "files", row: "databases", database: "databases", thread: "mail", message: "chat", channel: "chat" };
 const PER_REQUEST = 100;
 
 let known: Refs = new Map();
