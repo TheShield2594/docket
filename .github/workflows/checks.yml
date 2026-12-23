@@ -3,7 +3,7 @@ name: Checks
 on:
   pull_request:
   push:
-    branches: [main, claude/nice-wozniak-asmzsi]
+    branches: [main]
 
 permissions:
   contents: read
