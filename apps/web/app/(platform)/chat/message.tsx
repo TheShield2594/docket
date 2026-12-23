@@ -1,14 +1,15 @@
 import { REACTIONS } from "@platform/team/model";
 import type { MessageView } from "@platform/team/server";
-import { plainText } from "@platform/team/text";
 import Link from "@/components/link";
 import { ActionButton, ActionForm } from "@/components/forms";
 import { MentionInput } from "@/components/mention-input";
+import { TaskMark } from "@/components/record";
 import { Rich } from "@/components/rich";
 import { brief, fullDate } from "@/lib/dates";
+import { makeTaskFrom } from "../tasks/actions";
 import { editMessage, react, removeMessage } from "./actions";
 
-export function Message({ m, tz, canEdit, isAdmin, threadHref }: { m: MessageView; tz: string; canEdit: boolean; isAdmin: boolean; threadHref?: string }) {
+export function Message({ m, tz, canEdit, isAdmin, open, threadHref }: { m: MessageView; tz: string; canEdit: boolean; isAdmin: boolean; /** In a channel everyone can read. */ open: boolean; threadHref?: string }) {
   if (m.deletedAt)
     return (
       <div className="msg">
@@ -34,6 +35,17 @@ export function Message({ m, tz, canEdit, isAdmin, threadHref }: { m: MessageVie
           ))}
         </p>
       )}
+      {m.tasks.length > 0 && (
+        <ul className="msg__tasks" aria-label="Tasks from this message">
+          {m.tasks.map((t) => (
+            <li key={t.id}>
+              <Link href={t.href}>
+                <TaskMark status={t.status!} /> <span className={t.done ? "is-done" : undefined}>{t.title}</span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
       <div className="msg__tools">
         {threadHref && (
           <Link href={threadHref} scroll={false}>
@@ -50,7 +62,11 @@ export function Message({ m, tz, canEdit, isAdmin, threadHref }: { m: MessageVie
             ))}
           </p>
         </details>
-        {canEdit && <Link href={`/tasks/new?from=message:${m.id}&title=${encodeURIComponent(plainText(m.body, 120))}`}>Make a task</Link>}
+        {canEdit && (
+          <ActionButton action={makeTaskFrom.bind(null, `message:${m.id}`, !open)} className="linky" {...(open ? {} : { confirm: "Make a task from this message? Everyone in the workspace will see the task, with this message's text in it." })}>
+            Make a task
+          </ActionButton>
+        )}
         {m.mine && (
           <details name="message-menu">
             <summary>Edit</summary>

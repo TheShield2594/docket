@@ -89,11 +89,17 @@ export function createEvents(core: Core, mail: Invitations) {
   /** Everyone's events and this person's own private ones. Not even an admin sees another person's. */
   const visible = (s: Session) => and(eq(events.workspaceId, s.workspaceId), or(isNull(events.ownerId), eq(events.ownerId, s.user.id)));
   const mine = (s: Session, id: string) => and(eq(events.id, id), visible(s));
-  const ref = (e: EventRow): EntityRef => ({ kind: "event", id: e.id, title: e.title, detail: e.rule ? "repeats" : dayOf(e.startsAt, e.tz), href: `/calendar/${e.id}` });
+  const ref = (e: EventRow): EntityRef => ({ kind: "event", id: e.id, title: e.title, detail: e.rule ? "repeats" : dayOf(e.startsAt, e.tz), isPrivate: e.ownerId !== null, href: `/calendar/${e.id}` });
 
   core.register({
     kind: "event",
     resolve: async (tx, s, ids) => (await tx.select().from(events).where(and(visible(s), inArray(events.id, ids)))).map(ref),
+    async read(tx, s, id) {
+      const [e] = await tx.select().from(events).where(mine(s, id));
+      if (!e) return null;
+      const who = e.attendees.map((a) => core.nameOf(s, a)).join(", ");
+      return { text: [e.title, `When: ${e.startsAt.toISOString()} to ${e.endsAt.toISOString()}${e.rule ? ", and repeats" : ""}`, ...(e.location ? [`Where: ${e.location}`] : []), ...(who ? [`Who: ${who}`] : []), "", outsideText(e.body)].join("\n").trim() };
+    },
     // A time changed on its own is only worth finding separately if it's called something else.
     search: async (s, q, limit) =>
       (

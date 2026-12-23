@@ -8,6 +8,7 @@ import { newId } from "@platform/core";
 import { and, asc, desc, eq, gt, ilike, inArray, or, sql } from "drizzle-orm";
 import * as Y from "yjs";
 import { LIMITS, type EntityRef } from "../model";
+import { outsideText } from "../text/index";
 import { like, required, TeamError, type Core, type Tx } from "./core";
 import { files, notes, noteUpdates, noteVersions, type NoteRow, type NoteVersionRow } from "./db/schema";
 
@@ -20,13 +21,17 @@ export function createNotes(core: Core) {
   const { db } = core;
   const notFound = () => new TeamError("not_found", "That note doesn't exist, or it's private.");
   const visible = (s: Session) => and(eq(notes.workspaceId, s.workspaceId), or(eq(notes.isPrivate, false), eq(notes.createdBy, s.user.id)));
-  const ref = (n: Pick<NoteRow, "id" | "title" | "isPrivate">): EntityRef => ({ kind: "note", id: n.id, title: n.title, detail: n.isPrivate ? "Private" : undefined, href: `/notes/${n.id}` });
+  const ref = (n: Pick<NoteRow, "id" | "title" | "isPrivate">): EntityRef => ({ kind: "note", id: n.id, title: n.title, detail: n.isPrivate ? "Private" : undefined, isPrivate: n.isPrivate, href: `/notes/${n.id}` });
   const audience = (n: NoteRow) => (n.isPrivate ? [n.createdBy] : undefined);
 
   core.register({
     kind: "note",
     resolve: async (tx, s, ids) => (await tx.select().from(notes).where(and(visible(s), inArray(notes.id, ids)))).map(ref),
     search: async (s, q, limit) => (await db.select().from(notes).where(and(visible(s), or(ilike(notes.title, like(q)), ilike(notes.text, like(q))))).orderBy(desc(notes.updatedAt)).limit(limit)).map(ref),
+    async read(tx, s, id) {
+      const [n] = await tx.select().from(notes).where(and(eq(notes.id, id), visible(s)));
+      return n ? { text: `${n.title}\n\n${outsideText(n.text)}` } : null;
+    },
   });
 
   async function lock(tx: Tx, s: Session, id: string): Promise<NoteRow> {

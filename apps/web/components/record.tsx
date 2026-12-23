@@ -46,11 +46,7 @@ export function PeopleOptions({ members, none = "Nobody" }: { members: Member[];
   );
 }
 
-export const TaskMark = ({ status }: { status: TaskStatus }) => (
-  <span className={`mark mark--${status}`} title={TASK_STATUS_LABEL[status]}>
-    <span className="sr-only">{TASK_STATUS_LABEL[status]}</span>
-  </span>
-);
+export { TaskMark } from "./task-mark";
 
 function change(h: Extract<HistoryItem, { type: "change" }>, names: (id: string | null | undefined) => string): string {
   const { from, to } = h.row.detail;

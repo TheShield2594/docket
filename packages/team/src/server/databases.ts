@@ -48,6 +48,13 @@ export function createDatabases(core: Core, comments: Comments) {
     kind: "row",
     resolve: async (tx, s, ids) => (await findRows(tx).where(and(eq(databases.workspaceId, s.workspaceId), inArray(tableRows.id, ids)))).map(rowRef),
     search: async (s, q, limit) => (await findRows(db).where(and(eq(databases.workspaceId, s.workspaceId), ilike(tableRows.search, like(q)))).orderBy(desc(tableRows.updatedAt)).limit(limit)).map(rowRef),
+    async read(tx, s, id) {
+      const [r] = await tx.select({ row: tableRows, d: databases }).from(tableRows).innerJoin(databases, eq(databases.id, tableRows.databaseId)).where(and(eq(databases.workspaceId, s.workspaceId), eq(tableRows.id, id)));
+      if (!r) return null;
+      const links = await core.resolve(s, r.d.fields.flatMap((f) => (f.type === "link" && r.row.data[f.id] ? [pointer(String(r.row.data[f.id]))] : [])), tx);
+      const words = { person: (x: string) => core.nameOf(s, x) ?? "", link: (x: string) => links.get(x)?.title };
+      return { text: [`${titled(r.row.name)}, a row in ${r.d.name}`, ...r.d.fields.flatMap((f) => (r.row.data[f.id] === undefined ? [] : [`${f.name}: ${display(r.row.data[f.id], f, words)}`]))].join("\n") };
+    },
   });
 
   /** The database, held so its fields and rows can't change underneath. */

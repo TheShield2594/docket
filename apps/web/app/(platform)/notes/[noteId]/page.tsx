@@ -55,7 +55,7 @@ export default async function NotePage({ params, searchParams }: Props) {
               <Rich text={version.text} base={1} />
             </>
           ) : (
-            <NoteEditor key={id} id={id} start={{ seq: start.seq, update: start.update && Buffer.from(start.update).toString("base64") }} user={{ id: session.user.id, name: session.user.name }} canEdit={canEdit} />
+            <NoteEditor key={id} id={id} start={{ seq: start.seq, update: start.update && Buffer.from(start.update).toString("base64") }} user={{ id: session.user.id, name: session.user.name }} canEdit={canEdit} isPrivate={note.isPrivate} />
           )}
         </div>
         <aside className="record__side" aria-label="Details">

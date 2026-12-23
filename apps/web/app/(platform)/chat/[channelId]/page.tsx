@@ -36,7 +36,7 @@ export default async function ChannelPage({ params, searchParams }: Props) {
   if (!channel) notFound();
   const members = auth().listWorkspaceMembers(session.workspaceId);
   const role = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role;
-  const common = { tz, canEdit: role !== "viewer", isAdmin: role === "admin" };
+  const common = { tz, canEdit: role !== "viewer", isAdmin: role === "admin", open: channel.type === "public" };
   const href = (q: Record<string, string>) => `/chat/${channelId}?${new URLSearchParams({ ...(before ? { before } : {}), ...q })}`;
   const title = channel.type === "dm" ? channel.label : `#${channel.name}`;
   const newest = page.messages.at(-1);

@@ -34,6 +34,15 @@ export interface EntityProvider {
   resolve(tx: Tx, s: Session, ids: string[]): Promise<EntityRef[]>;
   /** Matches for a search. Leave out for kinds that aren't searched. */
   search?(s: Session, q: string, limit: number): Promise<EntityRef[]>;
+  /** What one says, as this person may read it. Leave out for kinds with nothing to read. */
+  read?(tx: Tx, s: Session, id: string): Promise<Reading | null>;
+}
+
+export interface Reading {
+  /** All of it, as plain text. */
+  text: string;
+  /** The part worth quoting in something made from it, and who said it. */
+  quote?: { by: string; text: string } | undefined;
 }
 
 export interface Pointer {
@@ -101,6 +110,9 @@ export function createCore({ db, auth }: { db: Database; auth: Auth }) {
     if (!ref) throw new TeamError("not_found", "That doesn't exist, or you can't see it.");
     return ref;
   }
+
+  /** What a thing says, if this person may see it and there's anything to read. */
+  const read = async (s: Session, p: Pointer, tx: Tx = db): Promise<Reading | null> => (await providers.get(p.kind)?.read?.(tx, s, p.id)) ?? null;
 
   async function notify(tx: Tx, s: { workspaceId: string; user?: Session["user"] }, userId: string, type: NotificationType, about: Pointer, excerpt: string): Promise<void> {
     if (userId === s.user?.id) return;
@@ -193,6 +205,7 @@ export function createCore({ db, auth }: { db: Database; auth: Auth }) {
     emit,
     resolve,
     mustSee,
+    read,
     notify,
     recordText,
     linkSource,

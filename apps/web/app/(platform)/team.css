@@ -422,3 +422,19 @@ details[open] > summary > .mails__peek { visibility: hidden; }
 @media (prefers-reduced-motion: no-preference) {
   .msg__tools, .cal__add { transition: opacity 0.1s; }
 }
+
+/* Tasks: filters, groups, and tasks inside messages and notes. */
+.filters { display: flex; flex-wrap: wrap; align-items: end; gap: 10px 12px; margin: 0 0 20px; }
+.filters label:not(.check) { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+.filters :is(input[type="search"], select) { width: 100%; }
+.filters select { max-width: 160px; }
+.filters__save { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.filters .pop__body { right: auto; left: 0; }
+.group { margin: 0 0 28px; }
+.group > h2 { display: flex; align-items: baseline; gap: 8px; margin-bottom: 8px; }
+.msg__tasks { list-style: none; margin: 6px 0 2px; padding: 0; display: grid; gap: 2px; font-size: 14px; }
+.msg__tasks a { display: inline-flex; align-items: center; gap: 8px; text-decoration-color: var(--line); }
+.todo > .mark { position: absolute; left: -22px; top: 6px; }
+.task-line { display: inline; }
+.task-line button.mark { width: 14px; height: 14px; min-height: 0; padding: 0; border-radius: 0; cursor: pointer; }
+.task-line button.mark:disabled { cursor: default; }

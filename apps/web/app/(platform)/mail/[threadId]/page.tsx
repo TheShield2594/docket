@@ -13,6 +13,7 @@ import { splitQuote } from "@/lib/quote";
 import { timeZone } from "@/lib/time";
 import { addSender } from "../../contacts/actions";
 import { saveAttachment } from "../../files/actions";
+import { makeTaskFrom } from "../../tasks/actions";
 import { archiveAndLeave, assignThread, compose, markUnread, openThread, retry, setArchived, shareThread } from "../actions";
 import { Reply } from "./reply";
 
@@ -56,9 +57,9 @@ export default async function ThreadPage({ params }: Props) {
               {thread.archivedAt ? "Move to inbox" : "Archive"}
             </ActionButton>
             <ActionButton action={markUnread.bind(null, id)}>Mark unread</ActionButton>
-            <Link href={`/tasks/new?from=thread:${id}&title=${encodeURIComponent(thread.subject)}`} className="button">
+            <ActionButton action={makeTaskFrom.bind(null, `thread:${id}`, !mailbox.shared)} {...(mailbox.shared ? {} : { confirm: "Make a task from this mail? Everyone in the workspace will see the task, with the newest message's text in it." })}>
               Make a task
-            </Link>
+            </ActionButton>
           </div>
         )}
       </header>

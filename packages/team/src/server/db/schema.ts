@@ -8,6 +8,7 @@
 import { sql, type SQL } from "drizzle-orm";
 import { boolean, check, customType, date, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, type AnyPgColumn } from "drizzle-orm/pg-core";
 import { CONTACT_STAGES, TASK_STATUSES } from "../../model";
+import type { TaskView } from "../../tasks";
 import type { RowData, TableField, ViewConfig } from "../../table";
 
 const at = (name: string) => timestamp(name, { withTimezone: true, mode: "date", precision: 3 });
@@ -65,6 +66,13 @@ export const tasks = pgTable(
     check("team_tasks_status", sql`${t.status} IN ('backlog', 'todo', 'doing', 'done', 'cancelled')`),
     check("team_tasks_priority", sql`${t.priority} BETWEEN 0 AND 3`),
   ],
+);
+
+/** A saved way of looking at tasks, shared with everyone. "Mine" in one means whoever is looking. */
+export const taskViews = pgTable(
+  "team_task_views",
+  { id: text("id").primaryKey(), workspaceId: workspace(), name: text("name").notNull(), config: jsonb("config").$type<TaskView>().notNull(), createdBy: text("created_by").notNull(), createdAt: created() },
+  (t) => [index("team_task_views_workspace_idx").on(t.workspaceId)],
 );
 
 /** Discussion on a record (a task or a contact). */
@@ -652,6 +660,7 @@ export const notifications = pgTable(
 );
 
 export type ProjectRow = typeof projects.$inferSelect;
+export type TaskViewRow = typeof taskViews.$inferSelect;
 export type TaskRow = typeof tasks.$inferSelect;
 export type CommentRow = typeof comments.$inferSelect;
 export type ActivityRow = typeof activity.$inferSelect;

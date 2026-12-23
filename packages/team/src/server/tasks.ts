@@ -1,10 +1,12 @@
 import type { Session } from "@platform/auth";
 import { newId } from "@platform/core";
-import { and, asc, count, desc, eq, gte, ilike, inArray, isNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, ilike, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
 import { isFinished, LIMITS, TASK_STATUS_LABEL, TASK_STATUSES, type EntityRef, type TaskStatus } from "../model";
+import { cleanTaskView, type TaskView } from "../tasks";
+import { outsideText } from "../text/index";
 import { like, optional, required, TeamError, type Core, type Pointer, type Tx } from "./core";
 import type { Comments } from "./comments";
-import { projects, tasks, type ProjectRow, type TaskRow } from "./db/schema";
+import { projects, tasks, taskViews, type ProjectRow, type TaskRow, type TaskViewRow } from "./db/schema";
 
 export interface TaskInput {
   title: string;
@@ -19,13 +21,10 @@ export interface TaskInput {
   from?: Pointer | undefined;
 }
 
-export interface TaskQuery {
-  /** "me", "none" or a user ID. */
-  assignee?: string | undefined;
-  projectId?: string | undefined;
-  /** Finished tasks are left out unless asked for. */
-  finished?: boolean | undefined;
-  q?: string | undefined;
+/** Finished tasks are left out unless asked for, by `finished` or by their status. */
+export interface TaskQuery extends Partial<Omit<TaskView, "layout" | "group">> {
+  /** `YYYY-MM-DD` where the person is. Needed for `due`. */
+  today?: string | undefined;
 }
 
 export interface TaskListItem extends TaskRow {
@@ -55,7 +54,7 @@ export function createTasks(core: Core, comments: Comments) {
   const { db } = core;
   const notFound = () => new TeamError("not_found", "That task doesn't exist, or it's in another workspace.");
   const mine = (s: Session, id: string) => and(eq(tasks.id, id), eq(tasks.workspaceId, s.workspaceId));
-  const ref = (t: TaskRow): EntityRef => ({ kind: "task", id: t.id, title: t.title, detail: `${taskRef(t)} · ${TASK_STATUS_LABEL[t.status]}`, href: `/tasks/${t.id}`, done: isFinished(t.status) });
+  const ref = (t: TaskRow): EntityRef => ({ kind: "task", id: t.id, title: t.title, detail: `${taskRef(t)} · ${TASK_STATUS_LABEL[t.status]}`, href: `/tasks/${t.id}`, done: isFinished(t.status), status: t.status });
 
   core.register({
     kind: "task",
@@ -65,6 +64,13 @@ export function createTasks(core: Core, comments: Comments) {
       const match = or(ilike(tasks.title, like(q)), ilike(tasks.body, like(q)), number ? eq(tasks.number, Number(number)) : undefined);
       const rows = await db.select().from(tasks).where(and(eq(tasks.workspaceId, s.workspaceId), match)).orderBy(sql`${tasks.finishedAt} IS NOT NULL`, desc(tasks.updatedAt)).limit(limit);
       return rows.map(ref);
+    },
+    async read(tx, s, id) {
+      const [t] = await tx.select().from(tasks).where(mine(s, id));
+      if (!t) return null;
+      const said = await comments.history(s, { kind: "task", id });
+      const facts = [`${taskRef(t)}: ${t.title}`, `Status: ${TASK_STATUS_LABEL[t.status]}`, `Assigned to: ${core.nameOf(s, t.assigneeId) ?? "nobody"}`, `Due: ${t.dueOn ?? "no date"}`];
+      return { text: [...facts, "", outsideText(t.body), ...said.flatMap((h) => (h.type === "comment" ? [`${h.name}: ${outsideText(h.row.body)}`] : []))].join("\n").trim() };
     },
   });
 
@@ -78,7 +84,21 @@ export function createTasks(core: Core, comments: Comments) {
   const listItem = (s: Session) => (r: { t: TaskRow; projectName: string | null }): TaskListItem => ({ ...r.t, ref: taskRef(r.t), assigneeName: core.nameOf(s, r.t.assigneeId), projectName: r.projectName });
   const select = () => db.select({ t: tasks, projectName: projects.name }).from(tasks).leftJoin(projects, eq(projects.id, tasks.projectId));
 
-  return {
+  const day = (today: string, days: number) => new Date(Date.parse(`${today}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+  function dueFilter(q: TaskQuery) {
+    if (q.due === "none") return isNull(tasks.dueOn);
+    const today = q.today ?? new Date().toISOString().slice(0, 10);
+    if (q.due === "late") return and(lt(tasks.dueOn, today), isNull(tasks.finishedAt));
+    return q.due === "week" ? lte(tasks.dueOn, day(today, 7)) : undefined;
+  }
+  function order(sort: TaskQuery["sort"]) {
+    const due = sql`${tasks.dueOn} ASC NULLS LAST`;
+    const by = sort === "due" ? [due, desc(tasks.priority)] : sort === "updated" ? [desc(tasks.updatedAt)] : sort === "created" ? [desc(tasks.createdAt)] : sort === "title" ? [sql`lower(${tasks.title})`] : [desc(tasks.priority), due];
+    // Finished ones stay at the end, latest first, whatever the order.
+    return [sql`${tasks.finishedAt} DESC NULLS FIRST`, ...by, asc(tasks.number)];
+  }
+
+  const service = {
     async list(session: Session | null, query: TaskQuery = {}): Promise<TaskListItem[]> {
       const s = core.allow(session, "viewer");
       const rows = await select()
@@ -86,12 +106,14 @@ export function createTasks(core: Core, comments: Comments) {
           and(
             eq(tasks.workspaceId, s.workspaceId),
             query.assignee === "none" ? isNull(tasks.assigneeId) : query.assignee ? eq(tasks.assigneeId, query.assignee === "me" ? s.user.id : query.assignee) : undefined,
-            query.projectId ? eq(tasks.projectId, query.projectId) : undefined,
-            query.finished ? undefined : isNull(tasks.finishedAt),
+            query.projectId === "none" ? isNull(tasks.projectId) : query.projectId ? eq(tasks.projectId, query.projectId) : undefined,
+            query.status ? eq(tasks.status, query.status) : query.finished ? undefined : isNull(tasks.finishedAt),
+            query.priority ? gte(tasks.priority, query.priority) : undefined,
+            dueFilter(query),
             query.q?.trim() ? or(ilike(tasks.title, like(query.q)), ilike(tasks.body, like(query.q))) : undefined,
           ),
         )
-        .orderBy(sql`${tasks.finishedAt} DESC NULLS FIRST`, desc(tasks.priority), sql`${tasks.dueOn} ASC NULLS LAST`, asc(tasks.number))
+        .orderBy(...order(query.sort))
         .limit(500);
       return rows.map(listItem(s));
     },
@@ -149,6 +171,22 @@ export function createTasks(core: Core, comments: Comments) {
       });
     },
 
+    /**
+     * Makes a task from something, such as a mail or a message, with its words in it and
+     * a link both ways. Everyone can see tasks, so `openly` says the person knows that
+     * goes for what's copied out of something private too.
+     */
+    async createFrom(session: Session | null, from: Pointer, openly = false): Promise<TaskRow> {
+      const s = core.allow(session, "editor");
+      const source = await core.mustSee(s, from);
+      if (source.isPrivate && !openly) throw new TeamError("invalid", "Everyone in the workspace can see tasks, but not everyone can see this.");
+      const quote = (await core.read(s, from))?.quote;
+      // Without its mentions: copying what someone wrote shouldn't notify people again.
+      const words = quote && outsideText(quote.text).slice(0, 1500).trim();
+      const title = outsideText(source.title).replace(/\s+/g, " ").trim().slice(0, LIMITS.title) || "Untitled";
+      return service.create(s, { title, body: words ? `${quote.by}:\n\n${words.split(/\r?\n/).map((l) => `> ${l}`).join("\n")}` : "", from });
+    },
+
     /** Changes only the fields given. */
     async update(session: Session | null, id: string, patch: Partial<Omit<TaskInput, "from">>): Promise<TaskRow> {
       const s = core.allow(session, "editor");
@@ -203,6 +241,42 @@ export function createTasks(core: Core, comments: Comments) {
       });
     },
 
+    async views(session: Session | null): Promise<TaskViewRow[]> {
+      const s = core.allow(session, "viewer");
+      const rows = await db.select().from(taskViews).where(eq(taskViews.workspaceId, s.workspaceId)).orderBy(asc(taskViews.name), asc(taskViews.id));
+      return rows.map((v) => ({ ...v, config: cleanTaskView(v.config) }));
+    },
+
+    /** Saves a view for everyone: a new one, or with `id` over one that's there. */
+    async saveView(session: Session | null, input: { id?: string | undefined; name?: string | undefined; config: Parameters<typeof cleanTaskView>[0] }): Promise<TaskViewRow> {
+      const s = core.allow(session, "editor");
+      const config = cleanTaskView(input.config);
+      const name = input.id && input.name === undefined ? undefined : required(input.name ?? "", "The name", 80);
+      return db.transaction(async (tx) => {
+        let row: TaskViewRow | undefined;
+        if (input.id) [row] = await tx.update(taskViews).set({ config, ...(name ? { name } : {}) }).where(and(eq(taskViews.id, input.id), eq(taskViews.workspaceId, s.workspaceId))).returning();
+        else {
+          await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`task-views:${s.workspaceId}`}))`);
+          const [n] = await tx.select({ n: count() }).from(taskViews).where(eq(taskViews.workspaceId, s.workspaceId));
+          if (n!.n >= 50) throw new TeamError("invalid", "There are 50 saved views already. Delete one first.");
+          [row] = await tx.insert(taskViews).values({ id: newId("tvw"), workspaceId: s.workspaceId, name: name!, config, createdBy: s.user.id }).returning();
+        }
+        if (!row) throw new TeamError("not_found", "That view doesn't exist any more.");
+        await core.emit(tx, s, "tasks");
+        return row;
+      });
+    },
+
+    /** Deletes a view, not the tasks in it. Whoever saved it can, and admins. */
+    async removeView(session: Session | null, id: string): Promise<void> {
+      const s = core.allow(session, "editor");
+      const [row] = await db.select().from(taskViews).where(and(eq(taskViews.id, id), eq(taskViews.workspaceId, s.workspaceId)));
+      if (!row) throw new TeamError("not_found", "That view doesn't exist any more.");
+      if (row.createdBy !== s.user.id) core.allow(s, "admin");
+      await db.delete(taskViews).where(eq(taskViews.id, id));
+      await core.emit(db, s, "tasks");
+    },
+
     async projects(session: Session | null): Promise<(ProjectRow & { open: number })[]> {
       const s = core.allow(session, "viewer");
       const rows = await db
@@ -229,4 +303,5 @@ export function createTasks(core: Core, comments: Comments) {
       await core.emit(db, s, "tasks");
     },
   };
+  return service;
 }

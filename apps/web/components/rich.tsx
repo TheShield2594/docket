@@ -1,5 +1,7 @@
+import type { EntityRef } from "@platform/team/model";
 import { parse, parseInline, type Block, type Inline } from "@platform/team/text";
 import { Fragment, type ReactNode } from "react";
+import { TaskMark } from "./task-mark";
 
 /** Links go through /go, which finds the page as the person clicking. */
 function inline(nodes: Inline[]): ReactNode {
@@ -30,7 +32,16 @@ function inline(nodes: Inline[]): ReactNode {
   });
 }
 
-function block(b: Block, i: number, base: number): ReactNode {
+/** Things looked up as whoever is reading, by `kind:id`. */
+type Refs = ReadonlyMap<string, EntityRef | null>;
+
+/** A line that is a task shows how the task is going, not what was ticked when it was written. */
+function taskOn(children: Inline[], refs: Refs | undefined): EntityRef | undefined {
+  const first = children.find((c) => c.type !== "text" || c.text.trim());
+  return first?.type === "mention" && first.kind === "task" ? (refs?.get(`task:${first.id}`) ?? undefined) : undefined;
+}
+
+function block(b: Block, i: number, base: number, refs?: Refs): ReactNode {
   switch (b.type) {
     case "heading": {
       const H = `h${Math.min(6, b.level + base)}` as "h2";
@@ -56,16 +67,20 @@ function block(b: Block, i: number, base: number): ReactNode {
       const L = b.ordered ? "ol" : "ul";
       return (
         <L key={i}>
-          {b.items.map((item, j) => (
-            <li key={j} className={item.checked === null ? undefined : "todo"} style={item.depth ? { marginInlineStart: `${item.depth * 1.25}rem` } : undefined}>
-              {item.checked !== null && (
-                <span className="todo__box" data-checked={item.checked}>
-                  <span className="sr-only">{item.checked ? "Done: " : "To do: "}</span>
-                </span>
-              )}
-              {inline(item.children)}
-            </li>
-          ))}
+          {b.items.map((item, j) => {
+            const task = item.checked === null ? undefined : taskOn(item.children, refs);
+            return (
+              <li key={j} className={item.checked === null ? undefined : "todo"} style={item.depth ? { marginInlineStart: `${item.depth * 1.25}rem` } : undefined}>
+                {task?.status && <TaskMark status={task.status} />}
+                {item.checked !== null && !task && (
+                  <span className="todo__box" data-checked={item.checked}>
+                    <span className="sr-only">{item.checked ? "Done: " : "To do: "}</span>
+                  </span>
+                )}
+                {task?.done ? <span className="is-done">{inline(item.children)}</span> : inline(item.children)}
+              </li>
+            );
+          })}
         </L>
       );
     }
@@ -73,7 +88,7 @@ function block(b: Block, i: number, base: number): ReactNode {
 }
 
 /** What someone wrote, formatted. Never HTML: everything is built as elements. `base` is how deep its headings start. */
-export function Rich({ text, base = 2 }: { text: string; base?: number }) {
-  return <div className="rich">{parse(text).map((b, i) => block(b, i, base))}</div>;
+export function Rich({ text, base = 2, refs }: { text: string; base?: number; refs?: Refs }) {
+  return <div className="rich">{parse(text).map((b, i) => block(b, i, base, refs))}</div>;
 }
 export const RichLine = ({ text }: { text: string }) => <>{inline(parseInline(text))}</>;

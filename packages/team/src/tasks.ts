@@ -1,0 +1,108 @@
+/** Ways of looking at tasks. Used by the server, the page and saved views. No Node or database imports. */
+import { isFinished, PRIORITIES, TASK_STATUS_LABEL, TASK_STATUSES, type TaskStatus } from "./model";
+
+export const TASK_SORTS = { priority: "Priority", due: "Due date", updated: "Last changed", created: "Newest", title: "Title" } as const;
+export type TaskSort = keyof typeof TASK_SORTS;
+export const TASK_GROUPS = { none: "Nothing", status: "Status", project: "Project", assignee: "Person", priority: "Priority" } as const;
+export type TaskGroup = keyof typeof TASK_GROUPS;
+export const TASK_DUE = { late: "Overdue", week: "Within a week", none: "No date" } as const;
+export type TaskDue = keyof typeof TASK_DUE;
+
+export interface TaskView {
+  layout: "list" | "board";
+  /** "me", "none" or a user ID. */
+  assignee?: string | undefined;
+  /** "none" or a project ID. */
+  projectId?: string | undefined;
+  status?: TaskStatus | undefined;
+  /** This or more urgent. */
+  priority?: number | undefined;
+  due?: TaskDue | undefined;
+  q?: string | undefined;
+  /** Includes finished tasks. On a board by status, cancelled ones. */
+  finished?: boolean | undefined;
+  sort: TaskSort;
+  /** Headings in a list, columns on a board. A board without one goes by status. */
+  group: TaskGroup;
+}
+
+const has = <T extends object>(o: T, k: unknown): k is keyof T => typeof k === "string" && Object.hasOwn(o, k);
+const short = (v: unknown, max: number) => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : undefined);
+
+/** Keeps what makes sense, whoever it came from. */
+export function cleanTaskView(raw: Partial<Record<keyof TaskView, unknown>>): TaskView {
+  const layout = raw.layout === "board" ? "board" : "list";
+  const priority = Number(raw.priority);
+  const group = has(TASK_GROUPS, raw.group) ? raw.group : "none";
+  const v: TaskView = {
+    layout,
+    assignee: short(raw.assignee, 64),
+    projectId: short(raw.projectId, 64),
+    status: (TASK_STATUSES as readonly unknown[]).includes(raw.status) ? (raw.status as TaskStatus) : undefined,
+    priority: Number.isInteger(priority) && priority > 0 && priority < PRIORITIES.length ? priority : undefined,
+    due: has(TASK_DUE, raw.due) ? raw.due : undefined,
+    q: short(raw.q, 200),
+    finished: raw.finished === true || raw.finished === "1" || undefined,
+    sort: has(TASK_SORTS, raw.sort) ? raw.sort : "priority",
+    group: layout === "board" && group === "none" ? "status" : group,
+  };
+  // The same view always has the same shape, so two can be compared.
+  for (const k of Object.keys(v) as (keyof TaskView)[]) if (v[k] === undefined) delete v[k];
+  return v;
+}
+
+type Params = Record<string, string | undefined>;
+
+/** The view the address asks for, or nothing if it asks for none. */
+export function taskViewFrom(p: Params): TaskView | undefined {
+  const raw = { layout: p.view, assignee: p.assignee, projectId: p.project, status: p.status, priority: p.priority, due: p.due, q: p.q, finished: p.finished, sort: p.sort, group: p.group };
+  return Object.values(raw).some(Boolean) ? cleanTaskView(raw) : undefined;
+}
+
+/** The address for a view, on top of the saved one it started from. */
+export function taskHref(v: TaskView, savedId?: string): string {
+  const q = new URLSearchParams({ view: v.layout });
+  const extra = { assignee: v.assignee, project: v.projectId, status: v.status, priority: v.priority, due: v.due, q: v.q, finished: v.finished && "1", sort: v.sort === "priority" ? undefined : v.sort, group: v.group === "none" ? undefined : v.group, saved: savedId };
+  for (const [k, x] of Object.entries(extra)) if (x) q.set(k, String(x));
+  return `/tasks?${q}`;
+}
+
+export const sameTaskView = (a: TaskView, b: TaskView): boolean => taskHref(a) === taskHref(b);
+
+export interface Grouped<T> {
+  key: string;
+  label: string;
+  items: T[];
+}
+interface Groupable {
+  status: TaskStatus;
+  priority: number;
+  projectId: string | null;
+  projectName: string | null;
+  assigneeId: string | null;
+  assigneeName: string | null;
+}
+
+/** Splits tasks into groups, in a sensible order. `also` are groups to show even when they're empty. */
+export function groupTasks<T extends Groupable>(items: T[], group: TaskGroup, also: { projects?: { id: string; name: string }[]; people?: { id: string; name: string }[]; statuses?: readonly TaskStatus[]; priorities?: boolean } = {}): Grouped<T>[] {
+  if (group === "none") return [{ key: "", label: "", items }];
+  const groups = new Map<string, Grouped<T>>();
+  const add = (key: string, label: string) => groups.get(key) ?? groups.set(key, { key, label, items: [] }).get(key)!;
+  if (group === "status") for (const s of also.statuses ?? []) add(s, TASK_STATUS_LABEL[s]);
+  if (group === "priority" && also.priorities) for (const p of [3, 2, 1, 0]) add(String(p), PRIORITIES[p]!);
+  for (const p of (group === "project" && also.projects) || []) add(p.id, p.name);
+  for (const p of (group === "assignee" && also.people) || []) add(p.id, p.name);
+  for (const t of items) {
+    if (group === "status") add(t.status, TASK_STATUS_LABEL[t.status]).items.push(t);
+    else if (group === "priority") add(String(t.priority), PRIORITIES[t.priority]!).items.push(t);
+    else if (group === "project") add(t.projectId ?? "", t.projectName ?? "No project").items.push(t);
+    else add(t.assigneeId ?? "", t.assigneeName ?? "Nobody").items.push(t);
+  }
+  const out = [...groups.values()];
+  if (group === "status") return out.sort((a, b) => TASK_STATUSES.indexOf(a.key as TaskStatus) - TASK_STATUSES.indexOf(b.key as TaskStatus));
+  if (group === "priority") return out.sort((a, b) => Number(b.key) - Number(a.key));
+  // What's in no project, or nobody's, comes last.
+  return out.sort((a, b) => Number(!a.key) - Number(!b.key) || a.label.localeCompare(b.label));
+}
+
+export const isLate = (t: { dueOn: string | null; status: TaskStatus }, today: string): boolean => !!t.dueOn && t.dueOn < today && !isFinished(t.status);

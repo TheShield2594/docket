@@ -142,6 +142,9 @@ export function parseAddresses(input: string, what: string): MailAddress[] {
 const flat = (a: AddressObject | AddressObject[] | undefined): MailAddress[] =>
   [a ?? []].flat().flatMap((o) => o.value.flatMap((v) => [v, ...(v.group ?? [])])).filter((v) => v.address).map((v) => ({ name: noNul(v.name), address: noNul(v.address!).toLowerCase() }));
 
+/** Without the earlier messages a mail program quotes at the end. */
+const ownWords = (text: string) => text.split(/^(?:On .{4,200} wrote:|-{2,} ?Original Message ?-{2,})\s*$/m)[0]!.replace(/^>.*$/gm, "").replace(/\n{3,}/g, "\n\n").trim();
+
 /** The parser skips HTML that comes with an attachment but no plain text, so convert that here. */
 function textOf(p: ParsedMail): string {
   if (p.text?.trim() || !p.html) return p.text ?? "";
@@ -182,7 +185,7 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
   const canSeeBox = (s: Session) => and(eq(mailboxes.workspaceId, s.workspaceId), or(isNull(mailboxes.ownerId), eq(mailboxes.ownerId, s.user.id)));
   const audience = (b: MailboxRow) => (b.ownerId ? [b.ownerId] : undefined);
   const find = (tx: Tx) => tx.select({ t: mailThreads, b: mailboxes }).from(mailThreads).innerJoin(mailboxes, eq(mailboxes.id, mailThreads.mailboxId));
-  const ref = ({ t, b }: { t: MailThreadRow; b: MailboxRow }): EntityRef => ({ kind: "thread", id: t.id, title: t.subject, detail: b.name, href: `/mail/${t.id}` });
+  const ref = ({ t, b }: { t: MailThreadRow; b: MailboxRow }): EntityRef => ({ kind: "thread", id: t.id, title: t.subject, detail: b.name, isPrivate: b.ownerId !== null, href: `/mail/${t.id}` });
   /**
    * Conversations matching a search, newest first. Subjects and messages are
    * looked through apart, as together no index could be used. Each side has the
@@ -223,6 +226,17 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
     kind: "thread",
     resolve: async (tx, s, ids) => (await find(tx).where(and(canSeeBox(s), inArray(mailThreads.id, ids)))).map(ref),
     search: async (s, q, limit) => (q ? (await searchThreads(canSeeBox(s), q, limit)).map(ref) : []),
+    async read(tx, s, id) {
+      const [r] = await find(tx).where(and(canSeeBox(s), eq(mailThreads.id, id)));
+      if (!r) return null;
+      const all = await tx.select().from(mailMessages).where(eq(mailMessages.threadId, id)).orderBy(asc(mailMessages.sentAt), asc(mailMessages.id));
+      const who = (a: MailAddress) => (a.name ? `${a.name} <${a.address}>` : a.address);
+      const last = all.filter((m) => m.state === "received").at(-1) ?? all.at(-1);
+      return {
+        text: [`Subject: ${r.t.subject}`, ...all.map((m) => `From: ${who(m.from)}\nTo: ${m.to.map(who).join(", ")}\nDate: ${m.sentAt.toISOString()}\n\n${m.text}`)].join("\n\n---\n\n"),
+        quote: last && { by: who(last.from), text: ownWords(last.text) },
+      };
+    },
   });
 
   let onAnswer: AnswerHandler | undefined;

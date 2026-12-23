@@ -42,7 +42,7 @@ export function createFiles(core: Core, { storage, billing, mail }: FilesDeps) {
   const inChannel = (s: Session) => exists(db.select({ x: sql`1` }).from(channelMembers).where(and(eq(channelMembers.channelId, files.channelId), eq(channelMembers.userId, s.user.id))));
   const visible = (s: Session) => and(eq(files.workspaceId, s.workspaceId), or(and(isNull(files.ownerId), isNull(files.channelId)), eq(files.ownerId, s.user.id), inChannel(s)));
   const visibleFolder = (s: Session) => and(eq(folders.workspaceId, s.workspaceId), or(isNull(folders.ownerId), eq(folders.ownerId, s.user.id)));
-  const ref = (f: FileRow): EntityRef => ({ kind: "file", id: f.id, title: f.name, detail: f.ownerId ? "Only you" : f.channelId ? "From a private conversation" : undefined, href: `/files/${f.id}` });
+  const ref = (f: FileRow): EntityRef => ({ kind: "file", id: f.id, title: f.name, detail: f.ownerId ? "Only you" : f.channelId ? "From a private conversation" : undefined, isPrivate: f.ownerId !== null || f.channelId !== null, href: `/files/${f.id}` });
 
   core.register({
     kind: "file",

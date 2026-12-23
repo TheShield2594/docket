@@ -64,4 +64,4 @@ export { NOTE_FIELD } from "./notes";
 export type { ChannelView, MessageView } from "./chat";
 export type { HistoryItem } from "./comments";
 export type { InboxItem } from "./inbox";
-export type { TaskListItem } from "./tasks";
+export type { TaskListItem, TaskQuery } from "./tasks";
