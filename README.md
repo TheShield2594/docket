@@ -60,6 +60,9 @@ The database tests connect to the server in `TEST_DATABASE_URL` (default
 per test file and drop it afterwards; the user needs permission to create
 databases. Without a reachable server they're skipped with a note.
 
+When updating a running installation, stop the old web app and worker before migrating.
+Old versions don't know about newer rules, such as events only their owner may see.
+
 To run the app with the example form:
 
 ```bash

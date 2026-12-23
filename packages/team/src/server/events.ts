@@ -8,7 +8,7 @@
  */
 import type { Session } from "@platform/auth";
 import { newId } from "@platform/core";
-import { and, asc, desc, eq, gt, ilike, inArray, isNotNull, isNull, lt, ne, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, ilike, inArray, isNotNull, isNull, lt, ne, notExists, or, sql } from "drizzle-orm";
 import { LIMITS, type EntityRef } from "../model";
 import { describeRule, fromRule, repeatProblem, times, toRule, wallTimes, type Repeat } from "../repeat";
 import { outsideText } from "../text/index";
@@ -293,18 +293,28 @@ export function createEvents(core: Core, mail: Invitations) {
     for (const who of e.attendees) if (!told.includes(who) && (moved || !before?.attendees.includes(who))) await core.notify(tx, s, who, "invited", { kind: "event", id: e.id }, before && moved ? `${e.title} (new time)` : e.title);
   }
 
-  /** Shares files added in the event's form if everyone can see the event, or remembers them for when they can. */
-  async function shareFiles(tx: Tx, s: Session, e: EventRow, had: string[], added: string[] = []): Promise<void> {
-    const all = [...new Set([...had, ...added])];
+  /**
+   * Keeps the files added to an event seen by the same people as the event. `was` is the event before this change.
+   * One that was deleted or put in a folder since is left as it is.
+   */
+  async function shareFiles(tx: Tx, s: Session, e: EventRow, was: EventRow | null, added: string[] = []): Promise<void> {
+    const all = [...new Set([...(was?.uploads ?? []), ...added])];
     if (!all.length) return;
     const id = e.seriesId ?? e.id;
     const texts = await tx.select({ body: events.body }).from(events).where(or(eq(events.id, id), eq(events.seriesId, id)));
     const used = all.filter((f) => texts.some((t) => t.body.includes(f)));
-    await tx.update(events).set({ uploads: e.ownerId ? used : [] }).where(eq(events.id, id));
-    if (e.ownerId || !used.length) return;
-    // One that was deleted meanwhile, or put in a folder, is left as it is.
-    const shared = await tx.update(files).set({ ownerId: null }).where(and(inArray(files.id, used), eq(files.workspaceId, s.workspaceId), eq(files.ownerId, s.user.id), isNull(files.folderId))).returning({ id: files.id });
-    for (const f of shared) await core.emit(tx, s, "files", f.id);
+    await tx.update(events).set({ uploads: used }).where(eq(events.id, id));
+    const loose = (ids: string[]) => and(inArray(files.id, ids), eq(files.workspaceId, s.workspaceId), isNull(files.folderId), isNull(files.channelId), isNull(files.noteId));
+    let moved: { id: string }[] = [];
+    if (e.ownerId) {
+      // Unless another event everyone can see has it too, such as the earlier times of one that was split.
+      const elsewhere = tx.select({ x: sql`1` }).from(events).where(and(eq(events.workspaceId, s.workspaceId), isNull(events.ownerId), sql`${events.uploads} @> to_jsonb(${files.id})`));
+      if (was && !was.ownerId) moved = await tx.update(files).set({ ownerId: e.ownerId }).where(and(loose(all), isNull(files.ownerId), notExists(elsewhere))).returning({ id: files.id });
+    } else {
+      const now = used.filter((f) => !was || was.ownerId || added.includes(f));
+      if (now.length) moved = await tx.update(files).set({ ownerId: null }).where(and(loose(now), eq(files.ownerId, s.user.id))).returning({ id: files.id });
+    }
+    for (const f of moved) await core.emit(tx, s, "files", f.id);
   }
 
   /**
@@ -573,7 +583,7 @@ export function createEvents(core: Core, mail: Invitations) {
         if (calendarId && (await holdCalendar(tx, calendarId, s))?.ownerId !== s.user.id) throw new TeamError("not_found", "That calendar isn't connected.");
         const [row] = await tx.insert(events).values({ id, workspaceId: s.workspaceId, createdBy: s.user.id, tz, uid: `${id.toLowerCase()}@docket`, ...(calendarId ? { calendarId, rev: 1 } : {}), ...set, ...ruleFor(input.repeat ?? null, set.startsAt, set.endsAt, tz) }).returning();
         const told = await core.recordText(tx, s, { kind: "event", id }, set.body);
-        await shareFiles(tx, s, row!, [], input.uploads);
+        await shareFiles(tx, s, row!, null, input.uploads);
         await notifyChange(tx, s, row!, null, true, told);
         await invite(tx, s, row!, [], null, input, { changed: false, moved: false });
         await core.emit(tx, s, "events", id, hears(row!));
@@ -604,7 +614,7 @@ export function createEvents(core: Core, mail: Invitations) {
           else now = await changeAll(tx, s, main, slot, input, set, had, box);
           if (now.rule) to = slots(now, set.startsAt, set.startsAt)[0] ?? null;
         }
-        await shareFiles(tx, s, now, main.uploads, input.uploads);
+        await shareFiles(tx, s, now, main, input.uploads);
         await core.emit(tx, s, "events", now.id, main.ownerId && now.ownerId ? [now.ownerId] : undefined);
         return { id: now.id, at: to };
       });

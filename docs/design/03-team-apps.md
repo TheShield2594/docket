@@ -48,8 +48,9 @@ is left out.
   Unencrypted connections and invalid certificates are refused.
 - Messages are shown as text only, so remote images and tracking pixels never load.
 - Reading and archiving here change nothing in the mail account.
-- Files are attached by choosing or dropping them, up to 25 MB in a message. Nobody can open
-  one until it's sent, and any that aren't sent are removed after a day.
+- Files are attached by choosing or dropping them, up to 25 MB in a message. Until
+  the message is sent off, only the person who added a file can open it, and files never sent
+  off are removed after a day. If sending fails, they stay with the message for trying again.
 - Settings, limits and what's been checked for each provider are in
   [mail-providers.md](../mail-providers.md).
 - Sending goes through an outbox, retried by the worker. A failure is shown on the
@@ -64,7 +65,7 @@ is left out.
   ever downloaded, so an uploaded file can't run a script here.
 - A file attached to something is seen by the same people. If a note is made private,
   the files added in it go with it, unless they've been moved somewhere since. They
-  stay private if the note is shared again.
+  stay private if the note is shared again. Files added in an event go with it both ways.
 - Deleting is finished by the mail worker if storage fails at the time.
 - Storage counts towards the workspace's allowance. Going over is said, not refused.
 
@@ -95,7 +96,8 @@ is in [mail-sign-in.md](../mail-sign-in.md#calendars).
   waits longer each time, up to an hour, or as long as the provider asks.
 - **Which side wins:** what each side changed is compared with what the calendar said last.
   Changes to different things are both kept. If both changed the same thing, the connected
-  calendar wins. An event deleted on either side is deleted on both.
+  calendar wins. Outlook has no documented way to refuse a change based on an old version, so
+  the event is read again right before sending; an edit there in that moment can be lost. An event deleted on either side is deleted on both.
 - **Privacy:** events that come in are seen only by their owner, in pages, search, links and
   notifications, until the owner shares them one by one. Once shared, everyone can see them
   but only the owner can change them.
@@ -103,8 +105,8 @@ is in [mail-sign-in.md](../mail-sign-in.md#calendars).
 - **What can't be changed here:** other people's meetings, and the details of a Teams meeting,
   where changing them would lose the link to join.
 - **Disconnecting** deletes the stored sign-in and the owner's private copies here. Shared
-  events, and any that never reached the calendar, stay as ordinary events. The calendar
-  itself isn't touched.
+  events, and any that never reached the calendar, stay as ordinary events. Nothing
+  is deleted from the calendar, but a change already on its way there may still arrive.
 
 This was tested against stand-ins for both services, not yet against real accounts.
 

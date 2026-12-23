@@ -248,6 +248,12 @@ export function createCalendars(core: Core, { secrets, oauth: options }: { secre
   }
 
   async function sendChange(c: CalendarRow, s: Session, api: CalendarApi, e: EventRow, again = true): Promise<void> {
+    if (again && !e.remote!.etag) {
+      // Outlook can't be asked to refuse our change if the event changed there meanwhile, so look right before sending.
+      await apply(c, s, await ask(c, (t) => api.get(t, e.externalId!)));
+      const [now] = await db.select().from(events).where(and(eq(events.id, e.id), inCalendar(c), dirty));
+      return now && (await sendChange(c, s, api, now, false));
+    }
     const fields = difference(outside(e), e.remote!);
     if (e.remote!.keepBody) delete fields.body;
     if (!Object.keys(fields).length) return void (await guarded(c, (tx) => tx.update(events).set({ syncedRev: e.rev, sending: null, syncError: null }).where(eq(events.id, e.id))));

@@ -46,7 +46,7 @@ export default async function CalendarSettings({ searchParams }: { searchParams:
                       action={disconnectCalendar.bind(null, c.id)}
                       className="quiet danger"
                       aria-label={`Disconnect ${c.name}, ${c.address}`}
-                      confirm={`Disconnect ${c.address}? Its sign-in is deleted from here. Events only you can see are removed from here. Events you shared, and any that never reached ${c.name}, stay as ordinary events. Nothing changes in ${c.name} Calendar.`}
+                      confirm={`Disconnect ${c.address}? Its sign-in is deleted from here. Events only you can see are removed from here. Events you shared, and any that never reached ${c.name}, stay as ordinary events. What's in ${c.name} Calendar stays there.`}
                     >
                       Disconnect
                     </ActionButton>

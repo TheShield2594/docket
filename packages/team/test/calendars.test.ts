@@ -286,6 +286,20 @@ describe.skipIf(!h).each(["google", "microsoft"] as const)("a connected %s calen
       await sync();
     });
 
+  if (provider === "microsoft")
+    it("takes in a change made there since the last check before sending ours", async () => {
+      const e = await team.events.create(maria, { title: "Race", startsAt: new Date(soon(4)), endsAt: new Date(soon(4, 11)), calendarId: id });
+      await sync();
+      await change(e.id, { title: "Ours", location: "Here" });
+      const theirs = remote("Race")[0]!;
+      site.next.push({ method: "GET", answer: () => {} }, { method: "GET", answer: () => void touch(theirs, { title: "Race (theirs)" }) });
+      await sync();
+      expect(theirs).toMatchObject({ title: "Race (theirs)", location: "Here" });
+      expect((await team.events.get(maria, e.id)).event).toMatchObject({ title: "Race (theirs)", location: "Here" });
+      await team.events.remove(maria, e.id);
+      await sync();
+    });
+
   it("still sends a newer change when an earlier one is refused", async () => {
     const e = await team.events.create(maria, { title: "First try", startsAt: new Date(soon(4)), endsAt: new Date(soon(4, 11)), calendarId: id });
     site.next.push({ method: "POST", answer: fail(503) });
@@ -529,11 +543,20 @@ describe.skipIf(!h)("private events", () => {
     await team.events.update(james, e.id, { ...base, isPrivate: false, body: says(kept, own, gone), uploads: [gone] });
     expect([await sees(kept), await sees(dropped), await sees(own)]).toEqual([true, false, false]);
 
+    // Made private again, it takes its files along.
+    await team.events.update(james, e.id, { ...base, isPrivate: true, body: says(own) });
+    expect(await sees(kept)).toBe(false);
+
     // Added to every time, while the next one has text of its own.
     const r = await team.events.create(james, { ...base, repeat: { freq: "daily", every: 1, count: 4 } });
     await team.events.update(james, r.id, { ...base, body: "Its own" }, { scope: "this", at: new Date(soon(1)) });
     const late = await add("late");
     await team.events.update(james, r.id, { ...base, startsAt: new Date(soon(3)), endsAt: new Date(soon(3, 11)), body: says(late), uploads: [late] }, { scope: "all", at: new Date(soon(3)) });
+    expect(await sees(late)).toBe(true);
+
+    // Part of it made private leaves a file the rest still has.
+    const rest = await team.events.update(james, r.id, { ...base, title: "Rest", startsAt: new Date(soon(3)), endsAt: new Date(soon(3, 11)), body: says(late) }, { scope: "following", at: new Date(soon(3)) });
+    await team.events.update(james, rest.id, { ...base, title: "Rest", startsAt: new Date(soon(3)), endsAt: new Date(soon(3, 11)), body: says(late), isPrivate: true }, { scope: "all", at: new Date(soon(3)) });
     expect(await sees(late)).toBe(true);
 
     // Both halves of a private event that was split know its files.
