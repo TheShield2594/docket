@@ -20,6 +20,7 @@ import { evaluateForm } from "../engine/evaluate";
 import type { FileRef, Participant, ResponseData, Row } from "../schema/response";
 import { files, responseActivity, responses, resumeTokens } from "./db/schema";
 import { findPublishedForm, preparePublished } from "./forms";
+import type { Outbox } from "./outbox";
 
 export type PublishedForm = NonNullable<Awaited<ReturnType<typeof findPublishedForm>>>;
 
@@ -49,7 +50,7 @@ export interface SubmitInput {
 }
 
 export type SubmitOutcome =
-  | { ok: true; id: string; reference: string; state: FormState; overLimit: boolean }
+  | { ok: true; id: string; reference: string; state: FormState; overLimit: boolean; /** A copy is on its way to the address they gave. */ emailed: boolean }
   | { ok: false; reason: "invalid"; errors: AnswerError[] }
   | { ok: false; reason: "too_large" };
 
@@ -73,12 +74,14 @@ export interface Resumed {
 export interface ResponseServiceOptions {
   db: Database;
   billing: Billing;
+  /** Mail about responses. Left out when the platform sends none. */
+  outbox?: Outbox | undefined;
   now?: () => Date;
 }
 
 type Tx = Parameters<Parameters<Database["transaction"]>[0]>[0];
 
-export function createResponseService({ db, billing, now = () => new Date() }: ResponseServiceOptions) {
+export function createResponseService({ db, billing, outbox, now = () => new Date() }: ResponseServiceOptions) {
   const tooLarge = (answers: unknown) => JSON.stringify(answers ?? {}).length > MAX_ANSWERS_BYTES;
 
   /** The partial response a live token points to, for this form, locked for update. */
@@ -111,7 +114,7 @@ export function createResponseService({ db, billing, now = () => new Date() }: R
         const partial = await partialFor(tx, form.id, input.resumeToken, at);
         const id = partial?.id ?? newId("rsp");
         const settled = await settleFiles(tx, form, prepared, result.data, id, true);
-        if (settled.errors.length) return { id: null, errors: settled.errors };
+        if (settled.errors.length) return { id: null, errors: settled.errors, emailed: false };
 
         const participant: Participant = { id: newId("prt"), role: "respondent", userId: null, email: null, fieldScope: null };
         const values = {
@@ -140,7 +143,9 @@ export function createResponseService({ db, billing, now = () => new Date() }: R
           type: "submitted",
           detail: { formVersion: form.version, status },
         });
-        return { id, errors: [] };
+        // Only noted down here. It's sent later, so a mail server that fails can't lose the response.
+        const emailed = (await outbox?.submitted(tx, form, id, settled.data)) ?? false;
+        return { id, errors: [], emailed };
       });
       if (!saved.id) return { ok: false, reason: "invalid", errors: saved.errors };
 
@@ -149,8 +154,9 @@ export function createResponseService({ db, billing, now = () => new Date() }: R
       if (usage.overLimit) {
         await db.update(responses).set({ overLimit: true }).where(eq(responses.id, saved.id));
         await db.insert(responseActivity).values({ id: newId("act"), responseId: saved.id, actorType: "system", type: "over_limit", detail: { used: usage.used } });
+        await outbox?.overLimit(form.workspaceId);
       }
-      return { ok: true, id: saved.id, reference: responseReference(saved.id), state: result.state, overLimit: usage.overLimit };
+      return { ok: true, id: saved.id, reference: responseReference(saved.id), state: result.state, overLimit: usage.overLimit, emailed: saved.emailed };
     },
 
     /**

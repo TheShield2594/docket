@@ -1,8 +1,8 @@
 import type { CSSProperties, ReactNode } from "react";
 import { HONEYPOT_NAME, preparePublished, spam, type PublishedForm } from "@platform/docket/server";
 import { FormRenderer, themeStyle, todayIn, type FormRendererProps } from "@platform/docket/ui/renderer";
-import { spamGuard } from "@/lib/platform";
-import { saveProgress, submitResponse } from "./actions";
+import { docketMail, spamGuard } from "@/lib/platform";
+import { emailResumeLink, saveProgress, submitResponse } from "./actions";
 
 /** The respondent's page around the form: header, title, the form (or a message), footer. */
 export function RespondentPage({
@@ -38,6 +38,7 @@ export function RespondentPage({
       challengeUrl={captcha ? `/api/f/${slug}/challenge` : undefined}
       onSubmit={submitResponse.bind(null, slug)}
       onSave={definition.settings.saveAndResume.enabled ? saveProgress.bind(null, slug) : undefined}
+      onEmailLink={docketMail() ? emailResumeLink.bind(null, slug) : undefined}
       notice={notice}
       {...resume}
     />

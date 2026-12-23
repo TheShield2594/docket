@@ -27,7 +27,7 @@ export interface RendererSubmission {
 }
 
 export type SubmitResult =
-  | { ok: true; title: string; message: string; reference?: string | undefined }
+  | { ok: true; title: string; message: string; reference?: string | undefined; /** A copy is on its way by email. */ emailed?: boolean | undefined }
   | { ok: false; message?: string | undefined; errors?: AnswerError[] | undefined };
 
 /** What the renderer sends for "Save and finish later". */
@@ -45,6 +45,16 @@ export type SaveResult =
   /** `path` is the private resume link (relative is fine); `expiresAt` is ISO 8601. */
   | { ok: true; token: string; path: string; expiresAt: string }
   | { ok: false; message: string };
+
+/** What the renderer sends for "Email me this link". */
+export interface EmailLinkRequest {
+  email: string;
+  /** The link's token, from saving. */
+  token: string;
+  stamp: string;
+  honeypot: string;
+}
+export type EmailLinkResult = { ok: true } | { ok: false; message: string };
 
 export interface FormRendererProps {
   definition: FormDefinition;
@@ -73,6 +83,8 @@ export interface FormRendererProps {
   onAnswersChange?: ((answers: Answers) => void) | undefined;
   /** Offers "Save and finish later" when given. */
   onSave?: ((request: SaveRequest) => Promise<SaveResult>) | undefined;
+  /** Offers to email the resume link when given. Left out when the platform sends no mail. */
+  onEmailLink?: ((request: EmailLinkRequest) => Promise<EmailLinkResult>) | undefined;
 }
 
 type Mode = "scroll" | "steps";
@@ -97,7 +109,7 @@ export function FormRenderer(props: FormRendererProps) {
   const [serverErrors, setServerErrors] = useState<AnswerError[]>([]);
   const [serverMessage, setServerMessage] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [done, setDone] = useState<{ title: string; message: string; reference?: string | undefined } | null>(null);
+  const [done, setDone] = useState<{ title: string; message: string; reference?: string | undefined; emailed?: boolean | undefined } | null>(null);
   const [token, setToken] = useState<string | null>(props.resumeToken ?? null);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState<{ url: string; expiresAt: string } | null>(null);
@@ -256,7 +268,7 @@ export function FormRenderer(props: FormRendererProps) {
     try {
       const result = await props.onSubmit({ answers, stamp: props.stamp, honeypot, proof, resumeToken: token });
       if (result.ok) {
-        setDone({ title: result.title, message: result.message, reference: result.reference });
+        setDone({ title: result.title, message: result.message, reference: result.reference, emailed: result.emailed });
         window.scrollTo?.(0, 0);
         return;
       }
@@ -311,6 +323,7 @@ export function FormRenderer(props: FormRendererProps) {
               Your reference is <strong>{done.reference}</strong>. Quote it if you get in touch about this.
             </p>
           )}
+          {done.emailed && <p className="dk-reference">A copy is on its way to the email address you gave.</p>}
         </div>
         {receipt.enabled && (
           <section className="dk-copy" aria-labelledby="dk-copy-title">
@@ -362,7 +375,13 @@ export function FormRenderer(props: FormRendererProps) {
           <h2 id="dk-saved-title" className={saved ? "dk-saved__title" : "dk-summary__title"}>
             {saved ? "Your answers are saved" : "Not saved"}
           </h2>
-          {saved ? <SavedLink url={saved.url} expiresAt={saved.expiresAt} timeZone={definition.settings.timezone} /> : <p>{saveProblem}</p>}
+          {saved ? (
+            <>
+              <SavedLink url={saved.url} expiresAt={saved.expiresAt} timeZone={definition.settings.timezone} />
+              {props.onEmailLink && token && <EmailLink send={(email) => props.onEmailLink!({ email, token, stamp: props.stamp, honeypot })} />}
+              <p className="dk-hint">You can carry on now, or close this page and use the link later.</p>
+            </>
+          ) : <p>{saveProblem}</p>}
         </div>
       )}
 
@@ -471,7 +490,57 @@ function SavedLink({ url, expiresAt, timeZone }: { url: string; expiresAt: strin
           </button>
         </div>
       </div>
-      <p className="dk-hint">You can carry on now, or close this page and use the link later.</p>
     </>
+  );
+}
+
+/** Sends the link to an address, which is used for that and not kept. Not a form of its own: this is inside one. */
+function EmailLink({ send }: { send(email: string): Promise<EmailLinkResult> }) {
+  const [email, setEmail] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [said, setSaid] = useState<{ ok: boolean; text: string } | null>(null);
+  async function go() {
+    if (busy) return;
+    if (!email.trim()) return setSaid({ ok: false, text: "Enter the email address to send it to." });
+    setBusy(true);
+    setSaid(null);
+    const result = await send(email.trim()).catch((): EmailLinkResult => ({ ok: false, message: "The link couldn't be sent. Copy it instead, or try again." }));
+    setBusy(false);
+    setSaid(result.ok ? { ok: true, text: `Sent to ${email.trim()}.` } : { ok: false, text: result.message });
+    if (result.ok) setEmail("");
+  }
+  return (
+    <div className="dk-saved__link">
+      <label htmlFor="dk-email-link" className="dk-label dk-label--small">
+        Email me this link (optional)
+      </label>
+      <div className="dk-saved__row">
+        <input
+          id="dk-email-link"
+          className="dk-input dk-saved__email"
+          type="email"
+          autoComplete="email"
+          value={email}
+          aria-describedby="dk-email-link-hint dk-email-link-said"
+          aria-invalid={said?.ok === false || undefined}
+          onChange={(e) => setEmail(e.target.value)}
+          onKeyDown={(e) => {
+            // Enter would otherwise submit the whole form.
+            if (e.key !== "Enter") return;
+            e.preventDefault();
+            void go();
+          }}
+        />
+        <button type="button" className="dk-button dk-button--secondary" disabled={busy} onClick={() => void go()}>
+          {busy ? "Sending…" : "Email link"}
+        </button>
+      </div>
+      <p id="dk-email-link-hint" className="dk-hint">
+        Only used to send this link. The address isn&apos;t kept.
+      </p>
+      <p id="dk-email-link-said" role="status" className={said && !said.ok ? "dk-error-text" : undefined}>
+        {said?.text}
+      </p>
+    </div>
   );
 }

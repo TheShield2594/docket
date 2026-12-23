@@ -49,6 +49,9 @@ importers:
       '@platform/llm':
         specifier: workspace:*
         version: link:../../packages/llm
+      '@platform/mail':
+        specifier: workspace:*
+        version: link:../../packages/platform-mail
       '@platform/storage':
         specifier: workspace:*
         version: link:../../packages/platform-storage
@@ -116,6 +119,9 @@ importers:
       '@platform/db':
         specifier: workspace:*
         version: link:../platform-db
+      '@platform/mail':
+        specifier: workspace:*
+        version: link:../platform-mail
       '@platform/storage':
         specifier: workspace:*
         version: link:../platform-storage
@@ -236,6 +242,28 @@ importers:
       '@types/pg':
         specifier: ^8.23.1
         version: 8.23.1
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+      vitest:
+        specifier: ^4.1.12
+        version: 4.1.12(@opentelemetry/api@1.10.0)(@types/node@22.20.8)(@vitest/coverage-v8@4.1.12)(jsdom@27.4.0)(vite@8.4.2(@types/node@22.20.8)(esbuild@0.28.2)(tsx@4.23.15))
+
+  packages/platform-mail:
+    dependencies:
+      nodemailer:
+        specifier: ^11.1.0
+        version: 11.1.0
+    devDependencies:
+      '@types/node':
+        specifier: ^22.20.8
+        version: 22.20.8
+      '@types/smtp-server':
+        specifier: ^3.5.13
+        version: 3.5.13
+      smtp-server:
+        specifier: ^3.23.1
+        version: 3.23.1
       typescript:
         specifier: ^5.9.3
         version: 5.9.3

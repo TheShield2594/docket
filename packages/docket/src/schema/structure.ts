@@ -134,6 +134,13 @@ export function checkStructure(def: FormDefinition): Issue[] {
   if (until !== undefined && !statuses.includes(until)) {
     issues.push({ path: ["settings", "respondentEdit", "untilStatus"], code: "unknown_status", message: `"${until}" isn't one of this form's statuses.` });
   }
+  const emailTo = def.settings.receipt.email?.fieldId;
+  if (emailTo !== undefined) {
+    const entry = index.fields.get(emailTo);
+    if (entry?.field.type !== "email" || entry.group) {
+      issues.push({ path: ["settings", "receipt", "email", "fieldId"], code: "unknown_email_field", message: `The emailed receipt goes to the answer of "${emailTo}", which isn't an email question outside a repeating group. Choose another, or turn it off.` });
+    }
+  }
   return issues;
 }
 

@@ -235,7 +235,7 @@ that's saved):
   "timezone": "America/Indiana/Indianapolis", // for today(); defaults to the workspace setting
   "saveAndResume": { "enabled": true, "expiresDays": 30 },
   "respondentEdit": { "enabled": false, "untilStatus": "in_review" },  // phase 2
-  "receipt": { "enabled": false, "includeAnswers": true },              // printable copy on the confirmation; emailing it is phase 2
+  "receipt": { "enabled": false, "includeAnswers": true, "email": null },  // printable copy on the confirmation; email: { fieldId, subject?, intro? }
   "confirmation": {
     "title": "Thanks, {{first_name}}",
     "message": "We'll review your application within 5 working days.",
@@ -339,7 +339,7 @@ Stored alongside, not inside, the response (each is its own collection; see §5)
   `outcome_undone`, `closed`, `reopened`, `assigned`, `note_added`, `edited`, `exported`, `webhook_delivered`/`failed`.
 - **Notes:** internal comments, never shown to the respondent.
 - **Resume tokens:** only a hash of the token is stored, with an expiry. The
-  link is shown once to the respondent, to copy (emailing it is phase 2).
+  link is shown once to the respondent, to copy, and can be emailed (see `docs/platform-mail.md`).
 
 **Data rules:**
 

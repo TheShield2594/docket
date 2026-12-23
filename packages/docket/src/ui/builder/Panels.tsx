@@ -18,8 +18,11 @@ const settingIssues = (issues: IssueIndex, block: string): Issue[] | undefined =
 };
 
 /** Everything about the form that isn't a question: workflow, saving, receipts, spam, retention. */
-export function SettingsPanel({ def, issues, apply }: { def: FormDefinition; issues: IssueIndex; apply: Apply }) {
+export function SettingsPanel({ def, issues, apply, canEmail = false }: { def: FormDefinition; issues: IssueIndex; apply: Apply; /** The platform can send mail. */ canEmail?: boolean }) {
   const s = def.settings;
+  const email = s.receipt.email;
+  const emailFields = def.pages.flatMap((p) => p.sections.flatMap((x) => x.fields.filter((f) => f.type === "email")));
+  const emailIssues = settingIssues(issues, "receipt");
   return (
     <div className="bd-inspector">
       <div className="bd-inspector__head">
@@ -80,10 +83,44 @@ export function SettingsPanel({ def, issues, apply }: { def: FormDefinition; iss
         <BoolProp label="Offer a printable copy of the answers" value={s.receipt.enabled} onChange={(v) => apply((d) => ops.updateSettings(d, "receipt", { enabled: v }))} />
         <BoolProp
           label="Include the answers in the copy"
-          disabled={!s.receipt.enabled}
+          disabled={!s.receipt.enabled && !email}
           value={s.receipt.includeAnswers}
           onChange={(v) => apply((d) => ops.updateSettings(d, "receipt", { includeAnswers: v }))}
         />
+        {/* Shown with mail off too if it can't be published as it is, so it can be put right. */}
+        {(canEmail || emailIssues?.length) && (
+          <>
+            <SelectProp
+              label="Email a copy to"
+              hint={emailFields.length ? "Sent to the answer of that question. Nobody is emailed if it's left blank." : "Add an email question to the form to offer this."}
+              value={email?.fieldId}
+              issues={emailIssues}
+              options={[
+                { value: "", label: "Nobody" },
+                ...emailFields.map((f) => ({ value: f.id, label: `${f.label} (${f.id})` })),
+                ...(email && !emailFields.some((f) => f.id === email.fieldId) ? [{ value: email.fieldId, label: `${email.fieldId} (not an email question)` }] : []),
+              ]}
+              onChange={(v) => apply((d) => ops.updateSettings(d, "receipt", { email: v ? { ...d.settings.receipt.email, fieldId: v } : null }))}
+            />
+            {email && (
+              <>
+                <TextProp
+                  label="Subject"
+                  placeholder={`Your answers: ${def.title}`}
+                  value={email.subject}
+                  onChange={(v) => apply((d) => ops.updateSettings(d, "receipt", { email: { ...email, subject: v || undefined } }), "settings.esubject")}
+                />
+                <TextProp
+                  label="Opening words"
+                  multiline
+                  hint="Said before the reference and the answers. Plain text."
+                  value={email.intro}
+                  onChange={(v) => apply((d) => ops.updateSettings(d, "receipt", { email: { ...email, intro: v || undefined } }), "settings.eintro")}
+                />
+              </>
+            )}
+          </>
+        )}
       </fieldset>
 
       <fieldset className="bd-fieldset">

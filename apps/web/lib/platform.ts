@@ -7,6 +7,7 @@ import { docketModule } from "@platform/docket/module";
 import {
   createFormService,
   createInboxService,
+  createOutbox,
   createResponseService,
   createUploadService,
   answerColumns,
@@ -15,10 +16,12 @@ import {
   summarise,
   type FormService,
   type InboxService,
+  type Outbox,
   type ResponseService,
   type UploadService,
 } from "@platform/docket/server";
 import { createModel } from "@platform/llm";
+import { mailFromEnv, type PlatformMail } from "@platform/mail";
 import { createLocalStorage, type Storage } from "@platform/storage";
 import { teamModules } from "@platform/team/modules";
 import { callServerFromEnv, createLiveBus, createMailTransport, createSecretBox, createTeam, oauthFromEnv, type LiveBus, type Team } from "@platform/team/server";
@@ -86,8 +89,33 @@ export function uploads(): UploadService {
 
 let responseService: ResponseService | undefined;
 export function responses(): ResponseService {
-  responseService ??= createResponseService({ db: db(), billing });
+  responseService ??= createResponseService({ db: db(), billing, outbox: docketMail() ?? undefined });
   return responseService;
+}
+
+let docketMailInstance: Outbox | null | undefined;
+/** Mail about form responses, or null when the platform sends none. */
+export function docketMail(): Outbox | null {
+  if (docketMailInstance === undefined) {
+    let mail: PlatformMail | null = null;
+    try {
+      mail = mailFromEnv(process.env);
+    } catch (e) {
+      // Wrong mail settings mustn't stop anyone sending a form. The worker refuses to start with them.
+      console.error(`Mail is off: ${(e as Error).message}`);
+    }
+    docketMailInstance =
+      mail &&
+      createOutbox({
+        db: db(),
+        auth: auth(),
+        mail,
+        baseUrl: required("APP_URL"),
+        secret: required("MAIL_SECRET"),
+        allowReceipt: (address) => spamGuard.receipts.hit(spam.visitorKey(spamGuard.secret(), "receipt", address), 5).allowed,
+      });
+  }
+  return docketMailInstance;
 }
 
 let inboxService: InboxService | undefined;
@@ -157,6 +185,9 @@ export const spamGuard = {
   saves: spam.createRateLimiter(),
   uploads: spam.createRateLimiter(),
   challenges: spam.createRateLimiter(),
+  /** Resume links emailed, by visitor and by address, and receipts by address. */
+  links: spam.createRateLimiter(),
+  receipts: spam.createRateLimiter(),
   replay: spam.createReplayGuard(),
 };
 

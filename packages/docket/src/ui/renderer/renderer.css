@@ -136,6 +136,8 @@
 .dk-saved .dk-hint { margin: 12px 0 0; }
 .dk-saved__row { display: flex; flex-wrap: wrap; gap: 8px; }
 .dk-saved__row .dk-input { flex: 1 1 16em; font-size: 15px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.dk-saved__row .dk-saved__email { font-family: inherit; font-size: inherit; }
+.dk-saved__link + .dk-saved__link { margin-top: 16px; }
 .dk-resumed { margin: 0 0 24px; color: var(--dk-muted); }
 
 /* After submitting: reference and a printable copy */

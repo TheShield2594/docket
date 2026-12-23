@@ -233,9 +233,8 @@ while §4 is decided.
   end of the response ID, so the inbox can find it.
 - **Copy of the answers**: when `settings.receipt.enabled`, the confirmation
   lists the answers as people read them (option labels, file names, formatted
-  dates and amounts) with "Print or save as PDF". Nothing is emailed: an email
-  receipt needs a mail service, which waits for phase 2 with the platform's
-  mail module.
+  dates and amounts) with "Print or save as PDF". It can be
+  emailed too, if the platform [sends mail](../platform-mail.md).
 - **Save and finish later** (on unless the form turns it off): stores an
   unfinished (`partial`) response and shows a private link
   `/f/<slug>/resume/<token>` once, with a copy button and the date it stops

@@ -27,6 +27,7 @@
     "@platform/billing": "workspace:*",
     "@platform/core": "workspace:*",
     "@platform/db": "workspace:*",
+    "@platform/mail": "workspace:*",
     "@platform/storage": "workspace:*",
     "drizzle-orm": "^0.45.4",
     "pg": "^8.23.1",

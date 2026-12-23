@@ -350,6 +350,27 @@ describe("FormRenderer: save and finish later", () => {
     expect((await screen.findByRole("alert")).textContent).toMatch(/couldn't be saved/);
   });
 
+  it("emails the link only when that's offered, and says how it went", async () => {
+    const onSave = async () => ({ ok: true as const, token: "tok1", path: "/f/x/resume/tok1", expiresAt: "2027-01-11T10:00:00Z" });
+    const plain = setup({ onSave }, twoPages);
+    await plain.user.click(screen.getByRole("button", { name: "Save and finish later" }));
+    await screen.findByLabelText("Your private link");
+    expect(screen.queryByLabelText(/Email me this link/)).toBe(null);
+    cleanup();
+
+    const onEmailLink = vi.fn(async (r: { email: string }) => (r.email === "ada@example.org" ? { ok: true as const } : { ok: false as const, message: "Enter an email address like name@example.com." }));
+    const { user, onSubmit } = setup({ onSave, onEmailLink }, twoPages);
+    await user.click(screen.getByRole("button", { name: "Save and finish later" }));
+    const box = await screen.findByLabelText(/Email me this link/);
+    await user.type(box, "nope{Enter}");
+    expect(await screen.findByText(/Enter an email address like/)).toBeTruthy();
+    await user.clear(box);
+    await user.type(box, "ada@example.org{Enter}");
+    expect(await screen.findByText("Sent to ada@example.org.")).toBeTruthy();
+    expect(onEmailLink.mock.calls.at(-1)![0]).toEqual({ email: "ada@example.org", token: "tok1", stamp: "1.sig", honeypot: "" });
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
   it("reopens a saved attempt on the page it was left on", async () => {
     const { user, onSubmit } = setup({ initialAnswers: { n: "Ada" }, initialPageId: "b", resumeToken: "tok9" }, twoPages);
     expect(screen.getByRole("heading", { name: "Second" })).toBeTruthy();

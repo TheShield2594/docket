@@ -15,6 +15,13 @@
       "when": 1797045699516,
       "tag": "0001_write_once",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798066867040,
+      "tag": "0002_outbox",
+      "breakpoints": true
     }
   ]
 }

@@ -28,6 +28,7 @@
     "@platform/db": "workspace:*",
     "@platform/docket": "workspace:*",
     "@platform/llm": "workspace:*",
+    "@platform/mail": "workspace:*",
     "@platform/storage": "workspace:*",
     "@platform/team": "workspace:*",
     "drizzle-orm": "^0.45.4",

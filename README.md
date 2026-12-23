@@ -26,7 +26,7 @@ where every response becomes an item with a status, an owner and a history.
   - `src/text`: formatting and mentions, parsed to data and never to HTML
 - `packages/llm`: `@platform/llm`, talks to the assistant's AI provider. Nothing else does
 - `packages/platform-*`: **stand-ins** for shared platform services (`core`, `auth`,
-  `billing`, `storage`, `db`). Each is an interface plus a small development
+  `billing`, `storage`, `db`, `mail`). Each is an interface plus a small development
   version; the real platform replaces their insides without Docket changing.
 - `apps/web`: the Next.js host. Team apps at `/inbox`, `/mail`, `/tasks` and so on,
   Docket under `/docket`, respondent forms under `/f/<slug>`, development sign-in
@@ -96,7 +96,8 @@ pnpm --filter web worker
 Set `MAIL_SECRET` before connecting a mailbox, and keep it: saved mail passwords
 can't be read without it, and neither can the assistant's API key. To let people connect Google and Microsoft mailboxes by
 signing in there, see [docs/mail-sign-in.md](docs/mail-sign-in.md). Settings and limits for each
-mail provider are in [docs/mail-providers.md](docs/mail-providers.md). To hold calls, see [docs/calls.md](docs/calls.md). How the team apps work, and what they don't do yet, is in
+mail provider are in [docs/mail-providers.md](docs/mail-providers.md). For receipts and other mail
+about forms, see [docs/platform-mail.md](docs/platform-mail.md). To hold calls, see [docs/calls.md](docs/calls.md). How the team apps work, and what they don't do yet, is in
 [docs/design/03-team-apps.md](docs/design/03-team-apps.md).
 
 After changing `packages/docket/src/server/db/schema.ts` (or the same file in

@@ -1,9 +1,10 @@
 "use server";
 
 import { newId } from "@platform/core";
+import { isAddress } from "@platform/mail";
 import { findPublishedForm, responseReference, spam } from "@platform/docket/server";
-import { todayIn, type RendererSubmission, type SaveRequest, type SaveResult, type SubmitResult } from "@platform/docket/ui/renderer";
-import { db, responses, spamGuard, visitorIp } from "@/lib/platform";
+import { todayIn, type EmailLinkRequest, type EmailLinkResult, type RendererSubmission, type SaveRequest, type SaveResult, type SubmitResult } from "@platform/docket/ui/renderer";
+import { db, docketMail, responses, spamGuard, visitorIp } from "@/lib/platform";
 
 const UNAVAILABLE = "This form isn't taking responses any more.";
 const TOO_LARGE = "Your answers are too long to send. Shorten the longest ones and try again.";
@@ -48,6 +49,7 @@ export async function submitResponse(slug: string, submission: RendererSubmissio
     title: out.state.render(definition.settings.confirmation.title),
     message: out.state.render(definition.settings.confirmation.message),
     reference: out.reference,
+    emailed: out.emailed,
   };
 }
 
@@ -79,4 +81,28 @@ export async function saveProgress(slug: string, request: SaveRequest): Promise<
   });
   if (!out.ok) return { ok: false, message: out.reason === "too_large" ? TOO_LARGE : "This form doesn't offer saving and finishing later." };
   return { ok: true, token: out.token, path: `/f/${slug}/resume/${out.token}`, expiresAt: out.expiresAt.toISOString() };
+}
+
+/** Resume links emailed in an hour, for one visitor on one form, and to one address from anywhere. */
+const LINKS_PER_VISITOR = 5;
+const LINKS_PER_ADDRESS = 3;
+
+/** Emails a link that was just made for this visitor. The address isn't stored or logged. */
+export async function emailResumeLink(slug: string, request: EmailLinkRequest): Promise<EmailLinkResult> {
+  const mail = docketMail();
+  const form = await findPublishedForm(db(), slug);
+  if (!mail || !form || form.closed) return { ok: false, message: "Links can't be emailed from this form. Copy the link instead." };
+  const to = typeof request?.email === "string" ? request.email.trim() : "";
+  if (!isAddress(to)) return { ok: false, message: "Enter an email address like name@example.com." };
+
+  const secret = spamGuard.secret();
+  if (spam.honeypotTripped(request.honeypot) || !spam.checkStamp(secret, form.id, request.stamp).ok) return { ok: false, message: "The link couldn't be sent. Copy it instead, or reload the page and try again." };
+  // Only for answers really saved here, so this can't be used to send people anything else.
+  const saved = await responses().resume(form, String(request.token ?? ""));
+  if (!saved) return { ok: false, message: "That link no longer works. Save your answers again first." };
+  const visitor = spamGuard.links.hit(spam.visitorKey(secret, `link ${form.id}`, await visitorIp()), LINKS_PER_VISITOR);
+  if (!visitor.allowed || !spamGuard.links.hit(spam.visitorKey(secret, "link address", to.toLowerCase()), LINKS_PER_ADDRESS).allowed) return { ok: false, message: "That's a lot of emails in a short time. Copy the link instead, or try again in an hour." };
+
+  const sent = await mail.sendResumeLink(form, slug, { token: request.token, expiresAt: saved.expiresAt, to });
+  return sent ? { ok: true } : { ok: false, message: "The link couldn't be emailed just now. Copy it instead, or try again." };
 }
