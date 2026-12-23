@@ -5,6 +5,7 @@ import Link from "./link";
 import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { searchAll } from "./mention-input";
+import { paneParent } from "./split";
 
 export interface NavEntry {
   label: string;
@@ -38,7 +39,7 @@ export function Nav({ items }: { items: NavEntry[] }) {
 export type LiveDetail = LiveEvent & { data?: string };
 /** Everything but these topics only matters on its own pages; these also change the counts in the sidebar. */
 const EVERYWHERE: LiveTopic[] = ["inbox", "chat", "mail"];
-const PAGES: Record<string, string[]> = { tasks: ["/tasks", "/calendar"], notes: ["/notes"], events: ["/calendar"], contacts: ["/contacts", "/mail"], files: ["/files"], databases: ["/databases"] };
+const PAGES: Record<string, string[]> = { tasks: ["/tasks", "/calendar", "/chat", "/mail"], notes: ["/notes"], canvas: ["/canvas"], events: ["/calendar"], contacts: ["/contacts", "/mail"], files: ["/files"], databases: ["/databases"], assistant: ["/assistant"] };
 
 /** Keeps the page current. One connection, dropped while the tab is hidden. */
 export function Live() {
@@ -55,37 +56,63 @@ export function Live() {
     let source: EventSource | null = null;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let missed = false;
+    // The second view of a split window hears of changes through the first, so there's still one connection.
+    const above = paneParent();
+    let up = true;
     const refresh = (ms: number) => {
       timer ??= setTimeout(() => {
         timer = undefined;
         // A refresh that can't reach the server turns into a full page load, which would lose
         // whatever is being typed. Leave it until the connection is back.
-        if (navigator.onLine && source?.readyState === EventSource.OPEN) router.refresh();
+        if (navigator.onLine && (above ? up : source?.readyState === EventSource.OPEN)) router.refresh();
         else missed = true;
       }, ms);
     };
+    const heard = (e: LiveDetail) => {
+      window.dispatchEvent(new CustomEvent("team-live", { detail: e }));
+      if (e.data !== undefined) return;
+      if (EVERYWHERE.includes(e.topic) || PAGES[e.topic]?.some((p) => path.current.startsWith(p))) refresh(e.topic === "notes" || e.topic === "canvas" ? 3000 : 250);
+    };
+    const connected = () => {
+      // Anything could have changed while disconnected.
+      if (missed) refresh(0);
+      missed = false;
+      window.dispatchEvent(new Event("team-live-open"));
+    };
+    if (above) {
+      const onLive = (e: Event) => heard((e as CustomEvent<LiveDetail>).detail);
+      const onOpen = () => {
+        up = true;
+        connected();
+      };
+      const onLost = () => {
+        up = false;
+        missed = true;
+      };
+      above.addEventListener("team-live", onLive);
+      above.addEventListener("team-live-open", onOpen);
+      above.addEventListener("team-live-lost", onLost);
+      window.dispatchEvent(new Event("team-live-open"));
+      return () => {
+        above.removeEventListener("team-live", onLive);
+        above.removeEventListener("team-live-open", onOpen);
+        above.removeEventListener("team-live-lost", onLost);
+        clearTimeout(timer);
+      };
+    }
     const open = () => {
       source ??= new EventSource("/api/live");
-      source.onopen = () => {
-        // Anything could have changed while disconnected.
-        if (missed) refresh(0);
-        missed = false;
-        window.dispatchEvent(new Event("team-live-open"));
-      };
+      source.onopen = connected;
       source.onerror = () => {
         missed = true;
+        window.dispatchEvent(new Event("team-live-lost"));
         // The browser reconnects by itself, except after a refusal.
         if (source?.readyState === EventSource.CLOSED) {
           source = null;
           setTimeout(() => !document.hidden && open(), 5000);
         }
       };
-      source.onmessage = (m) => {
-        const e = JSON.parse(m.data as string) as LiveDetail;
-        window.dispatchEvent(new CustomEvent("team-live", { detail: e }));
-        if (e.data !== undefined) return;
-        if (EVERYWHERE.includes(e.topic) || PAGES[e.topic]?.some((p) => path.current.startsWith(p))) refresh(e.topic === "notes" ? 3000 : 250);
-      };
+      source.onmessage = (m) => heard(JSON.parse(m.data as string) as LiveDetail);
     };
     const onVisible = () => {
       if (document.hidden) {

@@ -30,10 +30,10 @@ export async function restoreVersion(id: string, versionId: string) {
   redirect(`/notes/${id}`);
 }
 /** Turns a line of a note into a task, and gives back the text that links to it. */
-export async function taskFromLine(noteId: string, title: string): Promise<{ error?: string; token?: string }> {
+export async function taskFromLine(noteId: string, title: string, done = false): Promise<{ error?: string; token?: string }> {
   let token = "";
   const result = await attempt(async (s) => {
-    const task = await team().tasks.create(s, { title: title.slice(0, 200), from: { kind: "note", id: noteId } });
+    const task = await team().tasks.create(s, { title: title.slice(0, 200), status: done ? "done" : "todo", from: { kind: "note", id: noteId } });
     token = mentionToken({ label: task.title, kind: "task", id: task.id });
   });
   return result.error ? result : { token };

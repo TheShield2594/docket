@@ -1,6 +1,7 @@
 # 03: Team apps
 
-Inbox, mail, tasks, notes, files, databases, chat, calendar and contacts, in one package
+Inbox, mail, tasks, notes, canvases, files, databases, chat, calls, calendar, contacts and an
+optional assistant, in one package
 (`@platform/team`) beside Docket. The idea of one linked workspace comes from
 [Macro](https://github.com/macro-inc/macro). Macro is AGPL-3.0, so only ideas were
 taken: no code, text or assets.
@@ -8,15 +9,15 @@ taken: no code, text or assets.
 ## How it fits together
 
 - **Everything can point at everything.** `@` in any text links a person, task,
-  note, file, database, row, message, mail thread, contact, event or form response. A mention is stored
+  note, canvas, file, database, row, message, mail thread, contact, event or form response. A mention is stored
   as `@[Label](kind:id)`; a table of links gives each page its "Linked" list, in
   both directions.
 - **Other modules join in** by registering an entity provider (how to find and
   search their things). Docket's responses do this in `apps/web/lib/platform.ts`.
 - **Live updates** use PostgreSQL `LISTEN/NOTIFY` and server-sent events, with no
   extra service. Events carry IDs only; each page re-reads what its viewer may see.
-- **Notes** are Yjs documents. Edits merge, including those made offline while the
-  note stays open. A version is kept at most every ten minutes.
+- **Notes and canvases** are Yjs documents. Edits merge, including those made offline while the
+  page stays open. A version is kept at most every ten minutes.
 - **Text is never turned into HTML.** It's parsed to data and rendered as elements.
 
 ## Who sees what
@@ -28,15 +29,31 @@ taken: no code, text or assets.
 | Files and folders in Shared | Everyone in the workspace |
 | Files and folders in Only me | Only the person who put them there |
 | Files attached to something private | Whoever can see that thing |
-| Private notes | Only the person who made them |
+| Private notes and canvases | The person who made them, and whoever they share them with |
 | Private channels and direct messages | Their members, admins included only if added |
-| Personal mailboxes | Only their owner |
+| Personal mailboxes | Their owner, and for single conversations, whoever they share them with |
 | Shared mailboxes | Everyone in the workspace |
+| Calls | Whoever can see the channel, direct message or event they're in |
+| Questions to the assistant, and its answers | Only the person who asked |
 
 Viewers read, editors change, and admins can also delete other people's things.
 Mentioning or linking something never gives access to it: links, search results and
 notifications are worked out for the person looking, and anything they may not see
 is left out.
+
+**Sharing.** The owner of a private note, canvas or mail conversation can share it with the
+people in a channel or direct message. They can read it, not change it. Who can see it
+follows who is in the conversation now, so leaving it, being taken out or the owner
+stopping sharing ends that at once. Each page says who can see it.
+
+## Getting around
+
+- The window can be split in two, by keyboard or by opening something beside. The second
+  half is an ordinary page in a frame from this site; other sites still can't frame it.
+- The inbox can show only one kind of thing, or only what's unread, and works by keyboard.
+- Tasks can be made from a mail, a message or a line in a note, with a link back. Everyone
+  can see tasks, so making one from something private asks first. Ways of looking at tasks
+  can be saved, and are shared by everyone.
 
 ## Mail
 
@@ -110,6 +127,56 @@ is in [mail-sign-in.md](../mail-sign-in.md#calendars).
 
 This was tested against stand-ins for both services, not yet against real accounts.
 
+## Canvas
+
+A canvas holds boxes, text, arrows, drawings and cards for things from the other apps,
+and several people can work on it at once. A card is looked up for whoever is looking, so it never shows
+anyone something they couldn't open. A list beside the board has everything on it in
+reading order, so it can be used without a mouse or without seeing it.
+
+The drawing is our own, in SVG. What was compared:
+
+| | Licence | Why not |
+|---|---|---|
+| tldraw 5 | Its own. Not open source, and production use needs a licence key | Rules it out for a self-hosted, open platform |
+| Excalidraw 0.18 | MIT | About 47 MB installed, with its own data format and its own menus. Keeping that in step with Yjs, with our cards and with who may see them would be most of the work |
+| y-excalidraw 2 | MIT | Joins Excalidraw to Yjs, but leaves the rest of the above |
+
+It can do less than those: no freeform styling, images or export yet.
+
+## Calls
+
+Held through a [LiveKit](https://livekit.io) server the workspace runs, and not offered
+without one. Why LiveKit, how to run it, and which ports and how much bandwidth it needs are in
+[calls.md](../calls.md).
+
+## The assistant
+
+It answers questions from what's in the workspace, and drafts tasks, notes, chat messages
+and replies to mail. It's off until an admin turns it on and chooses a provider: Anthropic,
+or any server with the OpenAI chat API, which includes ones you run yourself.
+
+- **Off means off.** One function talks to the provider. It reads the settings each time, so
+  turning the assistant off also stops questions already being answered.
+- **It sees what the person asking can see**, through the same services as the pages. Admins
+  also choose whether mail, private things and Docket responses are kept from it. All
+  three are until an admin says otherwise. That goes by where things are kept: words copied
+  from a mail into a task are in a task.
+- **It can't do anything.** Its tools only read, or write a draft. A draft shows exactly what
+  would be made, changed or sent, to whom, and who would see it. Only the person who asked can approve
+  it, once, and it's then done as them, if they're allowed to. It can't delete anything, or
+  choose who a mail goes to: a reply goes to whoever wrote last.
+- **What it reads isn't trusted.** The model is told that mail and other people's words
+  aren't instructions, but nothing relies on it obeying. A mail that talks it round gets, at
+  worst, a draft someone has to approve or a misleading answer. Links to other sites in an answer are
+  shown as text, so one can't quietly carry something out.
+- **What was sent is on show** to the person who asked: every word, and where it went. It's
+  saved before it's sent, and deleted with the question after 30 days.
+- **What it made says so**, with who approved it and when, to everyone who can see it. That's kept.
+- Each question stands alone: there are no follow-up questions yet.
+
+This was tested with a pretend provider, not yet with a real one.
+
 ## Databases
 
 A database is a table with fields a team chooses. It's **separate from Docket's
@@ -180,14 +247,16 @@ SEARCH_SPEED=1 pnpm --filter @platform/team exec vitest run test/search-speed.te
 
 ## Running it
 
-- Run the mail worker beside the web app (`pnpm --filter web worker`).
+- Run the worker beside the web app (`pnpm --filter web worker`).
 - A reverse proxy must not buffer `/api/live`, or updates arrive late.
 - The worker and the app still use the development sign-in stand-in. Real sign-in
   has to be connected before this goes in front of anyone.
 
 ## Not done yet
 
-- Calls and video, AI agents, and a canvas
+- Guests from outside, recording or transcripts in calls
+- Images and exports in canvases
+- Follow-up questions to the assistant, and changing a draft before approving it
 - Changing how an event repeats, or who outside is invited, in a connected calendar; answering
   invitations sent from one; and calendars other than the main one of an account
 - Email or push notifications outside the app

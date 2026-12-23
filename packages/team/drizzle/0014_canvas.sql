@@ -1,0 +1,1 @@
+ALTER TABLE "team_notes" ADD COLUMN "type" text DEFAULT 'note' NOT NULL;

@@ -8,10 +8,10 @@
 import type { Auth, Member, Role, Session } from "@platform/auth";
 import { newId } from "@platform/core";
 import type { Database } from "@platform/db";
-import { and, eq, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
+import { and, eq, exists, inArray, isNull, or, sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import type { EntityRef, LiveTopic } from "../model";
 import { findMentions, plainText } from "../text/index";
-import { activity, counters, links, notifications, type NotificationType } from "./db/schema";
+import { activity, channelMembers, counters, links, notifications, shares, type NotificationType } from "./db/schema";
 import { LIVE_CHANNEL } from "./live";
 
 export type TeamErrorCode = "not_found" | "invalid" | "conflict";
@@ -34,6 +34,17 @@ export interface EntityProvider {
   resolve(tx: Tx, s: Session, ids: string[]): Promise<EntityRef[]>;
   /** Matches for a search. Leave out for kinds that aren't searched. */
   search?(s: Session, q: string, limit: number): Promise<EntityRef[]>;
+  /** What one says, as this person may read it. Leave out for kinds with nothing to read. */
+  read?(tx: Tx, s: Session, id: string): Promise<Reading | null>;
+  /** Whose it is, or null if everyone can see it. With this, its owner can share it with the people in a conversation. */
+  owner?(tx: Tx, s: Session, id: string): Promise<string | null>;
+}
+
+export interface Reading {
+  /** All of it, as plain text. */
+  text: string;
+  /** The part worth quoting in something made from it, and who said it. */
+  quote?: { by: string; text: string } | undefined;
 }
 
 export interface Pointer {
@@ -102,6 +113,31 @@ export function createCore({ db, auth }: { db: Database; auth: Auth }) {
     return ref;
   }
 
+  /** What a thing says, if this person may see it and there's anything to read. */
+  const read = async (s: Session, p: Pointer, tx: Tx = db): Promise<Reading | null> => (await providers.get(p.kind)?.read?.(tx, s, p.id)) ?? null;
+
+  /** True for things shared with a conversation this person is in. Leaving it, or being taken out, ends that at once. */
+  const sharedWith = (s: Session, kind: string, id: SQLWrapper): SQL =>
+    exists(
+      db
+        .select({ x: sql`1` })
+        .from(shares)
+        .innerJoin(channelMembers, and(eq(channelMembers.channelId, shares.channelId), eq(channelMembers.userId, s.user.id)))
+        .where(and(eq(shares.workspaceId, s.workspaceId), eq(shares.kind, kind), eq(shares.entityId, sql`${id}`))),
+    );
+
+  /** Everyone a thing is shared with. */
+  const shareAudience = async (tx: Tx, kind: string, id: string): Promise<string[]> =>
+    (await tx.selectDistinct({ id: channelMembers.userId }).from(shares).innerJoin(channelMembers, eq(channelMembers.channelId, shares.channelId)).where(and(eq(shares.kind, kind), eq(shares.entityId, id)))).map((m) => m.id);
+
+  /** Which of these are shared with anyone. */
+  const sharedOnes = async (kind: string, ids: string[]): Promise<Set<string>> =>
+    new Set(ids.length ? (await db.selectDistinct({ id: shares.entityId }).from(shares).where(and(eq(shares.kind, kind), inArray(shares.entityId, ids)))).map((r) => r.id) : []);
+
+  const unshareAll = async (tx: Tx, kind: string, ids: string[]): Promise<void> => {
+    if (ids.length) await tx.delete(shares).where(and(eq(shares.kind, kind), inArray(shares.entityId, ids)));
+  };
+
   async function notify(tx: Tx, s: { workspaceId: string; user?: Session["user"] }, userId: string, type: NotificationType, about: Pointer, excerpt: string): Promise<void> {
     if (userId === s.user?.id) return;
     const member = auth.listWorkspaceMembers(s.workspaceId).find((m) => m.user.id === userId);
@@ -163,11 +199,12 @@ export function createCore({ db, auth }: { db: Database; auth: Auth }) {
     return [...refs.values()].filter((r) => !(r.kind === p.kind && r.id === p.id));
   }
 
-  /** Removes a deleted thing's links and notifications. */
+  /** Removes a deleted thing's links, notifications and shares. */
   async function forget(tx: Tx, kind: string, ids: string[]): Promise<void> {
     if (!ids.length) return;
     await tx.delete(links).where(or(and(eq(links.fromKind, kind), inArray(links.fromId, ids)), and(eq(links.toKind, kind), inArray(links.toId, ids))));
     await tx.delete(notifications).where(and(eq(notifications.kind, kind), inArray(notifications.entityId, ids)));
+    await unshareAll(tx, kind, ids);
   }
 
   async function log(tx: Tx, s: Session, about: Pointer, type: string, detail: { from?: string | null; to?: string | null } = {}): Promise<void> {
@@ -193,6 +230,13 @@ export function createCore({ db, auth }: { db: Database; auth: Auth }) {
     emit,
     resolve,
     mustSee,
+    read,
+    /** Whose a thing is, null if it's everyone's, or undefined if its kind can't be shared. */
+    ownerOf: async (tx: Tx, s: Session, p: Pointer): Promise<string | null | undefined> => providers.get(p.kind)?.owner?.(tx, s, p.id),
+    sharedWith,
+    shareAudience,
+    sharedOnes,
+    unshareAll,
     notify,
     recordText,
     linkSource,

@@ -2,6 +2,7 @@ import type { Session } from "@platform/auth";
 import { newId } from "@platform/core";
 import { and, asc, desc, eq, ilike, inArray, or } from "drizzle-orm";
 import { CONTACT_STAGE_LABEL, CONTACT_STAGES, LIMITS, type ContactStage, type EntityRef } from "../model";
+import { outsideText } from "../text/index";
 import type { Comments } from "./comments";
 import { like, optional, required, TeamError, type Core } from "./core";
 import { contacts, type ContactRow } from "./db/schema";
@@ -30,6 +31,12 @@ export function createContacts(core: Core, comments: Comments) {
     kind: "contact",
     resolve: async (tx, s, ids) => (await tx.select().from(contacts).where(and(eq(contacts.workspaceId, s.workspaceId), inArray(contacts.id, ids)))).map(ref),
     search: async (s, q, limit) => (await db.select().from(contacts).where(and(eq(contacts.workspaceId, s.workspaceId), matching(q))).orderBy(desc(contacts.updatedAt)).limit(limit)).map(ref),
+    async read(tx, s, id) {
+      const [c] = await tx.select().from(contacts).where(mine(s, id));
+      if (!c) return null;
+      const facts = { Email: c.email, Phone: c.phone, Company: c.company, Role: c.role, Stage: CONTACT_STAGE_LABEL[c.stage] };
+      return { text: [c.name, ...Object.entries(facts).flatMap(([k, v]) => (v ? [`${k}: ${v}`] : [])), "", outsideText(c.about)].join("\n").trim() };
+    },
   });
 
   function clean(s: Session, input: Partial<ContactInput>): Partial<ContactRow> {

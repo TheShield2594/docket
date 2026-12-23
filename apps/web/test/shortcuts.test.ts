@@ -19,6 +19,7 @@ describe("global keyboard shortcut parser", () => {
       m: "/mail",
       t: "/tasks",
       n: "/notes",
+      w: "/canvas",
       c: "/chat",
       l: "/calendar",
       p: "/contacts",
@@ -27,6 +28,7 @@ describe("global keyboard shortcut parser", () => {
     expect(CREATE_KEYS).toMatchObject({
       t: "/tasks/new",
       n: "/notes?new=1",
+      w: "/canvas?new=1",
       m: "/mail/new",
       e: "/calendar/new",
       p: "/contacts?new=1",

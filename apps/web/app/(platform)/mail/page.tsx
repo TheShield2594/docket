@@ -112,6 +112,7 @@ export default async function MailPage({ searchParams }: { searchParams: Promise
                     <span className="row__subject">{t.subject}</span> <span className="row__snip">{t.snippet}</span>
                   </span>
                 </Link>
+                {t.isShared && <span className="kind">shared in chat</span>}
                 {t.assigneeName && <span className="kind">{t.assigneeName}</span>}
                 <time dateTime={t.lastAt.toISOString()} title={fullDate(t.lastAt, tz)}>
                   {brief(t.lastAt, tz)}

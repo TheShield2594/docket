@@ -5,9 +5,11 @@
  * After changing this file: `pnpm --filter @platform/team db:generate`, and
  * commit the SQL. Never edit a migration that has been released.
  */
+import { PROVIDERS } from "@platform/llm/model";
 import { sql, type SQL } from "drizzle-orm";
 import { boolean, check, customType, date, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, type AnyPgColumn } from "drizzle-orm/pg-core";
 import { CONTACT_STAGES, TASK_STATUSES } from "../../model";
+import type { TaskView } from "../../tasks";
 import type { RowData, TableField, ViewConfig } from "../../table";
 
 const at = (name: string) => timestamp(name, { withTimezone: true, mode: "date", precision: 3 });
@@ -67,6 +69,42 @@ export const tasks = pgTable(
   ],
 );
 
+/**
+ * Private things shared with the people in a conversation, who can then read
+ * them for as long as they're in it. Things everyone can see have none.
+ */
+export const shares = pgTable(
+  "team_shares",
+  {
+    workspaceId: workspace(),
+    kind: text("kind").notNull(),
+    entityId: text("entity_id").notNull(),
+    channelId: text("channel_id").notNull().references(() => channels.id, { onDelete: "cascade" }),
+    sharedBy: text("shared_by").notNull(),
+    createdAt: created(),
+  },
+  (t) => [primaryKey({ columns: [t.kind, t.entityId, t.channelId] }), index("team_shares_channel_idx").on(t.channelId)],
+);
+
+/** Calls under way. One is held in a channel or event, and has its ID. */
+export const calls = pgTable("team_calls", {
+  id: text("id").primaryKey(),
+  workspaceId: workspace(),
+  kind: text("kind").notNull(),
+  startedBy: text("started_by").notNull(),
+  createdAt: created(),
+  /** When someone was last known to be in it. */
+  seenAt: at("seen_at").notNull().defaultNow(),
+});
+export type CallRow = typeof calls.$inferSelect;
+
+/** A saved way of looking at tasks, shared with everyone. "Mine" in one means whoever is looking. */
+export const taskViews = pgTable(
+  "team_task_views",
+  { id: text("id").primaryKey(), workspaceId: workspace(), name: text("name").notNull(), config: jsonb("config").$type<TaskView>().notNull(), createdBy: text("created_by").notNull(), createdAt: created() },
+  (t) => [index("team_task_views_workspace_idx").on(t.workspaceId)],
+);
+
 /** Discussion on a record (a task or a contact). */
 export const comments = pgTable(
   "team_comments",
@@ -97,6 +135,8 @@ export const notes = pgTable(
   {
     id: text("id").primaryKey(),
     workspaceId: workspace(),
+    /** "note" or "canvas": both are documents people edit together, kept the same way. */
+    type: text("type").notNull().default("note"),
     title: text("title").notNull(),
     /** The document as text, kept in step with the updates, for reading and search. */
     text: text("text").notNull().default(""),
@@ -651,7 +691,74 @@ export const notifications = pgTable(
   ],
 );
 
+/** Whether a workspace has the assistant, and what it may read. No row means it's off. */
+export const assistantSettings = pgTable("team_assistant", {
+  workspaceId: workspace().primaryKey(),
+  enabled: boolean("enabled").notNull().default(false),
+  provider: text("provider", { enum: PROVIDERS }).notNull(),
+  baseUrl: text("base_url"),
+  model: text("model").notNull(),
+  /** The provider's key, sealed. */
+  secret: text("secret"),
+  excludeMail: boolean("exclude_mail").notNull().default(true),
+  excludePrivate: boolean("exclude_private").notNull().default(true),
+  excludeResponses: boolean("exclude_responses").notNull().default(true),
+  updatedBy: text("updated_by").notNull(),
+  updatedAt: at("updated_at").notNull().defaultNow(),
+});
+
+/** A question to the assistant. Only the person who asked sees it. Deleted after a while. */
+export const assistantRuns = pgTable(
+  "team_assistant_runs",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: workspace(),
+    userId: text("user_id").notNull(),
+    question: text("question").notNull(),
+    tz: text("tz").notNull(),
+    status: text("status", { enum: ["waiting", "running", "done", "failed", "stopped"] }).notNull().default("waiting"),
+    answer: text("answer").notNull().default(""),
+    problem: text("problem"),
+    /** Everything sent to the provider, in order, and where it went. Saved before it's sent. */
+    sent: jsonb("sent").$type<{ what: string; text: string }[]>().notNull().default([]),
+    sentTo: text("sent_to"),
+    createdAt: created(),
+    updatedAt: at("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    index("team_assistant_runs_list_idx").on(t.workspaceId, t.userId, t.createdAt),
+    // One at a time each.
+    uniqueIndex("team_assistant_runs_open_key").on(t.workspaceId, t.userId).where(sql`${t.status} IN ('waiting', 'running')`),
+  ],
+);
+
+/** Something the assistant would like to do. Nothing happens until the person who asked approves it. */
+export const assistantDrafts = pgTable(
+  "team_assistant_drafts",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: workspace(),
+    runId: text("run_id").references(() => assistantRuns.id, { onDelete: "set null" }),
+    userId: text("user_id").notNull(),
+    action: text("action").notNull(),
+    args: jsonb("args").$type<Record<string, unknown>>().notNull(),
+    /** `approving` lasts only while it's being done. One left like that was interrupted, and isn't done again. */
+    status: text("status", { enum: ["pending", "approving", "approved", "rejected"] }).notNull().default("pending"),
+    decidedBy: text("decided_by"),
+    decidedAt: at("decided_at"),
+    /** What it made or changed. Kept, so that always shows who approved it. */
+    madeKind: text("made_kind"),
+    madeId: text("made_id"),
+    createdAt: created(),
+  },
+  (t) => [index("team_assistant_drafts_run_idx").on(t.runId, t.createdAt), index("team_assistant_drafts_made_idx").on(t.workspaceId, t.madeKind, t.madeId)],
+);
+
+export type AssistantSettingsRow = typeof assistantSettings.$inferSelect;
+export type AssistantRunRow = typeof assistantRuns.$inferSelect;
+export type AssistantDraftRow = typeof assistantDrafts.$inferSelect;
 export type ProjectRow = typeof projects.$inferSelect;
+export type TaskViewRow = typeof taskViews.$inferSelect;
 export type TaskRow = typeof tasks.$inferSelect;
 export type CommentRow = typeof comments.$inferSelect;
 export type ActivityRow = typeof activity.$inferSelect;

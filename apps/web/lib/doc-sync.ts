@@ -9,12 +9,16 @@ import { applyAwarenessUpdate, Awareness, encodeAwarenessUpdate, removeAwareness
 import * as Y from "yjs";
 
 export type SyncState = "saved" | "saving" | "offline" | "refused";
+export const STATE: Record<SyncState, string> = { saved: "Saved", saving: "Saving…", offline: "Offline. Your changes are kept here and will be sent.", refused: "Not saved" };
 
 const REMOTE = "remote";
 const headers = { "Content-Type": "application/octet-stream" };
 const fromBase64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 
-export class NoteSync {
+/** The apps with documents people edit together: also the address of their API, and the topic of their live events. */
+export type DocApp = "notes" | "canvas";
+
+export class DocSync {
   readonly doc = new Y.Doc();
   readonly awareness = new Awareness(this.doc);
   #seq: number;
@@ -29,11 +33,12 @@ export class NoteSync {
   #url: string;
 
   constructor(
+    readonly app: DocApp,
     readonly id: string,
     start: { seq: number; update: string | null },
     readonly onState: (s: SyncState, message?: string) => void,
   ) {
-    this.#url = `/api/notes/${id}`;
+    this.#url = `/api/${app}/${id}`;
     this.#seq = start.seq;
     if (start.update) Y.applyUpdate(this.doc, fromBase64(start.update), REMOTE);
     this.doc.on("update", this.#onEdit);
@@ -45,6 +50,7 @@ export class NoteSync {
     window.addEventListener("team-live", this.#onLive);
     window.addEventListener("team-live-open", this.#pull);
     window.addEventListener("online", this.#wake);
+    window.addEventListener("pagehide", this.#flush);
     void this.#pull();
   }
 
@@ -53,10 +59,11 @@ export class NoteSync {
     window.removeEventListener("team-live", this.#onLive);
     window.removeEventListener("team-live-open", this.#pull);
     window.removeEventListener("online", this.#wake);
+    window.removeEventListener("pagehide", this.#flush);
     clearTimeout(this.#sendTimer);
     clearTimeout(this.#presenceTimer);
     // Leaving straight after typing: send what's left, and take our cursor off everyone's screen.
-    if (this.#queue.length) void fetch(this.#url, { method: "POST", headers, body: Y.mergeUpdates(this.#queue) as BodyInit, keepalive: true }).catch(() => {});
+    this.#flush();
     if (this.awareness.getLocalState()) {
       removeAwarenessStates(this.awareness, [this.doc.clientID], "gone");
       void this.#sendPresence();
@@ -66,6 +73,11 @@ export class NoteSync {
   get unsent(): boolean {
     return this.#queue.length > 0 || this.#sending;
   }
+
+  /** Sends what's left without waiting, as the page is going. It stays queued in case it isn't after all: sending it twice does no harm. */
+  #flush = () => {
+    if (this.#queue.length) void fetch(this.#url, { method: "POST", headers, body: Y.mergeUpdates(this.#queue) as BodyInit, keepalive: true }).catch(() => {});
+  };
 
   #onEdit = (update: Uint8Array, origin: unknown) => {
     if (origin === REMOTE) return;
@@ -125,8 +137,8 @@ export class NoteSync {
     try {
       const res = await fetch(`${this.#url}?since=${this.#seq}`);
       if (res.status === 200) Y.applyUpdate(this.doc, new Uint8Array(await res.arrayBuffer()), REMOTE);
-      if (res.ok) this.#seq = Math.max(this.#seq, Number(res.headers.get("X-Note-Seq")));
-      else if (res.status === 404 || res.status === 403) this.onState("refused", "You can't open this note any more.");
+      if (res.ok) this.#seq = Math.max(this.#seq, Number(res.headers.get("X-Doc-Seq")));
+      else if (res.status === 404 || res.status === 403) this.onState("refused", "You can't open this any more.");
     } catch {
       // The next live event or reconnection tries again.
     }
@@ -139,7 +151,7 @@ export class NoteSync {
 
   #onLive = (event: Event) => {
     const e = (event as CustomEvent<LiveDetail>).detail;
-    if (e.topic !== "notes" || (e.id && e.id !== this.id)) return;
+    if (e.topic !== this.app || (e.id && e.id !== this.id)) return;
     if (e.data === undefined) return void this.#pull();
     try {
       applyAwarenessUpdate(this.awareness, fromBase64(e.data), REMOTE);

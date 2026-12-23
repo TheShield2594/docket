@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "@/components/link";
 import { notFound } from "next/navigation";
+import { CallLink } from "@/components/call-link";
 import { ActionButton, ActionForm } from "@/components/forms";
 import { MentionInput } from "@/components/mention-input";
 import { dayOf } from "@/lib/dates";
@@ -26,17 +27,19 @@ export default async function ChannelPage({ params, searchParams }: Props) {
   const session = await requireSession();
   const { channelId } = await params;
   const { thread: threadId, before } = await searchParams;
-  const [channels, page, thread, tz] = await Promise.all([
+  const [channels, page, thread, tz, calling] = await Promise.all([
     team().chat.channels(session),
     orNotFound(team().chat.messages(session, channelId, before)),
     threadId ? orNotFound(team().chat.thread(session, channelId, threadId)) : null,
     timeZone(),
+    team().calls.underWay(session, channelId),
   ]);
   const channel = channels.find((c) => c.id === channelId);
   if (!channel) notFound();
   const members = auth().listWorkspaceMembers(session.workspaceId);
   const role = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role;
-  const common = { tz, canEdit: role !== "viewer", isAdmin: role === "admin" };
+  const approvals = await team().assistant.approvals(session, "message", [...page.messages, ...(thread ? [thread.root, ...thread.replies] : [])].flatMap((m) => [m.id, ...m.replies.map((r) => r.id)]));
+  const common = { approvals, tz, canEdit: role !== "viewer", isAdmin: role === "admin", open: channel.type === "public" };
   const href = (q: Record<string, string>) => `/chat/${channelId}?${new URLSearchParams({ ...(before ? { before } : {}), ...q })}`;
   const title = channel.type === "dm" ? channel.label : `#${channel.name}`;
   const newest = page.messages.at(-1);
@@ -52,8 +55,9 @@ export default async function ChannelPage({ params, searchParams }: Props) {
         <header className="chat__head">
           <h1 id="chat-h">{title}</h1>
           {channel.topic && <p className="note">{channel.topic}</p>}
+          {team().calls.offered && <CallLink id={channelId} underWay={calling} className="push" />}
           {channel.type !== "dm" && (
-            <details className="pop push">
+            <details className={team().calls.offered ? "pop" : "pop push"}>
               <summary>
                 {channel.memberIds.length} {channel.memberIds.length === 1 ? "person" : "people"}
               </summary>

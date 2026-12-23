@@ -18,8 +18,17 @@ describe("respondent privacy headers", () => {
     expect(all.find((h) => h.key === "Permissions-Policy")!.value).toContain("browsing-topics=()");
   });
 
-  it("let nothing be framed but a file's preview, and that only by this site", async () => {
+  it("allow the camera, microphone and screen in calls, and nowhere else", async () => {
+    const policies = (await config.headers!()).flatMap((r) => r.headers.filter((h) => h.key === "Permissions-Policy").map((h) => [r.source, h.value] as const));
+    expect(policies.map(([source]) => source)).toEqual(["/:path*", "/call/:path*"]);
+    for (const what of ["camera", "microphone", "display-capture"]) {
+      expect(policies[0]![1]).toContain(`${what}=()`);
+      expect(policies[1]![1]).toContain(`${what}=(self)`);
+    }
+  });
+
+  it("let only this site frame its pages, and nobody frame the respondent view or a call", async () => {
     const framed = (await config.headers!()).flatMap((r) => r.headers.filter((h) => h.key === "X-Frame-Options").map((h) => [r.source, h.value]));
-    expect(framed).toEqual([["/:path*", "DENY"], ["/api/files/:id", "SAMEORIGIN"]]);
+    expect(framed).toEqual([["/:path*", "SAMEORIGIN"], ["/f/:path*", "DENY"], ["/call/:path*", "DENY"]]);
   });
 });

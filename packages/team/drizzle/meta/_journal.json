@@ -85,6 +85,41 @@
       "when": 1798050018782,
       "tag": "0011_event_uploads",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1798051609044,
+      "tag": "0012_task_views",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1798052133955,
+      "tag": "0013_shares",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1798052521275,
+      "tag": "0014_canvas",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1798052972878,
+      "tag": "0015_calls",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1798053561686,
+      "tag": "0016_assistant",
+      "breakpoints": true
     }
   ]
 }

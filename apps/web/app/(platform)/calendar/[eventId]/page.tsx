@@ -1,6 +1,7 @@
 import type { EventScope, GuestView } from "@platform/team/server";
 import type { Metadata } from "next";
 import Link from "@/components/link";
+import { CallLink } from "@/components/call-link";
 import { ActionButton } from "@/components/forms";
 import { Linked } from "@/components/record";
 import { Rich } from "@/components/rich";
@@ -30,6 +31,7 @@ export async function generateMetadata(props: Props): Promise<Metadata> {
 
 export default async function EventPage(props: Props) {
   const [{ session, event: e, series, guests, mailbox, locked, calendar, linked }, tz] = await Promise.all([load(props), timeZone()]);
+  const calling = await team().calls.underWay(session, e.id);
   const members = auth().listWorkspaceMembers(session.workspaceId);
   const role = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role;
   const boxes = role === "viewer" ? [] : (await team().mail.mailboxes(session)).filter((b) => b.transport === "imap");
@@ -96,6 +98,14 @@ export default async function EventPage(props: Props) {
               <dt>Seen by</dt>
               <dd>{isPrivate ? "Only you" : "Everyone in the workspace"}</dd>
             </div>
+            {team().calls.offered && (
+              <div>
+                <dt>Call</dt>
+                <dd>
+                  <CallLink id={e.id} underWay={calling} />
+                </dd>
+              </div>
+            )}
             {calendar && (
               <div>
                 <dt>Calendar</dt>

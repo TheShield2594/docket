@@ -7,9 +7,9 @@ import type { Session } from "@platform/auth";
 import { newId } from "@platform/core";
 import { and, asc, count, desc, eq, exists, ilike, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
 import { LIMITS, REACTIONS, type EntityRef } from "../model";
-import { plainText } from "../text/index";
+import { outsideText, plainText } from "../text/index";
 import { like, optional, required, TeamError, type Core, type Tx } from "./core";
-import { channelMembers, channels, messages, reactions, type ChannelRow, type MessageRow } from "./db/schema";
+import { channelMembers, channels, links, messages, reactions, type ChannelRow, type MessageRow } from "./db/schema";
 
 export const MESSAGE_PAGE = 50;
 /** Replies shown under a message before the rest fold into the thread. */
@@ -28,6 +28,8 @@ export interface MessageView extends MessageRow {
   reactions: { emoji: string; count: number; mine: boolean; names: string[] }[];
   replyCount: number;
   replies: MessageView[];
+  /** Tasks made from it. */
+  tasks: EntityRef[];
 }
 
 export function createChat(core: Core) {
@@ -45,17 +47,24 @@ export function createChat(core: Core) {
 
   core.register({
     kind: "channel",
-    resolve: async (tx, s, ids) => (await tx.select().from(channels).where(and(visible(s), inArray(channels.id, ids)))).map((c): EntityRef => ({ kind: "channel", id: c.id, title: hash(s, c), detail: c.type === "dm" ? "Direct message" : "Channel", href: `/chat/${c.id}` })),
+    resolve: async (tx, s, ids) => (await tx.select().from(channels).where(and(visible(s), inArray(channels.id, ids)))).map((c): EntityRef => ({ kind: "channel", id: c.id, title: hash(s, c), detail: c.type === "dm" ? "Direct message" : "Channel", isPrivate: c.type !== "public", href: `/chat/${c.id}` })),
     search: async (s, q, limit) =>
       (await db.select().from(channels).where(and(visible(s), ne(channels.type, "dm"), ilike(channels.name, like(q.replace(/^#/, ""))))).orderBy(asc(channels.name)).limit(limit)).map(
-        (c): EntityRef => ({ kind: "channel", id: c.id, title: `#${c.name}`, detail: c.topic || "Channel", href: `/chat/${c.id}` }),
+        (c): EntityRef => ({ kind: "channel", id: c.id, title: `#${c.name}`, detail: c.topic || "Channel", isPrivate: c.type !== "public", href: `/chat/${c.id}` }),
       ),
+    async read(tx, s, id) {
+      const [c] = await tx.select().from(channels).where(and(eq(channels.id, id), visible(s)));
+      if (!c) return null;
+      const said = await tx.select().from(messages).where(and(eq(messages.channelId, id), isNull(messages.deletedAt))).orderBy(desc(messages.createdAt), desc(messages.id)).limit(MESSAGE_PAGE);
+      return { text: [`The newest messages in ${hash(s, c)}, oldest first:`, ...said.reverse().map((m) => `[${m.createdAt.toISOString()}] ${core.nameOf(s, m.authorId)}: ${outsideText(m.body)}`)].join("\n") };
+    },
   });
   const messageRef = (s: Session) => (r: { m: MessageRow; c: ChannelRow }): EntityRef => ({
     kind: "message",
     id: r.m.id,
     title: plainText(r.m.body, 90),
     detail: `${core.nameOf(s, r.m.authorId)} in ${hash(s, r.c)}`,
+    isPrivate: r.c.type !== "public",
     href: `/chat/${r.c.id}?thread=${r.m.parentId ?? r.m.id}`,
   });
   const findMessages = (tx: Tx) => tx.select({ m: messages, c: channels }).from(messages).innerJoin(channels, eq(channels.id, messages.channelId));
@@ -63,6 +72,12 @@ export function createChat(core: Core) {
     kind: "message",
     resolve: async (tx, s, ids) => (await findMessages(tx).where(and(visible(s), isNull(messages.deletedAt), inArray(messages.id, ids)))).map(messageRef(s)),
     search: async (s, q, limit) => (q ? (await findMessages(db).where(and(visible(s), eq(messages.workspaceId, s.workspaceId), isNull(messages.deletedAt), ilike(messages.body, like(q)))).orderBy(desc(messages.createdAt)).limit(limit)).map(messageRef(s)) : []),
+    async read(tx, s, id) {
+      const [r] = await findMessages(tx).where(and(eq(messages.id, id), visible(s), isNull(messages.deletedAt)));
+      if (!r) return null;
+      const by = `${core.nameOf(s, r.m.authorId)} in ${hash(s, r.c)}`;
+      return { text: `${by}: ${outsideText(r.m.body)}`, quote: { by, text: r.m.body } };
+    },
   });
 
   const membersOf = async (tx: Tx, channelId: string) => (await tx.select({ id: channelMembers.userId }).from(channelMembers).where(eq(channelMembers.channelId, channelId))).map((m) => m.id);
@@ -85,7 +100,12 @@ export function createChat(core: Core) {
   /** Fills in authors and reactions. */
   async function views(s: Session, rows: MessageRow[]): Promise<MessageView[]> {
     if (!rows.length) return [];
-    const all = await db.select().from(reactions).where(inArray(reactions.messageId, rows.map((r) => r.id))).orderBy(asc(reactions.createdAt));
+    const ids = rows.map((r) => r.id);
+    const [all, made] = await Promise.all([
+      db.select().from(reactions).where(inArray(reactions.messageId, ids)).orderBy(asc(reactions.createdAt)),
+      db.select().from(links).where(and(eq(links.workspaceId, s.workspaceId), eq(links.toKind, "message"), inArray(links.toId, ids), eq(links.fromKind, "task"), eq(links.source, "source"))).orderBy(asc(links.createdAt)),
+    ]);
+    const tasks = await core.resolve(s, made.map((l) => ({ kind: "task", id: l.fromId })));
     return rows.map((m) => {
       const by = new Map<string, string[]>();
       for (const r of all) if (r.messageId === m.id) by.set(r.emoji, [...(by.get(r.emoji) ?? []), r.userId]);
@@ -96,6 +116,7 @@ export function createChat(core: Core) {
         reactions: [...by].map(([emoji, ids]) => ({ emoji, count: ids.length, mine: ids.includes(s.user.id), names: ids.map((id) => core.nameOf(s, id)!) })),
         replyCount: 0,
         replies: [],
+        tasks: made.flatMap((l) => (l.toId === m.id ? (tasks.get(`task:${l.fromId}`) ?? []) : [])),
       };
     });
   }
@@ -106,7 +127,31 @@ export function createChat(core: Core) {
     return clean;
   };
 
-  return {
+  /** Posts a message as part of a larger change. */
+  async function postIn(tx: Tx, s: Session, channelId: string, body: string, parentId?: string): Promise<MessageRow> {
+    const text = required(body, "The message", LIMITS.body);
+    const c = await mustSee(tx, s, channelId);
+    let root: MessageRow | undefined;
+    if (parentId) {
+      [root] = await tx.select().from(messages).where(and(eq(messages.id, parentId), eq(messages.channelId, c.id)));
+      if (!root) throw new TeamError("not_found", "The message you're replying to doesn't exist.");
+      if (root.parentId) [root] = await tx.select().from(messages).where(eq(messages.id, root.parentId));
+    }
+    await join(tx, c.id, [s.user.id]);
+    const [row] = await tx.insert(messages).values({ id: newId("msg"), workspaceId: s.workspaceId, channelId: c.id, parentId: root?.id ?? null, authorId: s.user.id, body: text, createdAt: new Date() }).returning();
+    const about = { kind: "message", id: row!.id };
+    const told = new Set(await core.recordText(tx, s, about, text));
+    if (c.type === "dm") {
+      for (const id of await membersOf(tx, c.id)) if (!told.has(id)) await core.notify(tx, s, id, "dm", { kind: "channel", id: c.id }, text);
+    } else if (root) {
+      const others = await tx.selectDistinct({ id: messages.authorId }).from(messages).where(and(eq(messages.parentId, root.id), isNull(messages.deletedAt)));
+      for (const id of new Set([root.authorId, ...others.map((o) => o.id)])) if (!told.has(id)) await core.notify(tx, s, id, "reply", { kind: "message", id: root.id }, text);
+    }
+    await core.emit(tx, s, "chat", c.id, await audience(tx, c));
+    return row!;
+  }
+
+  const service = {
     async channels(session: Session | null): Promise<ChannelView[]> {
       const s = core.allow(session, "viewer");
       const rows = await db.select().from(channels).where(visible(s)).orderBy(asc(channels.name), asc(channels.createdAt));
@@ -220,28 +265,7 @@ export function createChat(core: Core) {
 
     async post(session: Session | null, channelId: string, body: string, parentId?: string): Promise<MessageRow> {
       const s = core.allow(session, "viewer");
-      const text = required(body, "The message", LIMITS.body);
-      return db.transaction(async (tx) => {
-        const c = await mustSee(tx, s, channelId);
-        let root: MessageRow | undefined;
-        if (parentId) {
-          [root] = await tx.select().from(messages).where(and(eq(messages.id, parentId), eq(messages.channelId, c.id)));
-          if (!root) throw new TeamError("not_found", "The message you're replying to doesn't exist.");
-          if (root.parentId) [root] = await tx.select().from(messages).where(eq(messages.id, root.parentId));
-        }
-        await join(tx, c.id, [s.user.id]);
-        const [row] = await tx.insert(messages).values({ id: newId("msg"), workspaceId: s.workspaceId, channelId: c.id, parentId: root?.id ?? null, authorId: s.user.id, body: text, createdAt: new Date() }).returning();
-        const about = { kind: "message", id: row!.id };
-        const told = new Set(await core.recordText(tx, s, about, text));
-        if (c.type === "dm") {
-          for (const id of await membersOf(tx, c.id)) if (!told.has(id)) await core.notify(tx, s, id, "dm", { kind: "channel", id: c.id }, text);
-        } else if (root) {
-          const others = await tx.selectDistinct({ id: messages.authorId }).from(messages).where(and(eq(messages.parentId, root.id), isNull(messages.deletedAt)));
-          for (const id of new Set([root.authorId, ...others.map((o) => o.id)])) if (!told.has(id)) await core.notify(tx, s, id, "reply", { kind: "message", id: root.id }, text);
-        }
-        await core.emit(tx, s, "chat", c.id, await audience(tx, c));
-        return row!;
-      });
+      return db.transaction((tx) => postIn(tx, s, channelId, body, parentId));
     },
 
     async edit(session: Session | null, messageId: string, body: string): Promise<void> {
@@ -295,4 +319,5 @@ export function createChat(core: Core) {
       return changed.length > 0;
     },
   };
+  return { service, postIn, mustSee, label: hash };
 }

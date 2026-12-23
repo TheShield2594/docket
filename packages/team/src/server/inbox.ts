@@ -10,17 +10,26 @@ export interface InboxItem extends NotificationRow {
   about: EntityRef;
 }
 
+/** What the inbox can be narrowed to. */
+export const INBOX_SHOW = { mail: ["thread"], chat: ["channel", "message"], tasks: ["task"], notes: ["note", "canvas"], events: ["event"] } as const;
+export type InboxShow = keyof typeof INBOX_SHOW;
+export interface InboxQuery {
+  done?: boolean | undefined;
+  unread?: boolean | undefined;
+  show?: InboxShow | undefined;
+}
+
 export function createInbox(core: Core) {
   const { db } = core;
   const mine = (s: Session) => and(eq(notifications.workspaceId, s.workspaceId), eq(notifications.userId, s.user.id));
 
   return {
-    async list(session: Session | null, done = false): Promise<InboxItem[]> {
+    async list(session: Session | null, { done, unread, show }: InboxQuery = {}): Promise<InboxItem[]> {
       const s = core.allow(session, "viewer");
       const rows = await db
         .select()
         .from(notifications)
-        .where(and(mine(s), done ? isNotNull(notifications.doneAt) : isNull(notifications.doneAt)))
+        .where(and(mine(s), done ? isNotNull(notifications.doneAt) : isNull(notifications.doneAt), unread ? isNull(notifications.readAt) : undefined, show ? inArray(notifications.kind, [...INBOX_SHOW[show]]) : undefined))
         .orderBy(desc(done ? notifications.doneAt : notifications.createdAt))
         .limit(200);
       const refs = await core.resolve(s, rows.map((r) => ({ kind: r.kind, id: r.entityId })));

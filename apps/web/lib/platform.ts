@@ -9,6 +9,7 @@ import {
   createInboxService,
   createResponseService,
   createUploadService,
+  answerColumns,
   InboxError,
   spam,
   summarise,
@@ -17,9 +18,10 @@ import {
   type ResponseService,
   type UploadService,
 } from "@platform/docket/server";
+import { createModel } from "@platform/llm";
 import { createLocalStorage, type Storage } from "@platform/storage";
 import { teamModules } from "@platform/team/modules";
-import { createLiveBus, createMailTransport, createSecretBox, createTeam, oauthFromEnv, type LiveBus, type Team } from "@platform/team/server";
+import { callServerFromEnv, createLiveBus, createMailTransport, createSecretBox, createTeam, oauthFromEnv, type LiveBus, type Team } from "@platform/team/server";
 import { cookies, headers } from "next/headers";
 
 /**
@@ -103,6 +105,9 @@ export function team(): Team {
     billing,
     mail: { storage: storage(), secrets: createSecretBox(required("MAIL_SECRET")), transport: createMailTransport(), oauth: oauthFromEnv(process.env) },
     calendars: oauthFromEnv(process.env, "calendar"),
+    calls: callServerFromEnv(process.env),
+    // Makes a connection only when asked to, which is only while an admin has the assistant turned on.
+    model: createModel,
     entities: [
       {
         // Docket responses can be linked, mentioned and searched like anything else.
@@ -121,6 +126,18 @@ export function team(): Team {
           return found.flatMap((r) =>
             r ? [{ kind: "response", id: r.response.id, title: `${summarise(r.form.definition, r.response.data) || r.reference} · ${r.form.title}`, detail: `Response ${r.reference}`, href: `/docket/responses/${r.response.id}`, done: r.response.closedAt !== null }] : [],
           );
+        },
+        async read(_tx, s, id) {
+          const r = await inbox()
+            .get(s, id)
+            .catch((e: unknown) => {
+              if (e instanceof InboxError) return null;
+              throw e;
+            });
+          if (!r) return null;
+          const { headers, cells } = answerColumns([r.form.definition], [r.response.data]);
+          const said = cells(r.response.data);
+          return { text: [`Response ${r.reference} to ${r.form.title}`, ...headers.flatMap((h, i) => (said[i] ? [`${h}: ${said[i]}`] : []))].join("\n") };
         },
         async search(s, q, limit) {
           if (!q) return [];

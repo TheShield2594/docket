@@ -1,8 +1,11 @@
 /** @platform/team/server: the services behind the team apps. Server-only. */
-import type { Auth } from "@platform/auth";
+import type { Auth, Session } from "@platform/auth";
+import type { Model, ModelConfig } from "@platform/llm/model";
 import type { Billing } from "@platform/billing";
 import type { Database } from "@platform/db";
+import { createAssistant } from "./assistant/index";
 import { createCalendars } from "./calendars/index";
+import { createCalls, type CallServer } from "./calls";
 import { createChat } from "./chat";
 import { createComments } from "./comments";
 import { createContacts } from "./contacts";
@@ -12,7 +15,8 @@ import { createEvents } from "./events";
 import { createFiles } from "./files";
 import { createInbox } from "./inbox";
 import { createMail, type MailDeps, type OAuthOptions } from "./mail/index";
-import { createNotes } from "./notes";
+import { createCanvases, createNotes } from "./notes";
+import { createShares } from "./shares";
 import { createTasks } from "./tasks";
 
 export interface TeamDeps {
@@ -21,20 +25,35 @@ export interface TeamDeps {
   mail: MailDeps;
   /** Providers whose calendars people can connect. None are offered without this. */
   calendars?: OAuthOptions | undefined;
+  /** Carries calls. They aren't offered without it. */
+  calls?: CallServer | undefined;
+  /** Makes a connection to a language model. The assistant isn't offered without it. */
+  model?: ((config: ModelConfig) => Model) | undefined;
   /** Told how much the files take up. */
   billing: Billing;
   /** Things from other modules that can be linked, mentioned and searched. */
   entities?: EntityProvider[];
 }
 
-export function createTeam({ db, auth, mail, calendars, billing, entities = [] }: TeamDeps) {
+export function createTeam({ db, auth, mail, calendars, calls: callServer, model, billing, entities = [] }: TeamDeps) {
   const core = createCore({ db, auth });
   const comments = createComments(core);
   const { service: mailService, invitations } = createMail(core, mail);
+  const chat = createChat(core);
+  const calls = createCalls(core, chat, callServer);
   const team = {
     tasks: createTasks(core, comments),
     notes: createNotes(core),
-    chat: createChat(core),
+    canvases: createCanvases(core),
+    chat: {
+      ...chat.service,
+      async leave(session: Session | null, channelId: string): Promise<void> {
+        await chat.service.leave(session, channelId);
+        await calls.left(channelId);
+      },
+    },
+    calls: calls.service,
+    shares: createShares(core, chat),
     mail: mailService,
     files: createFiles(core, { storage: mail.storage, billing, mail: mailService }),
     contacts: createContacts(core, comments),
@@ -47,13 +66,14 @@ export function createTeam({ db, auth, mail, calendars, billing, entities = [] }
     resolve: core.resolve,
   };
   for (const e of entities) core.register(e);
-  return team;
+  return { ...team, assistant: createAssistant(core, team, { model, secrets: mail.secrets }) };
 }
 export type Team = ReturnType<typeof createTeam>;
 
 export * as tables from "./db/schema";
 export type * from "./db/schema";
 export { TeamError, type EntityProvider, type Pointer } from "./core";
+export { callServerFromEnv, type CallServer } from "./calls";
 export { createLiveBus, type LiveBus } from "./live";
 export { createMailTransport, createSecretBox, MailProblem, oauthFromEnv, SIGN_IN_MINUTES, type MailboxView, type OAuthOptions, type SignInInput, type MailTransport, type MailView, type ThreadListItem, type ThreadMessage } from "./mail/index";
 export type { DatabaseItem, RowView } from "./databases";
@@ -63,5 +83,7 @@ export type { FileItem, FileSpace, Upload } from "./files";
 export { NOTE_FIELD } from "./notes";
 export type { ChannelView, MessageView } from "./chat";
 export type { HistoryItem } from "./comments";
-export type { InboxItem } from "./inbox";
-export type { TaskListItem } from "./tasks";
+export { INBOX_SHOW, type InboxItem, type InboxQuery, type InboxShow } from "./inbox";
+export type { AssistantSettings, DraftView, RunView } from "./assistant/index";
+export type { SeenBy } from "./shares";
+export type { TaskListItem, TaskQuery } from "./tasks";
