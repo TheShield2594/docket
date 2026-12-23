@@ -270,9 +270,36 @@ describe.skipIf(!h).each(["google", "microsoft"] as const)("a connected %s calen
       await sync();
       expect(theirs).toMatchObject({ title: "Race (theirs)", location: "Here" });
       expect((await team.events.get(maria, e.id)).event).toMatchObject({ title: "Race (theirs)", location: "Here" });
+      // The same words written there meanwhile aren't taken for the change that was refused.
+      await change(e.id, { title: "Both" });
+      site.next.push({
+        method: "PATCH",
+        answer: async () => {
+          touch(theirs, { title: "Both" });
+          await change(e.id, { title: "Newer" });
+        },
+      });
+      await sync();
+      expect(theirs.title).toBe("Both");
+      expect((await team.events.get(maria, e.id)).event.title).toBe("Both");
       await team.events.remove(maria, e.id);
       await sync();
     });
+
+  it("still sends a newer change when an earlier one is refused", async () => {
+    const e = await team.events.create(maria, { title: "First try", startsAt: new Date(soon(4)), endsAt: new Date(soon(4, 11)), calendarId: id });
+    site.next.push({ method: "POST", answer: fail(503) });
+    await sync();
+    await change(e.id, { title: "Second try" });
+    site.next.push({ method: "POST", answer: fail(403, { code: "ErrorAccessDenied", errors: [{ reason: "forbidden" }] }) });
+    await sync();
+    expect((await team.events.get(maria, e.id)).calendar).toMatchObject({ waiting: true });
+    await sync();
+    expect(remote("Second try").length).toBe(1);
+    expect((await team.events.get(maria, e.id)).calendar).toMatchObject({ waiting: false, problem: null });
+    await team.events.remove(maria, e.id);
+    await sync();
+  });
 
   it("stops when another sync has taken over", async () => {
     await team.events.create(maria, { title: "Taken", startsAt: new Date(soon(4)), endsAt: new Date(soon(4, 11)), calendarId: id });
@@ -484,6 +511,37 @@ describe.skipIf(!h)("private events", () => {
     await team.events.update(james, e.id, { ...base, startsAt: new Date(soon(2)), endsAt: new Date(soon(2, 11)), isPrivate: false }, { scope: "all", at: new Date(soon(2)) });
     expect((await team.events.between(maria, ...range)).map((x) => x.title).sort()).toEqual(["Therapy", "Therapy (short)"]);
     await expect(team.events.update(maria, e.id, { ...base, isPrivate: true })).rejects.toThrow("Only the person who made");
+    await p.drop();
+  });
+
+  it("share the files added to them once they're shared, and no others", async () => {
+    const p = (await setup())!;
+    const { team, maria, james } = p;
+    const add = async (name: string) => (await team.files.upload(james, { name, bytes: Buffer.from(name), home: "private" })).file.id;
+    const says = (...ids: string[]) => ids.map((id) => mentionToken({ kind: "file", id, label: "f" })).join(" ");
+    const sees = async (id: string) => team.files.get(maria, id).then(() => true, () => false);
+    const base = { title: "Plan", startsAt: new Date(soon(1)), endsAt: new Date(soon(1, 11)), tz: "UTC" };
+    const [kept, dropped, own, gone] = [await add("kept"), await add("dropped"), await add("own"), await add("gone")];
+    const e = await team.events.create(james, { ...base, isPrivate: true, body: says(kept, dropped, own), uploads: [kept, dropped] });
+    expect(await sees(kept)).toBe(false);
+    // Deleted in another tab before saving: that mustn't stop the save.
+    await team.files.remove(james, gone);
+    await team.events.update(james, e.id, { ...base, isPrivate: false, body: says(kept, own, gone), uploads: [gone] });
+    expect([await sees(kept), await sees(dropped), await sees(own)]).toEqual([true, false, false]);
+
+    // Added to every time, while the next one has text of its own.
+    const r = await team.events.create(james, { ...base, repeat: { freq: "daily", every: 1, count: 4 } });
+    await team.events.update(james, r.id, { ...base, body: "Its own" }, { scope: "this", at: new Date(soon(1)) });
+    const late = await add("late");
+    await team.events.update(james, r.id, { ...base, startsAt: new Date(soon(3)), endsAt: new Date(soon(3, 11)), body: says(late), uploads: [late] }, { scope: "all", at: new Date(soon(3)) });
+    expect(await sees(late)).toBe(true);
+
+    // Both halves of a private event that was split know its files.
+    const both = await add("both");
+    const q = await team.events.create(james, { ...base, isPrivate: true, body: says(both), uploads: [both], repeat: { freq: "daily", every: 1, count: 4 } });
+    const later = await team.events.update(james, q.id, { ...base, title: "Later", startsAt: new Date(soon(3)), endsAt: new Date(soon(3, 11)), body: says(both) }, { scope: "following", at: new Date(soon(3)) });
+    await team.events.update(james, later.id, { ...base, title: "Later", startsAt: new Date(soon(3)), endsAt: new Date(soon(3, 11)), body: says(both), isPrivate: false }, { scope: "all", at: new Date(soon(3)) });
+    expect(await sees(both)).toBe(true);
     await p.drop();
   });
 });

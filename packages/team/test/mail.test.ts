@@ -221,7 +221,8 @@ describe.skipIf(!h)("mail", () => {
   it("keeps hold of a mailbox during a long check, and stops if another check took over", async () => {
     const box = async () => (await h.pool.query("select held_until held, last_uid uid from team_mailboxes where id = $1", [desk])).rows[0];
     const before = await box();
-    account.inbox.push(eml({ "Message-ID": "<slow@x.org>", Subject: "Slow" }, "x"));
+    account.inbox.push(eml({ "Message-ID": "<slow@x.org>", Subject: "Slow", "Content-Disposition": 'attachment; filename="a.txt"' }, "x"));
+    const put = vi.spyOn(h.storage, "putObject");
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     try {
       account.during = async () => {
@@ -233,14 +234,18 @@ describe.skipIf(!h)("mail", () => {
       await team.mail.check(maria);
       // Nothing it brought is kept, and the other check still has the mailbox.
       expect(await box()).toEqual({ held: new Date("2100-01-01T00:00:00Z"), uid: before.uid });
+      expect(put).toHaveBeenCalledTimes(1);
+      expect(await h.storage.getObject(put.mock.calls[0]![0])).toBeNull();
       await h.pool.query("update team_mailboxes set held_until = null where id = $1", [desk]);
       account.during = async () => {
         vi.advanceTimersByTime(60_000);
       };
       await team.mail.check(maria);
       expect(await box()).toEqual({ held: null, uid: account.inbox.length });
+      expect(await h.storage.getObject(put.mock.calls[1]![0])).not.toBeNull();
     } finally {
       account.during = null;
+      put.mockRestore();
       vi.useRealTimers();
     }
   });

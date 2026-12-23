@@ -85,7 +85,11 @@ you've done this:
 
 Setting a client ID also offers mail sign-in; there's no setting for calendars alone.
 Leaving the mail permissions out of the app doesn't reliably stop it, as Microsoft can ask
-people for permissions the app doesn't list. To prevent it, restrict consent at the provider.
+people for permissions the app doesn't list. To stop new mailboxes from being connected,
+restrict what people may consent to at the provider. For Microsoft that's a setting of each
+person's own organisation, so it only covers yours: set `MAIL_MICROSOFT_TENANT` to your
+directory's ID as well. A mailbox that's already connected keeps working until its access is
+withdrawn there.
 
 ## What's kept
 

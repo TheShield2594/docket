@@ -9,7 +9,7 @@
  */
 import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { setup, type Setup } from "./helpers";
 
 /** The target: what a person waits at worst for one search, at this size. */
@@ -24,6 +24,7 @@ const SEARCHES: [string, string][] = [
   ["one mail has it", "zanzibar"],
   ["nothing has it", "qqxjvkq"],
   ["part of a word", "voic"],
+  ["in one mail in fifty", "flamingo"],
   ["in a third of mails", "invoice"],
   ["in nearly every mail", "the"],
   ["two words together", "monthly invoice"],
@@ -31,11 +32,13 @@ const SEARCHES: [string, string][] = [
   ["two common letters", "in"],
 ];
 
-const h = (process.env.SEARCH_SPEED ? await setup() : null) as Setup;
-
-describe.skipIf(!h)("search in a large workspace", { timeout: 400_000 }, () => {
+describe.skipIf(!process.env.SEARCH_SPEED)("search in a large workspace", { timeout: 400_000 }, () => {
   const report: string[] = [];
+  let h: Setup;
   beforeAll(async () => {
+    // Null without a PostgreSQL server.
+    h = (await setup()) as Setup;
+    if (!h) return;
     const run = (q: string) => h.pool.query(q);
     // Building the search indexes at the end is much quicker than keeping them up to date meanwhile.
     const { rows: indexes } = await h.pool.query("SELECT indexname, indexdef FROM pg_indexes WHERE indexdef LIKE '%USING gin%'");
@@ -60,7 +63,7 @@ describe.skipIf(!h)("search in a large workspace", { timeout: 400_000 }, () => {
     await run(`INSERT INTO team_mail_threads (id, workspace_id, mailbox_id, subject, last_at) SELECT 't' || m.i, ${WORKSPACE.replaceAll("i %", "m.i %")}, box, title, ${when.replace("(i", "(m.i")} FROM mail m JOIN texts t ON t.i = m.i % 10000 WHERE (m.i / 10) % 2 = 0`);
     await run(`INSERT INTO team_mail_messages (id, thread_id, mailbox_id, message_id, sender, text, sent_at, state)
       SELECT 'mm' || m.i, 't' || (m.i - CASE WHEN (m.i / 10) % 2 = 0 THEN 0 ELSE 10 END), box, '<' || m.i || '@x.org>', jsonb_build_object('name', 'Person ' || m.i % 500, 'address', 'p' || m.i % 500 || '@x.org'),
-        t.long || CASE WHEN m.i = 77777 THEN ' zanzibar' WHEN m.i % 3 = 0 THEN ' your monthly invoice' ELSE '' END || m.i, now() - (m.i || ' minutes')::interval, 'received'
+        t.long || CASE WHEN m.i = 77777 THEN ' zanzibar' WHEN m.i % 3 = 0 THEN ' your monthly invoice' ELSE '' END || CASE WHEN m.i % 50 = 7 THEN ' flamingo' ELSE '' END || m.i, now() - (m.i || ' minutes')::interval, 'received'
       FROM mail m JOIN texts t ON t.i = (m.i * 7) % 10000`);
     await run(`INSERT INTO team_channels (id, workspace_id, type, name, created_by) VALUES ('c_pub', 'wsp_dev', 'public', 'general', 'u'), ('c_priv', 'wsp_dev', 'private', 'secret', 'u'), ('c_other', 'wsp_other', 'public', 'general', 'u')`);
     await run(`INSERT INTO team_messages (id, workspace_id, channel_id, author_id, body, created_at) SELECT 'ms' || g.i, ${WORKSPACE.replaceAll("i %", "g.i %")}, CASE WHEN g.i % 10 = 0 THEN 'c_other' WHEN g.i % 5 = 1 THEN 'c_priv' ELSE 'c_pub' END, 'usr_dev_james', short, now() - (g.i || ' minutes')::interval FROM generate_series(1, ${SIZE.messages}) g(i) JOIN texts t ON t.i = g.i % 10000`);
@@ -71,7 +74,9 @@ describe.skipIf(!h)("search in a large workspace", { timeout: 400_000 }, () => {
     await Promise.all(indexes.map((x) => run(x.indexdef)));
     await run("VACUUM ANALYZE");
   }, 400_000);
+  beforeEach((test) => test.skip(!h));
   afterAll(async () => {
+    if (!h) return;
     const text = report.join("\n");
     try {
       if (process.env.SEARCH_SPEED_OUT) writeFileSync(process.env.SEARCH_SPEED_OUT, `${text}\n`);

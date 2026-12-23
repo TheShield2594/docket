@@ -482,6 +482,8 @@ export const events = pgTable(
     startsAt: at("starts_at").notNull(),
     endsAt: at("ends_at").notNull(),
     attendees: jsonb("attendees").$type<string[]>().notNull().default([]),
+    /** Files added to a private event, which are shared when it is. On a repeating event, only on the row that stands for them all. */
+    uploads: jsonb("uploads").$type<string[]>().notNull().default([]),
     /** Null when everyone in the workspace can see it; otherwise only this person can. The same for every time of a repeating event. */
     ownerId: text("owner_id"),
     /** From midnight to midnight UTC, whatever anyone's time zone. */

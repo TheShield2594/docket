@@ -150,8 +150,8 @@ including the escaping of formulas. A response can be linked from a row.
   being a superuser, so the migration does. If a host doesn't allow that, an administrator
   runs `CREATE EXTENSION pg_trgm;` once first.
 - One or two letters can't use an index, so those searches still read everything.
-- In mail, when more than a thousand messages match, conversations are gone through from the
-  newest until enough are found.
+- In mail, the newest 500 matching messages are read first. If there are more, an index finds
+  the few newer conversations those leave out.
 
 The target is 200 ms at worst for three letters or more. Measured with 100,000 mails,
 100,000 chat messages, 20,000 each of tasks, contacts and events, and 5,000 long notes, on
@@ -159,17 +159,18 @@ a 4-core machine (the middle of five tries, in ms):
 
 | Searching for | Everywhere, before | after | Mail, before | after |
 |---|---|---|---|---|
-| a word in one mail | 793 | 9 | 739 | 7 |
-| a word that isn't there | 706 | 8 | 570 | 3 |
-| part of a word | 1478 | 84 | 1638 | 155 |
-| a word in a third of mails | 1534 | 76 | 1879 | 173 |
-| a word in nearly every mail | 1260 | 53 | 1645 | 181 |
-| two words together | 1569 | 74 | 1507 | 164 |
-| two rare letters | 1333 | 411 | 1336 | 363 |
-| two common letters | 1103 | 65 | 1339 | 217 |
+| a word in one mail | 793 | 17 | 739 | 10 |
+| a word that isn't there | 706 | 14 | 570 | 6 |
+| part of a word | 1478 | 75 | 1638 | 97 |
+| a word in one mail in fifty | not measured | 70 | not measured | 103 |
+| a word in a third of mails | 1534 | 69 | 1879 | 96 |
+| a word in nearly every mail | 1260 | 80 | 1645 | 162 |
+| two words together | 1569 | 65 | 1507 | 95 |
+| two rare letters | 1333 | 660 | 1336 | 526 |
+| two common letters | 1103 | 93 | 1339 | 204 |
 
-Sending a mail to an internal mailbox went from 25 to 30 ms, and saving a new note from 5
-to 7 ms. Indexes grew from 42 to 226 MB, beside 157 MB of tables. To measure again:
+Sending a mail to an internal mailbox went from 25 to 28 ms, and saving a new note from 5
+to 7 ms. Indexes grew from 42 to 219 MB, beside 157 MB of tables. To measure again:
 
 ```bash
 SEARCH_SPEED=1 pnpm --filter @platform/team exec vitest run test/search-speed.test.ts

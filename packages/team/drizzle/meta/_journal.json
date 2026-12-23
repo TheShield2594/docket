@@ -78,6 +78,13 @@
       "when": 1798046333546,
       "tag": "0010_sync_holds",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1798050018782,
+      "tag": "0011_event_uploads",
+      "breakpoints": true
     }
   ]
 }

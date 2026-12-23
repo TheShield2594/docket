@@ -197,11 +197,11 @@ export function createCalendars(core: Core, { secrets, oauth: options }: { secre
   }
   const trying = (c: CalendarRow, e: EventRow, sending: SentEvent) => guarded(c, (tx) => tx.update(events).set({ sending }).where(eq(events.id, e.id)));
 
-  /** What couldn't be sent, and won't be until it's changed again. Anything else is tried again later. */
-  async function giveUp(c: CalendarRow, e: EventRow, problem: unknown): Promise<void> {
+  /** What couldn't be sent, and won't be until it's changed again: `rev` is what was tried. Anything else is tried again later. */
+  async function giveUp(c: CalendarRow, e: EventRow, problem: unknown, rev = e.rev): Promise<void> {
     if (!(problem instanceof CalendarProblem) || !["denied", "invalid"].includes(problem.kind)) throw problem;
     await guarded(c, async (tx) => {
-      await tx.update(events).set({ syncedRev: e.rev, sending: null, syncError: `${problem.message} It's different there.` }).where(eq(events.id, e.id));
+      await tx.update(events).set({ syncedRev: rev, sending: null, syncError: `${problem.message} It's different there.` }).where(eq(events.id, e.id));
       await emit(tx, c, e);
     });
   }
@@ -227,7 +227,7 @@ export function createCalendars(core: Core, { secrets, oauth: options }: { secre
           if (s) await apply(c, s, item, first);
         }
       } catch (x) {
-        await giveUp(c, e, x);
+        await giveUp(c, e, x, first.rev);
       }
     }
     return made;
@@ -257,7 +257,8 @@ export function createCalendars(core: Core, { secrets, oauth: options }: { secre
       await apply(c, s, await ask(c, (t) => api.update(t, e.externalId!, fields, e.remote!.etag)), sent);
     } catch (x) {
       if (!again || !(x instanceof CalendarProblem) || x.kind !== "changed") throw x;
-      // Changed there since we read it. Take that in first, so theirs wins, then send what's left.
+      // Changed there since we read it, and ours was refused, so nothing there is ours. Take that in first, so theirs wins, then send what's left.
+      await guarded(c, (tx) => tx.update(events).set({ sending: null }).where(eq(events.id, e.id)));
       await apply(c, s, await ask(c, (t) => api.get(t, e.externalId!)));
       const [now] = await db.select().from(events).where(and(eq(events.id, e.id), inCalendar(c), dirty));
       if (now) await sendChange(c, s, api, now, false);

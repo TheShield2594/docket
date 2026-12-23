@@ -14,7 +14,7 @@ import { describeRule, fromRule, repeatProblem, times, toRule, wallTimes, type R
 import { outsideText } from "../text/index";
 import { DAY, dayOf, fromWallClock, validZone, wallClock } from "../time";
 import { like, optional, required, TeamError, type Core, type Tx } from "./core";
-import { calendarDeletions, calendars, eventGuests, events, mailboxes, mailMessages, type CalendarRow, type EventGuestRow, type EventRow, type GuestStatus, type MailboxRow } from "./db/schema";
+import { calendarDeletions, calendars, eventGuests, events, files, mailboxes, mailMessages, type CalendarRow, type EventGuestRow, type EventRow, type GuestStatus, type MailboxRow } from "./db/schema";
 import { PROVIDER_NAME } from "./calendars/index";
 import { readAnswers, writeInvitation, type IcsEvent, type IcsMethod } from "./ics";
 import { parseAddresses, type Invitations } from "./mail/index";
@@ -38,6 +38,8 @@ export interface EventInput {
   isPrivate?: boolean | undefined;
   /** For a new event, one of this person's connected calendars to keep it in too. */
   calendarId?: string | undefined;
+  /** Private files added while writing this. Those its text mentions are seen by whoever sees the event. */
+  uploads?: string[] | undefined;
 }
 /** Which times of a repeating event a change is for. */
 export type EventScope = "this" | "following" | "all";
@@ -289,6 +291,20 @@ export function createEvents(core: Core, mail: Invitations) {
 
   async function notifyChange(tx: Tx, s: Session, e: EventRow, before: { attendees: string[] } | null, moved: boolean, told: string[] = []) {
     for (const who of e.attendees) if (!told.includes(who) && (moved || !before?.attendees.includes(who))) await core.notify(tx, s, who, "invited", { kind: "event", id: e.id }, before && moved ? `${e.title} (new time)` : e.title);
+  }
+
+  /** Shares files added in the event's form if everyone can see the event, or remembers them for when they can. */
+  async function shareFiles(tx: Tx, s: Session, e: EventRow, had: string[], added: string[] = []): Promise<void> {
+    const all = [...new Set([...had, ...added])];
+    if (!all.length) return;
+    const id = e.seriesId ?? e.id;
+    const texts = await tx.select({ body: events.body }).from(events).where(or(eq(events.id, id), eq(events.seriesId, id)));
+    const used = all.filter((f) => texts.some((t) => t.body.includes(f)));
+    await tx.update(events).set({ uploads: e.ownerId ? used : [] }).where(eq(events.id, id));
+    if (e.ownerId || !used.length) return;
+    // One that was deleted meanwhile, or put in a folder, is left as it is.
+    const shared = await tx.update(files).set({ ownerId: null }).where(and(inArray(files.id, used), eq(files.workspaceId, s.workspaceId), eq(files.ownerId, s.user.id), isNull(files.folderId))).returning({ id: files.id });
+    for (const f of shared) await core.emit(tx, s, "files", f.id);
   }
 
   /**
@@ -557,6 +573,7 @@ export function createEvents(core: Core, mail: Invitations) {
         if (calendarId && (await holdCalendar(tx, calendarId, s))?.ownerId !== s.user.id) throw new TeamError("not_found", "That calendar isn't connected.");
         const [row] = await tx.insert(events).values({ id, workspaceId: s.workspaceId, createdBy: s.user.id, tz, uid: `${id.toLowerCase()}@docket`, ...(calendarId ? { calendarId, rev: 1 } : {}), ...set, ...ruleFor(input.repeat ?? null, set.startsAt, set.endsAt, tz) }).returning();
         const told = await core.recordText(tx, s, { kind: "event", id }, set.body);
+        await shareFiles(tx, s, row!, [], input.uploads);
         await notifyChange(tx, s, row!, null, true, told);
         await invite(tx, s, row!, [], null, input, { changed: false, moved: false });
         await core.emit(tx, s, "events", id, hears(row!));
@@ -587,6 +604,7 @@ export function createEvents(core: Core, mail: Invitations) {
           else now = await changeAll(tx, s, main, slot, input, set, had, box);
           if (now.rule) to = slots(now, set.startsAt, set.startsAt)[0] ?? null;
         }
+        await shareFiles(tx, s, now, main.uploads, input.uploads);
         await core.emit(tx, s, "events", now.id, main.ownerId && now.ownerId ? [now.ownerId] : undefined);
         return { id: now.id, at: to };
       });
