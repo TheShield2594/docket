@@ -1,6 +1,5 @@
 /* Docket inbox and response page. Amber marks only what's new or needs attention;
    the selected group is light grey. Status shapes carry meaning without colour. */
-.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 main:has(> .ib), main:has(> .rd) { max-width: 1320px; }
 
 /* Header band: title on the left, group counts beside it. Kept under ~120px tall. */
@@ -22,7 +21,6 @@ main:has(> .ib), main:has(> .rd) { max-width: 1320px; }
 .ib-field label { color: var(--muted); font-size: 13px; }
 .ib-field--grow { flex: 1 1 240px; }
 .ib-field--grow input { width: 100%; }
-select { font: inherit; background: var(--bg); color: var(--text); border: 1px solid var(--line); padding: 9px 10px; max-width: 100%; }
 .ib-clear { align-self: center; color: var(--muted); }
 .ib-empty-links { display: flex; flex-wrap: wrap; gap: 16px; margin: 8px 0 0; }
 
@@ -33,7 +31,7 @@ select { font: inherit; background: var(--bg); color: var(--text); border: 1px s
 .ib-open { font-weight: 600; text-decoration: none; }
 .ib-open::after { content: ""; position: absolute; inset: 0; }
 .ib-open:focus-visible { outline: none; }
-.ib-open:focus-visible::after { outline: 2px solid var(--accent); outline-offset: -2px; }
+.ib-open:focus-visible::after { outline: 2px solid var(--text); outline-offset: -2px; }
 .ib-none { color: var(--muted); }
 .ib-form { color: var(--muted); }
 .ib-standing { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }

@@ -11,14 +11,17 @@
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
     "db:seed": "tsx --env-file-if-exists=.env.local scripts/seed-dev.ts",
-    "db:cleanup": "tsx --env-file-if-exists=.env.local scripts/cleanup.ts"
+    "db:cleanup": "tsx --env-file-if-exists=.env.local scripts/cleanup.ts",
+    "worker": "tsx --env-file-if-exists=.env.local scripts/worker.ts"
   },
   "dependencies": {
+    "@codemirror/autocomplete": "^6.20.4",
     "@codemirror/commands": "^6.11.2",
     "@codemirror/lang-markdown": "^6.5.3",
     "@codemirror/language": "^6.13.1",
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.44.4",
+    "@lezer/highlight": "^1.2.5",
     "@platform/auth": "workspace:*",
     "@platform/billing": "workspace:*",
     "@platform/core": "workspace:*",

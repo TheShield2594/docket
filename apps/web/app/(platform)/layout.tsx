@@ -1,32 +1,46 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
-import { currentSession, modules } from "@/lib/platform";
+import { Commands, Live, Nav, type NavEntry } from "@/components/shell";
+import { currentSession, modules, team } from "@/lib/platform";
 import "./platform.css";
+import "./team.css";
 
 export const metadata: Metadata = { title: { default: "Platform", template: "%s · Platform" }, robots: { index: false } };
+export const viewport: Viewport = { themeColor: "#0e0f0f" };
 
 export default async function PlatformLayout({ children }: { children: ReactNode }) {
   const session = await currentSession();
+  let items: NavEntry[] = modules.nav();
+  if (session) {
+    const [unread, channels, boxes] = await Promise.all([team().inbox.unread(session), team().chat.channels(session), team().mail.mailboxes(session)]);
+    const counts: Record<string, number> = { "/inbox": unread, "/chat": channels.reduce((n, c) => n + c.unread, 0), "/mail": boxes.reduce((n, b) => n + b.unread, 0) };
+    items = items.map((i) => ({ ...i, count: counts[i.href] ?? 0 }));
+  }
   return (
     <html lang="en">
       <body>
         <a className="skip" href="#main">
           Skip to content
         </a>
-        <header className="top">
-          <span className="top__brand">Platform</span>
-          <nav aria-label="Apps">
-            <ul>
-              {modules.nav().map((item) => (
-                <li key={item.href}>
-                  <a href={item.href}>{item.label}</a>
-                </li>
-              ))}
-            </ul>
-          </nav>
-          <span className="top__who">{session ? session.user.name : <a href="/dev/sign-in">Sign in</a>}</span>
-        </header>
-        <main id="main">{children}</main>
+        <div className="shell">
+          <header className="side">
+            <span className="side__brand">
+              <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+                <rect width="6" height="6" fill="currentColor" />
+                <rect x="8" y="8" width="6" height="6" fill="currentColor" />
+                <rect x="8.5" y=".5" width="5" height="5" fill="none" stroke="currentColor" />
+              </svg>
+              Platform
+            </span>
+            {session && <Commands />}
+            <nav aria-label="Apps">
+              <Nav items={items} />
+            </nav>
+            <span className="side__who">{session ? <a href="/dev/sign-in">{session.user.name}</a> : <a href="/dev/sign-in">Sign in</a>}</span>
+          </header>
+          <main id="main">{children}</main>
+        </div>
+        {session && <Live />}
       </body>
     </html>
   );

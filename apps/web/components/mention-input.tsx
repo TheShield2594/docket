@@ -1,0 +1,179 @@
+"use client";
+
+import { kindLabel, type EntityRef } from "@platform/team/model";
+import { findMentions, mentionToken } from "@platform/team/text";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
+
+/** What people type is `@Label`; what's saved is a token with the ID. This keeps the two in step. */
+export function toVisible(raw: string): { text: string; tokens: Map<string, string> } {
+  const tokens = new Map<string, string>();
+  let text = raw;
+  for (const m of findMentions(raw)) {
+    const token = mentionToken(m);
+    const label = uniqueLabel(tokens, m.label, token);
+    tokens.set(label, token);
+    text = text.replaceAll(token, `@${label}`);
+  }
+  return { text, tokens };
+}
+export function uniqueLabel(tokens: Map<string, string>, label: string, token: string): string {
+  let name = label;
+  for (let i = 2; tokens.has(name) && tokens.get(name) !== token; i++) name = `${label} (${i})`;
+  return name;
+}
+export function toRaw(text: string, tokens: Map<string, string>): string {
+  if (!tokens.size) return text;
+  // Longest first, so "@Ann Lee" isn't taken for "@Ann".
+  const labels = [...tokens.keys()].sort((a, b) => b.length - a.length).map((l) => l.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  return text.replace(new RegExp(`@(${labels.join("|")})(?![\\p{L}\\p{N}])`, "gu"), (_, label: string) => tokens.get(label)!);
+}
+
+export async function searchAll(q: string, signal?: AbortSignal): Promise<EntityRef[]> {
+  const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`, { signal });
+  return res.ok ? ((await res.json()) as EntityRef[]) : [];
+}
+
+interface Props {
+  name: string;
+  label: string;
+  /** Shows the label above the box instead of only to screen readers. */
+  showLabel?: boolean;
+  defaultValue?: string;
+  placeholder?: string;
+  rows?: number;
+  required?: boolean;
+  autoFocus?: boolean;
+  /** Enter sends, Shift+Enter starts a new line. */
+  enterSends?: boolean;
+}
+
+export function MentionInput({ name, label, showLabel, defaultValue = "", placeholder, rows = 3, required, autoFocus, enterSends }: Props) {
+  const id = useId();
+  const box = useRef<HTMLTextAreaElement>(null);
+  const initial = useMemo(() => toVisible(defaultValue), [defaultValue]);
+  const [text, setText] = useState(initial.text);
+  const tokens = useRef(initial.tokens);
+  const [menu, setMenu] = useState<{ start: number; q: string } | null>(null);
+  const [found, setFound] = useState<EntityRef[]>([]);
+  const [active, setActive] = useState(0);
+
+  useEffect(() => {
+    const form = box.current?.form;
+    const onReset = () => {
+      setText(initial.text);
+      tokens.current = new Map(initial.tokens);
+      setMenu(null);
+    };
+    const onRestore = (e: Event) => {
+      const sent = toVisible(String((e as CustomEvent<FormData>).detail.get(name) ?? ""));
+      if (box.current?.value) return;
+      tokens.current = sent.tokens;
+      setText(sent.text);
+    };
+    form?.addEventListener("reset", onReset);
+    form?.addEventListener("restore", onRestore);
+    return () => {
+      form?.removeEventListener("reset", onReset);
+      form?.removeEventListener("restore", onRestore);
+    };
+  }, [initial, name]);
+
+  useEffect(() => {
+    if (!menu) return setFound([]);
+    const stop = new AbortController();
+    const t = setTimeout(() => {
+      searchAll(menu.q, stop.signal)
+        .then((r) => {
+          setFound(r.slice(0, 8));
+          setActive(0);
+        })
+        .catch(() => {});
+    }, 120);
+    return () => {
+      clearTimeout(t);
+      stop.abort();
+    };
+  }, [menu]);
+
+  function look(el: HTMLTextAreaElement) {
+    const before = el.value.slice(0, el.selectionStart);
+    const m = /(?:^|[\s(])@([^\s@][^@\n]{0,40}|)$/.exec(before);
+    setMenu(m ? { start: before.length - m[1]!.length - 1, q: m[1]! } : null);
+  }
+
+  function choose(e: EntityRef) {
+    const el = box.current!;
+    const token = mentionToken({ label: e.title, kind: e.kind, id: e.id });
+    const shown = uniqueLabel(tokens.current, findMentions(token)[0]!.label, token);
+    tokens.current.set(shown, token);
+    const head = `${text.slice(0, menu!.start)}@${shown} `;
+    // Now, not on the next frame: whoever is typing doesn't stop for the menu.
+    flushSync(() => {
+      setText(head + text.slice(el.selectionStart).replace(/^ /, ""));
+      setMenu(null);
+    });
+    el.focus();
+    el.setSelectionRange(head.length, head.length);
+  }
+
+  const open = menu !== null && found.length > 0;
+  return (
+    <div className="mention">
+      <label htmlFor={id} className={showLabel ? undefined : "sr-only"}>
+        {label}
+      </label>
+      <textarea
+        id={id}
+        ref={box}
+        value={text}
+        rows={rows}
+        required={required}
+        autoFocus={autoFocus}
+        placeholder={placeholder}
+        aria-autocomplete="list"
+        aria-controls={open ? `${id}-list` : undefined}
+        aria-activedescendant={open ? `${id}-${active}` : undefined}
+        onChange={(e) => {
+          setText(e.target.value);
+          look(e.target);
+        }}
+        onBlur={() => setTimeout(() => setMenu(null), 150)}
+        onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing) return;
+          if (open) {
+            if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+              e.preventDefault();
+              return setActive((active + (e.key === "ArrowDown" ? 1 : found.length - 1)) % found.length);
+            }
+            if (e.key === "Enter" || e.key === "Tab") {
+              e.preventDefault();
+              return choose(found[active]!);
+            }
+            if (e.key === "Escape") {
+              e.preventDefault();
+              e.stopPropagation();
+              return setMenu(null);
+            }
+          }
+          if (e.key === "Enter" && ((enterSends && !e.shiftKey) || e.metaKey || e.ctrlKey)) {
+            e.preventDefault();
+            if (text.trim()) e.currentTarget.form?.requestSubmit();
+          }
+        }}
+      />
+      <input type="hidden" name={name} value={toRaw(text, tokens.current)} />
+      {open && (
+        <ul className="menu" role="listbox" id={`${id}-list`} aria-label="Mention">
+          {found.map((e, i) => (
+            <li key={`${e.kind}:${e.id}`} id={`${id}-${i}`} role="option" aria-selected={i === active} onMouseDown={(ev) => (ev.preventDefault(), choose(e))}>
+              <span className="kind">{kindLabel(e.kind)}</span>
+              <span className="menu__title">{e.title}</span>
+              <span className="menu__detail">{e.detail}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}

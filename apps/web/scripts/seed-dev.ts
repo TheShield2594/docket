@@ -1,6 +1,7 @@
 /**
  * Development data: publishes the household-benefits example in the seeded
- * workspace at /f/household-benefits. Safe to run again (skips if present).
+ * workspace at /f/household-benefits, and adds demo data to the team apps.
+ * Safe to run again (skips whatever is present).
  */
 import { readFile } from "node:fs/promises";
 import { DEV_WORKSPACE_ID, devMembers } from "@platform/auth";
@@ -9,6 +10,7 @@ import { connect } from "@platform/db";
 import { tables } from "@platform/docket/server";
 import { validateFormDefinition } from "@platform/docket/validate";
 import { eq } from "drizzle-orm";
+import { seedTeam } from "./seed-team";
 
 const url = process.env.DATABASE_URL;
 if (!url) {
@@ -41,6 +43,10 @@ try {
     });
     console.log(`Seeded and published: /f/${slug}`);
   }
+
+  const { SESSION_SECRET, STORAGE_SECRET, MAIL_SECRET, STORAGE_DIR } = process.env;
+  if (!SESSION_SECRET || !STORAGE_SECRET || !MAIL_SECRET) console.log("Skipped the team apps: SESSION_SECRET, STORAGE_SECRET and MAIL_SECRET must be set.");
+  else console.log((await seedTeam(h, { SESSION_SECRET, STORAGE_SECRET, MAIL_SECRET, STORAGE_DIR })) ? "Seeded the team apps." : "Team apps already seeded.");
 } finally {
   await h.close();
 }

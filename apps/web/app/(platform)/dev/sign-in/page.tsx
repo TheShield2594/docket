@@ -12,7 +12,7 @@ async function signIn(formData: FormData) {
   const userId = String(formData.get("userId") ?? "");
   const jar = await cookies();
   jar.set(SESSION_COOKIE, auth().signIn(userId), { httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", path: "/" });
-  redirect("/docket");
+  redirect("/inbox");
 }
 
 export default function DevSignIn() {

@@ -5,7 +5,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Flash } from "@/app/(platform)/flash";
 import { orNotFound, requireSession } from "@/lib/guard";
-import { auth, inbox } from "@/lib/platform";
+import { Linked } from "@/components/record";
+import { auth, inbox, team } from "@/lib/platform";
 import { addNote, assign, assignToMe, close, decide, editNote, removeResponse, reopen, setStatus, undoDecision } from "../actions";
 import { dateTime, humanise, standing } from "../labels";
 import "@platform/docket/ui/renderer.css";
@@ -60,6 +61,7 @@ export default async function ResponsePage({ params, searchParams }: Props) {
   const role = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role;
   const canEdit = role !== "viewer";
   const r = d.response;
+  const linked = await team().linked(session, { kind: "response", id });
   const tz = d.form.definition.settings.timezone;
   const wf = d.form.workflow;
 
@@ -173,6 +175,15 @@ export default async function ResponsePage({ params, searchParams }: Props) {
         </div>
 
         <aside className="rd-case" aria-label="Case">
+          <div className="panel">
+            <Linked items={linked}>
+              {canEdit && (
+                <Link href={`/tasks/new?from=response:${id}`} className="button">
+                  Make a task
+                </Link>
+              )}
+            </Linked>
+          </div>
           <section className="panel" aria-labelledby="stage-h">
             <h2 id="stage-h">Stage</h2>
             {canEdit && !closed && !r.outcome ? (

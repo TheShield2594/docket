@@ -34,6 +34,7 @@ export default async function FormsPage({ searchParams }: { searchParams: Promis
       {forms.length === 0 ? (
         <p className="empty">No forms in this workspace yet. Create one, or import a form exported from Docket.</p>
       ) : (
+        <div className="scroll" role="region" aria-label="Forms" tabIndex={0}>
         <table>
           <thead>
             <tr>
@@ -63,6 +64,7 @@ export default async function FormsPage({ searchParams }: { searchParams: Promis
             ))}
           </tbody>
         </table>
+        </div>
       )}
     </>
   );
