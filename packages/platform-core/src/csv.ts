@@ -1,6 +1,7 @@
 /** Reading and writing CSV, safely for whoever opens it in a spreadsheet. */
 
-const FORMULA = /^[=+\-@\t\r]/;
+/** With any apostrophes already in front, so that taking one off again gives back exactly what was there. */
+const FORMULA = /^'*[=+\-@\t\r]/;
 
 /**
  * One CSV field. Text that a spreadsheet would run as a formula (starting
@@ -9,7 +10,8 @@ const FORMULA = /^[=+\-@\t\r]/;
  */
 export function csvField(value: string): string {
   const safe = FORMULA.test(value) && !/^[+-]?\d+(\.\d+)?$/.test(value) ? `'${value}` : value;
-  return /[",\r\n]/.test(safe) || safe !== safe.trim() ? `"${safe.replace(/"/g, '""')}"` : safe;
+  // Semicolons and tabs too: a program that splits on those would read the file wrong.
+  return /[",;\t\r\n]/.test(safe) || safe !== safe.trim() ? `"${safe.replace(/"/g, '""')}"` : safe;
 }
 
 /** RFC 4180 CSV with CRLF line ends and a byte-order mark so spreadsheet apps read it as UTF-8. */

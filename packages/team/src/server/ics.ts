@@ -194,17 +194,19 @@ export function readAnswers(file: string): IcsAnswer[] {
     const value = m[3]!;
     const params = Object.fromEntries([...m[2]!.matchAll(/;([A-Za-z0-9-]+)=("[^"]*"|[^;]*)/g)].map((x) => [x[1]!.toUpperCase(), x[2]!.replace(/^"|"$/g, "")]));
     if (name === "BEGIN") {
-      stack.push(value.trim().toUpperCase());
+      // Real files go three or four deep. Anyone can send one, and each line below looks at the whole stack.
+      if (stack.push(value.trim().toUpperCase()) > 10) return [];
       if (stack.join("/") === "VCALENDAR/VEVENT") event = [];
     } else if (name === "END") {
       if (stack.join("/") === "VCALENDAR/VEVENT") {
         const get = (n: string) => event.find((p) => p.name === n);
         const slot = get("RECURRENCE-ID");
         const stamped = get("DTSTAMP") && when(get("DTSTAMP")!.value, undefined, "UTC");
+        const uid = get("UID")?.value.trim();
+        const sequence = Number(get("SEQUENCE")?.value) || 0;
         for (const a of event.filter((p) => p.name === "ATTENDEE")) {
           const status = (Object.keys(PARTSTAT) as GuestStatus[]).find((k) => PARTSTAT[k] === a.params.PARTSTAT?.toUpperCase());
-          const uid = get("UID")?.value.trim();
-          if (uid && status && status !== "asked") out.push({ uid, sequence: Number(get("SEQUENCE")?.value) || 0, attendee: a.value.trim().replace(/^mailto:/i, "").toLowerCase(), status, at: stamped && !Number.isNaN(stamped.getTime()) ? stamped : null, slot: slot ? (tz) => when(slot.value, slot.params.TZID, tz) : null });
+          if (uid && status && status !== "asked") out.push({ uid, sequence, attendee: a.value.trim().replace(/^mailto:/i, "").toLowerCase(), status, at: stamped && !Number.isNaN(stamped.getTime()) ? stamped : null, slot: slot ? (tz) => when(slot.value, slot.params.TZID, tz) : null });
         }
       }
       stack.pop();

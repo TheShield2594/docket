@@ -43,7 +43,7 @@ export default async function MailSettings({ searchParams }: { searchParams: Pro
                 </ActionButton>
               )}
               {(b.ownerId || role === "admin") && role !== "viewer" && (
-                <ActionButton action={removeMailbox.bind(null, b.id)} className="quiet danger" confirm={`Remove ${b.address} and its mail from here? The mail account itself isn't touched.`}>
+                <ActionButton action={removeMailbox.bind(null, b.id)} className="quiet danger" confirm={`Remove ${b.address} and its mail from here? The mail account itself isn't touched. Mail still waiting to be sent is lost, and guests invited to events from it won't hear about changes unless they're invited again from another mailbox.`}>
                   Remove
                 </ActionButton>
               )}

@@ -39,7 +39,7 @@ export default async function EventPage(props: Props) {
   const at = own ? null : (e.at?.toISOString() ?? null);
   // A repeating event keeps to one clock, so that's the one to change it by.
   const zone = series?.tz ?? tz;
-  const told = guests.length === 0 ? "" : locked ? " Guests won't be told: they were invited from a mailbox you don't use." : mailbox ? " Guests will be told." : " Guests won't be told: the mailbox that invited them is gone.";
+  const told = guests.length === 0 ? "" : locked ? " Guests won't be told: they were invited from a mailbox you don't use." : mailbox ? " Guests will be sent a cancellation. If it can't be delivered, Mail says so." : " Guests won't be told: the mailbox that invited them is gone.";
   const remove = (scope: EventScope, label: string, ask: string) => (
     <ActionButton action={deleteEvent.bind(null, e.id, scope, at, month)} className="quiet danger" confirm={`${ask}${told}`}>
       {label}

@@ -24,7 +24,8 @@ taken: no code, text or assets.
 | Thing | Who can see it |
 |---|---|
 | Tasks, contacts, events, databases, notes, public channels | Everyone in the workspace |
-| Files and folders | Everyone in the workspace |
+| Files and folders in Shared | Everyone in the workspace |
+| Files and folders in Only me | Only the person who put them there |
 | Files attached to something private | Whoever can see that thing |
 | Private notes | Only the person who made them |
 | Private channels and direct messages | Their members, admins included only if added |
@@ -56,8 +57,10 @@ is left out.
 - What a file is comes from its contents, not its name. Only images, PDFs and plain
   text are shown in the browser. Everything else, HTML and SVG included, is only
   ever downloaded, so an uploaded file can't run a script here.
-- A file attached to something belongs to it and is seen by the same people. One
-  attached to a private note stays private if the note is shared later.
+- A file attached to something is seen by the same people. If a note is made private,
+  the files added in it go with it, unless they've been moved somewhere since. They
+  stay private if the note is shared again.
+- Deleting is finished by the mail worker if storage fails at the time.
 - Storage counts towards the workspace's allowance. Going over is said, not refused.
 
 ## Calendar
@@ -93,7 +96,8 @@ including the escaping of formulas. A response can be linked from a row.
   Every row also has a name, which is what mentions and search show.
 - **Changing a field's type loses nothing.** Each value is turned into text and read
   back as the new type. If that doesn't give exactly the same thing, the person is
-  told how many won't, and what they were is kept in a new text field beside it.
+  told how many won't, and what they were is kept in a new text field beside it. If
+  the values change before they agree, they're asked again.
 - A choice in use can't be removed until the rows using it are changed.
 - **A link shows its title only to people who may see what it points at**, in the
   table, in exports and in a row's history.

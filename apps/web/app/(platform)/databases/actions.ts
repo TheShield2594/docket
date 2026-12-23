@@ -37,12 +37,19 @@ export async function moveField(id: string, fieldId: string, by: -1 | 1) {
 export async function deleteField(id: string, fieldId: string) {
   return attempt((s) => team().databases.removeField(s, id, fieldId));
 }
+interface Ask {
+  kept: number;
+  filled: number;
+  keptAs: string;
+  /** Sent back to agree to exactly this. */
+  confirm: string;
+}
 /** Asks first when some values can't be kept exactly: `ask` says what would happen to them. */
-export async function changeType(id: string, fieldId: string, type: string, confirmed: boolean): Promise<{ error?: string; ask?: { kept: number; filled: number; keptAs: string } }> {
-  let ask: { kept: number; filled: number; keptAs: string } | undefined;
+export async function changeType(id: string, fieldId: string, type: string, confirmed?: string): Promise<{ error?: string; ask?: Ask }> {
+  let ask: Ask | undefined;
   const result = await attempt(async (s) => {
-    const r = await team().databases.changeType(s, id, fieldId, type, confirmed === true);
-    if (!r.changed) ask = { kept: r.kept, filled: r.filled, keptAs: r.keptAs };
+    const r = await team().databases.changeType(s, id, fieldId, type, confirmed);
+    if (!r.changed) ask = { kept: r.kept, filled: r.filled, keptAs: r.keptAs, confirm: r.confirm };
   });
   return { ...result, ...(ask ? { ask } : {}) };
 }

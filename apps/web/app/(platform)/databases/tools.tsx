@@ -3,6 +3,7 @@
 import { FIELD_TYPE_LABEL, FIELD_TYPES, NAME, needsValue, opLabel, OPS_FOR, type FieldType, type Filter, type Op, type TableField, type ViewConfig } from "@platform/team/table";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
+import { flushSync } from "react-dom";
 import { ActionButton, ActionForm } from "@/components/forms";
 import Link from "@/components/link";
 import { viewQuery } from "@/lib/view";
@@ -99,7 +100,17 @@ const typeOptions = FIELD_TYPES.map((t) => (
 export function NewField({ databaseId }: { databaseId: string }) {
   const [type, setType] = useState<string>("text");
   return (
-    <ActionForm action={addField.bind(null, databaseId)} reset onDone={() => setType("text")} className="fields">
+    <ActionForm
+      action={async (data) => {
+        const result = await addField(databaseId, data);
+        // The list of choices has to be back before the form puts what was typed into it.
+        if (result.error) flushSync(() => setType((now) => (now === "text" ? String(data.get("type")) : now)));
+        return result;
+      }}
+      reset
+      onReset={() => setType("text")}
+      className="fields"
+    >
       <div className="fields__row">
         <label>
           Name
@@ -175,7 +186,7 @@ function ChangeType({ databaseId, field }: { databaseId: string; field: TableFie
   const [pending, start] = useTransition();
   const [to, setTo] = useState<string>(field.type);
   const [state, setState] = useState<Awaited<ReturnType<typeof changeType>>>({});
-  const go = (confirmed: boolean) =>
+  const go = (confirmed?: string) =>
     start(async () => {
       try {
         setState(await changeType(databaseId, field.id, to, confirmed));
@@ -188,13 +199,14 @@ function ChangeType({ databaseId, field }: { databaseId: string; field: TableFie
       className="quick"
       onSubmit={(e) => {
         e.preventDefault();
-        go(!!state.ask);
+        go(state.ask?.confirm);
       }}
     >
       <label className="inline">
         Kind
         <select
           value={to}
+          disabled={pending}
           onChange={(e) => {
             setTo(e.target.value);
             setState({});

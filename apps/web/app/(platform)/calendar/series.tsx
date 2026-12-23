@@ -32,8 +32,8 @@ export function Series({ value, repeating, boxes }: { value: SeriesValue; repeat
           ))}
         </fieldset>
       )}
-      {scope !== "this" && (
-        <>
+      {/* Kept while it's hidden, so looking at another choice doesn't lose what was typed. Disabled, none of it is sent. */}
+      <fieldset disabled={scope === "this"} style={scope === "this" ? { display: "none" } : undefined}>
           <div className="fields__row">
             <label>
               Repeats
@@ -100,8 +100,7 @@ export function Series({ value, repeating, boxes }: { value: SeriesValue; repeat
               </p>
             </>
           )}
-        </>
-      )}
+      </fieldset>
     </>
   );
 }

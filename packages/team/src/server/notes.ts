@@ -9,7 +9,7 @@ import { and, asc, desc, eq, gt, ilike, inArray, or, sql } from "drizzle-orm";
 import * as Y from "yjs";
 import { LIMITS, type EntityRef } from "../model";
 import { like, required, TeamError, type Core, type Tx } from "./core";
-import { notes, noteUpdates, noteVersions, type NoteRow, type NoteVersionRow } from "./db/schema";
+import { files, notes, noteUpdates, noteVersions, type NoteRow, type NoteVersionRow } from "./db/schema";
 
 /** The Yjs text both ends edit. */
 export const NOTE_FIELD = "body";
@@ -113,6 +113,8 @@ export function createNotes(core: Core) {
         const note = await lock(tx, s, id);
         if (note.createdBy !== s.user.id) throw new TeamError("invalid", "Only the person who started a note can change who sees it.");
         await tx.update(notes).set({ isPrivate }).where(eq(notes.id, id));
+        // Files added in it go too, unless someone has since put them in a place of their own.
+        if (isPrivate && (await tx.update(files).set({ ownerId: s.user.id, noteId: null }).where(eq(files.noteId, id)).returning({ id: files.id })).length) await core.emit(tx, s, "files");
         await core.emit(tx, s, "notes", id);
       });
     },

@@ -11,6 +11,11 @@ describe.skipIf(!h)("databases", () => {
   const view = (x: Partial<ViewConfig>): ViewConfig => ({ layout: "table", filters: [], ...x });
   const names = async (id: string, x: Partial<ViewConfig>, who = maria) => (await dbs.open(who, id, { config: view(x) })).rows.map((r) => r.name);
   const fieldsOf = async (id: string) => (await dbs.open(maria, id)).database.fields;
+  /** Agrees to whatever it asks. */
+  const change = async (who: typeof maria, db: string, field: string, to: string) => {
+    const r = await dbs.changeType(who, db, field, to);
+    return r.changed ? r : dbs.changeType(who, db, field, to, r.confirm);
+  };
   let id = "";
   const f = {} as Record<FieldType, TableField>;
   let task = "";
@@ -82,10 +87,10 @@ describe.skipIf(!h)("databases", () => {
     expect((await dbs.open(maria, id)).refs[`note:${note.id}`]?.title).toBe("Secret plan");
     expect((await dbs.open(james, id)).refs[`note:${note.id}`]).toBeUndefined();
     expect((await dbs.exportCsv(james, id)).csv).not.toContain("Secret");
-    await dbs.changeType(maria, id, f.link.id, "text", true);
+    await change(maria, id, f.link.id, "text");
     expect(JSON.stringify(await dbs.open(james, id))).not.toContain("Secret");
     // And back, with the link whole.
-    await dbs.changeType(maria, id, f.link.id, "link", true);
+    await change(maria, id, f.link.id, "link");
     expect((await dbs.row(maria, id, row.id)).refs[`note:${note.id}`]?.title).toBe("Secret plan");
     expect((await fieldsOf(id)).some((x) => x.name.includes("before"))).toBe(false);
     await dbs.removeRow(maria, id, row.id);
@@ -104,7 +109,7 @@ describe.skipIf(!h)("databases", () => {
         // Asking changes nothing.
         if (!asked.changed) {
           expect((await dbs.open(maria, d)).rows).toEqual(before);
-          await dbs.changeType(maria, d, field.id, to, true);
+          await change(maria, d, field.id, to);
         }
         const now = await dbs.open(maria, d);
         const keep = now.database.fields.find((x) => x.name === "V (before)");
@@ -112,7 +117,7 @@ describe.skipIf(!h)("databases", () => {
         const kept = now.rows.filter((r) => keep && r.data[keep.id] !== undefined);
         if (!asked.changed) expect(kept).toHaveLength(asked.kept);
         // Changing it back, or reading what was kept, gives every value again.
-        const again = await dbs.changeType(maria, d, field.id, from, true);
+        const again = await change(maria, d, field.id, from);
         expect(again.changed).toBe(true);
         const back = await dbs.open(maria, d);
         const options = back.database.fields.find((x) => x.id === field.id)!.options;
@@ -124,6 +129,25 @@ describe.skipIf(!h)("databases", () => {
           else expect(String(text), `${from} → ${to}`).toContain(from === "person" ? james.user.id : from === "link" ? String(was).split(":")[1] : from === "checkbox" ? "Yes" : String(was));
         }
       }
+  });
+
+  it("asks again if the values changed, and keeps links up to date", async () => {
+    const d = (await dbs.create(maria, "Agreed")).id;
+    const v = await dbs.addField(maria, d, { name: "V", type: "text" });
+    const row = await dbs.addRow(maria, d, { name: "Points", data: { [v.id]: `task:${task}` } });
+    const more = await dbs.addRow(maria, d, { name: "More", data: { [v.id]: "words" } });
+    const asked = await dbs.changeType(maria, d, v.id, "link");
+    if (asked.changed) throw new Error("It should ask.");
+    await dbs.setCell(james, d, more.id, v.id, "other words");
+    expect(await dbs.changeType(maria, d, v.id, "link", asked.confirm)).toMatchObject({ changed: false, kept: 2 });
+    await change(maria, d, v.id, "link");
+    expect((await dbs.row(maria, d, row.id)).linked.map((l) => l.kind)).toEqual(["task"]);
+    // Turning people into text mentions them, but tells nobody.
+    const who = await dbs.addField(maria, d, { name: "Who", type: "person" });
+    await dbs.setCell(maria, d, row.id, who.id, james.user.id);
+    const told = (await team.inbox.list(james)).length;
+    await change(maria, d, who.id, "text");
+    expect((await team.inbox.list(james)).length).toBe(told);
   });
 
   it("asks about choices that are used, and renames them everywhere", async () => {
@@ -157,6 +181,9 @@ describe.skipIf(!h)("databases", () => {
     const now = await dbs.open(maria, id);
     expect(now.total).toBe(before);
     expect(now.database.fields.some((x) => x.name === "New")).toBe(false);
+    const start = Date.now();
+    await expect(file(`Name,${Array.from({ length: 50_000 }, (_, i) => `f${i}`).join(",")}`)).rejects.toThrow("50 fields");
+    expect(Date.now() - start).toBeLessThan(1000);
     const made = await dbs.importCsv(maria, { name: "contacts.csv", bytes: Buffer.from("Company;City\nAcme;Leeds\nBolt;\n") });
     const d = await dbs.open(maria, made.id);
     expect(d.database.name).toBe("contacts");

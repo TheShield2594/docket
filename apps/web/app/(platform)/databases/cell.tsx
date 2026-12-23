@@ -32,11 +32,14 @@ export function Cell({ databaseId, rowId, field, value, target, people, label, l
   const [, start] = useTransition();
   const [bad, setBad] = useState(false);
   const save = (v: CellValue | null) =>
-    start(async () => {
-      const error = (await reach(() => setCell(databaseId, rowId, field.id, v)))?.error;
-      setBad(!!error);
-      onError(error);
-    });
+    new Promise<boolean>((done) =>
+      start(async () => {
+        const error = (await reach(() => setCell(databaseId, rowId, field.id, v)))?.error;
+        setBad(!!error);
+        onError(error);
+        done(!error);
+      }),
+    );
   const same = { "aria-label": label, "aria-invalid": bad || undefined };
   switch (field.type) {
     case "checkbox":
@@ -56,36 +59,66 @@ export function Cell({ databaseId, rowId, field, value, target, people, label, l
 
 type Common = { "aria-label": string; "aria-invalid": true | undefined };
 
-/** What's shown follows the server, except while it has something unsaved in it. */
-function useDraft<T>(server: T) {
+type Save<T> = (v: T) => Promise<boolean>;
+
+/**
+ * What's shown follows the server, except while it has something unsaved in it.
+ * An edit made while an earlier one is being saved isn't replaced by that one.
+ */
+function useDraft<T>(server: T, save: Save<T>) {
   const [draft, setDraft] = useState(server);
   const [base, setBase] = useState(server);
+  const [dirty, setDirty] = useState(false);
+  const latest = useRef(server);
+  const edits = useRef(0);
+  const sent = useRef(0);
+  useEffect(() => void (latest.current = server));
   if (server !== base) {
     setBase(server);
-    if (draft === base) setDraft(server);
+    if (!dirty) setDraft(server);
   }
-  return [draft, setDraft] as const;
+  return {
+    draft,
+    dirty,
+    edit(v: T) {
+      edits.current++;
+      setDirty(true);
+      setDraft(v);
+    },
+    /** Saves the last edit, unless that's been done. */
+    submit(v: T) {
+      if (sent.current === edits.current) return;
+      const mine = (sent.current = edits.current);
+      const before = latest.current;
+      void save(v).then((ok) => {
+        if (edits.current !== mine) return;
+        if (!ok) return void (sent.current = -1);
+        setDirty(false);
+        // The server may have tidied it up.
+        if (latest.current !== before) setDraft(latest.current);
+      });
+    },
+    undo() {
+      sent.current = ++edits.current;
+      setDirty(false);
+      setDraft(latest.current);
+    },
+  };
 }
 
-function Typed({ value, save, type, long, ...rest }: Common & { value: string; save(v: string): void; type: "text" | "number" | "date"; long: boolean }) {
+function Typed({ value, save, type, long, ...rest }: Common & { value: string; save: Save<string>; type: "text" | "number" | "date"; long: boolean }) {
   // Mentions are typed and shown as @names, and saved with their IDs.
   const seen = type === "text" ? toVisible(value) : { text: value, tokens: new Map<string, string>() };
-  const [draft, setDraft] = useDraft(seen.text);
-  const sent = useRef(seen.text);
+  const { draft, dirty, edit, submit, undo } = useDraft(seen.text, (v) => save(toRaw(v, seen.tokens)));
   const props = {
     ...rest,
     value: draft,
-    onFocus: () => void (sent.current = seen.text),
-    onChange: (e: { target: { value: string } }) => setDraft(e.target.value),
-    onBlur: () => {
-      if (draft === sent.current) return;
-      sent.current = draft;
-      save(toRaw(draft, seen.tokens));
-    },
+    onChange: (e: { target: { value: string } }) => edit(e.target.value),
+    onBlur: () => submit(draft),
     onKeyDown: (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || draft === seen.text) return;
+      if (e.key !== "Escape" || !dirty) return;
       e.stopPropagation();
-      setDraft(seen.text);
+      undo();
     },
   };
   // A one-line box would drop the line breaks.
@@ -93,44 +126,40 @@ function Typed({ value, save, type, long, ...rest }: Common & { value: string; s
   return <input {...props} type={type === "date" ? "date" : "text"} inputMode={type === "number" ? "decimal" : undefined} className={type === "number" ? "is-number" : undefined} maxLength={type === "date" ? undefined : 5000} autoComplete="off" />;
 }
 
-function Tick({ value, save, ...rest }: Common & { value: boolean; save(v: boolean): void }) {
-  const [draft, setDraft] = useDraft(value);
+function Tick({ value, save, ...rest }: Common & { value: boolean; save: Save<boolean> }) {
+  const { draft, edit, submit } = useDraft(value, save);
   return (
     <input
       {...rest}
       type="checkbox"
       checked={draft}
       onChange={(e) => {
-        setDraft(e.target.checked);
-        save(e.target.checked);
+        edit(e.target.checked);
+        submit(e.target.checked);
       }}
     />
   );
 }
 
-function Pick({ value, options, save, ...rest }: Common & { value: string; options: { id: string; name: string }[]; save(v: string): void }) {
-  const [draft, setDraft] = useDraft(value);
-  const waiting = useRef<{ timer: ReturnType<typeof setTimeout>; go(): void }>(undefined);
-  // Going through the list with the arrow keys isn't choosing each one on the way: wait for a pause.
-  const flush = () => {
-    if (!waiting.current) return;
-    clearTimeout(waiting.current.timer);
-    waiting.current.go();
-  };
+function Pick({ value, options, save, ...rest }: Common & { value: string; options: { id: string; name: string }[]; save: Save<string> }) {
+  const { draft, edit, submit } = useDraft(value, save);
+  const waiting = useRef<ReturnType<typeof setTimeout>>(undefined);
+  // If the field has become another kind meanwhile, this choice means nothing to it.
+  useEffect(() => () => clearTimeout(waiting.current), []);
   return (
     <select
       {...rest}
       value={draft}
-      onBlur={flush}
+      onBlur={() => {
+        clearTimeout(waiting.current);
+        submit(draft);
+      }}
       onChange={(e) => {
         const v = e.target.value;
-        setDraft(v);
-        clearTimeout(waiting.current?.timer);
-        const go = () => {
-          waiting.current = undefined;
-          save(v);
-        };
-        waiting.current = { go, timer: setTimeout(go, 500) };
+        edit(v);
+        // Going through the list with the arrow keys isn't choosing each one on the way: wait for a pause.
+        clearTimeout(waiting.current);
+        waiting.current = setTimeout(() => submit(v), 500);
       }}
     >
       <option value="">–</option>

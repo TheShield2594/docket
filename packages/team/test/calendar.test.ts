@@ -105,6 +105,11 @@ describe("invitations as files", () => {
     expect(readAnswers(file("ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:bo@y.test"))).toEqual([]);
     expect(readAnswers(file("ATTENDEE;PARTSTAT=ACCEPTED:mailto:bo@y.test").replace("REPLY", "REQUEST"))).toEqual([]);
     expect(readAnswers("not a calendar")).toEqual([]);
+    // Made to be slow to read.
+    const start = Date.now();
+    expect(readAnswers("BEGIN:A\n".repeat(60_000))).toEqual([]);
+    readAnswers(`BEGIN:VCALENDAR\nMETHOD:REPLY\nBEGIN:VEVENT\n${"ATTENDEE;PARTSTAT=ACCEPTED:x\n".repeat(16_000)}UID:u\nEND:VEVENT\nEND:VCALENDAR`);
+    expect(Date.now() - start).toBeLessThan(500);
   });
 });
 
@@ -299,6 +304,51 @@ describe.skipIf(!h)("the calendar", () => {
     expect(files.map((f) => expand(f).map((d) => localInput(d, NY)))).toEqual(expect.arrayContaining([["2027-03-01T10:00", "2027-03-15T10:00"], ["2027-03-22T09:00", "2027-03-29T09:00"]]));
     expect(await guest(later.id)).toEqual(["bo@y.test asked"]);
     expect(show(await of(/^Class/))).toEqual(["2027-03-01T10:00 Class", "2027-03-15T12:00 Class", "2027-03-22T09:00 Class B", "2027-03-29T09:00 Class B"]);
+  });
+
+  it("keeps the latest answer, and hears answers about times changed before anyone was invited", async () => {
+    const at = (local: string) => fromLocal(local, NY);
+    const e = await team.events.create(maria, input("Late", "2027-10-04T10:00", weekly(4)));
+    const one = await team.events.update(maria, e.id, input("Late", "2027-10-11T12:00"), { scope: "this", at: at("2027-10-11T10:00") });
+    await team.events.update(maria, e.id, input("Late", "2027-10-04T10:00", { guests: "bo@y.test", mailboxId: box }), { scope: "all", at: at("2027-10-04T10:00") });
+    await send();
+    const slot = at("2027-10-11T10:00").getTime();
+    const later = Date.now() - 60_000;
+    await answer("bo@y.test", "ACCEPTED", { slot, at: new Date(later - 30_000) });
+    await sync();
+    expect(await guest(one.id)).toEqual(["bo@y.test accepted"]);
+    await answer("bo@y.test", "ACCEPTED", { slot, at: new Date(later) });
+    await answer("bo@y.test", "DECLINED", { slot, at: new Date(later - 10_000) });
+    await sync();
+    expect(await guest(one.id)).toEqual(["bo@y.test accepted"]);
+    // Splitting it off starts the numbering again for that part.
+    const part = await team.events.update(maria, e.id, input("Late B", "2027-10-11T12:00"), { scope: "following", at: at("2027-10-11T10:00") });
+    await send();
+    await answer("bo@y.test", "DECLINED", { slot: at("2027-10-18T12:00").getTime() });
+    await sync();
+    expect(await guest(part.id, at("2027-10-18T12:00"))).toEqual(["bo@y.test declined"]);
+  });
+
+  it("keeps a removed time removed when the event moves over a clock change", async () => {
+    const at = (local: string) => fromLocal(local, NY);
+    const daily = { repeat: { freq: "daily" as const, every: 1, count: 4 } };
+    // On 14 March 2027 clocks go from 02:00 to 03:00, so 02:30 happens at 03:30.
+    for (const scope of ["all", "following"] as const) {
+      const e = await team.events.create(maria, input(`Night ${scope}`, "2027-03-12T02:30", daily));
+      await team.events.remove(maria, e.id, { scope: "this", at: at("2027-03-14T03:30") });
+      const from = scope === "all" ? "12" : "13";
+      await team.events.update(maria, e.id, input(`Night ${scope}`, `2027-03-${from}T03:30`), { scope, at: at(`2027-03-${from}T02:30`) });
+      expect(show(await of(new RegExp(`^Night ${scope}`))).map((x) => x.slice(0, 16))).toEqual([scope === "all" ? "2027-03-12T03:30" : "2027-03-12T02:30", "2027-03-13T03:30", "2027-03-15T03:30"]);
+    }
+  });
+
+  it("changes them all when every earlier time was removed", async () => {
+    const at = (local: string) => fromLocal(local, NY);
+    const e = await team.events.create(maria, input("Shrunk", "2027-11-01T10:00", weekly(3)));
+    await team.events.remove(maria, e.id, { scope: "this", at: at("2027-11-01T10:00") });
+    const now = await team.events.update(maria, e.id, input("Shrunk", "2027-11-08T11:00"), { scope: "following", at: at("2027-11-08T10:00") });
+    expect(now.id).toBe(e.id);
+    expect(show(await of(/^Shrunk/))).toEqual(["2027-11-08T11:00 Shrunk", "2027-11-15T11:00 Shrunk"]);
   });
 
   it("lets go of guests when the mailbox is removed, until another is chosen", async () => {

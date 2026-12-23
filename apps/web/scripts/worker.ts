@@ -1,5 +1,6 @@
 /**
  * Keeps mail moving: checks connected mailboxes and sends what's in the outbox.
+ * Also finishes deleting files that storage couldn't delete at the time.
  * Run it beside the web app, as a service: `pnpm --filter web worker`.
  * Several can run at once; no message is sent twice.
  */
@@ -21,7 +22,6 @@ const team = createTeam({
   db: h.db,
   // Only used to look up who to notify.
   auth: createDevAuth({ secret: need("SESSION_SECRET"), members: devMembers, allowInProduction: process.env.PLATFORM_DEV_AUTH === "allow" }),
-  // Nothing here adds or deletes files.
   billing: createMemoryBilling(),
   mail: {
     storage: createLocalStorage({ root: process.env.STORAGE_DIR ?? "./.data/files", secret: need("STORAGE_SECRET"), urlBase: "/api/files" }),
@@ -51,6 +51,7 @@ while (!stopping) {
     await team.mail.deliver();
     if (Date.now() >= nextCheck) {
       nextCheck = Date.now() + 60_000;
+      await team.files.tidy();
       await team.mail.receiveAll();
     }
   } catch (e) {

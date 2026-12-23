@@ -12,7 +12,7 @@ import { cleanFileName, sniffType, type Storage } from "@platform/storage";
 import { and, asc, desc, eq, exists, ilike, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { LIMITS, type EntityRef } from "../model";
 import { like, required, TeamError, type Core, type Tx } from "./core";
-import { channelMembers, channels, files, fileVersions, folders, type FileRow, type FileVersionRow, type FolderRow } from "./db/schema";
+import { channelMembers, channels, fileLeftovers, files, fileVersions, folders, notes, type FileRow, type FileVersionRow, type FolderRow } from "./db/schema";
 import type { createMail } from "./mail/index";
 
 export type FileSpace = "shared" | "private" | "chats";
@@ -25,6 +25,8 @@ export interface Upload {
   folderId?: string | undefined;
   /** Where it goes without a folder: "shared", "private", or a channel's ID for a file added in chat. */
   home?: string | undefined;
+  /** The note it's added in, instead: the same people can see it. */
+  noteId?: string | undefined;
 }
 
 export interface FilesDeps {
@@ -78,9 +80,9 @@ export function createFiles(core: Core, { storage, billing, mail }: FilesDeps) {
   }
 
   /** Usage is only ever reported: it never stops a file being kept or deleted. */
-  async function count(s: Session, bytes: number): Promise<boolean> {
+  async function count(workspaceId: string, bytes: number): Promise<boolean> {
     try {
-      const r = bytes >= 0 ? await billing.recordUsage(s.workspaceId, "files", "storage_bytes", bytes) : await billing.releaseUsage(s.workspaceId, "files", "storage_bytes", -bytes);
+      const r = bytes >= 0 ? await billing.recordUsage(workspaceId, "files", "storage_bytes", bytes) : await billing.releaseUsage(workspaceId, "files", "storage_bytes", -bytes);
       return r.overLimit;
     } catch (e) {
       console.error("Couldn't report storage used:", e);
@@ -94,15 +96,33 @@ export function createFiles(core: Core, { storage, billing, mail }: FilesDeps) {
     if (bytes.byteLength > LIMITS.file) throw new TeamError("invalid", `"${name}" is too big. Files can be up to ${LIMITS.file / 1_000_000} MB.`);
     const mimeType = sniffType(bytes) ?? "application/octet-stream";
     const storageKey = `team/${s.workspaceId}/${newId("obj")}`;
-    await storage.putObject(storageKey, bytes, { mimeType, size: bytes.byteLength });
-    let saved: T;
+    // Counted before anyone can see it: afterwards, someone could delete it before it had been.
+    const overLimit = await count(s.workspaceId, bytes.byteLength);
     try {
-      saved = await save({ storageKey, mimeType, size: bytes.byteLength });
+      await storage.putObject(storageKey, bytes, { mimeType, size: bytes.byteLength });
+      return { saved: await save({ storageKey, mimeType, size: bytes.byteLength }), overLimit };
     } catch (e) {
-      await storage.deleteObject(storageKey);
+      await storage.deleteObject(storageKey).catch((x: unknown) => console.error("Couldn't tidy up after a failed upload:", x));
+      await count(s.workspaceId, -bytes.byteLength);
       throw e;
     }
-    return { saved, overLimit: await count(s, bytes.byteLength) };
+  }
+
+  const leave = async (tx: Tx, s: Session, versions: FileVersionRow[]) => {
+    if (versions.length) await tx.insert(fileLeftovers).values(versions.map((v) => ({ storageKey: v.storageKey, workspaceId: s.workspaceId, size: v.size })));
+  };
+  /** Removes what deleted files left in storage. What can't be removed now stays on the list for the worker. */
+  async function tidy(keys?: string[]): Promise<void> {
+    const left = await db.select().from(fileLeftovers).where(keys ? inArray(fileLeftovers.storageKey, keys) : undefined).orderBy(asc(fileLeftovers.createdAt)).limit(1000);
+    for (const l of left)
+      try {
+        await storage.deleteObject(l.storageKey);
+        // Whoever takes it off the list is the one who counts it, so it's never counted twice.
+        const [mine] = await db.delete(fileLeftovers).where(eq(fileLeftovers.storageKey, l.storageKey)).returning();
+        if (mine) await count(l.workspaceId, -l.size);
+      } catch (e) {
+        console.error("Couldn't remove a deleted file from storage. It will be tried again:", e);
+      }
   }
 
   async function read(key: string): Promise<Uint8Array> {
@@ -113,17 +133,23 @@ export function createFiles(core: Core, { storage, billing, mail }: FilesDeps) {
     return Buffer.concat(parts);
   }
 
-  async function place(tx: Tx, s: Session, to: Pick<Upload, "folderId" | "home">): Promise<Pick<FileRow, "folderId" | "ownerId" | "channelId">> {
-    if (to.folderId) return { folderId: to.folderId, ownerId: (await mustSeeFolder(tx, s, to.folderId, "share")).ownerId, channelId: null };
-    if (!to.home || to.home === "shared") return { folderId: null, ownerId: null, channelId: null };
-    if (to.home === "private") return { folderId: null, ownerId: s.user.id, channelId: null };
+  async function place(tx: Tx, s: Session, to: Pick<Upload, "folderId" | "home" | "noteId">): Promise<Pick<FileRow, "folderId" | "ownerId" | "channelId" | "noteId">> {
+    if (to.noteId) {
+      // Held, so it can't be made private at the same moment and leave this file behind.
+      const [n] = await tx.select().from(notes).where(and(eq(notes.id, to.noteId), eq(notes.workspaceId, s.workspaceId), or(eq(notes.isPrivate, false), eq(notes.createdBy, s.user.id)))).for("share");
+      if (!n) throw new TeamError("not_found", "That note doesn't exist, or you can't see it.");
+      return { folderId: null, ownerId: n.isPrivate ? n.createdBy : null, channelId: null, noteId: n.isPrivate ? null : n.id };
+    }
+    if (to.folderId) return { folderId: to.folderId, ownerId: (await mustSeeFolder(tx, s, to.folderId, "share")).ownerId, channelId: null, noteId: null };
+    if (!to.home || to.home === "shared") return { folderId: null, ownerId: null, channelId: null, noteId: null };
+    if (to.home === "private") return { folderId: null, ownerId: s.user.id, channelId: null, noteId: null };
     const [c] = await tx
       .select()
       .from(channels)
       .where(and(eq(channels.id, to.home), eq(channels.workspaceId, s.workspaceId), or(eq(channels.type, "public"), exists(db.select({ x: sql`1` }).from(channelMembers).where(and(eq(channelMembers.channelId, channels.id), eq(channelMembers.userId, s.user.id)))))));
     if (!c) throw new TeamError("not_found", "That conversation doesn't exist, or you're not in it.");
     // Everyone can read a public channel, so its files are everyone's too.
-    return { folderId: null, ownerId: null, channelId: c.type === "public" ? null : c.id };
+    return { folderId: null, ownerId: null, channelId: c.type === "public" ? null : c.id, noteId: null };
   }
 
   async function addVersion(s: Session, id: string, bytes: Uint8Array): Promise<{ overLimit: boolean }> {
@@ -271,8 +297,9 @@ export function createFiles(core: Core, { storage, billing, mail }: FilesDeps) {
     async move(session: Session | null, id: string, to: { folderId?: string | undefined; home?: "shared" | "private" | undefined }): Promise<void> {
       const s = core.allow(session, "editor");
       await db.transaction(async (tx) => {
-        const f = await lock(tx, s, id);
+        // The folder first, as moving and deleting folders do: the other way round, each could wait for the other.
         const next = await place(tx, s, to);
+        const f = await lock(tx, s, id);
         // Out of a private conversation counts too: it wasn't only this person's to share.
         if (f.channelId || (!f.ownerId && next.ownerId)) mayHide(s, [f]);
         const before = await audience(tx, f);
@@ -288,13 +315,13 @@ export function createFiles(core: Core, { storage, billing, mail }: FilesDeps) {
         const f = await lock(tx, s, id);
         allowRemove(s, [f]);
         const versions = await tx.select().from(fileVersions).where(eq(fileVersions.fileId, id));
+        await leave(tx, s, versions);
         await core.forget(tx, "file", [id]);
         await tx.delete(files).where(eq(files.id, id));
         await core.emit(tx, s, "files", id, await audience(tx, f));
         return versions;
       });
-      for (const v of gone) await storage.deleteObject(v.storageKey);
-      await count(s, -gone.reduce((n, v) => n + v.size, 0));
+      if (gone.length) await tidy(gone.map((v) => v.storageKey));
     },
 
     async createFolder(session: Session | null, input: { name: string; parentId?: string | undefined; isPrivate?: boolean | undefined }): Promise<FolderRow> {
@@ -350,15 +377,18 @@ export function createFiles(core: Core, { storage, billing, mail }: FilesDeps) {
         allowRemove(s, [...all, ...inside]);
         const fileIds = inside.map((f) => f.id);
         const versions = fileIds.length ? await tx.select().from(fileVersions).where(inArray(fileVersions.fileId, fileIds)) : [];
+        await leave(tx, s, versions);
         await core.forget(tx, "file", fileIds);
         if (fileIds.length) await tx.delete(files).where(inArray(files.id, fileIds));
         await tx.delete(folders).where(inArray(folders.id, ids));
         await core.emit(tx, s, "files", undefined, folder.ownerId ? [folder.ownerId] : undefined);
         return versions;
       });
-      for (const v of gone) await storage.deleteObject(v.storageKey);
-      await count(s, -gone.reduce((n, v) => n + v.size, 0));
+      if (gone.length) await tidy(gone.map((v) => v.storageKey));
     },
+
+    /** For the worker: finishes deletions that storage didn't manage at the time. */
+    tidy: () => tidy(),
 
     /** Bytes the workspace's files take up, every version included. */
     async used(session: Session | null): Promise<number> {

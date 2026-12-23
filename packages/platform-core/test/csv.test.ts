@@ -3,7 +3,11 @@ import { csvText, parseCsv, toCsv } from "../src/index";
 
 describe("CSV", () => {
   it("comes back as it went out", () => {
-    const rows = [["Name", "Notes"], ["=1+1", 'say "hi", then\r\nleave'], ["-5", "@home"], ["é🎉", " spaced "], ["+44 20", "\tx"], ["", "x"]];
+    const rows = [["Name", "Notes"], ["=1+1", 'say "hi", then\r\nleave'], ["-5", "@home"], ["é🎉", " spaced "], ["+44 20", "\tx"], ["", "x"], ["'=1", "''-5"], ["'quoted'", "a\tb"]];
+    expect(parseCsv(toCsv(rows))).toEqual(rows);
+  });
+  it("isn't fooled by other separators in a heading", () => {
+    const rows = [["Name", "a;b;c;d"], ["x", "1"]];
     expect(parseCsv(toCsv(rows))).toEqual(rows);
   });
   it("never writes a formula", () => {

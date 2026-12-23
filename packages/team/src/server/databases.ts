@@ -6,6 +6,7 @@
  * Changing a field's type rewrites every value. Whatever the new type can't say
  * exactly is kept in a text field beside it, so nothing is lost.
  */
+import { createHash } from "node:crypto";
 import type { Session } from "@platform/auth";
 import { csvText, newId, parseCsv, toCsv } from "@platform/core";
 import { and, asc, count, desc, eq, ilike, inArray, max, sql } from "drizzle-orm";
@@ -107,10 +108,10 @@ export function createDatabases(core: Core, comments: Comments) {
   }
 
   /** Links and mentions from a whole row. */
-  async function record(tx: Tx, s: Session, fields: TableField[], r: Row): Promise<string[]> {
+  async function record(tx: Tx, s: Session, fields: TableField[], r: Row, quiet = false): Promise<string[]> {
     const texts = fields.flatMap((f) => (f.type === "text" && r.data[f.id] !== undefined ? [String(r.data[f.id])] : []));
     const links = fields.flatMap((f) => (f.type === "link" && r.data[f.id] !== undefined ? [mentionToken({ label: "a link", ...pointer(String(r.data[f.id])) })] : []));
-    return core.recordText(tx, s, { kind: "row", id: r.id }, [titled(r.name), ...texts, ...links].join("\n"));
+    return core.recordText(tx, s, { kind: "row", id: r.id }, [titled(r.name), ...texts, ...links].join("\n"), undefined, quiet);
   }
   const pointsAt = (v: CellValue | undefined, f: TableField) => v !== undefined && (f.type === "link" || (f.type === "text" && findMentions(String(v)).length > 0));
 
@@ -309,10 +310,11 @@ export function createDatabases(core: Core, comments: Comments) {
 
     /**
      * Changes what kind of field it is. If some values can't be said exactly in
-     * the new kind, nothing happens until `confirmed`: it returns how many, and
-     * the text field that will keep what they were.
+     * the new kind, nothing happens until it's `confirmed`: it returns how many,
+     * the text field that will keep what they were, and what to confirm with.
+     * That stands for those exact values, so if they've changed since, it asks again.
      */
-    async changeType(session: Session | null, id: string, fieldId: string, to: string, confirmed = false): Promise<{ changed: true } | { changed: false; kept: number; filled: number; keptAs: string }> {
+    async changeType(session: Session | null, id: string, fieldId: string, to: string, confirmed?: string): Promise<{ changed: true } | { changed: false; kept: number; filled: number; keptAs: string; confirm: string }> {
       const s = core.allow(session, "editor");
       const type = checkType(to);
       return db.transaction(async (tx) => {
@@ -344,7 +346,8 @@ export function createDatabases(core: Core, comments: Comments) {
         if (lossy.length) {
           let keptAs = `${f.name.slice(0, 60)} (before)`;
           for (let n = 2; d.fields.some((x) => x.name.toLowerCase() === keptAs.toLowerCase()); n++) keptAs = `${f.name.slice(0, 60)} (before ${n})`;
-          if (!confirmed) return { changed: false, kept: lossy.length, filled: rows.length, keptAs };
+          const confirm = createHash("sha256").update(JSON.stringify([f, type, keptAs, rows.length, lossy.map((p) => [p.r.id, p.was])])).digest("hex").slice(0, 32);
+          if (confirmed !== confirm) return { changed: false, kept: lossy.length, filled: rows.length, keptAs, confirm };
           room(d.fields.length + 1);
           keep = { id: newId("fld"), name: keptAs, type: "text" };
           fields = fields.flatMap((x) => (x.id === fieldId ? [x, keep!] : [x]));
@@ -357,6 +360,8 @@ export function createDatabases(core: Core, comments: Comments) {
           return { ...p.r, data };
         });
         await save(tx, now, fields);
+        // What a row points at can change with it. Nobody new is being told anything, though.
+        for (const [i, r] of now.entries()) if (pointsAt(plan[i]!.r.data[fieldId], f) || pointsAt(r.data[fieldId], next) || (keep && pointsAt(r.data[keep.id], keep))) await record(tx, s, fields, r, true);
         await changeFields(tx, s, d, fields);
         return { changed: true };
       });
@@ -541,12 +546,14 @@ export function createDatabases(core: Core, comments: Comments) {
           let f = fields.find((x) => x.name.toLowerCase() === h.toLowerCase());
           if (!f) {
             if (!h && lines.every((l) => !l[i]?.trim())) return null;
+            room(fields.length + 1);
             fields.push((f = { id: newId("fld"), name: fieldName(fields, h || `Column ${i + 1}`), type: "text" }));
           }
           return { f, i, options: f.type === "choice" ? optionsFor(f) : null };
         });
         room(fields.length);
         const problems: string[] = [];
+        const everyone = people(s);
         const links = new Map<string, string>();
         const rows = lines.map((line, n) => {
           const data: RowData = {};
@@ -557,7 +564,7 @@ export function createDatabases(core: Core, comments: Comments) {
           for (const c of columns) {
             if (!c) continue;
             const text = line[c.i] ?? "";
-            const v = fromText(text, c.f.type, { people: people(s), option: (o) => c.options!.option(o) });
+            const v = fromText(text, c.f.type, { people: everyone, option: (o) => c.options!.option(o) });
             if (v === undefined) say(`${c.f.name}: “${text.trim().slice(0, 40)}” isn't ${{ text: "short enough", number: "a number", date: "a date like 2026-12-31", choice: "a choice that can be added", person: "one person here", checkbox: "yes or no", link: "a link from here" }[c.f.type]}.`);
             else if (v !== null) {
               data[c.f.id] = v;

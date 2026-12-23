@@ -84,7 +84,7 @@ const colourOf = (id: string) => COLOURS[[...id].reduce((n, c) => (n * 31 + c.ch
 
 const STATE: Record<SyncState, string> = { saved: "Saved", saving: "Saving…", offline: "Offline. Your changes are kept here and will be sent.", refused: "Not saved" };
 
-export function NoteEditor({ id, start, user, canEdit, attach }: { id: string; start: { seq: number; update: string | null }; user: { id: string; name: string }; canEdit: boolean; attach: "shared" | "private" }) {
+export function NoteEditor({ id, start, user, canEdit }: { id: string; start: { seq: number; update: string | null }; user: { id: string; name: string }; canEdit: boolean }) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView>(null);
   // Only what was loaded first matters: from then on the document keeps itself up to date.
@@ -161,7 +161,7 @@ export function NoteEditor({ id, start, user, canEdit, attach }: { id: string; s
   }
 
   async function attachFile(f: File) {
-    const file = await sendFile(uploadUrl(f.name, { home: attach }), f);
+    const file = await sendFile(uploadUrl(f.name, { note: id }), f);
     const v = view.current!;
     const at = v.state.selection.main.head;
     const insert = `${mentionToken({ label: file.name, kind: "file", id: file.id })} `;

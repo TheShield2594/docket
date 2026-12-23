@@ -7,7 +7,7 @@ import type { Session } from "@platform/auth";
 import { newId } from "@platform/core";
 import { and, asc, desc, eq, gt, ilike, inArray, isNotNull, isNull, lt, ne, or, sql } from "drizzle-orm";
 import { LIMITS, type EntityRef } from "../model";
-import { describeRule, fromRule, repeatProblem, times, toRule, type Repeat } from "../repeat";
+import { describeRule, fromRule, repeatProblem, times, toRule, wallTimes, type Repeat } from "../repeat";
 import { outsideText } from "../text/index";
 import { dayOf, fromWallClock, validZone, wallClock } from "../time";
 import { like, optional, required, TeamError, type Core, type Tx } from "./core";
@@ -205,6 +205,8 @@ export function createEvents(core: Core, mail: Invitations) {
       // Nobody has an invitation from this mailbox yet, so to them it's a new event.
       box = await sendingBox(tx, s, input.mailboxId);
       [main] = (await tx.update(events).set({ mailboxId: box.id, uid: `${newId("evt").toLowerCase()}@docket`, sequence: 0, movedSequence: 0 }).where(eq(events.id, main.id)).returning()) as [EventRow];
+      // Changes are numbered from nothing again, for times changed on their own too, or answers about them would look old.
+      await tx.update(events).set({ uid: main.uid, sequence: 0, movedSequence: 0 }).where(eq(events.seriesId, main.id));
       await tx.delete(eventGuests).where(eq(eventGuests.eventId, main.id));
     }
     const before = hadBox ? had : [];
@@ -249,15 +251,21 @@ export function createEvents(core: Core, mail: Invitations) {
       const follow = <K extends "title" | "body" | "location" | "attendees">(k: K) => (JSON.stringify(o[k]) === JSON.stringify(from[k]) ? { [k]: to[k] } : {});
       await tx
         .update(events)
-        .set({ seriesId: to.id, slot, tz: to.tz, uid: to.uid, ...(inPlace ? { startsAt: slot, endsAt: new Date(slot.getTime() + length(to)) } : {}), ...follow("title"), ...follow("body"), ...follow("location"), ...follow("attendees") })
+        .set({ seriesId: to.id, slot, tz: to.tz, uid: to.uid, ...(to.uid === from.uid ? {} : { sequence: 0, movedSequence: 0 }), ...(inPlace ? { startsAt: slot, endsAt: new Date(slot.getTime() + length(to)) } : {}), ...follow("title"), ...follow("body"), ...follow("location"), ...follow("attendees") })
         .where(eq(events.id, o.id));
     }
   }
 
-  /** How far a time moved on the clock, applied to any other time of the same event. */
-  function shifter(from: EventRow, slot: Date, to: Date, tz: string) {
-    const by = wallClock(to.getTime(), tz) - wallClock(slot.getTime(), from.tz);
-    return (d: Date) => new Date(fromWallClock(wallClock(d.getTime(), from.tz) + by, tz));
+  /**
+   * How far a time moved on the clock, applied to any other time of the same event.
+   * Each goes by the clock time the rule means, not the later one it has on a day
+   * when the clocks skip it. `anew` is for when `to` starts a rule of its own.
+   */
+  function shifter(from: EventRow, slot: Date, to: Date, tz: string, anew = false) {
+    const meant = new Map(from.rule ? wallTimes(from.startsAt, from.tz, from.rule).map((x) => [iso(x.at), x.wall]) : []);
+    const wall = (d: Date) => meant.get(iso(d)) ?? wallClock(d.getTime(), from.tz);
+    const by = wallClock(to.getTime(), tz) - (anew ? wall(slot) : wallClock(slot.getTime(), from.tz));
+    return (d: Date) => new Date(fromWallClock(wall(d) + by, tz));
   }
 
   const same = (a: Repeat | null, b: Repeat | null) => a === b || (!!a && !!b && a.freq === b.freq && a.every === b.every && a.count === b.count && a.until === b.until);
@@ -340,7 +348,7 @@ export function createEvents(core: Core, mail: Invitations) {
     const old = fromRule(row.rule!, row.tz);
     const all = times(row.startsAt, row.tz, row.rule!);
     const left = all.filter((d) => d >= slot);
-    const shift = shifter(row, slot, set.startsAt, tz);
+    const shift = shifter(row, slot, set.startsAt, tz, true);
     let repeat = input.repeat === undefined ? old : input.repeat;
     if (same(repeat, old)) repeat = old.count ? { ...old, count: left.length } : { ...old, until: dayOf(shift(left.at(-1)!), tz) };
     const plan = ruleFor(repeat, set.startsAt, set.endsAt, tz);
@@ -397,15 +405,19 @@ export function createEvents(core: Core, mail: Invitations) {
         const one = ones.find((o) => iso(o.slot!) === iso(slot));
         const before = g.slots[iso(slot)];
         if (a.sequence < Math.max(main.movedSequence, one?.movedSequence ?? 0) || (before && before.status !== "asked" && answeredAt < new Date(before.at))) continue;
-        if ((before?.status ?? g.status) === a.status) continue;
+        // Kept even if it says the same again, so an older answer that arrives late can't replace it.
         await tx.update(eventGuests).set({ slots: { ...g.slots, [iso(slot)]: { status: a.status, at: iso(answeredAt) } } }).where(mineOnly);
+        if ((before?.status ?? g.status) === a.status) continue;
         about = one ?? main;
       } else {
         if (a.sequence < main.movedSequence || (g.answeredAt && answeredAt < g.answeredAt)) continue;
         // Times that moved on their own were asked about again. This answers those it's recent enough for.
         const kept = Object.fromEntries(Object.entries(g.slots).filter(([k, v]) => v.status !== "asked" || a.sequence < (ones.find((o) => iso(o.slot!) === k)?.movedSequence ?? 0)));
         await tx.update(eventGuests).set({ status: a.status, answeredAt, slots: kept }).where(mineOnly);
-        if (g.status === a.status) continue;
+        if (g.status === a.status) {
+          if (Object.keys(kept).length !== Object.keys(g.slots).length) await core.emit(tx, { workspaceId: box.workspaceId }, "events", main.id);
+          continue;
+        }
       }
       const system = { workspaceId: box.workspaceId };
       await core.notify(tx, system, main.createdBy, "answered", { kind: "event", id: about.id }, `${g.name || g.email} ${ANSWERS[a.status]}: ${about.title}`);
@@ -497,7 +509,7 @@ export function createEvents(core: Core, mail: Invitations) {
           const scope = main.rule ? (which.scope ?? "all") : "all";
           const one = scope === "this" ? (await changedOnes(tx, id)).find((o) => iso(o.slot!) === iso(slot)) : undefined;
           if (scope === "this") now = await changeOne(tx, s, main, slot, one, input, set, had, box);
-          else if (scope === "following" && slot > main.startsAt) now = await changeFollowing(tx, s, main, slot, input, set, had, box);
+          else if (scope === "following" && slot > slots(main)[0]!) now = await changeFollowing(tx, s, main, slot, input, set, had, box);
           else now = await changeAll(tx, s, main, slot, input, set, had, box);
           if (now.rule) to = slots(now, set.startsAt, set.startsAt)[0] ?? null;
         }

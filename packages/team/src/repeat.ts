@@ -52,12 +52,12 @@ function* walls(first: number, freq: Frequency, every: number): Generator<number
   }
 }
 
-/** When it starts each time, in order, limited to times that could matter between `from` and `to`. */
-export function times(start: Date, tz: string, rule: string, from = -Infinity, to = Infinity): Date[] {
+/** When it starts each time, with what the rule means the clock to show: not the same when clocks go forward over it. */
+export function wallTimes(start: Date, tz: string, rule: string, from = -Infinity, to = Infinity): { at: Date; wall: number }[] {
   const { freq, every, count = MAX_TIMES, until = Infinity } = parse(rule);
   const first = wallClock(start.getTime(), tz);
   const last = Math.min(until, to, start.getTime() + MAX_YEARS * 366 * DAY);
-  const out: Date[] = [];
+  const out: { at: Date; wall: number }[] = [];
   let n = 0;
   for (const wall of walls(first, freq, every)) {
     // No clock is a full day away from UTC, so this can skip the exact answer.
@@ -65,10 +65,12 @@ export function times(start: Date, tz: string, rule: string, from = -Infinity, t
     n++;
     if (wall < from - DAY) continue;
     const at = fromWallClock(wall, tz);
-    if (at >= from && at <= last) out.push(new Date(at));
+    if (at >= from && at <= last) out.push({ at: new Date(at), wall });
   }
   return out;
 }
+/** When it starts each time, in order, limited to times that could matter between `from` and `to`. */
+export const times = (start: Date, tz: string, rule: string, from?: number, to?: number): Date[] => wallTimes(start, tz, rule, from, to).map((x) => x.at);
 
 /** What's wrong with it, or null. */
 export function repeatProblem(start: Date, tz: string, r: Repeat): string | null {

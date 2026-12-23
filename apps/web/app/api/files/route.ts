@@ -10,7 +10,7 @@ export async function POST(request: Request) {
   const bytes = await readBody(request, LIMITS.file);
   if (!bytes) return json({ error: `That file is too big. Files can be up to ${LIMITS.file / 1_000_000} MB.` }, 413);
   return answer(async () => {
-    const { file, overLimit } = await team().files.upload(session, { name: q.get("name") ?? "", bytes, folderId: q.get("folder") ?? undefined, home: q.get("home") ?? undefined });
+    const { file, overLimit } = await team().files.upload(session, { name: q.get("name") ?? "", bytes, folderId: q.get("folder") ?? undefined, home: q.get("home") ?? undefined, noteId: q.get("note") ?? undefined });
     return { id: file.id, name: file.name, overLimit };
   });
 }

@@ -16,5 +16,5 @@ export async function sendFile<T = Uploaded>(url: string, file: File): Promise<T
   if (!res.ok) throw new Error(body.error ?? `“${file.name}” couldn't be uploaded.`);
   return body;
 }
-/** `where` is `folder=<id>` or `home=<shared, private or a channel's ID>`. */
+/** `where` is `folder=<id>` or `home=<shared, private or a channel's ID>` or `note=<id>`. */
 export const uploadUrl = (name: string, where: Record<string, string>): string => `/api/files?${new URLSearchParams({ name, ...where })}`;

@@ -173,8 +173,8 @@ export function createOAuth({ redirectUri, clients, fetch: send = fetch }: OAuth
       } catch {
         // No usable claims: refused just below.
       }
-      // Microsoft's sign-in name is what its mail servers know the account by.
-      const address = id === "microsoft" ? (claims.preferred_username ?? claims.email) : claims.email;
+      // Microsoft's sign-in name is what its mail servers know the account by, but it can also be a phone number.
+      const address = id === "microsoft" && /^[^\s@]+@[^\s@]+$/.test(String(claims.preferred_username)) ? claims.preferred_username : claims.email;
       if (claims.aud !== p.client.clientId || typeof address !== "string") throw new MailProblem(`${p.name} didn't say which address was signed in.`, true);
       return { ...t, refreshToken: t.refreshToken, address: address.toLowerCase() };
     },

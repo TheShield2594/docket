@@ -198,6 +198,8 @@ export const files = pgTable(
     ownerId: text("owner_id"),
     /** Added in a private channel or direct message: only the people in it can see the file. */
     channelId: text("channel_id").references(() => channels.id),
+    /** Added in this note while everyone could see it. Making the note private takes the file with it. */
+    noteId: text("note_id").references((): AnyPgColumn => notes.id, { onDelete: "set null" }),
     name: text("name").notNull(),
     /** Of the newest version, as its content shows, not as its name or sender claims. */
     mimeType: text("mime_type").notNull(),
@@ -208,7 +210,7 @@ export const files = pgTable(
     updatedBy: text("updated_by").notNull(),
     updatedAt: at("updated_at").notNull().defaultNow(),
   },
-  (t) => [index("team_files_folder_idx").on(t.workspaceId, t.folderId), index("team_files_channel_idx").on(t.channelId), check("team_files_place", sql`${t.channelId} IS NULL OR (${t.folderId} IS NULL AND ${t.ownerId} IS NULL)`)],
+  (t) => [index("team_files_folder_idx").on(t.workspaceId, t.folderId), index("team_files_channel_idx").on(t.channelId), index("team_files_note_idx").on(t.noteId), check("team_files_place", sql`${t.channelId} IS NULL OR (${t.folderId} IS NULL AND ${t.ownerId} IS NULL)`)],
 );
 
 /** Every version kept, the newest included. Each counts towards storage. */
@@ -225,6 +227,14 @@ export const fileVersions = pgTable(
   },
   (t) => [primaryKey({ columns: [t.fileId, t.number] })],
 );
+
+/** Content of deleted files that's still to be removed from storage, and stop counting. */
+export const fileLeftovers = pgTable("team_file_leftovers", {
+  storageKey: text("storage_key").primaryKey(),
+  workspaceId: workspace(),
+  size: integer("size").notNull(),
+  createdAt: created(),
+});
 
 /* ---- Mail ---- */
 

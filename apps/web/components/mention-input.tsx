@@ -61,6 +61,21 @@ export function MentionInput({ name, label, showLabel, defaultValue = "", placeh
   const [menu, setMenu] = useState<{ start: number; q: string } | null>(null);
   const [found, setFound] = useState<EntityRef[]>([]);
   const [active, setActive] = useState(0);
+  const [uploading, setUploading] = useState(false);
+  const [early, setEarly] = useState(false);
+
+  // Sending now would leave the file out. Caught on the form itself, before React hears of it.
+  useEffect(() => {
+    const form = box.current?.form;
+    if (!uploading || !form) return setEarly(false);
+    const wait = (e: Event) => {
+      e.preventDefault();
+      e.stopPropagation();
+      setEarly(true);
+    };
+    form.addEventListener("submit", wait);
+    return () => form.removeEventListener("submit", wait);
+  }, [uploading]);
 
   useEffect(() => {
     const form = box.current?.form;
@@ -182,9 +197,12 @@ export function MentionInput({ name, label, showLabel, defaultValue = "", placeh
       />
       {attach && (
         <div className="mention__attach">
-          <PickFiles onFile={attachFile} multiple className="quiet">
+          <PickFiles onFile={attachFile} onBusy={setUploading} multiple className="quiet">
             Attach files
           </PickFiles>
+          <span className="note" role="status">
+            {early && "Send it once the file is attached."}
+          </span>
         </div>
       )}
       <input type="hidden" name={name} value={toRaw(text, tokens.current)} />

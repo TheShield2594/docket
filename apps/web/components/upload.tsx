@@ -5,7 +5,7 @@ import { useRef, useState, type ReactNode } from "react";
 import { sendFile, uploadUrl, type Uploaded } from "../lib/send-file";
 
 /** A button that opens the file picker and hands over what's chosen, one file at a time. */
-export function PickFiles({ children, onFile, multiple = false, className, accept }: { children: ReactNode; onFile: (f: File) => Promise<string | void>; multiple?: boolean; className?: string; accept?: string }) {
+export function PickFiles({ children, onFile, multiple = false, className, accept, onBusy }: { children: ReactNode; onFile: (f: File) => Promise<string | void>; multiple?: boolean; className?: string; accept?: string; onBusy?: (busy: boolean) => void }) {
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState("");
   const [said, setSaid] = useState("");
@@ -26,6 +26,7 @@ export function PickFiles({ children, onFile, multiple = false, className, accep
           e.target.value = "";
           setErrors([]);
           setSaid("");
+          onBusy?.(true);
           for (const f of chosen) {
             setBusy(f.name);
             try {
@@ -35,6 +36,7 @@ export function PickFiles({ children, onFile, multiple = false, className, accep
             }
           }
           setBusy("");
+          onBusy?.(false);
         }}
       />
       <span className="note" role="status">

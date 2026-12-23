@@ -123,9 +123,9 @@ export function createCore({ db, auth }: { db: Database; auth: Auth }) {
 
   /**
    * Records what a text points at, replacing what an earlier version of it
-   * did, and notifies people newly mentioned. Returns who that was.
+   * did, and notifies people newly mentioned, unless `quiet`. Returns who that was.
    */
-  async function recordText(tx: Tx, s: Session, from: Pointer, body: string, about: Pointer = from): Promise<string[]> {
+  async function recordText(tx: Tx, s: Session, from: Pointer, body: string, about: Pointer = from, quiet = false): Promise<string[]> {
     const mine = and(eq(links.fromKind, from.kind), eq(links.fromId, from.id), eq(links.source, "mention"));
     const before = await tx.select().from(links).where(mine);
     const had = new Set(before.map((l) => `${l.toKind}:${l.toId}`));
@@ -140,7 +140,7 @@ export function createCore({ db, auth }: { db: Database; auth: Auth }) {
         .values(added.map((m) => ({ workspaceId: s.workspaceId, fromKind: from.kind, fromId: from.id, toKind: m.kind, toId: m.id, source: "mention" as const })))
         .onConflictDoNothing();
     const people = added.filter((m) => m.kind === "user").map((m) => m.id);
-    for (const id of people) await notify(tx, s, id, "mention", about, body);
+    if (!quiet) for (const id of people) await notify(tx, s, id, "mention", about, body);
     return people;
   }
 

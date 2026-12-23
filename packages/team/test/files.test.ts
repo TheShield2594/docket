@@ -87,6 +87,45 @@ describe.skipIf(!h)("files", () => {
     expect(await storage.getObject(versions[0]!.storageKey)).toBeNull();
   });
 
+  it("takes a note's files with it when it's made private", async () => {
+    const note = await team.notes.create(maria, { title: "Pay review" });
+    const add = (who: typeof maria, name: string) => team.files.upload(who, { name, bytes: bytes(name), noteId: note.id }).then((r) => r.file.id);
+    const [own, theirs, moved] = [await add(maria, "own"), await add(james, "theirs"), await add(james, "moved")];
+    await team.files.move(james, moved, { home: "shared" });
+    await team.files.get(lena, own);
+    await team.notes.setPrivate(maria, note.id, true);
+    const later = await add(maria, "later");
+    for (const id of [own, theirs, later]) {
+      await expect(team.files.content(james, id)).rejects.toMatchObject(missing);
+      await team.files.content(maria, id);
+    }
+    await team.files.content(lena, moved);
+    await expect(add(james, "sneaky")).rejects.toMatchObject(missing);
+    await team.notes.setPrivate(maria, note.id, false);
+    await expect(team.files.content(james, own)).rejects.toMatchObject(missing);
+  });
+
+  it("finishes a deletion later if storage fails, and counts it once", async () => {
+    const before = await counted();
+    const { file } = await team.files.upload(maria, { name: "stuck.txt", bytes: bytes("12345") });
+    const { storageKey } = await team.files.content(maria, file.id);
+    const real = storage.deleteObject;
+    storage.deleteObject = () => Promise.reject(new Error("storage is down"));
+    await team.files.remove(maria, file.id);
+    await expect(team.files.get(maria, file.id)).rejects.toMatchObject(missing);
+    expect(await counted()).toBe(before + 5);
+    storage.deleteObject = real;
+    await Promise.all([team.files.tidy(), team.files.tidy()]);
+    expect(await storage.getObject(storageKey)).toBeNull();
+    expect(await counted()).toBe(before);
+    // And an upload that storage refuses leaves nothing behind.
+    const put = storage.putObject;
+    storage.putObject = () => Promise.reject(new Error("storage is full"));
+    await expect(team.files.upload(maria, { name: "x", bytes: bytes("x") })).rejects.toThrow("full");
+    storage.putObject = put;
+    expect(await counted()).toBe(before);
+  });
+
   it("puts files in folders, and passes on who sees them", async () => {
     const a = await team.files.createFolder(maria, { name: "A" });
     const b = await team.files.createFolder(maria, { name: "B", parentId: a.id });
@@ -111,6 +150,12 @@ describe.skipIf(!h)("files", () => {
     await expect(team.files.removeFolder(james, a.id)).rejects.toThrow(AccessDenied);
     await team.files.removeFolder(maria, a.id);
     await expect(team.files.get(james, his.id)).rejects.toMatchObject(missing);
+  });
+
+  it("moves a file and its folder at once without a deadlock", async () => {
+    const [a, b] = await Promise.all(["A", "B"].map((name) => team.files.createFolder(maria, { name })));
+    const { file } = await team.files.upload(maria, { name: "busy.txt", bytes: bytes("x"), folderId: a!.id });
+    for (let i = 0; i < 15; i++) await Promise.all([team.files.move(maria, file.id, { folderId: a!.id }), team.files.moveFolder(maria, a!.id, i % 2 ? { home: "shared" } : { folderId: b!.id })]);
   });
 
   it("never loops folders moved into each other at once", async () => {
