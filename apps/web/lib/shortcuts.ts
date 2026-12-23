@@ -2,6 +2,27 @@
 
 export type LeaderPrefix = "go" | "create";
 
+let shortcutsOn = true;
+let pendingPrefix: LeaderPrefix | null = null;
+
+/** Whether single-key shortcuts are enabled on this device. */
+export function shortcutsEnabled(): boolean {
+  return shortcutsOn;
+}
+
+export function setShortcutsEnabled(on: boolean): void {
+  shortcutsOn = on;
+}
+
+/** Leader key waiting for its second key in the global shortcut listener. */
+export function pendingShortcutPrefix(): LeaderPrefix | null {
+  return pendingPrefix;
+}
+
+export function setPendingShortcutPrefix(prefix: LeaderPrefix | null): void {
+  pendingPrefix = prefix;
+}
+
 /** `g` then one of these opens an app. */
 export const GO_KEYS: Readonly<Record<string, string>> = {
   i: "/inbox",

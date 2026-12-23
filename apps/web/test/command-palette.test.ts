@@ -41,18 +41,31 @@ describe("command palette catalog", () => {
 });
 
 describe("command palette ranking and grouping", () => {
-  it("filters non-matches, prefers prefix matches, and keeps stable ties", () => {
+  it("prefers display-text matches and keeps server-confirmed results at a lower rank", () => {
     expect(rankResults("", hits)).toEqual([]);
-    expect(rankResults("plan", hits).map((h) => h.id)).toEqual(["t1", "n1", "th1", "t2", "m1"]);
-    expect(rankResults("ada", hits).map((h) => h.id)).toEqual(["c1", "r1", "th1"]);
-    expect(rankResults("launch", hits).map((h) => h.id)).toEqual(["t1"]);
-    expect(rankResults("zzz", hits)).toEqual([]);
+    const ranked = rankResults("plan", hits);
+    expect(ranked.slice(0, 5).map((h) => h.id)).toEqual(["t1", "n1", "th1", "t2", "m1"]);
+    expect(ranked.slice(5).map((h) => h.id)).toEqual(["c1", "r1"]);
+    expect(rankResults("ada", hits).slice(0, 3).map((h) => h.id)).toEqual(["c1", "r1", "th1"]);
+    expect(rankResults("launch", hits)[0]!.id).toBe("t1");
+    expect(rankResults("zzz", hits).map((h) => h.id)).toEqual(["t1", "t2", "n1", "th1", "m1", "c1", "r1"]);
+
+    const bodyMatch: EntityHit = { kind: "note", id: "n2", title: "Release checklist", href: "/notes/n2" };
+    expect(rankResults("rotation", [bodyMatch]).map((h) => h.id)).toEqual(["n2"]);
   });
 
   it("groups results by kind in a stable order and preserves row detail", () => {
     const groups = groupResults("plan", hits);
-    expect(groups.map((g) => g.label)).toEqual(["Tasks", "Notes", "Mail", "Messages"]);
-    expect(flattenGroups(groups).map((i) => i.key)).toEqual(["task:t1", "task:t2", "note:n1", "thread:th1", "message:m1"]);
+    expect(groups.map((g) => g.label)).toEqual(["Tasks", "Notes", "Mail", "Messages", "Contacts", "Docket responses"]);
+    expect(flattenGroups(groups).map((i) => i.key)).toEqual([
+      "task:t1",
+      "task:t2",
+      "note:n1",
+      "thread:th1",
+      "message:m1",
+      "contact:c1",
+      "response:r1",
+    ]);
     expect(flattenGroups(groups)[1]).toMatchObject({ kind: "task", title: "Review plan", done: true, detail: "T-2 · Done" });
   });
 
@@ -66,9 +79,9 @@ describe("command palette ranking and grouping", () => {
 
   it("puts grouped search results before matching commands and appends a query-specific task", () => {
     const groups = buildPaletteGroups("launch", hits);
-    expect(groups.map((g) => g.label)).toEqual(["Tasks", "Create"]);
     expect(groups[0]!.items[0]).toMatchObject({ key: "task:t1", title: "Plan launch" });
-    expect(groups[1]!.items[0]).toMatchObject({ key: "create-task-query", title: "New task “launch”", href: "/tasks/new?title=launch" });
+    const create = groups.find((g) => g.label === "Create")!;
+    expect(create.items[0]).toMatchObject({ key: "create-task-query", title: "New task “launch”", href: "/tasks/new?title=launch" });
   });
 
   it("filters commands by label, keywords and href while preserving create-task title", () => {

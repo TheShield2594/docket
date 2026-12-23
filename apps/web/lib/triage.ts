@@ -4,6 +4,9 @@ import type { TriageAction, TriageActionState } from "./triage-types";
 export type { TriageAction, TriageActionState };
 
 export function triageAction(key: string, state: TriageActionState): TriageAction | null {
+  // Single-character shortcuts respect the device preference; Enter and Escape
+  // remain native activation and selection dismissal.
+  if (state.keysOn === false && key.length === 1) return null;
   switch (key) {
     case "j":
       return state.hasRows ? "next" : null;
@@ -25,6 +28,54 @@ export function triageAction(key: string, state: TriageActionState): TriageActio
     default:
       return null;
   }
+}
+
+const INTERACTIVE_ROLES = [
+  "button",
+  "link",
+  "checkbox",
+  "menuitem",
+  "menuitemcheckbox",
+  "menuitemradio",
+  "option",
+  "radio",
+  "switch",
+  "tab",
+] as const;
+
+const INTERACTIVE_TAGS = new Set(["BUTTON", "INPUT", "SELECT", "TEXTAREA", "SUMMARY"]);
+
+const INTERACTIVE_SELECTOR = [
+  "button",
+  "a[href]",
+  "area[href]",
+  "summary",
+  "input",
+  "select",
+  "textarea",
+  "label",
+  ...INTERACTIVE_ROLES.map((role) => `[role=${role}]`),
+].join(", ");
+
+/** Minimal element shape accepted by the native-activation guard. */
+export interface InteractiveTargetLike {
+  tagName?: string | undefined;
+  getAttribute?: ((name: string) => string | null) | undefined;
+  closest?: ((selector: string) => unknown) | undefined;
+}
+
+/** Whether Enter here should activate the focused native control instead of triage. */
+export function isInteractiveTarget(target: InteractiveTargetLike | null | undefined): boolean {
+  if (!target) return false;
+  if (typeof target.closest === "function" && target.closest(INTERACTIVE_SELECTOR)) return true;
+  const tag = target.tagName?.toUpperCase();
+  if (tag && INTERACTIVE_TAGS.has(tag)) return true;
+  if (tag === "A" || tag === "AREA") {
+    const href = typeof target.getAttribute === "function" ? target.getAttribute("href") : null;
+    if (href !== null) return true;
+  }
+  const role = typeof target.getAttribute === "function" ? target.getAttribute("role") : null;
+  return role !== null && (INTERACTIVE_ROLES as readonly string[]).includes(role);
 }
 
 export function stepActive(current: number, length: number, direction: "next" | "prev"): number {

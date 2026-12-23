@@ -8,7 +8,9 @@ import {
   GO_LABELS,
   isTypingTarget,
   matchShortcut,
-  type LeaderPrefix,
+  pendingShortcutPrefix,
+  setPendingShortcutPrefix,
+  setShortcutsEnabled,
 } from "@/lib/shortcuts";
 import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -33,29 +35,35 @@ export function Commands() {
   const dialog = useRef<HTMLDialogElement>(null);
   const help = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
-  const prefix = useRef<LeaderPrefix | null>(null);
 
   const [q, setQ] = useState("");
-  const [found, setFound] = useState<EntityHit[]>([]);
+  const [found, setFound] = useState<{ query: string; rows: EntityHit[] }>({ query: "", rows: [] });
   const [active, setActive] = useState(0);
   const [keysOn, setKeysOn] = useState(true);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string>();
 
   useEffect(() => {
-    setKeysOn(localStorage.getItem("shortcuts") !== "off");
+    const sync = () => {
+      const on = localStorage.getItem("shortcuts") !== "off";
+      setKeysOn(on);
+      setShortcutsEnabled(on);
+    };
+    sync();
+    window.addEventListener("storage", sync);
+    return () => window.removeEventListener("storage", sync);
   }, []);
 
   useEffect(() => {
     dialog.current?.close();
     help.current?.close();
-    prefix.current = null;
+    setPendingShortcutPrefix(null);
   }, [path]);
 
   const show = useCallback(() => {
     if (dialog.current?.open) return;
     setQ("");
-    setFound([]);
+    setFound({ query: "", rows: [] });
     setActive(0);
     setSearchError(undefined);
     setSearching(false);
@@ -66,7 +74,7 @@ export function Commands() {
   useEffect(() => {
     const term = q.trim();
     if (!term) {
-      setFound([]);
+      setFound({ query: "", rows: [] });
       setSearching(false);
       setSearchError(undefined);
       return;
@@ -79,15 +87,15 @@ export function Commands() {
         .then(async (response) => {
           if (!response.ok) throw new Error("search failed");
           const rows = (await response.json()) as unknown;
-          if (Array.isArray(rows)) setFound(rows as EntityHit[]);
-          else setFound([]);
+          if (stop.signal.aborted) return;
+          setFound({ query: term, rows: Array.isArray(rows) ? (rows as EntityHit[]) : [] });
         })
         .then(() => {
           if (!stop.signal.aborted) setSearching(false);
         })
         .catch((error: unknown) => {
           if ((error as { name?: string }).name === "AbortError") return;
-          setFound([]);
+          setFound({ query: "", rows: [] });
           setSearching(false);
           setSearchError("Couldn't search just now. Try again.");
         });
@@ -98,7 +106,10 @@ export function Commands() {
     };
   }, [q]);
 
-  const groups = useMemo(() => buildPaletteGroups(q, found), [q, found]);
+  const groups = useMemo(
+    () => buildPaletteGroups(q, found.query === q.trim() ? found.rows : []),
+    [q, found],
+  );
   const items = useMemo(() => flattenGroups(groups), [groups]);
   const at = items.length === 0 ? -1 : Math.min(Math.max(active, 0), items.length - 1);
   const activeItem = at >= 0 ? items[at] : undefined;
@@ -126,7 +137,8 @@ export function Commands() {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const onKey = (e: KeyboardEvent) => {
       const typing = isTypingTarget(e.target as Element | null);
-      const hadPrefix = prefix.current !== null;
+      const pending = pendingShortcutPrefix();
+      const hadPrefix = pending !== null;
       const modalOpen = Boolean(document.querySelector("dialog[open]"));
       const result = matchShortcut({
         key: e.key,
@@ -137,13 +149,13 @@ export function Commands() {
         defaultPrevented: e.defaultPrevented,
         typing,
         keysOn,
-        prefix: prefix.current,
+        prefix: pending,
       });
 
       if (result.type === "open-palette") {
         if (modalOpen && !dialog.current?.open) return;
         e.preventDefault();
-        prefix.current = null;
+        setPendingShortcutPrefix(null);
         clearTimeout(timer);
         show();
         return;
@@ -151,7 +163,7 @@ export function Commands() {
       if (result.type === "open-help") {
         if (modalOpen && !help.current?.open) return;
         e.preventDefault();
-        prefix.current = null;
+        setPendingShortcutPrefix(null);
         clearTimeout(timer);
         if (help.current?.open) help.current.close();
         else help.current?.showModal();
@@ -160,24 +172,24 @@ export function Commands() {
       if (result.type === "leader") {
         if (modalOpen) return;
         e.preventDefault();
-        prefix.current = result.prefix;
+        setPendingShortcutPrefix(result.prefix);
         clearTimeout(timer);
         timer = setTimeout(() => {
-          prefix.current = null;
+          setPendingShortcutPrefix(null);
         }, 1500);
         return;
       }
       if (result.type === "navigate") {
         if (modalOpen) return;
         e.preventDefault();
-        prefix.current = null;
+        setPendingShortcutPrefix(null);
         clearTimeout(timer);
         router.push(result.href);
         return;
       }
 
       if (hadPrefix) {
-        prefix.current = null;
+        setPendingShortcutPrefix(null);
         clearTimeout(timer);
         return;
       }
@@ -216,6 +228,7 @@ export function Commands() {
     return () => {
       document.removeEventListener("keydown", onKey);
       clearTimeout(timer);
+      setPendingShortcutPrefix(null);
     };
   }, [keysOn, router, show]);
 
@@ -353,8 +366,10 @@ export function Commands() {
             type="checkbox"
             checked={keysOn}
             onChange={(e) => {
-              setKeysOn(e.target.checked);
-              localStorage.setItem("shortcuts", e.target.checked ? "on" : "off");
+              const on = e.target.checked;
+              setKeysOn(on);
+              setShortcutsEnabled(on);
+              localStorage.setItem("shortcuts", on ? "on" : "off");
             }}
           />
           Single-key shortcuts on this device

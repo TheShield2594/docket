@@ -84,7 +84,10 @@ export function searchUrl(query: string): string {
   return `/api/search?q=${encodeURIComponent(query.trim())}`;
 }
 
-/** Search results matching the query, best match first, stable for ties. */
+/**
+ * Search results for the query, best display-text matches first. Results the
+ * server confirmed without a title/detail match stay at the bottom, stable for ties.
+ */
 export function rankResults(query: string, results: readonly EntityHit[]): EntityHit[] {
   const q = query.trim().toLowerCase();
   if (!q) return [];
@@ -102,7 +105,6 @@ export function rankResults(query: string, results: readonly EntityHit[]): Entit
       else if (tokens.every((token) => haystack.includes(token))) score = 25;
       return { result, index, score };
     })
-    .filter((entry) => entry.score > 0)
     .sort((a, b) => b.score - a.score || kindRank(a.result.kind) - kindRank(b.result.kind) || a.index - b.index)
     .map((entry) => entry.result);
 }

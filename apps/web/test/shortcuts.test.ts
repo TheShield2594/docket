@@ -6,6 +6,10 @@ import {
   GO_LABELS,
   isTypingTarget,
   matchShortcut,
+  pendingShortcutPrefix,
+  setPendingShortcutPrefix,
+  setShortcutsEnabled,
+  shortcutsEnabled,
 } from "../lib/shortcuts";
 
 describe("global keyboard shortcut parser", () => {
@@ -66,6 +70,22 @@ describe("global keyboard shortcut parser", () => {
     expect(matchShortcut({ key: "g", keysOn: true, altKey: true })).toEqual({ type: "none" });
     expect(matchShortcut({ key: "g", keysOn: false })).toEqual({ type: "none" });
     expect(matchShortcut({ key: "g", keysOn: true, shiftKey: true })).toEqual({ type: "none" });
+  });
+});
+
+describe("shared shortcut runtime state", () => {
+  it("tracks the device preference and pending leader prefix for other listeners", () => {
+    try {
+      setPendingShortcutPrefix("create");
+      expect(pendingShortcutPrefix()).toBe("create");
+      setPendingShortcutPrefix(null);
+      expect(pendingShortcutPrefix()).toBeNull();
+      setShortcutsEnabled(false);
+      expect(shortcutsEnabled()).toBe(false);
+    } finally {
+      setPendingShortcutPrefix(null);
+      setShortcutsEnabled(true);
+    }
   });
 });
 

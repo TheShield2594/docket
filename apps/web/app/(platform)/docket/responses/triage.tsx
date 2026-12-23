@@ -5,10 +5,12 @@ import {
   assignableIds,
   chooseTargets,
   closeIntent,
+  isInteractiveTarget,
   stepActive,
   toggleSelected,
   triageAction,
 } from "@/lib/triage";
+import { pendingShortcutPrefix, shortcutsEnabled } from "@/lib/shortcuts";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { assignSelectedToMe, closeSelected, reopenSelected } from "./actions";
@@ -127,7 +129,14 @@ export function TriageTable({
       )
         return;
       if (document.querySelector("dialog[open]")) return;
-      const action = triageAction(e.key, { canEdit, hasRows: rows.length > 0, hasSelection: selected.length > 0 });
+      if (pendingShortcutPrefix()) return;
+      if (e.key === "Enter" && isInteractiveTarget(target)) return;
+      const action = triageAction(e.key, {
+        canEdit,
+        hasRows: rows.length > 0,
+        hasSelection: selected.length > 0,
+        keysOn: shortcutsEnabled(),
+      });
       if (!action) return;
       e.preventDefault();
       e.stopPropagation();

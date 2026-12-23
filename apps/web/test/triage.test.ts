@@ -3,6 +3,7 @@ import {
   assignableIds,
   chooseTargets,
   closeIntent,
+  isInteractiveTarget,
   stepActive,
   toggleSelected,
   triageAction,
@@ -44,6 +45,33 @@ describe("Docket inbox triage keys", () => {
     expect(triageAction("e", viewer)).toBeNull();
     expect(triageAction("a", viewer)).toBeNull();
     expect(triageAction("z", base)).toBeNull();
+  });
+
+  it("disables single-character shortcuts when the device preference is off", () => {
+    const off = { ...base, hasSelection: true, keysOn: false };
+    for (const key of ["j", "k", "o", "x", "e", "a", "?"]) expect(triageAction(key, off)).toBeNull();
+    expect(triageAction("Enter", off)).toBe("open");
+    expect(triageAction("Escape", off)).toBe("clear");
+  });
+});
+
+describe("Docket inbox native control guard", () => {
+  it("recognises interactive controls and roles", () => {
+    expect(isInteractiveTarget({ tagName: "BUTTON" })).toBe(true);
+    expect(isInteractiveTarget({ tagName: "SUMMARY" })).toBe(true);
+    expect(isInteractiveTarget({ tagName: "A", getAttribute: (name) => (name === "href" ? "/docket/responses/r1" : null) })).toBe(true);
+    expect(isInteractiveTarget({ tagName: "DIV", getAttribute: (name) => (name === "role" ? "button" : null) })).toBe(true);
+    expect(isInteractiveTarget({ tagName: "DIV", getAttribute: (name) => (name === "role" ? "checkbox" : null) })).toBe(true);
+    expect(isInteractiveTarget({ tagName: "DIV", getAttribute: (name) => (name === "role" ? "menuitem" : null) })).toBe(true);
+    expect(isInteractiveTarget({ tagName: "SPAN", closest: (selector) => (selector.includes("a[href]") ? {} : null) })).toBe(true);
+  });
+
+  it("lets plain text, rows and href-less anchors keep Enter-to-open", () => {
+    expect(isInteractiveTarget(null)).toBe(false);
+    expect(isInteractiveTarget({ tagName: "DIV" })).toBe(false);
+    expect(isInteractiveTarget({ tagName: "TR", getAttribute: () => null })).toBe(false);
+    expect(isInteractiveTarget({ tagName: "A", getAttribute: () => null })).toBe(false);
+    expect(isInteractiveTarget({ tagName: "DIV", getAttribute: () => null, closest: () => null })).toBe(false);
   });
 });
 
