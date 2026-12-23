@@ -1,8 +1,8 @@
 # Platform
 
-Self-hosted, privacy-first small apps. This repo is the platform monorepo; its
-first module is **Docket**, a form builder where every response becomes an item
-on a docket with a status, an owner and a history.
+Self-hosted, privacy-first apps for teams: an inbox, mail, tasks, notes, chat, a
+calendar and contacts, all linked to each other and to **Docket**, a form builder
+where every response becomes an item with a status, an owner and a history.
 
 ## Layout
 
@@ -15,11 +15,17 @@ on a docket with a status, an owner and a history.
   - `src/ui/renderer`: the respondent form (React), its styles and theme helpers
   - `drizzle/`: SQL migrations (generated, committed, never edited once released)
   - `fixtures/`: example forms used in tests and docs
+- `packages/team`: `@platform/team`, the team apps
+  - `src/server`: tables and one service per app; `core.ts` holds what they share
+    (who may do what, links, mentions, notifications, search, live updates)
+  - `src/server/mail`: IMAP and SMTP, the outbox, and encryption of saved passwords
+  - `src/text`: formatting and mentions, parsed to data and never to HTML
 - `packages/platform-*`: **stand-ins** for shared platform services (`core`, `auth`,
   `billing`, `storage`, `db`). Each is an interface plus a small development
   version; the real platform replaces their insides without Docket changing.
-- `apps/web`: the Next.js host. Owner screens under `/docket`, respondent forms
-  under `/f/<slug>`, development sign-in at `/dev/sign-in`.
+- `apps/web`: the Next.js host. Team apps at `/inbox`, `/mail`, `/tasks` and so on,
+  Docket under `/docket`, respondent forms under `/f/<slug>`, development sign-in
+  at `/dev/sign-in`. `scripts/worker.ts` is the mail worker.
 - `docs/design`: design proposals and decisions
 
 ## Development
@@ -65,10 +71,22 @@ pnpm --filter web db:seed
 pnpm --filter web dev
 ```
 
-Then open http://localhost:3000, sign in as one of the seeded people, and see the
-form at http://localhost:3000/f/household-benefits.
+Then open http://localhost:3000 and sign in as one of the seeded people. The form is
+at http://localhost:3000/f/household-benefits.
 
-After changing `packages/docket/src/server/db/schema.ts`, generate a migration and commit it:
+Mail is fetched and sent by a separate process. Without it, new mail stays in the
+outbox:
+
+```bash
+pnpm --filter web worker
+```
+
+Set `MAIL_SECRET` before connecting a mailbox, and keep it: saved mail passwords
+can't be read without it. How the team apps work, and what they don't do yet, is in
+[docs/design/03-team-apps.md](docs/design/03-team-apps.md).
+
+After changing `packages/docket/src/server/db/schema.ts` (or the same file in
+`packages/team`), generate a migration and commit it:
 
 ```bash
 pnpm --filter @platform/docket db:generate
