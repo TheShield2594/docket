@@ -1,0 +1,1 @@
+ALTER TABLE "team_events" ADD COLUMN "uploads" jsonb DEFAULT '[]'::jsonb NOT NULL;

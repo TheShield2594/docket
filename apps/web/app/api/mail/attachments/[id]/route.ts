@@ -2,6 +2,7 @@ import { Readable } from "node:stream";
 import { AccessDenied } from "@platform/auth";
 import { TeamError } from "@platform/team/server";
 import { currentSession, storage, team } from "@/lib/platform";
+import { answer } from "@/lib/upload";
 
 /** Downloads a mail attachment. Never shown inline, so a file from outside can't run in someone's session. */
 export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -23,4 +24,13 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
     if (e instanceof TeamError) return new Response(e.message, { status: 404 });
     throw e;
   }
+}
+
+/** Takes back a file added to a message that wasn't sent. */
+export async function DELETE(_request: Request, { params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  return answer(async () => {
+    await team().mail.detach(await currentSession(), [id]);
+    return {};
+  });
 }

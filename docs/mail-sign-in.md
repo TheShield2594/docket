@@ -1,6 +1,6 @@
-# Signing in to Google and Microsoft mail
+# Signing in to Google and Microsoft mail and calendars
 
-People can connect a Google or Microsoft mailbox by signing in there, so this
+People can connect a Google or Microsoft mailbox or calendar by signing in there, so this
 platform never sees the password. Each provider needs an app registered by whoever
 runs the server. A provider with no details set isn't offered.
 
@@ -69,12 +69,34 @@ app and the mail worker**, and restart them.
   [on for the mailbox](https://learn.microsoft.com/en-us/exchange/clients-and-mobile-in-exchange-online/authenticated-client-smtp-submission).
   It's often off for the whole organisation, and security defaults turn it off.
 
+## Calendars
+
+Calendars use the same apps and the same client IDs and secrets as mail, but people
+connect them separately, and each sign-in asks only for what it needs. They're off until
+you've done this:
+
+1. Add a second redirect URI to each app: `https://<your platform>/api/calendar/oauth/callback`.
+2. **Google:** turn on the **Google Calendar API** in the project, and add the scope
+   `https://www.googleapis.com/auth/calendar.events`. Check in the console whether Google
+   wants to review your app for it.
+3. **Microsoft:** add the delegated Microsoft Graph permission `Calendars.ReadWrite`.
+4. Set `CALENDAR_PROVIDERS` to `google`, `microsoft` or `google,microsoft`, for both the
+   web app and the worker, and restart them. The worker does the syncing.
+
+Setting a client ID also offers mail sign-in; there's no setting for calendars alone.
+Leaving the mail permissions out of the app doesn't reliably stop it, as Microsoft can ask
+people for permissions the app doesn't list. To stop new mailboxes from being connected,
+restrict what people may consent to at the provider. For Microsoft that's a setting of each
+person's own organisation, so it only covers yours: set `MAIL_MICROSOFT_TENANT` to your
+directory's ID as well. A mailbox that's already connected keeps working until its access is
+withdrawn there.
+
 ## What's kept
 
 - The refresh token, and an access token that lasts about an hour, both encrypted with
-  `MAIL_SECRET` and tied to one mailbox, as passwords are.
+  `MAIL_SECRET` and tied to one mailbox or calendar, as passwords are.
 - If the provider withdraws access (someone removed it, changed their password, or left
   the mailbox unused for months), the mailbox says so and stops trying. **Connect again**
   puts it right and keeps the mail already here.
-- Removing a mailbox deletes its tokens here. To withdraw access at the provider too,
+- Removing a mailbox or disconnecting a calendar deletes its tokens here. To withdraw access at the provider too,
   use your Google or Microsoft account's page of connected apps.

@@ -19,9 +19,10 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
   const [first, end] = [weeks[0]![0]!, addDays(weeks.at(-1)![6]!, 1)];
   const [events, due] = await Promise.all([orNotFound(team().events.between(session, fromLocal(`${first}T00:00`, tz), fromLocal(`${end}T00:00`, tz))), team().tasks.due(session, first, end)]);
   const canEdit = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role !== "viewer";
+  const startDay = (e: { startsAt: Date; allDay: boolean }) => dayOf(e.startsAt, e.allDay ? "UTC" : tz);
   const on = (day: string) => {
     // An event that ends at midnight isn't on the next day.
-    const its = events.filter((e) => dayOf(e.startsAt, tz) <= day && dayOf(new Date(e.endsAt.getTime() - 1), tz) >= day);
+    const its = events.filter((e) => startDay(e) <= day && dayOf(new Date(e.endsAt.getTime() - 1), e.allDay ? "UTC" : tz) >= day);
     return { events: its, tasks: due.filter((t) => t.dueOn === day) };
   };
 
@@ -37,9 +38,14 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
           <Link href={`/calendar?month=${addMonths(month, 1)}`}>Later</Link>
         </nav>
         {canEdit && (
-          <Link href="/calendar/new" className="button button--primary push">
-            New event
-          </Link>
+          <>
+            <Link href="/calendar/settings" className="push">
+              Connected calendars
+            </Link>
+            <Link href="/calendar/new" className="button button--primary">
+              New event
+            </Link>
+          </>
         )}
       </header>
       <table className="cal">
@@ -77,7 +83,8 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
                       {d.events.map((e) => (
                         <li key={e.href}>
                           <Link href={e.href} className={e.attendees.includes(session.user.id) ? "cal__event is-mine" : "cal__event"}>
-                            {dayOf(e.startsAt, tz) === day && <time dateTime={e.startsAt.toISOString()}>{timeOnly(e.startsAt, tz)}</time>} {e.title}
+                            {!e.allDay && startDay(e) === day && <time dateTime={e.startsAt.toISOString()}>{timeOnly(e.startsAt, tz)}</time>} {e.title}
+                            {e.ownerId && <span className="sr-only"> (only you can see this)</span>}
                           </Link>
                         </li>
                       ))}

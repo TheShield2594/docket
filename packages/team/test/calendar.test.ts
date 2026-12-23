@@ -265,6 +265,19 @@ describe.skipIf(!h)("the calendar", () => {
     expect((await lastFor("bo@y.test")).events[0]!.component.getFirstPropertyValue("status")).toBe("CANCELLED");
   });
 
+  it("tells former guests nothing new when an event is made private", async () => {
+    const e = await team.events.create(maria, input("Review", "2027-06-01T10:00", { guests: "bo@y.test", mailboxId: box, body: "Public agenda" }));
+    await send();
+    await team.events.update(maria, e.id, input("My own", "2027-06-01T10:00", { guests: "", isPrivate: true, body: "My private worries" }));
+    await send();
+    const got = await lastFor("bo@y.test");
+    expect(got.cal.getFirstPropertyValue("method")).toBe("CANCEL");
+    expect(got.ics).toContain("Public agenda");
+    expect(post.out.filter((x) => x.raw.toString().includes("worries") || x.raw.toString().includes("My own"))).toEqual([]);
+    expect(got.ics).not.toMatch(/worries|My own/);
+    await team.events.remove(maria, e.id);
+  });
+
   it("keeps guests right through changes to a repeating event", async () => {
     const e = await team.events.create(maria, input("Class", "2027-03-01T10:00", { ...weekly(5), guests: "bo@y.test", mailboxId: box }));
     await send();

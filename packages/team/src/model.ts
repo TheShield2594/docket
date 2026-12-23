@@ -33,7 +33,7 @@ export const CONTACT_STAGE_LABEL: Record<ContactStage, string> = { lead: "Lead",
 
 export const REACTIONS = ["👍", "❤️", "🎉", "👀", "✅", "😄"] as const;
 
-export const LIMITS = { title: 200, body: 20_000, note: 500_000, noteUpdate: 1_000_000, attachment: 25_000_000, file: 100_000_000 } as const;
+export const LIMITS = { title: 200, body: 20_000, note: 500_000, noteUpdate: 1_000_000, attachment: 25_000_000, mailAttachments: 20, file: 100_000_000 } as const;
 
 /** Types shown on the page instead of only downloaded. Decided by a file's content, never by its name. */
 export const isPreviewable = (mime: string): boolean => mime === "application/pdf" || isImage(mime);

@@ -24,6 +24,7 @@ taken: no code, text or assets.
 | Thing | Who can see it |
 |---|---|
 | Tasks, contacts, events, databases, notes, public channels | Everyone in the workspace |
+| Events marked "Only me", and events from a connected calendar until they're shared | Only their owner. Not even an admin |
 | Files and folders in Shared | Everyone in the workspace |
 | Files and folders in Only me | Only the person who put them there |
 | Files attached to something private | Whoever can see that thing |
@@ -47,6 +48,11 @@ is left out.
   Unencrypted connections and invalid certificates are refused.
 - Messages are shown as text only, so remote images and tracking pixels never load.
 - Reading and archiving here change nothing in the mail account.
+- Files are attached by choosing or dropping them, up to 25 MB in a message. Until
+  the message is sent off, only the person who added a file can open it, and files never sent
+  off are removed after a day. If sending fails, they stay with the message for trying again.
+- Settings, limits and what's been checked for each provider are in
+  [mail-providers.md](../mail-providers.md).
 - Sending goes through an outbox, retried by the worker. A failure is shown on the
   message, with a way to try again.
 
@@ -59,7 +65,7 @@ is left out.
   ever downloaded, so an uploaded file can't run a script here.
 - A file attached to something is seen by the same people. If a note is made private,
   the files added in it go with it, unless they've been moved somewhere since. They
-  stay private if the note is shared again.
+  stay private if the note is shared again. Files added in an event go with it both ways.
 - Deleting is finished by the mail worker if storage fails at the time.
 - Storage counts towards the workspace's allowance. Going over is said, not refused.
 
@@ -77,6 +83,32 @@ is left out.
 - Guests are invited to every time of a repeating event, not to single ones.
 - Only people who can use the mailbox can change an event with guests. An admin can
   still delete it, but then guests aren't told.
+
+### Connected calendars
+
+People can keep their Google or Outlook calendar in step with events here. Setting it up
+is in [mail-sign-in.md](../mail-sign-in.md#calendars).
+
+- **How:** the Google Calendar API and Microsoft Graph, because both say what changed since
+  last time. CalDAV would need another way for Outlook, and a feed is one-way.
+- **What:** the main calendar, both ways, from 30 days ago to a year ahead. The worker syncs
+  about every two minutes, and sends changes made here within seconds. After a problem it
+  waits longer each time, up to an hour, or as long as the provider asks.
+- **Which side wins:** what each side changed is compared with what the calendar said last.
+  Changes to different things are both kept. If both changed the same thing, the connected
+  calendar wins. Outlook has no documented way to refuse a change based on an old version, so
+  the event is read again right before sending; an edit there in that moment can be lost. An event deleted on either side is deleted on both.
+- **Privacy:** events that come in are seen only by their owner, in pages, search, links and
+  notifications, until the owner shares them one by one. Once shared, everyone can see them
+  but only the owner can change them.
+- **Repeating events** arrive as separate events, one for each time.
+- **What can't be changed here:** other people's meetings, and the details of a Teams meeting,
+  where changing them would lose the link to join.
+- **Disconnecting** deletes the stored sign-in and the owner's private copies here. Shared
+  events, and any that never reached the calendar, stay as ordinary events. Nothing
+  is deleted from the calendar, but a change already on its way there may still arrive.
+
+This was tested against stand-ins for both services, not yet against real accounts.
 
 ## Databases
 
@@ -109,6 +141,43 @@ including the escaping of formulas. A response can be linked from a row.
   sorted in the app, not by PostgreSQL, which is quick enough at that size.
 - No formulas and no automation.
 
+## Search
+
+- It finds any part of a word, in any language, using PostgreSQL's `pg_trgm` indexes.
+  Full-text search was the alternative. It adds ranking and word forms, but only for
+  languages it's told about, and it doesn't find parts of words, references or addresses.
+- Who may see what is part of each query, never a filter afterwards.
+- `pg_trgm` comes with PostgreSQL (the `postgresql-contrib` package on some systems, and in
+  the official Docker image). Since version 13 the database's owner can add it without
+  being a superuser, so the migration does. If a host doesn't allow that, an administrator
+  runs `CREATE EXTENSION pg_trgm;` once first.
+- One or two letters can't use an index, so those searches still read everything.
+- In mail, the newest 500 matching messages are read first. If there are more, an index finds
+  the few newer conversations those leave out.
+
+The target is 200 ms at worst for three letters or more. Measured with 100,000 mails,
+100,000 chat messages, 20,000 each of tasks, contacts and events, and 5,000 long notes, on
+a 4-core machine (the middle of five tries, in ms):
+
+| Searching for | Everywhere, before | after | Mail, before | after |
+|---|---|---|---|---|
+| a word in one mail | 793 | 17 | 739 | 10 |
+| a word that isn't there | 706 | 14 | 570 | 6 |
+| part of a word | 1478 | 75 | 1638 | 97 |
+| a word in one mail in fifty | not measured | 70 | not measured | 103 |
+| a word in a third of mails | 1534 | 69 | 1879 | 96 |
+| a word in nearly every mail | 1260 | 80 | 1645 | 162 |
+| two words together | 1569 | 65 | 1507 | 95 |
+| two rare letters | 1333 | 660 | 1336 | 526 |
+| two common letters | 1103 | 93 | 1339 | 204 |
+
+Sending a mail to an internal mailbox went from 25 to 28 ms, and saving a new note from 5
+to 7 ms. Indexes grew from 42 to 219 MB, beside 157 MB of tables. To measure again:
+
+```bash
+SEARCH_SPEED=1 pnpm --filter @platform/team exec vitest run test/search-speed.test.ts
+```
+
 ## Running it
 
 - Run the mail worker beside the web app (`pnpm --filter web worker`).
@@ -119,7 +188,6 @@ including the escaping of formulas. A response can be linked from a row.
 ## Not done yet
 
 - Calls and video, AI agents, and a canvas
-- Sending attachments (received ones can be downloaded, or saved to Files)
-- Syncing with Google or Outlook calendars, and answering invitations sent from them
+- Changing how an event repeats, or who outside is invited, in a connected calendar; answering
+  invitations sent from one; and calendars other than the main one of an account
 - Email or push notifications outside the app
-- Search matches text directly. It has no index, so large workspaces will need one

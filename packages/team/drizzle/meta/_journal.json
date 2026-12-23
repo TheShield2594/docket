@@ -43,6 +43,48 @@
       "when": 1798036625045,
       "tag": "0005_review_fixes",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798041544324,
+      "tag": "0006_mail_attachments",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1798041661954,
+      "tag": "0007_mail_backoff",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1798042321730,
+      "tag": "0008_search",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1798042824066,
+      "tag": "0009_calendars",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798046333546,
+      "tag": "0010_sync_holds",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1798050018782,
+      "tag": "0011_event_uploads",
+      "breakpoints": true
     }
   ]
 }

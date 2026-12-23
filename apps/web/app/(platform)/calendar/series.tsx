@@ -15,7 +15,7 @@ export interface SeriesValue {
 }
 
 /** What belongs to every time of an event: how it repeats, and who's invited. Changing just one time leaves these out. */
-export function Series({ value, repeating, boxes }: { value: SeriesValue; repeating: boolean; boxes: { id: string; address: string }[] }) {
+export function Series({ value, repeating, boxes, canInvite }: { value: SeriesValue; repeating: boolean; boxes: { id: string; address: string }[]; canInvite: boolean }) {
   const [scope, setScope] = useState(repeating ? "this" : "all");
   const [freq, setFreq] = useState<Repeat["freq"] | "">(value.repeat?.freq ?? "");
   const [stops, setStops] = useState(value.repeat?.count ? "count" : "until");
@@ -77,7 +77,7 @@ export function Series({ value, repeating, boxes }: { value: SeriesValue; repeat
               To invite people outside the workspace, <Link href="/mail/settings">connect a mailbox</Link> first.
             </p>
           ) : (
-            <>
+            <fieldset disabled={!canInvite && !value.guests} style={{ display: !canInvite && !value.guests ? "none" : "contents" }}>
               <label>
                 Guests from outside
                 <textarea name="guests" rows={2} defaultValue={value.guests} onChange={(e) => setInviting(!!e.target.value.trim())} aria-describedby="guests-note" placeholder="priya@example.org" />
@@ -98,7 +98,7 @@ export function Series({ value, repeating, boxes }: { value: SeriesValue; repeat
               <p className="note" id="guests-note">
                 One address a line. Guests get the title, time, place and details by mail{value.mailbox ? `, from ${boxes.find((b) => b.id === value.mailbox)?.address ?? "the same mailbox as before"}` : ""}. Their answers show here.
               </p>
-            </>
+            </fieldset>
           )}
       </fieldset>
     </>

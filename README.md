@@ -18,6 +18,7 @@ where every response becomes an item with a status, an owner and a history.
 - `packages/team`: `@platform/team`, the team apps
   - `src/server`: tables and one service per app; `core.ts` holds what they share
     (who may do what, links, mentions, notifications, search, live updates)
+  - `src/server/calendars`: keeping events in step with Google and Outlook calendars
   - `src/server/mail`: IMAP and SMTP, the outbox, signing in with Google and
     Microsoft, calendar invitations, and encryption of saved passwords
   - `src/text`: formatting and mentions, parsed to data and never to HTML
@@ -26,7 +27,8 @@ where every response becomes an item with a status, an owner and a history.
   version; the real platform replaces their insides without Docket changing.
 - `apps/web`: the Next.js host. Team apps at `/inbox`, `/mail`, `/tasks` and so on,
   Docket under `/docket`, respondent forms under `/f/<slug>`, development sign-in
-  at `/dev/sign-in`. `scripts/worker.ts` is the mail worker.
+  at `/dev/sign-in`. `scripts/worker.ts` is the worker for mail
+  and connected calendars.
 - `docs/design`: design proposals and decisions
 
 ## Development
@@ -58,6 +60,9 @@ The database tests connect to the server in `TEST_DATABASE_URL` (default
 per test file and drop it afterwards; the user needs permission to create
 databases. Without a reachable server they're skipped with a note.
 
+When updating a running installation, stop the old web app and worker before migrating.
+Old versions don't know about newer rules, such as events only their owner may see.
+
 To run the app with the example form:
 
 ```bash
@@ -84,7 +89,8 @@ pnpm --filter web worker
 
 Set `MAIL_SECRET` before connecting a mailbox, and keep it: saved mail passwords
 can't be read without it. To let people connect Google and Microsoft mailboxes by
-signing in there, see [docs/mail-sign-in.md](docs/mail-sign-in.md). How the team apps work, and what they don't do yet, is in
+signing in there, see [docs/mail-sign-in.md](docs/mail-sign-in.md). Settings and limits for each
+mail provider are in [docs/mail-providers.md](docs/mail-providers.md). How the team apps work, and what they don't do yet, is in
 [docs/design/03-team-apps.md](docs/design/03-team-apps.md).
 
 After changing `packages/docket/src/server/db/schema.ts` (or the same file in

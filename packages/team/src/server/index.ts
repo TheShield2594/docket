@@ -2,6 +2,7 @@
 import type { Auth } from "@platform/auth";
 import type { Billing } from "@platform/billing";
 import type { Database } from "@platform/db";
+import { createCalendars } from "./calendars/index";
 import { createChat } from "./chat";
 import { createComments } from "./comments";
 import { createContacts } from "./contacts";
@@ -10,7 +11,7 @@ import { createDatabases } from "./databases";
 import { createEvents } from "./events";
 import { createFiles } from "./files";
 import { createInbox } from "./inbox";
-import { createMail, type MailDeps } from "./mail/index";
+import { createMail, type MailDeps, type OAuthOptions } from "./mail/index";
 import { createNotes } from "./notes";
 import { createTasks } from "./tasks";
 
@@ -18,13 +19,15 @@ export interface TeamDeps {
   db: Database;
   auth: Auth;
   mail: MailDeps;
+  /** Providers whose calendars people can connect. None are offered without this. */
+  calendars?: OAuthOptions | undefined;
   /** Told how much the files take up. */
   billing: Billing;
   /** Things from other modules that can be linked, mentioned and searched. */
   entities?: EntityProvider[];
 }
 
-export function createTeam({ db, auth, mail, billing, entities = [] }: TeamDeps) {
+export function createTeam({ db, auth, mail, calendars, billing, entities = [] }: TeamDeps) {
   const core = createCore({ db, auth });
   const comments = createComments(core);
   const { service: mailService, invitations } = createMail(core, mail);
@@ -37,6 +40,7 @@ export function createTeam({ db, auth, mail, billing, entities = [] }: TeamDeps)
     contacts: createContacts(core, comments),
     databases: createDatabases(core, comments),
     events: createEvents(core, invitations),
+    calendars: createCalendars(core, { secrets: mail.secrets, oauth: calendars }),
     inbox: createInbox(core),
     search: core.search,
     linked: core.linked,
@@ -53,6 +57,7 @@ export { TeamError, type EntityProvider, type Pointer } from "./core";
 export { createLiveBus, type LiveBus } from "./live";
 export { createMailTransport, createSecretBox, MailProblem, oauthFromEnv, SIGN_IN_MINUTES, type MailboxView, type OAuthOptions, type SignInInput, type MailTransport, type MailView, type ThreadListItem, type ThreadMessage } from "./mail/index";
 export type { DatabaseItem, RowView } from "./databases";
+export type { CalendarView } from "./calendars/index";
 export type { EventItem, EventScope, GuestView } from "./events";
 export type { FileItem, FileSpace, Upload } from "./files";
 export { NOTE_FIELD } from "./notes";

@@ -4,6 +4,7 @@ import { ActionForm } from "@/components/forms";
 import { orNotFound, requireSession } from "@/lib/guard";
 import { team } from "@/lib/platform";
 import { compose } from "../actions";
+import { Attach } from "../attach";
 
 export const metadata: Metadata = { title: "New mail" };
 
@@ -55,6 +56,7 @@ export default async function NewMail({ searchParams }: { searchParams: Promise<
             Message
             <textarea name="text" rows={12} required />
           </label>
+          <Attach />
           <button className="button--primary">Send</button>
         </ActionForm>
       )}

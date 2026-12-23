@@ -102,6 +102,7 @@ export function team(): Team {
     auth: auth(),
     billing,
     mail: { storage: storage(), secrets: createSecretBox(required("MAIL_SECRET")), transport: createMailTransport(), oauth: oauthFromEnv(process.env) },
+    calendars: oauthFromEnv(process.env, "calendar"),
     entities: [
       {
         // Docket responses can be linked, mentioned and searched like anything else.
