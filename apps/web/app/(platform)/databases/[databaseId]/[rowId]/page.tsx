@@ -1,0 +1,53 @@
+import type { Metadata } from "next";
+import { ActionButton } from "@/components/forms";
+import Link from "@/components/link";
+import { Discussion, Linked } from "@/components/record";
+import { Seen } from "@/components/shell";
+import { orNotFound, requireSession } from "@/lib/guard";
+import { auth, team } from "@/lib/platform";
+import { timeZone } from "@/lib/time";
+import { markSeen } from "../../../inbox/actions";
+import { commentOnRow, deleteRow } from "../../actions";
+import { Facts } from "./facts";
+
+type Props = { params: Promise<{ databaseId: string; rowId: string }> };
+
+export async function generateMetadata({ params }: Props): Promise<Metadata> {
+  const { databaseId, rowId } = await params;
+  return { title: (await orNotFound(team().databases.row(await requireSession(), databaseId, rowId))).title };
+}
+
+export default async function RowPage({ params }: Props) {
+  const session = await requireSession();
+  const { databaseId: id, rowId } = await params;
+  const [{ database, row, title, history, linked, refs }, tz] = await Promise.all([orNotFound(team().databases.row(session, id, rowId)), timeZone()]);
+  const members = auth().listWorkspaceMembers(session.workspaceId);
+  const role = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role;
+  const canEdit = role !== "viewer";
+  return (
+    <div className="page">
+      <Seen action={markSeen.bind(null, [{ kind: "row", id: rowId }])} on={String(history.length)} />
+      <p className="crumb">
+        <Link href="/databases">Databases</Link> /{" "}
+        <Link href={`/databases/${id}`} data-hotkey="u">
+          {database.name}
+        </Link>
+      </p>
+      <h1>{title}</h1>
+      <div className="record">
+        <div className="record__main">
+          <Facts databaseId={id} rowId={rowId} name={row.name} fields={database.fields} data={row.data} refs={refs} people={members.map((m) => ({ id: m.user.id, name: m.user.name }))} canEdit={canEdit} />
+          <Discussion items={history} tz={tz} members={members} comment={commentOnRow.bind(null, id, rowId)} attach={canEdit ? "shared" : undefined} />
+        </div>
+        <aside className="record__side" aria-label="Details">
+          <Linked items={linked} />
+          {(role === "admin" || (canEdit && row.createdBy === session.user.id)) && (
+            <ActionButton action={deleteRow.bind(null, id, rowId)} className="quiet danger" confirm="Delete this row and its discussion? This can't be undone.">
+              Delete row
+            </ActionButton>
+          )}
+        </aside>
+      </div>
+    </div>
+  );
+}

@@ -24,6 +24,13 @@ export function createComments(core: Core) {
     },
   });
 
+  async function removeEvery(tx: Tx, kind: string, ids: string[]): Promise<void> {
+    if (!ids.length) return;
+    const gone = await tx.delete(comments).where(and(eq(comments.kind, kind), inArray(comments.entityId, ids))).returning({ id: comments.id });
+    await core.forget(tx, "comment", gone.map((c) => c.id));
+    await tx.delete(activity).where(and(eq(activity.kind, kind), inArray(activity.entityId, ids)));
+  }
+
   return {
     async history(s: Session, about: Pointer): Promise<HistoryItem[]> {
       const [said, changed] = await Promise.all([
@@ -49,11 +56,8 @@ export function createComments(core: Core) {
       });
     },
 
-    async removeAll(tx: Tx, about: Pointer): Promise<void> {
-      const gone = await tx.delete(comments).where(and(eq(comments.kind, about.kind), eq(comments.entityId, about.id))).returning({ id: comments.id });
-      await core.forget(tx, "comment", gone.map((c) => c.id));
-      await tx.delete(activity).where(and(eq(activity.kind, about.kind), eq(activity.entityId, about.id)));
-    },
+    removeAll: (tx: Tx, about: Pointer): Promise<void> => removeEvery(tx, about.kind, [about.id]),
+    removeEvery,
   };
 }
 export type Comments = ReturnType<typeof createComments>;

@@ -1,7 +1,7 @@
 # Platform
 
-Self-hosted, privacy-first apps for teams: an inbox, mail, tasks, notes, chat, a
-calendar and contacts, all linked to each other and to **Docket**, a form builder
+Self-hosted, privacy-first apps for teams: an inbox, mail, tasks, notes, files,
+databases, chat, a calendar and contacts, all linked to each other and to **Docket**, a form builder
 where every response becomes an item with a status, an owner and a history.
 
 ## Layout
@@ -18,7 +18,8 @@ where every response becomes an item with a status, an owner and a history.
 - `packages/team`: `@platform/team`, the team apps
   - `src/server`: tables and one service per app; `core.ts` holds what they share
     (who may do what, links, mentions, notifications, search, live updates)
-  - `src/server/mail`: IMAP and SMTP, the outbox, and encryption of saved passwords
+  - `src/server/mail`: IMAP and SMTP, the outbox, signing in with Google and
+    Microsoft, calendar invitations, and encryption of saved passwords
   - `src/text`: formatting and mentions, parsed to data and never to HTML
 - `packages/platform-*`: **stand-ins** for shared platform services (`core`, `auth`,
   `billing`, `storage`, `db`). Each is an interface plus a small development
@@ -82,7 +83,8 @@ pnpm --filter web worker
 ```
 
 Set `MAIL_SECRET` before connecting a mailbox, and keep it: saved mail passwords
-can't be read without it. How the team apps work, and what they don't do yet, is in
+can't be read without it. To let people connect Google and Microsoft mailboxes by
+signing in there, see [docs/mail-sign-in.md](docs/mail-sign-in.md). How the team apps work, and what they don't do yet, is in
 [docs/design/03-team-apps.md](docs/design/03-team-apps.md).
 
 After changing `packages/docket/src/server/db/schema.ts` (or the same file in

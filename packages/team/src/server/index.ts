@@ -6,6 +6,7 @@ import { createChat } from "./chat";
 import { createComments } from "./comments";
 import { createContacts } from "./contacts";
 import { createCore, type EntityProvider } from "./core";
+import { createDatabases } from "./databases";
 import { createEvents } from "./events";
 import { createFiles } from "./files";
 import { createInbox } from "./inbox";
@@ -34,6 +35,7 @@ export function createTeam({ db, auth, mail, billing, entities = [] }: TeamDeps)
     mail: mailService,
     files: createFiles(core, { storage: mail.storage, billing, mail: mailService }),
     contacts: createContacts(core, comments),
+    databases: createDatabases(core, comments),
     events: createEvents(core, invitations),
     inbox: createInbox(core),
     search: core.search,
@@ -50,6 +52,7 @@ export type * from "./db/schema";
 export { TeamError, type EntityProvider, type Pointer } from "./core";
 export { createLiveBus, type LiveBus } from "./live";
 export { createMailTransport, createSecretBox, MailProblem, oauthFromEnv, SIGN_IN_MINUTES, type MailboxView, type OAuthOptions, type SignInInput, type MailTransport, type MailView, type ThreadListItem, type ThreadMessage } from "./mail/index";
+export type { DatabaseItem, RowView } from "./databases";
 export type { EventItem, EventScope, GuestView } from "./events";
 export type { FileItem, FileSpace, Upload } from "./files";
 export { NOTE_FIELD } from "./notes";

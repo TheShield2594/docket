@@ -1,7 +1,7 @@
 /** Names and limits shared by the server and the browser. No Node or database imports. */
 
 /** Things that can be linked, mentioned and searched. Other modules add kinds through `EntityProvider`. */
-export const TEAM_KINDS = ["task", "note", "message", "channel", "thread", "contact", "event", "file"] as const;
+export const TEAM_KINDS = ["task", "note", "message", "channel", "thread", "contact", "event", "file", "database", "row"] as const;
 export type TeamKind = (typeof TEAM_KINDS)[number];
 
 /** What a kind is called on screen. */
@@ -40,7 +40,7 @@ export const isPreviewable = (mime: string): boolean => mime === "application/pd
 export const isImage = (mime: string): boolean => ["image/png", "image/jpeg", "image/gif", "image/webp"].includes(mime);
 
 /** What a live event is about. Events carry IDs only; pages re-read what they may see. */
-export type LiveTopic = "tasks" | "notes" | "chat" | "mail" | "events" | "contacts" | "files" | "inbox";
+export type LiveTopic = "tasks" | "notes" | "chat" | "mail" | "events" | "contacts" | "files" | "databases" | "inbox";
 export interface LiveEvent {
   topic: LiveTopic;
   id?: string | undefined;

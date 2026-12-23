@@ -1,0 +1,182 @@
+import { afterAll, describe, expect, it } from "vitest";
+import { mentionToken } from "../src/text/index";
+import { FIELD_TYPES, NAME, type CellValue, type FieldType, type TableField, type ViewConfig } from "../src/table";
+import { setup, type Setup } from "./helpers";
+
+const h = (await setup()) as Setup;
+describe.skipIf(!h)("databases", () => {
+  afterAll(() => h?.drop());
+  const { team, maria, james, lena, other } = h ?? ({} as Setup);
+  const dbs = team?.databases;
+  const view = (x: Partial<ViewConfig>): ViewConfig => ({ layout: "table", filters: [], ...x });
+  const names = async (id: string, x: Partial<ViewConfig>, who = maria) => (await dbs.open(who, id, { config: view(x) })).rows.map((r) => r.name);
+  const fieldsOf = async (id: string) => (await dbs.open(maria, id)).database.fields;
+  let id = "";
+  const f = {} as Record<FieldType, TableField>;
+  let task = "";
+
+  it("makes a table with every kind of field", async () => {
+    id = (await dbs.create(maria, "Suppliers")).id;
+    for (const type of FIELD_TYPES) f[type] = await dbs.addField(maria, id, { name: `The ${type}`, type, options: ["Big", "Small"] });
+    task = (await team.tasks.create(maria, { title: "Call them" })).id;
+    const [big, small] = f.choice.options!;
+    const row = (name: string, x: Partial<Record<FieldType, CellValue>>) => dbs.addRow(maria, id, { name, data: Object.fromEntries(Object.entries(x).map(([k, v]) => [f[k as FieldType].id, v])) });
+    await row("Acme", { text: "paper", number: 10, date: "2027-01-02", choice: small!.id, person: james.user.id, checkbox: true, link: `task:${task}` });
+    await row("Bolt", { text: "Pens", number: 9.5, date: "2026-12-31", choice: big!.id, person: maria.user.id });
+    await row("Cork", {});
+    await expect(row("x", { date: "2027-02-30" })).rejects.toThrow("real date");
+    await expect(row("x", { number: "ten" })).rejects.toThrow("isn't a number");
+    await expect(row("x", { choice: "nope" })).rejects.toThrow("from the list");
+    await expect(row("x", { person: "usr_other" })).rejects.toThrow("isn't in this workspace");
+    await expect(row("x", { link: "task:nope" })).rejects.toThrow("can't see it");
+    await expect(dbs.addField(maria, id, { name: "the TEXT", type: "text" })).rejects.toThrow("already a field");
+    await expect(dbs.addRow(lena, id, { name: "x" })).rejects.toThrow();
+    await expect(dbs.open(other, id)).rejects.toThrow("doesn't exist");
+  });
+
+  it("filters and sorts, with empty cells last", async () => {
+    const by = (type: FieldType, desc = false) => names(id, { sort: { field: f[type].id, desc } });
+    expect(await by("number")).toEqual(["Bolt", "Acme", "Cork"]);
+    expect(await by("number", true)).toEqual(["Acme", "Bolt", "Cork"]);
+    expect(await by("choice")).toEqual(["Bolt", "Acme", "Cork"]);
+    expect(await by("person")).toEqual(["Acme", "Bolt", "Cork"]);
+    const where = (type: FieldType, op: string, value?: string, who = maria) => names(id, { filters: [{ field: f[type].id, op: op as never, value }] }, who);
+    expect(await where("text", "has", "PEN")).toEqual(["Bolt"]);
+    expect(await where("number", "less", "10")).toEqual(["Bolt"]);
+    expect(await where("date", "after", "2026-12-31")).toEqual(["Acme"]);
+    expect(await where("choice", "isnt", f.choice.options![0]!.id)).toEqual(["Acme", "Cork"]);
+    expect(await where("person", "is", "me", james)).toEqual(["Acme"]);
+    expect(await where("checkbox", "empty")).toEqual(["Bolt", "Cork"]);
+    expect(await where("link", "filled")).toEqual(["Acme"]);
+    // One that makes no sense is left out, not matched against nothing.
+    expect(await where("number", "has", "1")).toHaveLength(3);
+  });
+
+  it("saves views for everyone", async () => {
+    const v = await dbs.saveView(james, id, { name: "Big ones", config: view({ layout: "board", groupBy: f.choice.id, filters: [{ field: f.number.id, op: "more", value: "9.6" }] }) });
+    const seen = await dbs.open(lena, id, { viewId: v.id });
+    expect(seen.config).toMatchObject({ layout: "board", groupBy: f.choice.id });
+    expect(seen.rows.map((r) => r.name)).toEqual(["Acme"]);
+    await expect(dbs.saveView(lena, id, { name: "x", config: view({}) })).rejects.toThrow();
+  });
+
+  it("links, mentions, finds and discusses rows", async () => {
+    const [acme] = (await dbs.open(maria, id)).rows;
+    expect((await team.tasks.get(maria, task)).linked.map((l) => l.title)).toEqual(["Acme"]);
+    expect((await team.search(lena, "paper")).map((r) => `${r.kind} ${r.title}`)).toContain("row Acme");
+    expect((await team.search(lena, "small")).map((r) => r.title)).toContain("Acme");
+    expect((await team.search(other, "paper"))).toEqual([]);
+    const chan = await team.chat.createChannel(maria, { name: "buying" });
+    await team.chat.post(maria, chan.id, `Look at ${mentionToken({ label: "Acme", kind: "row", id: acme!.id })}`);
+    await dbs.comment(lena, id, acme!.id, "Good prices");
+    const r = await dbs.row(maria, id, acme!.id);
+    expect(r.linked.map((l) => l.kind).sort()).toEqual(["message", "task"]);
+    expect(r.history.map((x) => x.type)).toEqual(["change", "comment"]);
+    const inbox = await team.inbox.list(james);
+    expect(inbox.filter((n) => n.about.title === "Acme").map((n) => n.type).sort()).toEqual(["assigned", "comment"]);
+  });
+
+  it("shows a link only to people who may see it", async () => {
+    const note = await team.notes.create(maria, { title: "Secret plan", isPrivate: true });
+    const row = await dbs.addRow(maria, id, { name: "Private", data: { [f.link.id]: `note:${note.id}` } });
+    expect((await dbs.open(maria, id)).refs[`note:${note.id}`]?.title).toBe("Secret plan");
+    expect((await dbs.open(james, id)).refs[`note:${note.id}`]).toBeUndefined();
+    expect((await dbs.exportCsv(james, id)).csv).not.toContain("Secret");
+    await dbs.changeType(maria, id, f.link.id, "text", true);
+    expect(JSON.stringify(await dbs.open(james, id))).not.toContain("Secret");
+    // And back, with the link whole.
+    await dbs.changeType(maria, id, f.link.id, "link", true);
+    expect((await dbs.row(maria, id, row.id)).refs[`note:${note.id}`]?.title).toBe("Secret plan");
+    expect((await fieldsOf(id)).some((x) => x.name.includes("before"))).toBe(false);
+    await dbs.removeRow(maria, id, row.id);
+  });
+
+  it("never loses a value when a field changes type, whatever it was and becomes", async () => {
+    const values: Partial<Record<FieldType, string[]>> = { text: ["10", "1.50", "007", "2027-01-02", "2027-1-2", "Yes", "no", "Big", " spaced", "James Reyes", "x".repeat(200), "=1+1", mentionToken({ label: "James Reyes", kind: "user", id: james.user.id }), "1e400"] };
+    for (const from of FIELD_TYPES)
+      for (const to of FIELD_TYPES.filter((t) => t !== from)) {
+        const d = (await dbs.create(maria, `${from} to ${to}`)).id;
+        const field = await dbs.addField(maria, d, { name: "V", type: from, options: ["Big", "2027-01-02", "10"] });
+        const cells: CellValue[] = { text: values.text!, number: [0, -1.5, 1e21, 1], date: ["2027-01-02"], choice: field.options?.map((o) => o.id) ?? [], person: [james.user.id], checkbox: [true], link: [`task:${task}`, `user:${james.user.id}`] }[from];
+        for (const v of cells) await dbs.addRow(maria, d, { name: "", data: { [field.id]: v } });
+        const before = (await dbs.open(maria, d)).rows;
+        const asked = await dbs.changeType(maria, d, field.id, to);
+        // Asking changes nothing.
+        if (!asked.changed) {
+          expect((await dbs.open(maria, d)).rows).toEqual(before);
+          await dbs.changeType(maria, d, field.id, to, true);
+        }
+        const now = await dbs.open(maria, d);
+        const keep = now.database.fields.find((x) => x.name === "V (before)");
+        expect(!!keep).toBe(!asked.changed);
+        const kept = now.rows.filter((r) => keep && r.data[keep.id] !== undefined);
+        if (!asked.changed) expect(kept).toHaveLength(asked.kept);
+        // Changing it back, or reading what was kept, gives every value again.
+        const again = await dbs.changeType(maria, d, field.id, from, true);
+        expect(again.changed).toBe(true);
+        const back = await dbs.open(maria, d);
+        const options = back.database.fields.find((x) => x.id === field.id)!.options;
+        const say = (v: CellValue | undefined, o: TableField["options"]) => (from === "choice" ? o?.find((x) => x.id === v)?.name : v);
+        for (const [i, r] of back.rows.entries()) {
+          const was = say(before[i]!.data[field.id], field.options);
+          const text = keep && r.data[keep.id];
+          if (text === undefined) expect(say(r.data[field.id], options), `${from} → ${to}`).toEqual(was);
+          else expect(String(text), `${from} → ${to}`).toContain(from === "person" ? james.user.id : from === "link" ? String(was).split(":")[1] : from === "checkbox" ? "Yes" : String(was));
+        }
+      }
+  });
+
+  it("asks about choices that are used, and renames them everywhere", async () => {
+    const [big, small] = f.choice.options!;
+    await expect(dbs.updateField(maria, id, f.choice.id, { name: "Size", options: [big!] })).rejects.toThrow("“Small” is chosen in 1 row");
+    await dbs.updateField(maria, id, f.choice.id, { name: "Size", options: [big!, { id: small!.id, name: "Tiny" }], add: ["Huge"] });
+    expect((await fieldsOf(id)).find((x) => x.id === f.choice.id)).toMatchObject({ name: "Size", options: [{ name: "Big" }, { id: small!.id, name: "Tiny" }, { name: "Huge" }] });
+    expect((await team.search(maria, "tiny")).map((r) => r.title)).toContain("Acme");
+    await expect(dbs.updateField(maria, id, f.choice.id, { name: "Size", add: ["big"] })).rejects.toThrow("same name");
+  });
+
+  it("exports safely, and imports what it exported", async () => {
+    await dbs.addRow(maria, id, { name: "=cmd()", data: { [f.text.id]: '@SUM(1), "quoted"\nline', [f.number.id]: -3 } });
+    const { csv, name } = await dbs.exportCsv(maria, id);
+    expect(name).toBe("suppliers.csv");
+    expect(csv).toContain("'=cmd()");
+    expect(csv).toContain(`"'@SUM(1), ""quoted""`);
+    const before = (await dbs.open(maria, id)).rows;
+    const n = before.length;
+    expect((await dbs.importCsv(maria, { id, bytes: Buffer.from(csv) })).rows).toBe(n);
+    const after = (await dbs.open(maria, id)).rows;
+    expect(after.slice(n).map((r) => [r.name, r.data])).toEqual(before.map((r) => [r.name, r.data]));
+    expect((await dbs.exportCsv(maria, id, { config: view({ filters: [{ field: NAME, op: "is", value: "bolt" }] }) })).csv.trim().split("\r\n")).toHaveLength(3);
+  });
+
+  it("imports all of a file or none of it", async () => {
+    const before = (await dbs.open(maria, id)).total;
+    const file = (x: string) => dbs.importCsv(maria, { id, bytes: Buffer.from(x) });
+    await expect(file("Name,The number,New\nA,1,x\nB,many,y")).rejects.toThrow("Nothing was imported. Row 3, The number: “many” isn't a number.");
+    await expect(file('Name,"The')).rejects.toThrow("never closed");
+    const now = await dbs.open(maria, id);
+    expect(now.total).toBe(before);
+    expect(now.database.fields.some((x) => x.name === "New")).toBe(false);
+    const made = await dbs.importCsv(maria, { name: "contacts.csv", bytes: Buffer.from("Company;City\nAcme;Leeds\nBolt;\n") });
+    const d = await dbs.open(maria, made.id);
+    expect(d.database.name).toBe("contacts");
+    expect(d.rows.map((r) => [r.name, Object.values(r.data)])).toEqual([["Acme", ["Leeds"]], ["Bolt", []]]);
+    await expect(dbs.importCsv(lena, { name: "x", bytes: Buffer.from("a\n1") })).rejects.toThrow();
+  });
+
+  it("deletes cleanly, and handles a full table", async () => {
+    await dbs.removeField(maria, id, f.link.id);
+    expect((await team.tasks.get(maria, task)).linked.filter((l) => l.detail === "Suppliers")).toEqual([]);
+    await expect(dbs.remove(james, id)).rejects.toThrow();
+    await dbs.remove(maria, id);
+    expect((await team.search(maria, "paper")).filter((r) => r.kind === "row")).toEqual([]);
+
+    const big = await dbs.importCsv(maria, { name: "Big", bytes: Buffer.from(`Name,N\n${Array.from({ length: 5000 }, (_, i) => `r${i},${i}`).join("\n")}`) });
+    const [n] = await fieldsOf(big.id);
+    const start = Date.now();
+    expect(await dbs.changeType(maria, big.id, n!.id, "number")).toEqual({ changed: true });
+    expect((await dbs.open(maria, big.id, { config: view({ sort: { field: n!.id, desc: true } }), page: 50 })).rows.at(-1)!.name).toBe("r0");
+    expect(Date.now() - start).toBeLessThan(5000);
+    await expect(dbs.addRow(maria, big.id, { name: "one more" })).rejects.toThrow("5,000 rows");
+  });
+});

@@ -1,6 +1,6 @@
 # 03: Team apps
 
-Inbox, mail, tasks, notes, chat, calendar and contacts, in one package
+Inbox, mail, tasks, notes, files, databases, chat, calendar and contacts, in one package
 (`@platform/team`) beside Docket. The idea of one linked workspace comes from
 [Macro](https://github.com/macro-inc/macro). Macro is AGPL-3.0, so only ideas were
 taken: no code, text or assets.
@@ -8,7 +8,7 @@ taken: no code, text or assets.
 ## How it fits together
 
 - **Everything can point at everything.** `@` in any text links a person, task,
-  note, message, mail thread, contact, event or form response. A mention is stored
+  note, file, database, row, message, mail thread, contact, event or form response. A mention is stored
   as `@[Label](kind:id)`; a table of links gives each page its "Linked" list, in
   both directions.
 - **Other modules join in** by registering an entity provider (how to find and
@@ -23,7 +23,9 @@ taken: no code, text or assets.
 
 | Thing | Who can see it |
 |---|---|
-| Tasks, contacts, events, notes, public channels | Everyone in the workspace |
+| Tasks, contacts, events, databases, notes, public channels | Everyone in the workspace |
+| Files and folders | Everyone in the workspace |
+| Files attached to something private | Whoever can see that thing |
 | Private notes | Only the person who made them |
 | Private channels and direct messages | Their members, admins included only if added |
 | Personal mailboxes | Only their owner |
@@ -38,12 +40,70 @@ is left out.
 
 - Connect an existing account over IMAP and SMTP, or make an internal mailbox that
   only reaches others on this platform.
-- Passwords are encrypted with `MAIL_SECRET` (AES-256-GCM, tied to the mailbox).
+- Google and Microsoft accounts connect by signing in there, once whoever runs the
+  server has [registered an app](../mail-sign-in.md). Others use a password.
+- Passwords and sign-in tokens are encrypted with `MAIL_SECRET` (AES-256-GCM, tied to the mailbox).
   Unencrypted connections and invalid certificates are refused.
 - Messages are shown as text only, so remote images and tracking pixels never load.
 - Reading and archiving here change nothing in the mail account.
 - Sending goes through an outbox, retried by the worker. A failure is shown on the
   message, with a way to try again.
+
+## Files
+
+- Files live in storage and their details in the database. Uploading a file again
+  adds a version, and older ones can be opened or restored.
+- What a file is comes from its contents, not its name. Only images, PDFs and plain
+  text are shown in the browser. Everything else, HTML and SVG included, is only
+  ever downloaded, so an uploaded file can't run a script here.
+- A file attached to something belongs to it and is seen by the same people. One
+  attached to a private note stays private if the note is shared later.
+- Storage counts towards the workspace's allowance. Going over is said, not refused.
+
+## Calendar
+
+- A repeating event is one event with a rule and an end: at most 730 times or 50
+  years. Changing or deleting can be for one time, that and later ones, or all.
+- "Every month on the 31st" skips months without one.
+- Changing how an event repeats drops changes made to single times that no longer
+  exist. The form says so first.
+- Guests outside the platform are invited by mail, in the format other calendars
+  read (iCalendar). It's sent from a connected mailbox, and answers that come back
+  to it show on the event. An answer counts only if it's from the guest's address,
+  as far as the mail server checks that.
+- Guests are invited to every time of a repeating event, not to single ones.
+- Only people who can use the mailbox can change an event with guests. An admin can
+  still delete it, but then guests aren't told.
+
+## Databases
+
+A database is a table with fields a team chooses. It's **separate from Docket's
+forms**, and doesn't reuse their field definitions or validation:
+
+- A form's response is written once, by someone outside, against a published version
+  that never changes. A row is changed all the time, by the team, against fields that
+  change too. Checks such as "required" or "at most 3" suit the first and get in the
+  way of the second.
+- `@platform/team` would have to depend on Docket, which should stay removable.
+
+What's shared is what's really the same: reading and writing CSV (`@platform/core`),
+including the escaping of formulas. A response can be linked from a row.
+
+- **Fields:** text, number, date, choice, person, checkbox and a link to anything.
+  Every row also has a name, which is what mentions and search show.
+- **Changing a field's type loses nothing.** Each value is turned into text and read
+  back as the new type. If that doesn't give exactly the same thing, the person is
+  told how many won't, and what they were is kept in a new text field beside it.
+- A choice in use can't be removed until the rows using it are changed.
+- **A link shows its title only to people who may see what it points at**, in the
+  table, in exports and in a row's history.
+- **Views** (a table or a board, with filters and sorting) are shared by everyone.
+  Filters live in the page's address until they're saved.
+- **Importing** a CSV file adds every row or none, and says which rows don't fit.
+  Columns match fields by name; new ones become text fields.
+- Limits: 5,000 rows, 50 fields, 200 choices and 50 views. Rows are filtered and
+  sorted in the app, not by PostgreSQL, which is quick enough at that size.
+- No formulas and no automation.
 
 ## Running it
 
@@ -54,9 +114,8 @@ is left out.
 
 ## Not done yet
 
-- Calls and video, AI agents, a canvas, databases, and a files app
-- Sending attachments (received ones can be downloaded)
-- Syncing with Google or Outlook calendars, repeating events and invitations by mail
-- Signing in to Gmail or Outlook with OAuth. Accounts need an app password
+- Calls and video, AI agents, and a canvas
+- Sending attachments (received ones can be downloaded, or saved to Files)
+- Syncing with Google or Outlook calendars, and answering invitations sent from them
 - Email or push notifications outside the app
 - Search matches text directly. It has no index, so large workspaces will need one

@@ -49,6 +49,18 @@ export async function seedTeam(h: DbHandle, env: { SESSION_SECRET: string; STORA
   const forms = await team.files.createFolder(maria, { name: "Printed forms" });
   await team.files.upload(maria, { name: "Phone script.txt", bytes: new TextEncoder().encode("Say your name and the team. Ask for the reference.\n"), folderId: forms.id });
 
+  const kit = await team.databases.create(maria, "Equipment");
+  const state = await team.databases.addField(maria, kit.id, { name: "State", type: "choice", options: ["Working", "Being repaired", "Lost"] });
+  const holder = await team.databases.addField(maria, kit.id, { name: "Who has it", type: "person" });
+  const cost = await team.databases.addField(maria, kit.id, { name: "Cost", type: "number" });
+  const check = await team.databases.addField(maria, kit.id, { name: "Next check", type: "date" });
+  const about = await team.databases.addField(maria, kit.id, { name: "About", type: "link" });
+  const [working, repair] = state.options!;
+  await team.databases.addRow(maria, kit.id, { name: "Front desk printer", data: { [state.id]: repair!.id, [cost.id]: 249.5, [check.id]: day(4), [about.id]: `task:${phones.id}` } });
+  await team.databases.addRow(maria, kit.id, { name: "Laptop 7", data: { [state.id]: working!.id, [holder.id]: james.user.id, [cost.id]: 780, [check.id]: day(90) } });
+  await team.databases.addRow(james, kit.id, { name: "Projector", data: { [state.id]: working!.id, [cost.id]: 420 } });
+  await team.databases.saveView(maria, kit.id, { name: "By state", config: { layout: "board", filters: [], groupBy: state.id } });
+
   const box = await team.mail.addMailbox(maria, { name: "Benefits", address: "benefits@docket.internal", shared: true });
   await team.mail.addMailbox(maria, { name: "Maria", address: "maria@docket.internal", shared: false });
   const own = await team.mail.addMailbox(james, { name: "James", address: "james@docket.internal", shared: false });

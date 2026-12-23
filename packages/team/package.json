@@ -9,6 +9,7 @@
     "./migrations": "./src/server/migrations.ts",
     "./text": "./src/text/index.ts",
     "./model": "./src/model.ts",
+    "./table": "./src/table.ts",
     "./time": "./src/time.ts",
     "./repeat": "./src/repeat.ts"
   },

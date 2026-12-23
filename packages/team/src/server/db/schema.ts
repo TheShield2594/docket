@@ -8,6 +8,7 @@
 import { sql } from "drizzle-orm";
 import { boolean, check, customType, date, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, type AnyPgColumn } from "drizzle-orm/pg-core";
 import { CONTACT_STAGES, TASK_STATUSES } from "../../model";
+import type { RowData, TableField, ViewConfig } from "../../table";
 
 const at = (name: string) => timestamp(name, { withTimezone: true, mode: "date", precision: 3 });
 const created = () => at("created_at").notNull().defaultNow();
@@ -425,6 +426,55 @@ export const eventGuests = pgTable(
   (t) => [primaryKey({ columns: [t.eventId, t.email] })],
 );
 
+/* ---- Databases ---- */
+
+/** A table people make for themselves: anything that isn't a task or a contact. */
+export const databases = pgTable(
+  "team_databases",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: workspace(),
+    name: text("name").notNull(),
+    /** In the order they're shown. Every row also has a name. */
+    fields: jsonb("fields").$type<TableField[]>().notNull().default([]),
+    createdBy: text("created_by").notNull(),
+    createdAt: created(),
+  },
+  (t) => [index("team_databases_workspace_idx").on(t.workspaceId)],
+);
+
+export const tableRows = pgTable(
+  "team_rows",
+  {
+    id: text("id").primaryKey(),
+    databaseId: text("database_id").notNull().references(() => databases.id, { onDelete: "cascade" }),
+    /** Counts up in the order rows were added. */
+    number: integer("number").notNull(),
+    name: text("name").notNull().default(""),
+    /** By field ID. Always matches the fields' types: changing one rewrites the rows. */
+    data: jsonb("data").$type<RowData>().notNull().default({}),
+    /** What search looks through. */
+    search: text("search").notNull().default(""),
+    createdBy: text("created_by").notNull(),
+    createdAt: created(),
+    updatedAt: at("updated_at").notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("team_rows_number_key").on(t.databaseId, t.number)],
+);
+
+/** A saved way of looking at a database, shared with everyone. */
+export const tableViews = pgTable(
+  "team_views",
+  {
+    id: text("id").primaryKey(),
+    databaseId: text("database_id").notNull().references(() => databases.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    config: jsonb("config").$type<ViewConfig>().notNull(),
+    createdAt: created(),
+  },
+  (t) => [index("team_views_database_idx").on(t.databaseId)],
+);
+
 /* ---- Across apps ---- */
 
 /** One thing pointing at another. Shown on both. */
@@ -487,4 +537,7 @@ export type MailAttachmentRow = typeof mailAttachments.$inferSelect;
 export type ContactRow = typeof contacts.$inferSelect;
 export type EventRow = typeof events.$inferSelect;
 export type EventGuestRow = typeof eventGuests.$inferSelect;
+export type DatabaseRow = typeof databases.$inferSelect;
+export type TableRow = typeof tableRows.$inferSelect;
+export type TableViewRow = typeof tableViews.$inferSelect;
 export type NotificationRow = typeof notifications.$inferSelect;
