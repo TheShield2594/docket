@@ -4,12 +4,13 @@ import config from "../next.config";
 describe("respondent privacy headers", () => {
   it("lock the respondent view to this server", async () => {
     const rules = await config.headers!();
-    const respondent = rules.find((r) => r.source === "/f/:path*")!;
-    const csp = respondent.headers.find((h) => h.key === "Content-Security-Policy")!.value;
-    expect(csp).toContain("default-src 'self'");
-    expect(csp).toContain("frame-ancestors 'none'");
-    // No other origin may be named anywhere in the policy.
-    expect(csp).not.toMatch(/https?:|\*/);
+    for (const source of ["/f/:path*", "/book/:path*"]) {
+      const csp = rules.find((r) => r.source === source)!.headers.find((h) => h.key === "Content-Security-Policy")!.value;
+      expect(csp).toContain("default-src 'self'");
+      expect(csp).toContain("frame-ancestors 'none'");
+      // No other origin may be named anywhere in the policy.
+      expect(csp).not.toMatch(/https?:|\*/);
+    }
   });
 
   it("send no referrer and turn off tracking APIs everywhere", async () => {
@@ -29,6 +30,6 @@ describe("respondent privacy headers", () => {
 
   it("let only this site frame its pages, and nobody frame the respondent view or a call", async () => {
     const framed = (await config.headers!()).flatMap((r) => r.headers.filter((h) => h.key === "X-Frame-Options").map((h) => [r.source, h.value]));
-    expect(framed).toEqual([["/:path*", "SAMEORIGIN"], ["/f/:path*", "DENY"], ["/call/:path*", "DENY"]]);
+    expect(framed).toEqual([["/:path*", "SAMEORIGIN"], ["/f/:path*", "DENY"], ["/book/:path*", "DENY"], ["/call/:path*", "DENY"]]);
   });
 });

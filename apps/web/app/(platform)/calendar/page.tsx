@@ -39,7 +39,10 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
         </nav>
         {canEdit && (
           <>
-            <Link href="/calendar/settings" className="push">
+            <Link href="/calendar/booking" className="push">
+              Booking pages
+            </Link>
+            <Link href="/calendar/settings">
               Connected calendars
             </Link>
             <Link href="/calendar/new" className="button button--primary">

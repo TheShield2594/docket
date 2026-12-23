@@ -18,6 +18,7 @@ where every response becomes an item with a status, an owner and a history.
 - `packages/team`: `@platform/team`, the team apps
   - `src/server`: tables and one service per app; `core.ts` holds what they share
     (who may do what, links, mentions, notifications, search, live updates)
+  - `src/booking.ts`, `src/server/bookings.ts`: public pages where people outside book a time
   - `src/server/calendars`: keeping events in step with Google and Outlook calendars
   - `src/server/calls.ts`: who may join a call, for a [LiveKit server](docs/calls.md) you run
   - `src/server/assistant`: the optional AI assistant, off until an admin turns it on

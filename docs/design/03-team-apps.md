@@ -25,6 +25,7 @@ taken: no code, text or assets.
 |---|---|
 | Tasks, contacts, events, databases, notes, public channels | Everyone in the workspace |
 | Events marked "Only me", and events from a connected calendar until they're shared | Only their owner. Not even an admin |
+| When someone can be booked | Anyone with a booking page's address: which times are open, and nothing else |
 | Files and folders in Shared | Everyone in the workspace |
 | Files and folders in Only me | Only the person who put them there |
 | Files attached to something private | Whoever can see that thing |
@@ -118,6 +119,27 @@ stopping sharing ends that at once. Each page says who can see it.
 - Guests are invited to every time of a repeating event, not to single ones.
 - Only people who can use the mailbox can change an event with guests. An admin can
   still delete it, but then guests aren't told.
+
+### Booking pages
+
+People outside can book a time at `/book/<address>` without an account. Each person sets their
+own hours, room before and after, and notice, and nobody can be booked until they have. A page
+is with one person, with whoever of several is free (who has had the fewest lately goes first),
+or with all of them at once.
+
+- **What's busy:** events they're in, events only they can see, and everything from their
+  connected calendars, as of the last sync. An all-day event takes the whole day.
+- **What the page says:** which times are open, its own title, introduction and place, and who
+  it's with unless people take turns. Never what makes a time unavailable, or that anything does.
+- A time is checked again when it's booked, and bookings for one person wait for each other, so
+  two people can't have the same one.
+- A booking is an ordinary event, so everyone in the workspace sees it, with the guest's name and
+  address. It's made and sent as the page's owner, from a mail account they've connected. The
+  guest gets an invitation with a calendar file, and answers it like any other. What they wrote is
+  shown with the event but not mailed on, so a page can't be used to send people messages.
+- One visitor can make five bookings an hour, and one address three.
+- A booking isn't copied to a connected calendar, because guests can't be invited to those from
+  here. Guests move or cancel by declining and booking again: there's no link for it yet.
 
 ### Connected calendars
 
@@ -272,6 +294,7 @@ SEARCH_SPEED=1 pnpm --filter @platform/team exec vitest run test/search-speed.te
 
 ## Not done yet
 
+- A link for guests to move a booking, and bookings copied to a connected calendar
 - Guests from outside, recording or transcripts in calls
 - Images and exports in canvases
 - Follow-up questions to the assistant, and changing a draft before approving it

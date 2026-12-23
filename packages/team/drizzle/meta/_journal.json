@@ -120,6 +120,13 @@
       "when": 1798053561686,
       "tag": "0016_assistant",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1798067776873,
+      "tag": "0017_bookings",
+      "breakpoints": true
     }
   ]
 }

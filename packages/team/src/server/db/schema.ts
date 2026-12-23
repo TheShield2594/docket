@@ -8,6 +8,7 @@
 import { PROVIDERS } from "@platform/llm/model";
 import { sql, type SQL } from "drizzle-orm";
 import { boolean, check, customType, date, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, type AnyPgColumn } from "drizzle-orm/pg-core";
+import type { BookingMode, WeekHours } from "../../booking";
 import { CONTACT_STAGES, TASK_STATUSES } from "../../model";
 import type { TaskView } from "../../tasks";
 import type { RowData, TableField, ViewConfig } from "../../table";
@@ -580,6 +581,63 @@ export const GUEST_STATUSES = ["asked", "accepted", "tentative", "declined"] as 
 export type GuestStatus = (typeof GUEST_STATUSES)[number];
 
 /** People outside the workspace, invited by mail to an event and all its times. */
+/** When someone can be booked by people outside. Nobody can be until they've set this themselves. */
+export const availability = pgTable(
+  "team_availability",
+  {
+    workspaceId: workspace(),
+    userId: text("user_id").notNull(),
+    tz: text("tz").notNull(),
+    hours: jsonb("hours").$type<WeekHours>().notNull(),
+    bufferBefore: integer("buffer_before").notNull().default(0),
+    bufferAfter: integer("buffer_after").notNull().default(0),
+    noticeHours: integer("notice_hours").notNull().default(24),
+    updatedAt: at("updated_at").notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.workspaceId, t.userId] })],
+);
+
+/** A public page where people outside book a time. */
+export const bookingPages = pgTable(
+  "team_booking_pages",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: workspace(),
+    /** Its address, `/book/<slug>`. */
+    slug: text("slug").notNull(),
+    /** Whose page it is. Events are made and invitations sent as them. */
+    ownerId: text("owner_id").notNull(),
+    title: text("title").notNull(),
+    intro: text("intro").notNull().default(""),
+    location: text("location").notNull().default(""),
+    mode: text("mode").$type<BookingMode>().notNull(),
+    hosts: jsonb("hosts").$type<string[]>().notNull(),
+    /** Minutes, in the order they're offered. */
+    durations: jsonb("durations").$type<number[]>().notNull(),
+    daysAhead: integer("days_ahead").notNull(),
+    tz: text("tz").notNull(),
+    mailboxId: text("mailbox_id").references(() => mailboxes.id, { onDelete: "set null" }),
+    isOpen: boolean("is_open").notNull().default(true),
+    createdAt: created(),
+  },
+  (t) => [uniqueIndex("team_booking_pages_slug_key").on(t.slug), index("team_booking_pages_workspace_idx").on(t.workspaceId)],
+);
+
+/** What was booked. The guest's name and address are on the event, and go with it. */
+export const bookings = pgTable(
+  "team_bookings",
+  {
+    eventId: text("event_id").primaryKey().references(() => events.id, { onDelete: "cascade" }),
+    pageId: text("page_id").references(() => bookingPages.id, { onDelete: "set null" }),
+    /** Whose turn it was, on a page where people take turns. */
+    hostId: text("host_id"),
+    /** What the guest wrote. It isn't in the event's text, which is mailed out. */
+    note: text("note").notNull().default(""),
+    createdAt: created(),
+  },
+  (t) => [index("team_bookings_page_idx").on(t.pageId, t.createdAt)],
+);
+
 export const eventGuests = pgTable(
   "team_event_guests",
   {
@@ -665,7 +723,7 @@ export const links = pgTable(
   (t) => [primaryKey({ columns: [t.fromKind, t.fromId, t.toKind, t.toId, t.source] }), index("team_links_to_idx").on(t.workspaceId, t.toKind, t.toId)],
 );
 
-export const NOTIFICATION_TYPES = ["mention", "assigned", "comment", "reply", "dm", "mail", "invited", "answered"] as const;
+export const NOTIFICATION_TYPES = ["mention", "assigned", "comment", "reply", "dm", "mail", "invited", "answered", "booked"] as const;
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
 
 export const notifications = pgTable(
@@ -776,6 +834,8 @@ export type MailAttachmentRow = typeof mailAttachments.$inferSelect;
 export type ContactRow = typeof contacts.$inferSelect;
 export type EventRow = typeof events.$inferSelect;
 export type CalendarRow = typeof calendars.$inferSelect;
+export type AvailabilityRow = typeof availability.$inferSelect;
+export type BookingPageRow = typeof bookingPages.$inferSelect;
 export type EventGuestRow = typeof eventGuests.$inferSelect;
 export type DatabaseRow = typeof databases.$inferSelect;
 export type TableRow = typeof tableRows.$inferSelect;

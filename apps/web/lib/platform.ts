@@ -188,6 +188,8 @@ export const spamGuard = {
   /** Resume links emailed, by visitor and by address, and receipts by address. */
   links: spam.createRateLimiter(),
   receipts: spam.createRateLimiter(),
+  /** Booking pages: looking, and booking, by visitor and by address. */
+  bookings: spam.createRateLimiter(),
   replay: spam.createReplayGuard(),
 };
 

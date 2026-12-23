@@ -4,6 +4,7 @@ import type { Model, ModelConfig } from "@platform/llm/model";
 import type { Billing } from "@platform/billing";
 import type { Database } from "@platform/db";
 import { createAssistant } from "./assistant/index";
+import { createBookings } from "./bookings";
 import { createCalendars } from "./calendars/index";
 import { createCalls, type CallServer } from "./calls";
 import { createChat } from "./chat";
@@ -41,6 +42,7 @@ export function createTeam({ db, auth, mail, calendars, calls: callServer, model
   const { service: mailService, invitations } = createMail(core, mail);
   const chat = createChat(core);
   const calls = createCalls(core, chat, callServer);
+  const { service: events, desk } = createEvents(core, invitations);
   const team = {
     tasks: createTasks(core, comments),
     notes: createNotes(core),
@@ -58,7 +60,8 @@ export function createTeam({ db, auth, mail, calendars, calls: callServer, model
     files: createFiles(core, { storage: mail.storage, billing, mail: mailService }),
     contacts: createContacts(core, comments),
     databases: createDatabases(core, comments),
-    events: createEvents(core, invitations),
+    events,
+    bookings: createBookings(core, desk),
     calendars: createCalendars(core, { secrets: mail.secrets, oauth: calendars }),
     inbox: createInbox(core),
     search: core.search,
@@ -77,6 +80,7 @@ export { callServerFromEnv, type CallServer } from "./calls";
 export { createLiveBus, type LiveBus } from "./live";
 export { createMailTransport, createSecretBox, MailProblem, oauthFromEnv, SIGN_IN_MINUTES, type MailboxView, type OAuthOptions, type SignInInput, type MailTransport, type MailView, type ThreadListItem, type ThreadMessage } from "./mail/index";
 export type { DatabaseItem, RowView } from "./databases";
+export type { BookingInput, BookingPageView, PublicPage } from "./bookings";
 export type { CalendarView } from "./calendars/index";
 export type { EventItem, EventScope, GuestView } from "./events";
 export type { FileItem, FileSpace, Upload } from "./files";
