@@ -177,8 +177,11 @@ export interface MailServer {
   /** TLS from the first byte; otherwise STARTTLS is required. */
   secure: boolean;
 }
+export type OAuthProviderId = "google" | "microsoft";
 export interface MailboxConfig {
   user: string;
+  /** Signed in at this provider, instead of with a password. */
+  oauth?: OAuthProviderId | undefined;
   imap: MailServer;
   smtp: MailServer;
 }
@@ -199,8 +202,13 @@ export const mailboxes = pgTable(
     /** `local` mailboxes only reach other mailboxes on this platform. */
     transport: text("transport", { enum: ["local", "imap"] }).notNull(),
     config: jsonb("config").$type<MailboxConfig>(),
-    /** The password, encrypted with MAIL_SECRET. */
+    /** The password or refresh token, encrypted with MAIL_SECRET. */
     secret: text("secret"),
+    /** A short-lived access token, encrypted the same way, for accounts signed in at their provider. */
+    accessSecret: text("access_secret"),
+    accessExpiresAt: at("access_expires_at"),
+    /** Set when the provider stops honouring the sign-in, until someone connects it again. */
+    signedOutAt: at("signed_out_at"),
     uidValidity: text("uid_validity"),
     lastUid: integer("last_uid").notNull().default(0),
     lastSyncAt: at("last_sync_at"),

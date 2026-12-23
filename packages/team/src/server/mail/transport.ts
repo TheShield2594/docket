@@ -15,12 +15,15 @@ export interface Cursor {
   lastUid: number;
 }
 
+/** How to sign in: a password, or an access token from the account's provider. */
+export type MailAuth = { password: string } | { accessToken: string };
+
 export interface MailTransport {
   /** Throws a `MailProblem` unless both servers accept the sign-in. */
-  verify(config: MailboxConfig, password: string): Promise<void>;
+  verify(config: MailboxConfig, auth: MailAuth): Promise<void>;
   /** Calls `each` for every new inbox message, oldest first. Never changes anything on the server. */
-  receive(config: MailboxConfig, password: string, cursor: Cursor, each: (m: FetchedMail, uidValidity: string) => Promise<void>): Promise<void>;
-  send(config: MailboxConfig, password: string, envelope: { from: string; to: string[] }, raw: Buffer): Promise<void>;
+  receive(config: MailboxConfig, auth: MailAuth, cursor: Cursor, each: (m: FetchedMail, uidValidity: string) => Promise<void>): Promise<void>;
+  send(config: MailboxConfig, auth: MailAuth, envelope: { from: string; to: string[] }, raw: Buffer): Promise<void>;
 }
 
 /** A failure worth showing to a person. `permanent` ones aren't tried again. */
@@ -29,6 +32,8 @@ export class MailProblem extends Error {
   constructor(
     message: string,
     readonly permanent: boolean,
+    /** The server was reached but refused the sign-in. */
+    readonly refused = false,
   ) {
     super(message);
   }
@@ -47,13 +52,13 @@ export interface TransportOptions {
 export function createMailTransport({ insecure = false }: TransportOptions = {}): MailTransport {
   const tls = insecure ? { rejectUnauthorized: false } : {};
 
-  async function imap<T>(config: MailboxConfig, password: string, run: (c: ImapFlow) => Promise<T>): Promise<T> {
+  async function imap<T>(config: MailboxConfig, auth: MailAuth, run: (c: ImapFlow) => Promise<T>): Promise<T> {
     const c = new ImapFlow({
       host: config.imap.host,
       port: config.imap.port,
       secure: config.imap.secure,
       ...(config.imap.secure || insecure ? {} : { doSTARTTLS: true }),
-      auth: { user: config.user, pass: password },
+      auth: "password" in auth ? { user: config.user, pass: auth.password } : { user: config.user, accessToken: auth.accessToken },
       logger: false,
       tls,
       connectionTimeout: TIMEOUT,
@@ -66,7 +71,7 @@ export function createMailTransport({ insecure = false }: TransportOptions = {})
       await c.connect();
     } catch (e) {
       c.close();
-      if ((e as { authenticationFailed?: boolean }).authenticationFailed) throw new MailProblem("The incoming mail server didn't accept that user name and password.", true);
+      if ((e as { authenticationFailed?: boolean }).authenticationFailed) throw new MailProblem("The incoming mail server didn't accept that sign-in.", true, true);
       throw new MailProblem("Couldn't make a secure connection to the incoming mail server.", false);
     }
     try {
@@ -76,13 +81,13 @@ export function createMailTransport({ insecure = false }: TransportOptions = {})
     }
   }
 
-  const smtp = (config: MailboxConfig, password: string) =>
+  const smtp = (config: MailboxConfig, auth: MailAuth) =>
     nodemailer.createTransport({
       host: config.smtp.host,
       port: config.smtp.port,
       secure: config.smtp.secure,
       requireTLS: !config.smtp.secure && !insecure,
-      auth: { user: config.user, pass: password },
+      auth: "password" in auth ? { user: config.user, pass: auth.password } : { type: "OAuth2", user: config.user, accessToken: auth.accessToken },
       tls,
       connectionTimeout: TIMEOUT,
       greetingTimeout: TIMEOUT,
@@ -93,15 +98,15 @@ export function createMailTransport({ insecure = false }: TransportOptions = {})
 
   function smtpProblem(e: unknown): MailProblem {
     const { code, responseCode, response } = e as { code?: string; responseCode?: number; response?: string };
-    if (code === "EAUTH") return new MailProblem("The outgoing mail server didn't accept that user name and password.", true);
+    if (code === "EAUTH" || code === "EOAUTH2") return new MailProblem("The outgoing mail server didn't accept that sign-in.", true, true);
     if (responseCode && responseCode >= 500) return new MailProblem(`The outgoing mail server refused the message: ${String(response).slice(0, 300)}`, true);
     return new MailProblem("Couldn't reach the outgoing mail server.", false);
   }
 
   return {
-    async verify(config, password) {
-      await imap(config, password, async () => {});
-      const t = smtp(config, password);
+    async verify(config, auth) {
+      await imap(config, auth, async () => {});
+      const t = smtp(config, auth);
       try {
         await t.verify();
       } catch (e) {
@@ -111,8 +116,8 @@ export function createMailTransport({ insecure = false }: TransportOptions = {})
       }
     },
 
-    receive: (config, password, cursor, each) =>
-      imap(config, password, async (c) => {
+    receive: (config, auth, cursor, each) =>
+      imap(config, auth, async (c) => {
         const lock = await c.getMailboxLock("INBOX", { readOnly: true });
         try {
           const box = c.mailbox;
@@ -144,8 +149,8 @@ export function createMailTransport({ insecure = false }: TransportOptions = {})
         }
       }),
 
-    async send(config, password, envelope, raw) {
-      const t = smtp(config, password);
+    async send(config, auth, envelope, raw) {
+      const t = smtp(config, auth);
       try {
         await t.sendMail({ envelope, raw });
       } catch (e) {
@@ -154,7 +159,7 @@ export function createMailTransport({ insecure = false }: TransportOptions = {})
         t.close();
       }
       // Keep a copy in the account's own Sent folder. The mail has gone, so a failure here doesn't matter.
-      await imap(config, password, async (c) => {
+      await imap(config, auth, async (c) => {
         const sent = (await c.list()).find((f) => f.specialUse === "\\Sent");
         if (sent) await c.append(sent.path, raw, ["\\Seen"]);
       }).catch(() => {});

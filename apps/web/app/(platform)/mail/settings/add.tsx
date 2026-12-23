@@ -4,14 +4,20 @@ import { useState } from "react";
 import { ActionForm } from "@/components/forms";
 import { addMailbox } from "../actions";
 
-export function AddMailbox({ isAdmin }: { isAdmin: boolean }) {
-  const [kind, setKind] = useState("imap");
+export function AddMailbox({ isAdmin, providers }: { isAdmin: boolean; providers: { id: string; name: string }[] }) {
+  const [kind, setKind] = useState(providers[0]?.id ?? "imap");
+  const provider = providers.find((p) => p.id === kind);
   return (
     <ActionForm action={addMailbox} className="fields">
       <fieldset>
         <legend>Kind of mailbox</legend>
+        {providers.map((p) => (
+          <label key={p.id} className="check">
+            <input type="radio" name="kind" value={p.id} checked={kind === p.id} onChange={() => setKind(p.id)} /> A {p.name} account: sign in there, with no password kept here
+          </label>
+        ))}
         <label className="check">
-          <input type="radio" name="kind" value="imap" checked={kind === "imap"} onChange={() => setKind("imap")} /> An account I already have (IMAP and SMTP)
+          <input type="radio" name="kind" value="imap" checked={kind === "imap"} onChange={() => setKind("imap")} /> {providers.length ? "Any other account" : "An account I already have"} (IMAP and SMTP)
         </label>
         <label className="check">
           <input type="radio" name="kind" value="local" checked={kind === "local"} onChange={() => setKind("local")} /> Internal: only reaches other mailboxes on this platform
@@ -22,10 +28,12 @@ export function AddMailbox({ isAdmin }: { isAdmin: boolean }) {
           Name
           <input name="name" required maxLength={80} placeholder="Front desk" autoComplete="off" />
         </label>
-        <label>
-          Email address
-          <input name="address" type="email" required maxLength={254} autoComplete="off" />
-        </label>
+        {!provider && (
+          <label>
+            Email address
+            <input name="address" type="email" required maxLength={254} autoComplete="off" />
+          </label>
+        )}
       </div>
       {isAdmin && (
         <label className="check">
@@ -73,7 +81,7 @@ export function AddMailbox({ isAdmin }: { isAdmin: boolean }) {
           </div>
         </>
       )}
-      <button className="button--primary">{kind === "imap" ? "Check and connect" : "Create"}</button>
+      <button className="button--primary">{provider ? `Continue to ${provider.name}` : kind === "imap" ? "Check and connect" : "Create"}</button>
     </ActionForm>
   );
 }

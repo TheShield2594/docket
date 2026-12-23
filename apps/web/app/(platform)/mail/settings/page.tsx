@@ -5,13 +5,15 @@ import { fullDate } from "@/lib/dates";
 import { orNotFound, requireSession } from "@/lib/guard";
 import { auth, team } from "@/lib/platform";
 import { timeZone } from "@/lib/time";
-import { removeMailbox } from "../actions";
+import { Flash } from "../../flash";
+import { reconnectMailbox, removeMailbox } from "../actions";
 import { AddMailbox } from "./add";
 
 export const metadata: Metadata = { title: "Mailboxes" };
 
-export default async function MailSettings() {
+export default async function MailSettings({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const session = await requireSession();
+  const { connected, problem } = await searchParams;
   const [boxes, tz] = await Promise.all([orNotFound(team().mail.mailboxes(session)), timeZone()]);
   const role = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role;
   return (
@@ -22,6 +24,7 @@ export default async function MailSettings() {
         </Link>
       </p>
       <h1>Mailboxes</h1>
+      <Flash notice={connected && "Connected. New mail arrives within a minute or so."} error={problem} />
       {boxes.length > 0 && (
         <ul className="rows">
           {boxes.map((b) => (
@@ -34,6 +37,11 @@ export default async function MailSettings() {
                   {b.ownerId ? "Only you" : "Shared with everyone"} · {b.transport === "local" ? "internal only" : b.lastError ?? (b.lastSyncAt ? `checked ${fullDate(b.lastSyncAt, tz)}` : "not checked yet")}
                 </span>
               </span>
+              {b.provider && (b.ownerId || role === "admin") && role !== "viewer" && (
+                <ActionButton action={reconnectMailbox.bind(null, b.id)} className={b.signedOut ? undefined : "quiet"} aria-label={`Connect again: ${b.address}`}>
+                  Connect again
+                </ActionButton>
+              )}
               {(b.ownerId || role === "admin") && role !== "viewer" && (
                 <ActionButton action={removeMailbox.bind(null, b.id)} className="quiet danger" confirm={`Remove ${b.address} and its mail from here? The mail account itself isn't touched.`}>
                   Remove
@@ -46,7 +54,7 @@ export default async function MailSettings() {
       {role !== "viewer" && (
         <section aria-labelledby="add-h">
           <h2 id="add-h">Add a mailbox</h2>
-          <AddMailbox isAdmin={role === "admin"} />
+          <AddMailbox isAdmin={role === "admin"} providers={team().mail.signInProviders()} />
         </section>
       )}
       <section aria-labelledby="how-h">

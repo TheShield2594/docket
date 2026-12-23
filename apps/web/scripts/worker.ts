@@ -6,7 +6,7 @@
 import { createDevAuth, devMembers } from "@platform/auth";
 import { connect } from "@platform/db";
 import { createLocalStorage } from "@platform/storage";
-import { createMailTransport, createSecretBox, createTeam } from "@platform/team/server";
+import { createMailTransport, createSecretBox, createTeam, oauthFromEnv } from "@platform/team/server";
 
 const need = (name: string): string => {
   const value = process.env[name];
@@ -24,6 +24,7 @@ const team = createTeam({
     storage: createLocalStorage({ root: process.env.STORAGE_DIR ?? "./.data/files", secret: need("STORAGE_SECRET"), urlBase: "/api/files" }),
     secrets: createSecretBox(need("MAIL_SECRET")),
     transport: createMailTransport(),
+    oauth: oauthFromEnv(process.env),
   },
 });
 

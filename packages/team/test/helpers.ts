@@ -6,13 +6,13 @@ import { createDevAuth, devMembers, type Member } from "@platform/auth";
 import { connect, runMigrations } from "@platform/db";
 import { createLocalStorage } from "@platform/storage";
 import pg from "pg";
-import { createSecretBox, createTeam, type MailTransport } from "../src/server";
+import { createSecretBox, createTeam, type MailTransport, type OAuthOptions } from "../src/server";
 import { teamMigrations } from "../src/server/migrations";
 
 const adminUrl = process.env.TEST_DATABASE_URL ?? "postgres://docket:docket@localhost:5432/docket_test";
 
 /** A throwaway database with the team apps on it, or null without a PostgreSQL server. */
-export async function setup(transport: MailTransport = noTransport) {
+export async function setup(transport: MailTransport = noTransport, oauth?: OAuthOptions) {
   const admin = new pg.Client({ connectionString: adminUrl });
   try {
     await admin.connect();
@@ -33,7 +33,7 @@ export async function setup(transport: MailTransport = noTransport) {
   const as = (id: string) => auth.sessionFromCookie(auth.signIn(id))!;
   const root = await mkdtemp(join(tmpdir(), "team-"));
   const storage = createLocalStorage({ root, secret: "x".repeat(32), urlBase: "/f" });
-  const team = createTeam({ db: h.db, auth, mail: { storage, secrets: createSecretBox("m".repeat(32)), transport, anyPort: true } });
+  const team = createTeam({ db: h.db, auth, mail: { storage, secrets: createSecretBox("m".repeat(32)), transport, oauth, anyPort: true } });
   return {
     ...h,
     team,

@@ -11,11 +11,11 @@ const server = { user: "desk", password: "hunter2-secret", imap: { host: "mail.t
 /** Stands in for a mail account. */
 const account = { inbox: [] as string[], validity: "1", sent: [] as { envelope: { from: string; to: string[] }; raw: Buffer }[], fail: null as MailProblem | null };
 const transport: MailTransport = {
-  verify: async (_c, password) => {
-    if (password !== server.password) throw new MailProblem("Wrong password.", true);
+  verify: async (_c, auth) => {
+    if (!("password" in auth) || auth.password !== server.password) throw new MailProblem("Wrong password.", true);
   },
-  async receive(_c, password, cursor, each) {
-    expect(password).toBe(server.password);
+  async receive(_c, auth, cursor, each) {
+    expect(auth).toEqual({ password: server.password });
     const last = cursor.uidValidity === account.validity ? cursor.lastUid : 0;
     for (const [i, raw] of account.inbox.entries()) {
       const m: FetchedMail = { uid: i + 1, source: Buffer.from(raw), envelope: { from: "", subject: "", messageId: "", date: new Date() } };
@@ -177,10 +177,10 @@ it("speaks SMTP to a real server", async () => {
   const port = (smtp.server.address() as { port: number }).port;
   const config = { user: "u", smtp: { host: "127.0.0.1", port, secure: false }, imap: { host: "127.0.0.1", port: 1, secure: false } };
   const t = createMailTransport({ insecure: true });
-  await t.send(config, "right", { from: "a@x.org", to: ["b@y.org"] }, Buffer.from("Subject: hi\r\n\r\nbody\r\n"));
+  await t.send(config, { password: "right" }, { from: "a@x.org", to: ["b@y.org"] }, Buffer.from("Subject: hi\r\n\r\nbody\r\n"));
   expect(got).toContain("body");
-  await expect(t.send(config, "wrong", { from: "a@x.org", to: ["b@y.org"] }, Buffer.from("x"))).rejects.toMatchObject({ permanent: true });
-  await expect(t.send(config, "right", { from: "a@x.org", to: ["bad@y.org"] }, Buffer.from("x"))).rejects.toMatchObject({ permanent: true });
-  await expect(t.verify(config, "right")).rejects.toMatchObject({ permanent: false });
+  await expect(t.send(config, { password: "wrong" }, { from: "a@x.org", to: ["b@y.org"] }, Buffer.from("x"))).rejects.toMatchObject({ permanent: true });
+  await expect(t.send(config, { password: "right" }, { from: "a@x.org", to: ["bad@y.org"] }, Buffer.from("x"))).rejects.toMatchObject({ permanent: true });
+  await expect(t.verify(config, { password: "right" })).rejects.toMatchObject({ permanent: false });
   await new Promise<void>((r) => smtp.close(() => r()));
 });

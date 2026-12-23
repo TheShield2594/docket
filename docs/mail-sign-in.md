@@ -1,0 +1,80 @@
+# Signing in to Google and Microsoft mail
+
+People can connect a Google or Microsoft mailbox by signing in there, so this
+platform never sees the password. Each provider needs an app registered by whoever
+runs the server. A provider with no details set isn't offered.
+
+Both send people back to one address, which has to match exactly:
+
+```
+https://<your platform>/api/mail/oauth/callback
+```
+
+Set `APP_URL` to `https://<your platform>`, set the values below for **both the web
+app and the mail worker**, and restart them.
+
+## Google
+
+1. In the [Google Cloud console](https://console.cloud.google.com/), make a project and
+   set up its OAuth consent screen (Google Auth Platform).
+2. Add the scope `https://mail.google.com/`. IMAP and SMTP work with
+   [no narrower one](https://developers.google.com/gmail/imap/xoauth2-protocol).
+3. Create an OAuth client of type **Web application** with the address above as an
+   authorised redirect URI.
+4. Set `MAIL_GOOGLE_CLIENT_ID` and `MAIL_GOOGLE_CLIENT_SECRET`.
+
+**Review.**
+
+- **Everyone is in your own Google Workspace:** set the audience to *Internal*. The
+  extra requirements for restricted scopes
+  [don't apply](https://support.google.com/cloud/answer/13464321).
+- **Anyone else:** the app needs
+  [restricted scope verification](https://developers.google.com/identity/protocols/oauth2/production-readiness/restricted-scope-verification).
+  Because mail is stored on your server, that includes a security assessment by a third
+  party, repeated every 12 months. Allow several weeks, and expect the assessor to charge.
+- **While an external app is in *Testing*,** only listed test users can connect, and
+  Google [ends each sign-in after 7 days](https://developers.google.com/identity/protocols/oauth2#expiration).
+  The mailbox will ask to be connected again every week.
+
+## Microsoft
+
+1. In the [Microsoft Entra admin center](https://entra.microsoft.com/), register an app.
+   Its supported account types have to match `MAIL_MICROSOFT_TENANT`:
+
+   | Who can connect | `MAIL_MICROSOFT_TENANT` |
+   |---|---|
+   | Only your organisation | your directory (tenant) ID |
+   | Any organisation | `organizations` |
+   | Any organisation, and personal accounts | `common` (the default) |
+   | Personal accounts only | `consumers` |
+
+2. Add the address above as a redirect URI of type **Web**. The *Single-page
+   application* type won't do: its sign-ins
+   [end after 24 hours](https://learn.microsoft.com/en-us/entra/identity-platform/refresh-tokens).
+3. Add the delegated permissions
+   [`IMAP.AccessAsUser.All` and `SMTP.Send`](https://learn.microsoft.com/en-us/exchange/client-developer/legacy-protocols/how-to-authenticate-an-imap-pop-smtp-application-by-using-oauth),
+   and `offline_access`, `openid`, `email` and `profile`.
+4. Create a client secret. Set `MAIL_MICROSOFT_CLIENT_ID` and
+   `MAIL_MICROSOFT_CLIENT_SECRET`. The secret expires: note the date, because syncing
+   stops when it does.
+
+**Review and settings.**
+
+- Many organisations only let an administrator approve an app like this. In your own,
+  an administrator can approve it once for everyone.
+- For other organisations, Microsoft may ask for
+  [publisher verification](https://learn.microsoft.com/en-us/entra/identity-platform/publisher-verification-overview)
+  before people can approve the app themselves.
+- Sending needs **Authenticated SMTP** to be
+  [on for the mailbox](https://learn.microsoft.com/en-us/exchange/clients-and-mobile-in-exchange-online/authenticated-client-smtp-submission).
+  It's often off for the whole organisation, and security defaults turn it off.
+
+## What's kept
+
+- The refresh token, and an access token that lasts about an hour, both encrypted with
+  `MAIL_SECRET` and tied to one mailbox, as passwords are.
+- If the provider withdraws access (someone removed it, changed their password, or left
+  the mailbox unused for months), the mailbox says so and stops trying. **Connect again**
+  puts it right and keeps the mail already here.
+- Removing a mailbox deletes its tokens here. To withdraw access at the provider too,
+  use your Google or Microsoft account's page of connected apps.
