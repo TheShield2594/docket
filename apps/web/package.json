@@ -14,17 +14,26 @@
     "db:cleanup": "tsx --env-file-if-exists=.env.local scripts/cleanup.ts"
   },
   "dependencies": {
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/lang-markdown": "^6.5.3",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.4",
     "@platform/auth": "workspace:*",
     "@platform/billing": "workspace:*",
     "@platform/core": "workspace:*",
     "@platform/db": "workspace:*",
     "@platform/docket": "workspace:*",
     "@platform/storage": "workspace:*",
+    "@platform/team": "workspace:*",
     "drizzle-orm": "^0.45.4",
     "next": "^16.5.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "server-only": "^0.0.1"
+    "server-only": "^0.0.1",
+    "y-codemirror.next": "^0.3.6",
+    "y-protocols": "^1.0.7",
+    "yjs": "^13.6.33"
   },
   "devDependencies": {
     "@types/node": "^22.20.8",

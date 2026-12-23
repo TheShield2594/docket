@@ -1,0 +1,40 @@
+/** Names and limits shared by the server and the browser. No Node or database imports. */
+
+/** Things that can be linked, mentioned and searched. Other modules add kinds through `EntityProvider`. */
+export const TEAM_KINDS = ["task", "note", "message", "channel", "thread", "contact", "event"] as const;
+export type TeamKind = (typeof TEAM_KINDS)[number];
+
+/** Something you can point at from anywhere, as one particular person may see it. */
+export interface EntityRef {
+  kind: string;
+  id: string;
+  title: string;
+  href: string;
+  /** A short second line: a status, an address, a date. */
+  detail?: string | undefined;
+  /** Finished things are shown struck through. */
+  done?: boolean | undefined;
+}
+
+export const TASK_STATUSES = ["backlog", "todo", "doing", "done", "cancelled"] as const;
+export type TaskStatus = (typeof TASK_STATUSES)[number];
+export const TASK_STATUS_LABEL: Record<TaskStatus, string> = { backlog: "Backlog", todo: "To do", doing: "In progress", done: "Done", cancelled: "Cancelled" };
+export const isFinished = (s: TaskStatus): boolean => s === "done" || s === "cancelled";
+
+/** 0 is none; 3 is most urgent. */
+export const PRIORITIES = ["None", "Low", "High", "Urgent"] as const;
+
+export const CONTACT_STAGES = ["lead", "talking", "active", "past"] as const;
+export type ContactStage = (typeof CONTACT_STAGES)[number];
+export const CONTACT_STAGE_LABEL: Record<ContactStage, string> = { lead: "Lead", talking: "In conversation", active: "Active", past: "Past" };
+
+export const REACTIONS = ["👍", "❤️", "🎉", "👀", "✅", "😄"] as const;
+
+export const LIMITS = { title: 200, body: 20_000, note: 500_000, noteUpdate: 1_000_000, attachment: 25_000_000 } as const;
+
+/** What a live event is about. Events carry IDs only; pages re-read what they may see. */
+export type LiveTopic = "tasks" | "notes" | "chat" | "mail" | "events" | "contacts" | "inbox";
+export interface LiveEvent {
+  topic: LiveTopic;
+  id?: string | undefined;
+}

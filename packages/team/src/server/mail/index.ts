@@ -1,0 +1,475 @@
+/**
+ * Mail: shared mailboxes a team works from together, and personal ones only
+ * their owner sees. Incoming mail is kept as plain text, so opening a message
+ * never loads anything from its sender. Outgoing mail goes through an outbox
+ * and is tried again if the server can't be reached.
+ *
+ * Archiving, assigning and reading here don't change the mail account itself.
+ */
+import type { Session } from "@platform/auth";
+import { newId } from "@platform/core";
+import type { Storage } from "@platform/storage";
+import { and, asc, count, desc, eq, exists, ilike, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
+import { convert } from "html-to-text";
+import { simpleParser, type AddressObject, type ParsedMail } from "mailparser";
+import MailComposer from "nodemailer/lib/mail-composer";
+import { LIMITS, type EntityRef } from "../../model";
+import { EMAIL } from "../contacts";
+import { like, optional, required, TeamError, type Core, type Tx } from "../core";
+import { mailAttachments, mailboxes, mailMessages, mailThreads, type MailAddress, type MailAttachmentRow, type MailboxConfig, type MailboxRow, type MailMessageRow, type MailThreadRow } from "../db/schema";
+import type { SecretBox } from "./secret";
+import { MailProblem, type FetchedMail, type MailTransport } from "./transport";
+
+export { createSecretBox, type SecretBox } from "./secret";
+export { createMailTransport, MailProblem, type MailTransport } from "./transport";
+
+/** A mailbox without its password or server details. */
+export type MailboxView = Pick<MailboxRow, "id" | "name" | "address" | "ownerId" | "transport" | "lastSyncAt" | "lastError"> & { unread: number };
+export type MailView = "inbox" | "mine" | "sent" | "archive";
+
+export interface ThreadListItem extends MailThreadRow {
+  people: string[];
+  count: number;
+  assigneeName: string | null;
+}
+export interface ThreadMessage extends MailMessageRow {
+  attachments: MailAttachmentRow[];
+  authorName: string | null;
+}
+export interface MailboxInput {
+  name: string;
+  address: string;
+  shared: boolean;
+  /** Leave out for a mailbox that only works inside this platform. */
+  server?: (MailboxConfig & { password: string }) | undefined;
+}
+export interface ComposeInput {
+  mailboxId: string;
+  to: string;
+  cc?: string | undefined;
+  subject: string;
+  text: string;
+  /** Replying within this thread. */
+  threadId?: string | undefined;
+}
+interface Incoming {
+  messageId: string;
+  references: string[];
+  from: MailAddress;
+  to: MailAddress[];
+  cc: MailAddress[];
+  subject: string;
+  text: string;
+  sentAt: Date;
+  attachments: { name: string; mimeType: string; content: Uint8Array }[];
+}
+
+const PORTS = { imap: [143, 993], smtp: [25, 465, 587, 2525] };
+const MAX_ATTEMPTS = 6;
+const MAX_HTML = 2_000_000;
+const noNul = (s: string) => s.replaceAll("\0", "");
+
+/** Splits "Ada <ada@x.org>, bob@y.org". Throws on anything that isn't an address. */
+export function parseAddresses(input: string, what: string): MailAddress[] {
+  const parts = input.match(/(?:"[^"]*"|[^,;"])+/g)?.map((p) => p.trim()).filter(Boolean) ?? [];
+  if (parts.length > 100) throw new TeamError("invalid", `${what} has too many addresses (100 at most).`);
+  return parts.map((p) => {
+    const m = /^(.*?)\s*<([^<>]+)>$/.exec(p);
+    const address = (m ? m[2]! : p).trim().toLowerCase();
+    if (!EMAIL.test(address)) throw new TeamError("invalid", `${what}: "${p.slice(0, 80)}" isn't an email address.`);
+    return { name: (m?.[1] ?? "").replace(/^"|"$/g, "").replace(/[\r\n]+/g, " ").trim(), address };
+  });
+}
+
+const flat = (a: AddressObject | AddressObject[] | undefined): MailAddress[] =>
+  [a ?? []].flat().flatMap((o) => o.value.flatMap((v) => [v, ...(v.group ?? [])])).filter((v) => v.address).map((v) => ({ name: noNul(v.name), address: noNul(v.address!).toLowerCase() }));
+
+/** The parser skips HTML that comes with an attachment but no plain text, so convert that here. */
+function textOf(p: ParsedMail): string {
+  if (p.text?.trim() || !p.html) return p.text ?? "";
+  return convert(p.html.slice(0, MAX_HTML), { wordwrap: false, limits: { maxDepth: 200 }, selectors: [{ selector: "img", format: "skip" }] });
+}
+
+function fromParsed(p: ParsedMail, m: FetchedMail): Incoming {
+  const refs = [p.references ?? []].flat();
+  if (p.inReplyTo && !refs.includes(p.inReplyTo)) refs.push(p.inReplyTo);
+  return {
+    messageId: noNul(p.messageId ?? "") || `<uid-${m.uid}-${m.envelope.date.getTime()}@unknown>`,
+    references: refs.map(noNul).slice(-50),
+    from: flat(p.from)[0] ?? { name: "", address: m.envelope.from || "unknown" },
+    to: flat(p.to),
+    cc: flat(p.cc),
+    subject: noNul(p.subject ?? ""),
+    text: noNul(textOf(p)).slice(0, LIMITS.note),
+    // The Date header is the sender's word. Never sort a message into the future because of it.
+    sentAt: p.date && p.date < m.envelope.date ? p.date : m.envelope.date,
+    attachments: p.attachments.map((a) => ({ name: noNul(a.filename ?? "attachment").slice(0, 200), mimeType: noNul(a.contentType), content: a.content })),
+  };
+}
+
+export interface MailDeps {
+  storage: Storage;
+  secrets: SecretBox;
+  transport: MailTransport;
+  /** Allows any port, for tests. */
+  anyPort?: boolean;
+}
+
+export function createMail(core: Core, { storage, secrets, transport, anyPort = false }: MailDeps) {
+  const { db } = core;
+  const notFound = () => new TeamError("not_found", "That mail doesn't exist, or it's in a mailbox you can't see.");
+  const canSeeBox = (s: Session) => and(eq(mailboxes.workspaceId, s.workspaceId), or(isNull(mailboxes.ownerId), eq(mailboxes.ownerId, s.user.id)));
+  const audience = (b: MailboxRow) => (b.ownerId ? [b.ownerId] : undefined);
+  const find = (tx: Tx) => tx.select({ t: mailThreads, b: mailboxes }).from(mailThreads).innerJoin(mailboxes, eq(mailboxes.id, mailThreads.mailboxId));
+  const ref = ({ t, b }: { t: MailThreadRow; b: MailboxRow }): EntityRef => ({ kind: "thread", id: t.id, title: t.subject, detail: `Mail · ${b.name}`, href: `/mail/${t.id}` });
+  const matching = (q: string) => or(ilike(mailThreads.subject, like(q)), exists(db.select({ x: sql`1` }).from(mailMessages).where(and(eq(mailMessages.threadId, mailThreads.id), or(ilike(mailMessages.text, like(q)), ilike(sql`${mailMessages.from}::text`, like(q)))))));
+
+  core.register({
+    kind: "thread",
+    resolve: async (tx, s, ids) => (await find(tx).where(and(canSeeBox(s), inArray(mailThreads.id, ids)))).map(ref),
+    search: async (s, q, limit) => (q ? (await find(db).where(and(canSeeBox(s), matching(q))).orderBy(desc(mailThreads.lastAt)).limit(limit)).map(ref) : []),
+  });
+
+  async function mustSeeBox(tx: Tx, s: Session, id: string): Promise<MailboxRow> {
+    const [b] = await tx.select().from(mailboxes).where(and(eq(mailboxes.id, id), canSeeBox(s)));
+    if (!b) throw new TeamError("not_found", "That mailbox doesn't exist, or you can't see it.");
+    return b;
+  }
+  async function mustSeeThread(tx: Tx, s: Session, id: string) {
+    const [r] = await find(tx).where(and(eq(mailThreads.id, id), canSeeBox(s)));
+    if (!r) throw notFound();
+    return r;
+  }
+
+  /** Stores a message that arrived. False if it was already here. */
+  async function ingest(box: MailboxRow, m: Incoming, quiet: boolean, cursor?: { uid: number; uidValidity: string }): Promise<boolean> {
+    const id = newId("mms");
+    // Files first: if saving the message then fails, an unused file is left behind, never a missing one.
+    const known = await db.select({ id: mailMessages.id }).from(mailMessages).where(and(eq(mailMessages.mailboxId, box.id), eq(mailMessages.messageId, m.messageId)));
+    const files: (typeof mailAttachments.$inferInsert)[] = [];
+    if (!known.length)
+      for (const a of m.attachments.filter((x) => x.content.byteLength <= LIMITS.attachment)) {
+        const attId = newId("att");
+        const storageKey = `team/${box.workspaceId}/${attId}`;
+        await storage.putObject(storageKey, a.content, { mimeType: a.mimeType, size: a.content.byteLength });
+        files.push({ id: attId, messageId: id, name: a.name, mimeType: a.mimeType, size: a.content.byteLength, storageKey });
+      }
+
+    return db.transaction(async (tx) => {
+      // Holding the mailbox's row keeps two syncs from splitting one conversation.
+      await tx.select({ id: mailboxes.id }).from(mailboxes).where(eq(mailboxes.id, box.id)).for("update");
+      if (cursor) await tx.update(mailboxes).set({ uidValidity: cursor.uidValidity, lastUid: cursor.uid }).where(eq(mailboxes.id, box.id));
+      const [dup] = await tx.select({ id: mailMessages.id }).from(mailMessages).where(and(eq(mailMessages.mailboxId, box.id), eq(mailMessages.messageId, m.messageId)));
+      if (dup) return false;
+
+      const [parent] = m.references.length ? await tx.select({ threadId: mailMessages.threadId }).from(mailMessages).where(and(eq(mailMessages.mailboxId, box.id), inArray(mailMessages.messageId, m.references))).limit(1) : [];
+      const snippet = m.text.replace(/\s+/g, " ").trim().slice(0, 200);
+      const threadId = parent?.threadId ?? newId("thr");
+      let thread: MailThreadRow;
+      if (parent) {
+        const [t] = await tx
+          .update(mailThreads)
+          .set({ snippet, unread: true, archivedAt: null, lastAt: sql`greatest(${mailThreads.lastAt}, ${m.sentAt.toISOString()}::timestamptz)` })
+          .where(eq(mailThreads.id, threadId))
+          .returning();
+        thread = t!;
+      } else {
+        const [t] = await tx.insert(mailThreads).values({ id: threadId, workspaceId: box.workspaceId, mailboxId: box.id, subject: m.subject.trim().slice(0, 500) || "(no subject)", snippet, lastAt: m.sentAt }).returning();
+        thread = t!;
+      }
+      await tx.insert(mailMessages).values({ id, threadId, mailboxId: box.id, messageId: m.messageId, references: m.references, from: m.from, to: m.to, cc: m.cc, subject: m.subject, text: m.text, sentAt: m.sentAt, state: "received" });
+      if (files.length) await tx.insert(mailAttachments).values(files);
+      if (!quiet) {
+        const who = thread.assigneeId ?? box.ownerId;
+        const system = { workspaceId: box.workspaceId };
+        if (who) await core.notify(tx, system, who, "mail", { kind: "thread", id: threadId }, `${m.from.name || m.from.address}: ${snippet}`);
+        await core.emit(tx, system, "mail", threadId, audience(box));
+      }
+      return true;
+    });
+  }
+
+  async function receive(box: MailboxRow): Promise<void> {
+    if (box.transport === "local") return;
+    let problem: string | null = null;
+    try {
+      // The first time brings in a month of old mail: don't notify anyone about it.
+      const first = box.lastSyncAt === null;
+      await transport.receive(box.config!, secrets.open(box.secret!, box.id), box, async (m, uidValidity) => {
+        const incoming: Incoming = m.source
+          ? fromParsed(await simpleParser(m.source, { maxHtmlLengthToParse: MAX_HTML }), m)
+          : { messageId: m.envelope.messageId || `<uid-${m.uid}-${uidValidity}@unknown>`, references: [], from: { name: "", address: m.envelope.from || "unknown" }, to: [], cc: [], subject: m.envelope.subject, text: "This message is too large to show here. Open it in your mail account.", sentAt: m.envelope.date, attachments: [] };
+        await ingest(box, incoming, first, { uid: m.uid, uidValidity });
+      });
+    } catch (e) {
+      problem = e instanceof MailProblem ? e.message : "Something went wrong while checking this mailbox. It will be tried again.";
+      if (!(e instanceof MailProblem)) console.error(`Mail sync failed for ${box.id}:`, e);
+    }
+    await db.update(mailboxes).set({ lastError: problem, ...(problem ? {} : { lastSyncAt: new Date() }) }).where(eq(mailboxes.id, box.id));
+    await core.emit(db, box, "mail", undefined, audience(box));
+  }
+
+  async function sendOne(m: MailMessageRow): Promise<void> {
+    const [box] = await db.select().from(mailboxes).where(eq(mailboxes.id, m.mailboxId));
+    const recipients = [...new Set([...m.to, ...m.cc].map((a) => a.address))];
+    // Quote what's being answered, for people reading it elsewhere. Here the thread already shows it.
+    const [prev] = m.references.length ? await db.select().from(mailMessages).where(and(eq(mailMessages.mailboxId, m.mailboxId), eq(mailMessages.messageId, m.references.at(-1)!))) : [];
+    const quote = prev ? `\n\nOn ${prev.sentAt.toUTCString()}, ${prev.from.name || prev.from.address} wrote:\n${prev.text.split("\n").map((l) => `> ${l}`).join("\n")}` : "";
+
+    if (box!.transport === "local") {
+      const boxes = await db.select().from(mailboxes).where(and(eq(mailboxes.workspaceId, box!.workspaceId), eq(mailboxes.transport, "local"), inArray(mailboxes.address, recipients)));
+      const missing = recipients.filter((r) => !boxes.some((b) => b.address === r));
+      if (missing.length) throw new MailProblem(`${missing.join(", ")} can't be reached: this mailbox only sends to other mailboxes on this platform.`, true);
+      for (const b of boxes) await ingest(b, { ...m, text: m.text, attachments: [] }, false);
+      return;
+    }
+    const raw = await new MailComposer({
+      messageId: m.messageId,
+      date: m.sentAt,
+      from: m.from,
+      to: m.to,
+      cc: m.cc,
+      subject: m.subject,
+      text: m.text + quote,
+      ...(m.references.length ? { inReplyTo: m.references.at(-1)!, references: m.references } : {}),
+      disableFileAccess: true,
+      disableUrlAccess: true,
+    })
+      .compile()
+      .build();
+    await transport.send(box!.config!, secrets.open(box!.secret!, box!.id), { from: box!.address, to: recipients }, raw);
+  }
+
+  async function finish(m: MailMessageRow, set: Partial<MailMessageRow>) {
+    await db.update(mailMessages).set(set).where(eq(mailMessages.id, m.id));
+    const [box] = await db.select().from(mailboxes).where(eq(mailboxes.id, m.mailboxId));
+    if (box) await core.emit(db, box, "mail", m.threadId, audience(box));
+  }
+
+  return {
+    async mailboxes(session: Session | null): Promise<MailboxView[]> {
+      const s = core.allow(session, "viewer");
+      const rows = await db
+        .select({ b: mailboxes, unread: count(mailThreads.id) })
+        .from(mailboxes)
+        .leftJoin(mailThreads, and(eq(mailThreads.mailboxId, mailboxes.id), eq(mailThreads.unread, true), isNull(mailThreads.archivedAt)))
+        .where(canSeeBox(s))
+        .groupBy(mailboxes.id)
+        .orderBy(sql`${mailboxes.ownerId} IS NULL`, asc(mailboxes.name));
+      return rows.map(({ b, unread }) => ({ id: b.id, name: b.name, address: b.address, ownerId: b.ownerId, transport: b.transport, lastSyncAt: b.lastSyncAt, lastError: b.lastError, unread }));
+    },
+
+    /** Editors connect their own mail; admins set up shared mailboxes. */
+    async addMailbox(session: Session | null, input: MailboxInput): Promise<string> {
+      const s = core.allow(session, input.shared ? "admin" : "editor");
+      const [address, ...more] = parseAddresses(input.address, "The address");
+      if (!address || more.length) throw new TeamError("invalid", "Give one email address.");
+      const id = newId("mbx");
+      const base = { id, workspaceId: s.workspaceId, name: required(input.name, "The name", 80), address: address.address, ownerId: input.shared ? null : s.user.id, createdBy: s.user.id };
+      let connected = {};
+      if (input.server) {
+        const { password, ...config } = input.server;
+        for (const part of ["imap", "smtp"] as const) {
+          const what = part === "imap" ? "incoming" : "outgoing";
+          if (!/^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?$/i.test(config[part].host)) throw new TeamError("invalid", `Give the ${what} server's name, such as ${part}.example.org.`);
+          if (!anyPort && !PORTS[part].includes(config[part].port)) throw new TeamError("invalid", `The ${what} server's port should be one of ${PORTS[part].join(", ")}.`);
+        }
+        required(config.user, "The user name", 254);
+        required(password, "The password", 1000);
+        try {
+          await transport.verify(config, password);
+        } catch (e) {
+          if (e instanceof MailProblem) throw new TeamError("invalid", e.message);
+          throw e;
+        }
+        connected = { config, secret: secrets.seal(password, id) };
+      }
+      const rows = await db.insert(mailboxes).values({ ...base, transport: input.server ? "imap" : "local", ...connected }).onConflictDoNothing().returning({ id: mailboxes.id });
+      if (!rows.length) throw new TeamError("conflict", "That mailbox is already here.");
+      await core.emit(db, s, "mail", undefined, input.shared ? undefined : [s.user.id]);
+      return id;
+    },
+
+    /** Removes a mailbox and its mail from here. The mail account itself isn't touched. */
+    async removeMailbox(session: Session | null, id: string): Promise<void> {
+      const s = core.allow(session, "editor");
+      const box = await mustSeeBox(db, s, id);
+      if (!box.ownerId) core.allow(s, "admin");
+      const files = await db.select({ key: mailAttachments.storageKey }).from(mailAttachments).innerJoin(mailMessages, eq(mailMessages.id, mailAttachments.messageId)).where(eq(mailMessages.mailboxId, id));
+      await db.transaction(async (tx) => {
+        const threads = await tx.select({ id: mailThreads.id }).from(mailThreads).where(eq(mailThreads.mailboxId, id));
+        await core.forget(tx, "thread", threads.map((t) => t.id));
+        await tx.delete(mailboxes).where(eq(mailboxes.id, id));
+        await core.emit(tx, s, "mail", undefined, audience(box));
+      });
+      for (const f of files) await storage.deleteObject(f.key);
+    },
+
+    async threads(session: Session | null, query: { mailboxId?: string | undefined; view?: MailView | undefined; q?: string | undefined } = {}): Promise<ThreadListItem[]> {
+      const s = core.allow(session, "viewer");
+      const view = query.view ?? "inbox";
+      const has = (state: "in" | "out") => exists(db.select({ x: sql`1` }).from(mailMessages).where(and(eq(mailMessages.threadId, mailThreads.id), state === "in" ? eq(mailMessages.state, "received") : sql`${mailMessages.state} <> 'received'`)));
+      const rows = await find(db)
+        .where(
+          and(
+            canSeeBox(s),
+            query.mailboxId ? eq(mailboxes.id, query.mailboxId) : undefined,
+            query.q?.trim() ? matching(query.q) : undefined,
+            view === "archive" ? isNotNull(mailThreads.archivedAt) : view === "sent" ? has("out") : and(isNull(mailThreads.archivedAt), view === "mine" ? eq(mailThreads.assigneeId, s.user.id) : has("in")),
+          ),
+        )
+        .orderBy(desc(mailThreads.lastAt))
+        .limit(200);
+      if (!rows.length) return [];
+      const parts = await db.select({ threadId: mailMessages.threadId, from: mailMessages.from }).from(mailMessages).where(inArray(mailMessages.threadId, rows.map((r) => r.t.id))).orderBy(asc(mailMessages.sentAt));
+      return rows.map(({ t }) => {
+        const own = parts.filter((p) => p.threadId === t.id);
+        return { ...t, people: [...new Set(own.map((p) => p.from.name || p.from.address))], count: own.length, assigneeName: core.nameOf(s, t.assigneeId) };
+      });
+    },
+
+    async thread(session: Session | null, id: string) {
+      const s = core.allow(session, "viewer");
+      const { t, b } = await mustSeeThread(db, s, id);
+      const [rows, files, linked] = await Promise.all([
+        db.select().from(mailMessages).where(eq(mailMessages.threadId, id)).orderBy(asc(mailMessages.sentAt), asc(mailMessages.id)),
+        db.select({ a: mailAttachments }).from(mailAttachments).innerJoin(mailMessages, eq(mailMessages.id, mailAttachments.messageId)).where(eq(mailMessages.threadId, id)),
+        core.linked(s, { kind: "thread", id }),
+      ]);
+      const messages: ThreadMessage[] = rows.map((m) => ({ ...m, authorName: core.nameOf(s, m.authorId), attachments: files.filter((f) => f.a.messageId === m.id).map((f) => f.a) }));
+      return { thread: t, mailbox: { id: b.id, name: b.name, address: b.address, shared: b.ownerId === null }, messages, linked };
+    },
+
+    /** Threads with this address in them, in mailboxes this person can see. */
+    async withAddress(session: Session | null, address: string, limit = 20): Promise<MailThreadRow[]> {
+      const s = core.allow(session, "viewer");
+      const a = address.toLowerCase();
+      const about = or(eq(sql`lower(${mailMessages.from} ->> 'address')`, a), sql`${mailMessages.to} @> ${JSON.stringify([{ address: a }])}::jsonb`, sql`${mailMessages.cc} @> ${JSON.stringify([{ address: a }])}::jsonb`);
+      const rows = await find(db).where(and(canSeeBox(s), exists(db.select({ x: sql`1` }).from(mailMessages).where(and(eq(mailMessages.threadId, mailThreads.id), about))))).orderBy(desc(mailThreads.lastAt)).limit(limit);
+      return rows.map((r) => r.t);
+    },
+
+    /** Reading in a shared mailbox marks it read for everyone, like a shared desk. Viewers don't count. */
+    async setUnread(session: Session | null, id: string, unread: boolean): Promise<boolean> {
+      const s = core.allow(session, "editor");
+      const { t, b } = await mustSeeThread(db, s, id);
+      if (t.unread === unread) return false;
+      await db.update(mailThreads).set({ unread }).where(eq(mailThreads.id, id));
+      await core.emit(db, s, "mail", id, audience(b));
+      return true;
+    },
+
+    async setArchived(session: Session | null, id: string, archived: boolean): Promise<void> {
+      const s = core.allow(session, "editor");
+      const { b } = await mustSeeThread(db, s, id);
+      await db.update(mailThreads).set({ archivedAt: archived ? new Date() : null, ...(archived ? { unread: false } : {}) }).where(eq(mailThreads.id, id));
+      await core.emit(db, s, "mail", id, audience(b));
+    },
+
+    /** Gives a thread in a shared mailbox to someone, or to nobody. */
+    async assign(session: Session | null, id: string, userId: string | null): Promise<void> {
+      const s = core.allow(session, "editor");
+      core.mustBeMember(s, userId);
+      await db.transaction(async (tx) => {
+        const { t, b } = await mustSeeThread(tx, s, id);
+        if (b.ownerId) throw new TeamError("invalid", "Mail in a personal mailbox can't be assigned: nobody else can see it.");
+        if (t.assigneeId === userId) return;
+        await tx.update(mailThreads).set({ assigneeId: userId }).where(eq(mailThreads.id, id));
+        if (userId) await core.notify(tx, s, userId, "assigned", { kind: "thread", id }, t.subject);
+        await core.emit(tx, s, "mail", id);
+      });
+    },
+
+    /** Puts a message in the outbox. Call `deliver` to send it now, or the worker will. */
+    async compose(session: Session | null, input: ComposeInput): Promise<MailMessageRow> {
+      const s = core.allow(session, "editor");
+      const to = parseAddresses(input.to, "To");
+      const cc = parseAddresses(input.cc ?? "", "Cc");
+      if (!to.length) throw new TeamError("invalid", "Say who it's to.");
+      const text = noNul(required(input.text, "The message", LIMITS.body * 5));
+      return db.transaction(async (tx) => {
+        const box = await mustSeeBox(tx, s, input.mailboxId);
+        const now = new Date();
+        const snippet = text.replace(/\s+/g, " ").slice(0, 200);
+        let threadId = input.threadId;
+        let references: string[] = [];
+        let subject = optional(input.subject, "The subject", 500).replace(/[\r\n]+/g, " ");
+        if (threadId) {
+          const { t } = await mustSeeThread(tx, s, threadId);
+          if (t.mailboxId !== box.id) throw new TeamError("invalid", "Reply from the mailbox the message came to.");
+          const earlier = await tx.select({ id: mailMessages.messageId, state: mailMessages.state }).from(mailMessages).where(eq(mailMessages.threadId, threadId)).orderBy(asc(mailMessages.sentAt));
+          const last = earlier.filter((m) => m.state === "received").at(-1) ?? earlier.at(-1);
+          references = [...earlier.map((m) => m.id).filter((x) => x !== last?.id).slice(-49), ...(last ? [last.id] : [])];
+          subject ||= /^re:/i.test(t.subject) ? t.subject : `Re: ${t.subject}`;
+          await tx.update(mailThreads).set({ snippet, lastAt: now, unread: false }).where(eq(mailThreads.id, threadId));
+        } else {
+          threadId = newId("thr");
+          await tx.insert(mailThreads).values({ id: threadId, workspaceId: s.workspaceId, mailboxId: box.id, subject: subject || "(no subject)", snippet, lastAt: now, unread: false });
+        }
+        const id = newId("mms");
+        const [row] = await tx
+          .insert(mailMessages)
+          .values({ id, threadId, mailboxId: box.id, messageId: `<${id.toLowerCase()}@${box.address.split("@")[1]}>`, references, from: { name: box.ownerId ? s.user.name : box.name, address: box.address }, to, cc, subject, text, sentAt: now, state: "queued", nextAttemptAt: now, authorId: s.user.id })
+          .returning();
+        await core.emit(tx, s, "mail", threadId, audience(box));
+        return row!;
+      });
+    },
+
+    /** Tries a failed message again. */
+    async retry(session: Session | null, messageId: string): Promise<void> {
+      const s = core.allow(session, "editor");
+      const [m] = await db.select().from(mailMessages).where(eq(mailMessages.id, messageId));
+      if (!m) throw notFound();
+      await mustSeeThread(db, s, m.threadId);
+      await db.update(mailMessages).set({ state: "queued", attempts: 0, error: null, nextAttemptAt: new Date() }).where(and(eq(mailMessages.id, messageId), eq(mailMessages.state, "failed")));
+    },
+
+    async attachment(session: Session | null, id: string): Promise<MailAttachmentRow> {
+      const s = core.allow(session, "viewer");
+      const [r] = await db.select({ a: mailAttachments, threadId: mailMessages.threadId }).from(mailAttachments).innerJoin(mailMessages, eq(mailMessages.id, mailAttachments.messageId)).where(eq(mailAttachments.id, id));
+      if (!r) throw notFound();
+      await mustSeeThread(db, s, r.threadId);
+      return r.a;
+    },
+
+    /** Checks the mailboxes this person can see for new mail. */
+    async check(session: Session | null): Promise<void> {
+      const s = core.allow(session, "viewer");
+      await Promise.all((await db.select().from(mailboxes).where(canSeeBox(s))).map(receive));
+    },
+
+    /** Worker: checks every mailbox. */
+    async receiveAll(): Promise<void> {
+      for (const box of await db.select().from(mailboxes).where(eq(mailboxes.transport, "imap"))) await receive(box);
+    },
+
+    /** Worker, and right after sending: sends everything due in the outbox. Safe to run in several places at once. */
+    async deliver(): Promise<number> {
+      const now = new Date();
+      // Interrupted halfway: it may have gone out, so a person decides whether to send it again.
+      const stuck = await db.select().from(mailMessages).where(and(eq(mailMessages.state, "sending"), lte(mailMessages.nextAttemptAt, now)));
+      for (const m of stuck) await finish(m, { state: "failed", error: "Sending was interrupted, so it may or may not have arrived. Check before trying again." });
+      let sent = 0;
+      for (;;) {
+        const m = await db.transaction(async (tx) => {
+          const [next] = await tx.select().from(mailMessages).where(and(eq(mailMessages.state, "queued"), lte(mailMessages.nextAttemptAt, new Date()))).orderBy(asc(mailMessages.nextAttemptAt)).limit(1).for("update", { skipLocked: true });
+          if (!next) return null;
+          const [claimed] = await tx.update(mailMessages).set({ state: "sending", attempts: next.attempts + 1, nextAttemptAt: new Date(Date.now() + 10 * 60_000) }).where(eq(mailMessages.id, next.id)).returning();
+          return claimed!;
+        });
+        if (!m) return sent;
+        try {
+          await sendOne(m);
+          sent++;
+          await finish(m, { state: "sent", error: null, nextAttemptAt: null });
+        } catch (e) {
+          const problem = e instanceof MailProblem ? e : new MailProblem("Something went wrong while sending.", false);
+          if (!(e instanceof MailProblem)) console.error(`Sending ${m.id} failed:`, e);
+          if (problem.permanent || m.attempts >= MAX_ATTEMPTS) await finish(m, { state: "failed", error: problem.message, nextAttemptAt: null });
+          else await finish(m, { state: "queued", error: problem.message, nextAttemptAt: new Date(Date.now() + 60_000 * 2 ** m.attempts) });
+        }
+      }
+    },
+  };
+}

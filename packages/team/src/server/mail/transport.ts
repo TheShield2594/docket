@@ -1,0 +1,163 @@
+/** Talking to a real mail account: IMAP to receive, SMTP to send. */
+import { ImapFlow } from "imapflow";
+import nodemailer from "nodemailer";
+import type { MailboxConfig } from "../db/schema";
+
+export interface FetchedMail {
+  uid: number;
+  /** The raw message, or null if it's over the size limit. */
+  source: Buffer | null;
+  /** From the server, for messages too large to fetch. */
+  envelope: { from: string; subject: string; messageId: string; date: Date };
+}
+export interface Cursor {
+  uidValidity: string | null;
+  lastUid: number;
+}
+
+export interface MailTransport {
+  /** Throws a `MailProblem` unless both servers accept the sign-in. */
+  verify(config: MailboxConfig, password: string): Promise<void>;
+  /** Calls `each` for every new inbox message, oldest first. Never changes anything on the server. */
+  receive(config: MailboxConfig, password: string, cursor: Cursor, each: (m: FetchedMail, uidValidity: string) => Promise<void>): Promise<void>;
+  send(config: MailboxConfig, password: string, envelope: { from: string; to: string[] }, raw: Buffer): Promise<void>;
+}
+
+/** A failure worth showing to a person. `permanent` ones aren't tried again. */
+export class MailProblem extends Error {
+  override name = "MailProblem";
+  constructor(
+    message: string,
+    readonly permanent: boolean,
+  ) {
+    super(message);
+  }
+}
+
+const FIRST_SYNC_DAYS = 30;
+const BATCH = 200;
+const MAX_SOURCE = 30_000_000;
+const TIMEOUT = 20_000;
+
+export interface TransportOptions {
+  /** For tests against a server on this machine: accepts any certificate and plain connections. */
+  insecure?: boolean;
+}
+
+export function createMailTransport({ insecure = false }: TransportOptions = {}): MailTransport {
+  const tls = insecure ? { rejectUnauthorized: false } : {};
+
+  async function imap<T>(config: MailboxConfig, password: string, run: (c: ImapFlow) => Promise<T>): Promise<T> {
+    const c = new ImapFlow({
+      host: config.imap.host,
+      port: config.imap.port,
+      secure: config.imap.secure,
+      ...(config.imap.secure || insecure ? {} : { doSTARTTLS: true }),
+      auth: { user: config.user, pass: password },
+      logger: false,
+      tls,
+      connectionTimeout: TIMEOUT,
+      greetingTimeout: TIMEOUT,
+      socketTimeout: 60_000,
+    });
+    // Without a listener, a dropped connection would end the process.
+    c.on("error", () => {});
+    try {
+      await c.connect();
+    } catch (e) {
+      c.close();
+      if ((e as { authenticationFailed?: boolean }).authenticationFailed) throw new MailProblem("The incoming mail server didn't accept that user name and password.", true);
+      throw new MailProblem("Couldn't make a secure connection to the incoming mail server.", false);
+    }
+    try {
+      return await run(c);
+    } finally {
+      await c.logout().catch(() => c.close());
+    }
+  }
+
+  const smtp = (config: MailboxConfig, password: string) =>
+    nodemailer.createTransport({
+      host: config.smtp.host,
+      port: config.smtp.port,
+      secure: config.smtp.secure,
+      requireTLS: !config.smtp.secure && !insecure,
+      auth: { user: config.user, pass: password },
+      tls,
+      connectionTimeout: TIMEOUT,
+      greetingTimeout: TIMEOUT,
+      socketTimeout: 60_000,
+      disableFileAccess: true,
+      disableUrlAccess: true,
+    });
+
+  function smtpProblem(e: unknown): MailProblem {
+    const { code, responseCode, response } = e as { code?: string; responseCode?: number; response?: string };
+    if (code === "EAUTH") return new MailProblem("The outgoing mail server didn't accept that user name and password.", true);
+    if (responseCode && responseCode >= 500) return new MailProblem(`The outgoing mail server refused the message: ${String(response).slice(0, 300)}`, true);
+    return new MailProblem("Couldn't reach the outgoing mail server.", false);
+  }
+
+  return {
+    async verify(config, password) {
+      await imap(config, password, async () => {});
+      const t = smtp(config, password);
+      try {
+        await t.verify();
+      } catch (e) {
+        throw smtpProblem(e);
+      } finally {
+        t.close();
+      }
+    },
+
+    receive: (config, password, cursor, each) =>
+      imap(config, password, async (c) => {
+        const lock = await c.getMailboxLock("INBOX", { readOnly: true });
+        try {
+          const box = c.mailbox;
+          if (!box) return;
+          const validity = String(box.uidValidity);
+          // The server renumbered its messages: start over. Known messages are recognised by Message-ID.
+          const last = validity === cursor.uidValidity ? cursor.lastUid : 0;
+          const query = last ? { uid: `${last + 1}:*` } : { since: new Date(Date.now() - FIRST_SYNC_DAYS * 86_400_000) };
+          const found = (await c.search(query, { uid: true })) || [];
+          // "n:*" always matches the newest message, even when it isn't new.
+          const uids = found.filter((u) => u > last).sort((a, b) => a - b);
+          for (const uid of last ? uids.slice(0, BATCH) : uids.slice(-BATCH)) {
+            const info = await c.fetchOne(String(uid), { size: true, envelope: true, internalDate: true }, { uid: true });
+            if (!info) continue;
+            const small = (info.size ?? 0) <= MAX_SOURCE;
+            const full = small ? await c.fetchOne(String(uid), { source: true }, { uid: true }) : null;
+            const env = info.envelope;
+            await each(
+              {
+                uid,
+                source: full ? (full.source ?? null) : null,
+                envelope: { from: env?.from?.[0]?.address ?? "", subject: env?.subject ?? "", messageId: env?.messageId ?? "", date: new Date(info.internalDate ?? env?.date ?? Date.now()) },
+              },
+              validity,
+            );
+          }
+        } finally {
+          lock.release();
+        }
+      }),
+
+    async send(config, password, envelope, raw) {
+      const t = smtp(config, password);
+      try {
+        await t.sendMail({ envelope, raw });
+      } catch (e) {
+        throw smtpProblem(e);
+      } finally {
+        t.close();
+      }
+      // Keep a copy in the account's own Sent folder. The mail has gone, so a failure here doesn't matter.
+      await imap(config, password, async (c) => {
+        const sent = (await c.list()).find((f) => f.specialUse === "\\Sent");
+        if (sent) await c.append(sent.path, raw, ["\\Seen"]);
+      }).catch(() => {});
+    },
+  };
+}

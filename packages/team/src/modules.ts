@@ -1,0 +1,16 @@
+import { defineModule, type PlatformModule } from "@platform/core";
+
+/**
+ * The team apps. Each has its own manifest, so the shell treats them like any
+ * other module, but they share one package: links, notifications, search and
+ * live updates run across all of them.
+ */
+export const teamModules: PlatformModule[] = [
+  defineModule({ id: "inbox", name: "Inbox", nav: [{ label: "Inbox", href: "/inbox" }], usageMetrics: [] }),
+  defineModule({ id: "mail", name: "Mail", nav: [{ label: "Mail", href: "/mail" }], usageMetrics: [] }),
+  defineModule({ id: "tasks", name: "Tasks", nav: [{ label: "Tasks", href: "/tasks" }], usageMetrics: [] }),
+  defineModule({ id: "notes", name: "Notes", nav: [{ label: "Notes", href: "/notes" }], usageMetrics: [] }),
+  defineModule({ id: "chat", name: "Chat", nav: [{ label: "Chat", href: "/chat" }], usageMetrics: [] }),
+  defineModule({ id: "calendar", name: "Calendar", nav: [{ label: "Calendar", href: "/calendar" }], usageMetrics: [] }),
+  defineModule({ id: "contacts", name: "Contacts", nav: [{ label: "Contacts", href: "/contacts" }], usageMetrics: [] }),
+];

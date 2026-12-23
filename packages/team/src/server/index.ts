@@ -1,0 +1,51 @@
+/** @platform/team/server: the services behind the team apps. Server-only. */
+import type { Auth } from "@platform/auth";
+import type { Database } from "@platform/db";
+import { createChat } from "./chat";
+import { createComments } from "./comments";
+import { createContacts } from "./contacts";
+import { createCore, type EntityProvider } from "./core";
+import { createEvents } from "./events";
+import { createInbox } from "./inbox";
+import { createMail, type MailDeps } from "./mail/index";
+import { createNotes } from "./notes";
+import { createTasks } from "./tasks";
+
+export interface TeamDeps {
+  db: Database;
+  auth: Auth;
+  mail: MailDeps;
+  /** Things from other modules that can be linked, mentioned and searched. */
+  entities?: EntityProvider[];
+}
+
+export function createTeam({ db, auth, mail, entities = [] }: TeamDeps) {
+  const core = createCore({ db, auth });
+  const comments = createComments(core);
+  const team = {
+    tasks: createTasks(core, comments),
+    notes: createNotes(core),
+    chat: createChat(core),
+    mail: createMail(core, mail),
+    contacts: createContacts(core, comments),
+    events: createEvents(core),
+    inbox: createInbox(core),
+    search: core.search,
+    linked: core.linked,
+    resolve: core.resolve,
+  };
+  for (const e of entities) core.register(e);
+  return team;
+}
+export type Team = ReturnType<typeof createTeam>;
+
+export * as tables from "./db/schema";
+export type * from "./db/schema";
+export { TeamError, type EntityProvider, type Pointer } from "./core";
+export { createLiveBus, type LiveBus } from "./live";
+export { createMailTransport, createSecretBox, MailProblem, type MailboxView, type MailTransport, type MailView, type ThreadListItem, type ThreadMessage } from "./mail/index";
+export { NOTE_FIELD } from "./notes";
+export type { ChannelView, MessageView } from "./chat";
+export type { HistoryItem } from "./comments";
+export type { InboxItem } from "./inbox";
+export type { TaskListItem } from "./tasks";

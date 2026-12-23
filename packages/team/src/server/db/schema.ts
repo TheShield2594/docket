@@ -1,0 +1,371 @@
+/**
+ * The team apps' tables, all prefixed `team_`. Workspace and user IDs are plain
+ * text: the platform owns those records.
+ *
+ * After changing this file: `pnpm --filter @platform/team db:generate`, and
+ * commit the SQL. Never edit a migration that has been released.
+ */
+import { sql } from "drizzle-orm";
+import { boolean, check, customType, date, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, type AnyPgColumn } from "drizzle-orm/pg-core";
+import { CONTACT_STAGES, TASK_STATUSES } from "../../model";
+
+const at = (name: string) => timestamp(name, { withTimezone: true, mode: "date", precision: 3 });
+const created = () => at("created_at").notNull().defaultNow();
+const workspace = () => text("workspace_id").notNull();
+const bytes = customType<{ data: Uint8Array; driverData: Buffer }>({
+  dataType: () => "bytea",
+  toDriver: (v) => Buffer.from(v),
+  fromDriver: (v) => new Uint8Array(v),
+});
+
+/** Per-workspace numbering, for references like T-12. */
+export const counters = pgTable("team_counters", { workspaceId: workspace(), name: text("name").notNull(), value: integer("value").notNull() }, (t) => [
+  primaryKey({ columns: [t.workspaceId, t.name] }),
+]);
+
+/* ---- Tasks ---- */
+
+export const projects = pgTable(
+  "team_projects",
+  { id: text("id").primaryKey(), workspaceId: workspace(), name: text("name").notNull(), archivedAt: at("archived_at"), createdBy: text("created_by").notNull(), createdAt: created() },
+  (t) => [index("team_projects_workspace_idx").on(t.workspaceId)],
+);
+
+export const tasks = pgTable(
+  "team_tasks",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: workspace(),
+    number: integer("number").notNull(),
+    title: text("title").notNull(),
+    body: text("body").notNull().default(""),
+    status: text("status", { enum: TASK_STATUSES }).notNull().default("todo"),
+    priority: integer("priority").notNull().default(0),
+    assigneeId: text("assignee_id"),
+    projectId: text("project_id").references(() => projects.id, { onDelete: "set null" }),
+    dueOn: date("due_on", { mode: "string" }),
+    createdBy: text("created_by").notNull(),
+    createdAt: created(),
+    updatedAt: at("updated_at").notNull().defaultNow(),
+    finishedAt: at("finished_at"),
+  },
+  (t) => [
+    uniqueIndex("team_tasks_number_key").on(t.workspaceId, t.number),
+    index("team_tasks_list_idx").on(t.workspaceId, t.status, t.assigneeId),
+    index("team_tasks_due_idx").on(t.workspaceId, t.dueOn),
+    check("team_tasks_status", sql`${t.status} IN ('backlog', 'todo', 'doing', 'done', 'cancelled')`),
+    check("team_tasks_priority", sql`${t.priority} BETWEEN 0 AND 3`),
+  ],
+);
+
+/** Discussion on a record (a task or a contact). */
+export const comments = pgTable(
+  "team_comments",
+  { id: text("id").primaryKey(), workspaceId: workspace(), kind: text("kind").notNull(), entityId: text("entity_id").notNull(), authorId: text("author_id").notNull(), body: text("body").notNull(), createdAt: created() },
+  (t) => [index("team_comments_entity_idx").on(t.kind, t.entityId, t.createdAt)],
+);
+
+/** What changed on a record, and who changed it. */
+export const activity = pgTable(
+  "team_activity",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: workspace(),
+    kind: text("kind").notNull(),
+    entityId: text("entity_id").notNull(),
+    at: at("at").notNull().defaultNow(),
+    actorId: text("actor_id").notNull(),
+    type: text("type").notNull(),
+    detail: jsonb("detail").$type<{ from?: string | null; to?: string | null }>().notNull().default({}),
+  },
+  (t) => [index("team_activity_entity_idx").on(t.kind, t.entityId, t.at)],
+);
+
+/* ---- Notes ---- */
+
+export const notes = pgTable(
+  "team_notes",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: workspace(),
+    title: text("title").notNull(),
+    /** The document as text, kept in step with the updates, for reading and search. */
+    text: text("text").notNull().default(""),
+    /** Private notes are visible only to `createdBy`. */
+    isPrivate: boolean("is_private").notNull().default(false),
+    /** The latest update's number. */
+    seq: integer("seq").notNull().default(0),
+    createdBy: text("created_by").notNull(),
+    createdAt: created(),
+    updatedBy: text("updated_by").notNull(),
+    updatedAt: at("updated_at").notNull().defaultNow(),
+  },
+  (t) => [index("team_notes_workspace_idx").on(t.workspaceId, t.updatedAt)],
+);
+
+/** Yjs updates. Merging them in any order gives the same document, so people can edit at once or offline. */
+export const noteUpdates = pgTable(
+  "team_note_updates",
+  { noteId: text("note_id").notNull().references(() => notes.id, { onDelete: "cascade" }), seq: integer("seq").notNull(), data: bytes("data").notNull() },
+  (t) => [primaryKey({ columns: [t.noteId, t.seq] })],
+);
+
+export const noteVersions = pgTable(
+  "team_note_versions",
+  { id: text("id").primaryKey(), noteId: text("note_id").notNull().references(() => notes.id, { onDelete: "cascade" }), text: text("text").notNull(), savedAt: at("saved_at").notNull(), savedBy: text("saved_by").notNull(), createdAt: created() },
+  (t) => [index("team_note_versions_note_idx").on(t.noteId, t.savedAt)],
+);
+
+/* ---- Chat ---- */
+
+export const channels = pgTable(
+  "team_channels",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: workspace(),
+    type: text("type", { enum: ["public", "private", "dm"] }).notNull(),
+    /** Empty for direct messages, which are named after the people in them. */
+    name: text("name").notNull().default(""),
+    topic: text("topic").notNull().default(""),
+    /** Sorted member IDs, so the same people always share one conversation. */
+    dmKey: text("dm_key"),
+    createdBy: text("created_by").notNull(),
+    createdAt: created(),
+  },
+  (t) => [
+    uniqueIndex("team_channels_name_key").on(t.workspaceId, t.name).where(sql`${t.type} <> 'dm'`),
+    uniqueIndex("team_channels_dm_key").on(t.workspaceId, t.dmKey),
+    check("team_channels_dm", sql`(${t.type} = 'dm') = (${t.dmKey} IS NOT NULL)`),
+  ],
+);
+
+export const channelMembers = pgTable(
+  "team_channel_members",
+  { channelId: text("channel_id").notNull().references(() => channels.id, { onDelete: "cascade" }), userId: text("user_id").notNull(), lastReadAt: at("last_read_at").notNull().defaultNow(), joinedAt: at("joined_at").notNull().defaultNow() },
+  (t) => [primaryKey({ columns: [t.channelId, t.userId] }), index("team_channel_members_user_idx").on(t.userId)],
+);
+
+export const messages = pgTable(
+  "team_messages",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: workspace(),
+    channelId: text("channel_id").notNull().references(() => channels.id, { onDelete: "cascade" }),
+    /** Set on replies. Replies to replies join the same thread. */
+    parentId: text("parent_id").references((): AnyPgColumn => messages.id, { onDelete: "cascade" }),
+    authorId: text("author_id").notNull(),
+    body: text("body").notNull(),
+    createdAt: created(),
+    editedAt: at("edited_at"),
+    /** Deleted messages keep their place in the thread, with the text erased. */
+    deletedAt: at("deleted_at"),
+  },
+  (t) => [index("team_messages_channel_idx").on(t.channelId, t.createdAt), index("team_messages_parent_idx").on(t.parentId, t.createdAt)],
+);
+
+export const reactions = pgTable(
+  "team_reactions",
+  { messageId: text("message_id").notNull().references(() => messages.id, { onDelete: "cascade" }), userId: text("user_id").notNull(), emoji: text("emoji").notNull(), createdAt: created() },
+  (t) => [primaryKey({ columns: [t.messageId, t.userId, t.emoji] })],
+);
+
+/* ---- Mail ---- */
+
+export interface MailServer {
+  host: string;
+  port: number;
+  /** TLS from the first byte; otherwise STARTTLS is required. */
+  secure: boolean;
+}
+export interface MailboxConfig {
+  user: string;
+  imap: MailServer;
+  smtp: MailServer;
+}
+export interface MailAddress {
+  name: string;
+  address: string;
+}
+
+export const mailboxes = pgTable(
+  "team_mailboxes",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: workspace(),
+    name: text("name").notNull(),
+    address: text("address").notNull(),
+    /** Null for a shared mailbox the whole workspace works from; otherwise only this person sees it. */
+    ownerId: text("owner_id"),
+    /** `local` mailboxes only reach other mailboxes on this platform. */
+    transport: text("transport", { enum: ["local", "imap"] }).notNull(),
+    config: jsonb("config").$type<MailboxConfig>(),
+    /** The password, encrypted with MAIL_SECRET. */
+    secret: text("secret"),
+    uidValidity: text("uid_validity"),
+    lastUid: integer("last_uid").notNull().default(0),
+    lastSyncAt: at("last_sync_at"),
+    lastError: text("last_error"),
+    createdBy: text("created_by").notNull(),
+    createdAt: created(),
+  },
+  (t) => [
+    uniqueIndex("team_mailboxes_address_key").on(t.workspaceId, t.address, t.ownerId).where(sql`${t.ownerId} IS NOT NULL`),
+    uniqueIndex("team_mailboxes_shared_key").on(t.workspaceId, t.address).where(sql`${t.ownerId} IS NULL`),
+    check("team_mailboxes_config", sql`${t.transport} = 'local' OR (${t.config} IS NOT NULL AND ${t.secret} IS NOT NULL)`),
+  ],
+);
+
+export const mailThreads = pgTable(
+  "team_mail_threads",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: workspace(),
+    mailboxId: text("mailbox_id").notNull().references(() => mailboxes.id, { onDelete: "cascade" }),
+    subject: text("subject").notNull(),
+    snippet: text("snippet").notNull().default(""),
+    lastAt: at("last_at").notNull(),
+    unread: boolean("unread").notNull().default(true),
+    archivedAt: at("archived_at"),
+    assigneeId: text("assignee_id"),
+  },
+  (t) => [index("team_mail_threads_list_idx").on(t.mailboxId, t.lastAt), index("team_mail_threads_assignee_idx").on(t.workspaceId, t.assigneeId)],
+);
+
+export const MAIL_STATES = ["received", "queued", "sending", "sent", "failed"] as const;
+
+export const mailMessages = pgTable(
+  "team_mail_messages",
+  {
+    id: text("id").primaryKey(),
+    threadId: text("thread_id").notNull().references(() => mailThreads.id, { onDelete: "cascade" }),
+    mailboxId: text("mailbox_id").notNull().references(() => mailboxes.id, { onDelete: "cascade" }),
+    /** The Message-ID header, with angle brackets. */
+    messageId: text("message_id").notNull(),
+    references: jsonb("refs").$type<string[]>().notNull().default([]),
+    from: jsonb("sender").$type<MailAddress>().notNull(),
+    to: jsonb("recipients").$type<MailAddress[]>().notNull().default([]),
+    cc: jsonb("cc").$type<MailAddress[]>().notNull().default([]),
+    subject: text("subject").notNull().default(""),
+    /** Always plain text: HTML mail is converted, so no remote images or trackers ever load. */
+    text: text("text").notNull().default(""),
+    sentAt: at("sent_at").notNull(),
+    state: text("state", { enum: MAIL_STATES }).notNull(),
+    error: text("error"),
+    attempts: integer("attempts").notNull().default(0),
+    nextAttemptAt: at("next_attempt_at"),
+    /** The member who wrote it, for outgoing mail. */
+    authorId: text("author_id"),
+  },
+  (t) => [
+    uniqueIndex("team_mail_messages_id_key").on(t.mailboxId, t.messageId),
+    index("team_mail_messages_thread_idx").on(t.threadId, t.sentAt),
+    index("team_mail_messages_sender_idx").on(sql`lower(${t.from} ->> 'address')`),
+    index("team_mail_messages_outbox_idx").on(t.nextAttemptAt).where(sql`${t.state} IN ('queued', 'sending')`),
+  ],
+);
+
+export const mailAttachments = pgTable(
+  "team_mail_attachments",
+  { id: text("id").primaryKey(), messageId: text("message_id").notNull().references(() => mailMessages.id, { onDelete: "cascade" }), name: text("name").notNull(), mimeType: text("mime_type").notNull(), size: integer("size").notNull(), storageKey: text("storage_key").notNull() },
+  (t) => [index("team_mail_attachments_message_idx").on(t.messageId)],
+);
+
+/* ---- Contacts and calendar ---- */
+
+export const contacts = pgTable(
+  "team_contacts",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: workspace(),
+    name: text("name").notNull(),
+    /** Lowercase. Mail to and from this address shows on the contact. */
+    email: text("email"),
+    phone: text("phone").notNull().default(""),
+    company: text("company").notNull().default(""),
+    role: text("role").notNull().default(""),
+    stage: text("stage", { enum: CONTACT_STAGES }).notNull().default("lead"),
+    ownerId: text("owner_id"),
+    about: text("about").notNull().default(""),
+    createdBy: text("created_by").notNull(),
+    createdAt: created(),
+    updatedAt: at("updated_at").notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("team_contacts_email_key").on(t.workspaceId, t.email), check("team_contacts_stage", sql`${t.stage} IN ('lead', 'talking', 'active', 'past')`)],
+);
+
+export const events = pgTable(
+  "team_events",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: workspace(),
+    title: text("title").notNull(),
+    body: text("body").notNull().default(""),
+    location: text("location").notNull().default(""),
+    startsAt: at("starts_at").notNull(),
+    endsAt: at("ends_at").notNull(),
+    attendees: jsonb("attendees").$type<string[]>().notNull().default([]),
+    createdBy: text("created_by").notNull(),
+    createdAt: created(),
+  },
+  (t) => [index("team_events_time_idx").on(t.workspaceId, t.startsAt), check("team_events_order", sql`${t.endsAt} > ${t.startsAt}`)],
+);
+
+/* ---- Across apps ---- */
+
+/** One thing pointing at another. Shown on both. */
+export const links = pgTable(
+  "team_links",
+  {
+    workspaceId: workspace(),
+    fromKind: text("from_kind").notNull(),
+    fromId: text("from_id").notNull(),
+    toKind: text("to_kind").notNull(),
+    toId: text("to_id").notNull(),
+    /** `mention` links follow the text they came from; `source` links record what something was made from. */
+    source: text("source", { enum: ["mention", "source"] }).notNull(),
+    createdAt: created(),
+  },
+  (t) => [primaryKey({ columns: [t.fromKind, t.fromId, t.toKind, t.toId, t.source] }), index("team_links_to_idx").on(t.workspaceId, t.toKind, t.toId)],
+);
+
+export const NOTIFICATION_TYPES = ["mention", "assigned", "comment", "reply", "dm", "mail", "invited"] as const;
+export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
+
+export const notifications = pgTable(
+  "team_notifications",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: workspace(),
+    userId: text("user_id").notNull(),
+    type: text("type", { enum: NOTIFICATION_TYPES }).notNull(),
+    kind: text("kind").notNull(),
+    entityId: text("entity_id").notNull(),
+    /** Null when it came from outside, such as incoming mail. */
+    actorId: text("actor_id"),
+    excerpt: text("excerpt").notNull().default(""),
+    createdAt: created(),
+    readAt: at("read_at"),
+    doneAt: at("done_at"),
+  },
+  (t) => [
+    index("team_notifications_list_idx").on(t.workspaceId, t.userId, t.doneAt, t.createdAt),
+    // Repeats about the same thing update one row until it's dealt with.
+    uniqueIndex("team_notifications_open_key").on(t.workspaceId, t.userId, t.type, t.kind, t.entityId).where(sql`${t.doneAt} IS NULL`),
+  ],
+);
+
+export type ProjectRow = typeof projects.$inferSelect;
+export type TaskRow = typeof tasks.$inferSelect;
+export type CommentRow = typeof comments.$inferSelect;
+export type ActivityRow = typeof activity.$inferSelect;
+export type NoteRow = typeof notes.$inferSelect;
+export type NoteVersionRow = typeof noteVersions.$inferSelect;
+export type ChannelRow = typeof channels.$inferSelect;
+export type MessageRow = typeof messages.$inferSelect;
+export type MailboxRow = typeof mailboxes.$inferSelect;
+export type MailThreadRow = typeof mailThreads.$inferSelect;
+export type MailMessageRow = typeof mailMessages.$inferSelect;
+export type MailAttachmentRow = typeof mailAttachments.$inferSelect;
+export type ContactRow = typeof contacts.$inferSelect;
+export type EventRow = typeof events.$inferSelect;
+export type NotificationRow = typeof notifications.$inferSelect;
