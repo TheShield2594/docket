@@ -2,6 +2,7 @@
  * Keeps mail moving: checks connected mailboxes and sends what's in the outbox.
  * Puts people out of calls they may no longer be in, and notices when a call is over.
  * Keeps events in step with people's connected calendars.
+ * Deletes old questions to the assistant. It never calls an AI provider.
  * Also finishes deleting files that storage couldn't delete at the time, and removes
  * files attached to mail that was never sent.
  * Run it beside the web app, as a service: `pnpm --filter web worker`.
@@ -74,6 +75,7 @@ await Promise.all([
   keep("Calendar worker", () => team.calendars.syncAll()),
   // Apart from the rest and from each other: a file that can't be deleted mustn't stop mail.
   keep("Tidying files", () => team.files.tidy(), 60_000),
+  keep("Tidying the assistant", () => team.assistant.tidy(), 60_000),
   keep("Tidying attachments", () => team.mail.tidy(), 60_000),
 ]);
 await h.close();

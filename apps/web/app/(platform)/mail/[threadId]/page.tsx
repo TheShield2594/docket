@@ -1,6 +1,7 @@
 import type { MailAddress } from "@platform/team/server";
 import type { Metadata } from "next";
 import Link from "@/components/link";
+import { Approved } from "@/components/approved";
 import { ActionButton, ActionForm } from "@/components/forms";
 import { Linked, PeopleOptions } from "@/components/record";
 import { SeenByBadge, Sharing } from "@/components/seen-by";
@@ -30,6 +31,7 @@ export default async function ThreadPage({ params }: Props) {
   const session = await requireSession();
   const { threadId: id } = await params;
   const [{ thread, mailbox, messages, linked }, seen, tz] = await Promise.all([orNotFound(team().mail.thread(session, id)), orNotFound(team().shares.seenBy(session, { kind: "thread", id })), timeZone()]);
+  const approvals = await team().assistant.approvals(session, "mail", messages.map((m) => m.id));
   const members = auth().listWorkspaceMembers(session.workspaceId);
   const canEdit = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role !== "viewer";
   // Someone else's mail, shared to read: answering and filing it stay with them.
@@ -89,6 +91,7 @@ export default async function ThreadPage({ params }: Props) {
                       {show(m.from)} to {m.to.map(show).join(", ") || "undisclosed recipients"}
                       {m.cc.length > 0 && `, cc ${m.cc.map(show).join(", ")}`}
                     </p>
+                    <Approved list={approvals.get(m.id)} tz={tz} />
                     {(m.state === "queued" || m.state === "sending") && <p className="mails__state">{m.error ? `${m.error} It will be tried again.` : "Sending…"}</p>}
                     {m.state === "failed" && (
                       <p className="mails__state is-late" role="status">

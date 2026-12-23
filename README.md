@@ -1,7 +1,7 @@
 # Platform
 
-Self-hosted, privacy-first apps for teams: an inbox, mail, tasks, notes, files,
-databases, chat, a calendar and contacts, all linked to each other and to **Docket**, a form builder
+Self-hosted, privacy-first apps for teams: an inbox, mail, tasks, notes, canvases, files,
+databases, chat, calls, a calendar and contacts, all linked to each other and to **Docket**, a form builder
 where every response becomes an item with a status, an owner and a history.
 
 ## Layout
@@ -19,16 +19,19 @@ where every response becomes an item with a status, an owner and a history.
   - `src/server`: tables and one service per app; `core.ts` holds what they share
     (who may do what, links, mentions, notifications, search, live updates)
   - `src/server/calendars`: keeping events in step with Google and Outlook calendars
+  - `src/server/calls.ts`: who may join a call, for a [LiveKit server](docs/calls.md) you run
+  - `src/server/assistant`: the optional AI assistant, off until an admin turns it on
   - `src/server/mail`: IMAP and SMTP, the outbox, signing in with Google and
     Microsoft, calendar invitations, and encryption of saved passwords
   - `src/text`: formatting and mentions, parsed to data and never to HTML
+- `packages/llm`: `@platform/llm`, talks to the assistant's AI provider. Nothing else does
 - `packages/platform-*`: **stand-ins** for shared platform services (`core`, `auth`,
   `billing`, `storage`, `db`). Each is an interface plus a small development
   version; the real platform replaces their insides without Docket changing.
 - `apps/web`: the Next.js host. Team apps at `/inbox`, `/mail`, `/tasks` and so on,
   Docket under `/docket`, respondent forms under `/f/<slug>`, development sign-in
-  at `/dev/sign-in`. `scripts/worker.ts` is the worker for mail
-  and connected calendars.
+  at `/dev/sign-in`. `scripts/worker.ts` is the worker for mail,
+  connected calendars, calls and clearing up.
 - `docs/design`: design proposals and decisions
 
 ## Development
@@ -88,9 +91,9 @@ pnpm --filter web worker
 ```
 
 Set `MAIL_SECRET` before connecting a mailbox, and keep it: saved mail passwords
-can't be read without it. To let people connect Google and Microsoft mailboxes by
+can't be read without it, and neither can the assistant's API key. To let people connect Google and Microsoft mailboxes by
 signing in there, see [docs/mail-sign-in.md](docs/mail-sign-in.md). Settings and limits for each
-mail provider are in [docs/mail-providers.md](docs/mail-providers.md). How the team apps work, and what they don't do yet, is in
+mail provider are in [docs/mail-providers.md](docs/mail-providers.md). To hold calls, see [docs/calls.md](docs/calls.md). How the team apps work, and what they don't do yet, is in
 [docs/design/03-team-apps.md](docs/design/03-team-apps.md).
 
 After changing `packages/docket/src/server/db/schema.ts` (or the same file in

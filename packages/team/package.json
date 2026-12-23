@@ -25,6 +25,7 @@
     "@platform/billing": "workspace:*",
     "@platform/core": "workspace:*",
     "@platform/db": "workspace:*",
+    "@platform/llm": "workspace:*",
     "@platform/storage": "workspace:*",
     "drizzle-orm": "^0.45.4",
     "html-to-text": "10.0.1",

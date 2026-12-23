@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "@/components/link";
+import { Approved } from "@/components/approved";
 import { ActionButton, ActionForm } from "@/components/forms";
 import { Linked } from "@/components/record";
 import { Rich } from "@/components/rich";
@@ -27,6 +28,7 @@ export default async function NotePage({ params, searchParams }: Props) {
   const role = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role;
   const canEdit = role !== "viewer" && canChange;
   const own = note.createdBy === session.user.id;
+  const approvals = await team().assistant.approvals(session, "note", [id]);
   const version = versions.find((v) => v.id === versionId);
   return (
     <div className="page">
@@ -47,6 +49,7 @@ export default async function NotePage({ params, searchParams }: Props) {
       )}
       <div className="record">
         <div className="record__main">
+          <Approved list={approvals.get(id)} tz={tz} />
           {version ? (
             <>
               <p className="flash" role="status">

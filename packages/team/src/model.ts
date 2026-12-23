@@ -44,7 +44,7 @@ export const isPreviewable = (mime: string): boolean => mime === "application/pd
 export const isImage = (mime: string): boolean => ["image/png", "image/jpeg", "image/gif", "image/webp"].includes(mime);
 
 /** What a live event is about. Events carry IDs only; pages re-read what they may see. */
-export type LiveTopic = "tasks" | "notes" | "canvas" | "chat" | "mail" | "events" | "contacts" | "files" | "databases" | "inbox";
+export type LiveTopic = "tasks" | "notes" | "canvas" | "chat" | "mail" | "events" | "contacts" | "files" | "databases" | "inbox" | "assistant";
 export interface LiveEvent {
   topic: LiveTopic;
   id?: string | undefined;

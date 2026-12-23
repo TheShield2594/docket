@@ -513,3 +513,16 @@ html[data-pane] .side > :not(dialog), html[data-pane] .skip { display: none; }
 .items__add { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 24px 48px; align-items: start; font-size: 14px; }
 .items__add form { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 16px; }
 .button--live { border-color: var(--accent); }
+
+/* The assistant */
+.asked { font-size: 20px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.drafts, .sent ol, .approved { list-style: none; margin: 0; padding: 0; }
+.drafts { display: grid; gap: 16px; }
+.draft { padding: 16px; border: 1px solid var(--line); border-radius: 2px; }
+.draft h3 { margin: 0 0 12px; font-size: 15px; }
+.draft__text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.draft del { color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
+.sent h3 { margin: 16px 0 4px; font-size: 13px; font-weight: 500; overflow-wrap: anywhere; }
+.sent pre { max-height: 320px; overflow: auto; margin: 0; padding: 12px; border: 1px solid var(--hair); background: var(--surface); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.approved { margin: 0 0 12px; color: var(--muted); font-size: 13px; }
+.asked ~ section { margin-top: 32px; }

@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { Commands } from "@/components/command-palette";
 import { Live, Nav, type NavEntry } from "@/components/shell";
 import { PANE_SCRIPT, Split, SplitButton } from "@/components/split";
-import { currentSession, modules, team } from "@/lib/platform";
+import { auth, currentSession, modules, team } from "@/lib/platform";
 import "./platform.css";
 import "@/components/command-palette.css";
 import "./team.css";
@@ -13,10 +13,12 @@ export const viewport: Viewport = { themeColor: "#0e0f0f" };
 
 export default async function PlatformLayout({ children }: { children: ReactNode }) {
   const session = await currentSession();
-  let items: NavEntry[] = modules.nav();
+  let items: NavEntry[] = modules.nav().filter((i) => i.href !== "/assistant");
   if (session) {
-    const [unread, channels, boxes] = await Promise.all([team().inbox.unread(session), team().chat.channels(session), team().mail.mailboxes(session)]);
+    const [unread, channels, boxes, assistant] = await Promise.all([team().inbox.unread(session), team().chat.channels(session), team().mail.mailboxes(session), team().assistant.status(session)]);
     const counts: Record<string, number> = { "/inbox": unread, "/chat": channels.reduce((n, c) => n + c.unread, 0), "/mail": boxes.reduce((n, b) => n + b.unread, 0) };
+    // Until an admin turns it on, only they see it's there.
+    if (assistant.enabled || auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role === "admin") items = modules.nav();
     items = items.map((i) => ({ ...i, count: counts[i.href] ?? 0 }));
   }
   return (

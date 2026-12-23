@@ -1,6 +1,7 @@
 import { PRIORITIES, TASK_STATUS_LABEL, TASK_STATUSES } from "@platform/team/model";
 import type { Metadata } from "next";
 import Link from "@/components/link";
+import { Approved } from "@/components/approved";
 import { ActionButton, ActionForm } from "@/components/forms";
 import { MentionInput } from "@/components/mention-input";
 import { Discussion, Linked, PeopleOptions, TaskMark } from "@/components/record";
@@ -28,6 +29,7 @@ export default async function TaskPage({ params }: Props) {
   const role = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role;
   const canEdit = role !== "viewer";
   const update = updateTask.bind(null, id);
+  const approvals = await team().assistant.approvals(session, "task", [id]);
   // A version key, so the fields follow changes other people make.
   const version = task.updatedAt.getTime();
 
@@ -45,6 +47,7 @@ export default async function TaskPage({ params }: Props) {
       </h1>
       <div className="record">
         <div className="record__main">
+          <Approved list={approvals.get(id)} tz={tz} />
           {task.body ? <Rich text={task.body} /> : <p className="note">No description.</p>}
           {canEdit && (
             <details className="edit">

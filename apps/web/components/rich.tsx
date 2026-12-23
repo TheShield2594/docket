@@ -87,8 +87,19 @@ function block(b: Block, i: number, base: number, refs?: Refs): ReactNode {
   }
 }
 
+const bare = (nodes: Inline[]): Inline[] =>
+  nodes.map((n) => (n.type === "link" ? { type: "text", text: n.text === n.href ? n.href : `${n.text} (${n.href})` } : n.type === "strong" || n.type === "em" ? { ...n, children: bare(n.children) } : n));
+function unlink(b: Block): Block {
+  if (b.type === "list") return { ...b, items: b.items.map((i) => ({ ...i, children: bare(i.children) })) };
+  return "children" in b ? { ...b, children: bare(b.children) } : b;
+}
+
 /** What someone wrote, formatted. Never HTML: everything is built as elements. `base` is how deep its headings start. */
-export function Rich({ text, base = 2, refs }: { text: string; base?: number; refs?: Refs }) {
-  return <div className="rich">{parse(text).map((b, i) => block(b, i, base, refs))}</div>;
+export function Rich({ text, base = 2, refs, plainLinks = false }: { text: string; base?: number; refs?: Refs; /** Shows links to other sites as text, for words nobody here wrote. */ plainLinks?: boolean }) {
+  return (
+    <div className="rich">
+      {parse(text).map((b, i) => block(plainLinks ? unlink(b) : b, i, base, refs))}
+    </div>
+  );
 }
 export const RichLine = ({ text }: { text: string }) => <>{inline(parseInline(text))}</>;

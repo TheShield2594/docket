@@ -10,7 +10,7 @@ import { createHash } from "node:crypto";
 import type { Session } from "@platform/auth";
 import { csvText, newId, parseCsv, toCsv } from "@platform/core";
 import { and, asc, count, desc, eq, ilike, inArray, max, sql } from "drizzle-orm";
-import type { EntityRef } from "../model";
+import { kindLabel, type EntityRef } from "../model";
 import { canGroup, cleanView, display, FIELD_TYPES, fromText, isDay, matches, NAME, PLAIN_VIEW, pointer, sorted, TABLE_LIMITS, toText, type CellValue, type FieldType, type Reader, type RowData, type TableField, type ViewConfig, type Words } from "../table";
 import { findMentions, mentionToken } from "../text/index";
 import type { Comments } from "./comments";
@@ -51,8 +51,8 @@ export function createDatabases(core: Core, comments: Comments) {
     async read(tx, s, id) {
       const [r] = await tx.select({ row: tableRows, d: databases }).from(tableRows).innerJoin(databases, eq(databases.id, tableRows.databaseId)).where(and(eq(databases.workspaceId, s.workspaceId), eq(tableRows.id, id)));
       if (!r) return null;
-      const links = await core.resolve(s, r.d.fields.flatMap((f) => (f.type === "link" && r.row.data[f.id] ? [pointer(String(r.row.data[f.id]))] : [])), tx);
-      const words = { person: (x: string) => core.nameOf(s, x) ?? "", link: (x: string) => links.get(x)?.title };
+      // Not what it links to by name: that may be more private than the row is.
+      const words = { person: (x: string) => core.nameOf(s, x) ?? "", link: (x: string) => `link to ${kindLabel(pointer(x).kind)}` };
       return { text: [`${titled(r.row.name)}, a row in ${r.d.name}`, ...r.d.fields.flatMap((f) => (r.row.data[f.id] === undefined ? [] : [`${f.name}: ${display(r.row.data[f.id], f, words)}`]))].join("\n") };
     },
   });

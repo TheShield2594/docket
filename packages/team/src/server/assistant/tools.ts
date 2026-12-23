@@ -1,0 +1,149 @@
+/**
+ * What the assistant can use. Everything here runs as the person who asked,
+ * through the same services as the pages, so it can't see or do more than they
+ * can. Reading tools return text; the others only write a draft down.
+ */
+import type { Session } from "@platform/auth";
+import { ModelProblem, type Tool } from "@platform/llm/model";
+import { kindLabel, LIMITS, PRIORITIES, TASK_STATUSES, type EntityRef } from "../../model";
+import { mentionToken, outsideText } from "../../text/index";
+import type { AssistantSettingsRow } from "../db/schema";
+import { TeamError, type Core } from "../core";
+import type { Services } from "./index";
+
+export const ACTIONS = ["create_task", "update_task", "create_note", "chat_message", "mail_reply"] as const;
+export type Action = (typeof ACTIONS)[number];
+
+const text = (description: string) => ({ type: "string", description });
+const object = (properties: Record<string, unknown>, required: string[] = []) => ({ type: "object" as const, properties, required, additionalProperties: false });
+const taskFields = { title: text("A short title."), body: text("The description. Plain text or simple Markdown."), due_on: text("YYYY-MM-DD, or empty for no date."), assignee_id: text("The ID of a person found by search, or empty for nobody."), priority: { type: "integer", description: "0 none, 1 low, 2 high, 3 urgent." } };
+
+export const TOOLS: Tool[] = [
+  { name: "search", description: "Finds things whose title or text contains the words given, across every app, and people by name. Try a single distinctive word first.", input: object({ words: text("What to look for.") }, ["words"]) },
+  { name: "read", description: "Reads one thing that search or a list returned.", input: object({ kind: text("Its kind."), id: text("Its ID.") }, ["kind", "id"]) },
+  { name: "my_tasks", description: "Lists the person's unfinished tasks.", input: object({}) },
+  { name: "events", description: "Lists calendar events between two dates.", input: object({ from: text("YYYY-MM-DD"), to: text("YYYY-MM-DD, at most 60 days later.") }, ["from", "to"]) },
+  { name: "create_task", description: "Drafts a new task, which everyone in the workspace will be able to see.", input: object(taskFields, ["title"]) },
+  { name: "update_task", description: "Drafts a change to a task. Give only what should change.", input: object({ id: text("The task's ID."), ...taskFields, status: { type: "string", enum: [...TASK_STATUSES] } }, ["id"]) },
+  { name: "create_note", description: "Drafts a new note.", input: object({ title: text("A short title."), text: text("The note, in Markdown."), private: { type: "boolean", description: "True if only the person should see it. Use true if anything in it came from something private." } }, ["title", "text", "private"]) },
+  { name: "chat_message", description: "Drafts a chat message to a channel.", input: object({ channel_id: text("The channel's ID."), text: text("The message.") }, ["channel_id", "text"]) },
+  { name: "mail_reply", description: "Drafts a reply to a mail, to whoever wrote the newest message in it.", input: object({ thread_id: text("The mail's ID."), text: text("The reply, as plain text.") }, ["thread_id", "text"]) },
+];
+
+export const hidden = (r: Pick<EntityRef, "kind" | "isPrivate">, x: Pick<AssistantSettingsRow, "excludeMail" | "excludePrivate" | "excludeResponses">): boolean =>
+  (x.excludeMail && r.kind === "thread") || (x.excludeResponses && r.kind === "response") || (x.excludePrivate && r.isPrivate === true);
+
+/** Longer things are cut, and say so. */
+const MOST = 20_000;
+
+type Input = Record<string, unknown>;
+const bad = (message: string) => new TeamError("invalid", message);
+
+function str(input: Input, key: string, max: number): string {
+  const v = input[key];
+  if (typeof v !== "string" || !v.trim()) throw bad(`Give ${key}.`);
+  if (v.length > max) throw bad(`${key} is too long.`);
+  return v.trim();
+}
+function day(v: unknown, key: string): string {
+  if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(v) || !(new Date(`${v}T00:00:00Z`).toJSON()?.slice(0, 10) === v)) throw bad(`${key} must be a real date like 2026-12-31.`);
+  return v;
+}
+
+/**
+ * Words a model wrote, as they'll be used. Mentions become plain names, so
+ * approving a draft never notifies or links anyone the draft didn't show.
+ */
+const own = (v: string) => outsideText(v);
+
+export interface Draft {
+  action: Action;
+  args: Record<string, unknown>;
+}
+
+/** Runs one tool. `keep` writes a draft down. Throws a TeamError or AccessDenied the model can be told about. */
+export async function useTool(core: Core, team: Services, s: Session, settings: AssistantSettingsRow, name: string, given: unknown, keep: (d: Draft) => Promise<void>): Promise<string> {
+  if (!TOOLS.some((t) => t.name === name)) throw bad("There's no such tool.");
+  if (typeof given !== "object" || given === null || Array.isArray(given)) throw bad("What the tool was given couldn't be read.");
+  const input = given as Input;
+  const show = (r: EntityRef) => ({ kind: r.kind, id: r.id, title: r.title, ...(r.detail && r.kind !== "user" ? { detail: r.detail } : {}), link: mentionToken({ kind: r.kind, id: r.id, label: r.title }) });
+  /** Found as the person asking, then checked against what admins keep from the assistant. */
+  async function look(kind: string, id: string): Promise<EntityRef> {
+    const ref = await core.mustSee(s, { kind, id });
+    if (hidden(ref, settings)) throw new TeamError("not_found", "That doesn't exist, or you can't see it.");
+    return ref;
+  }
+  function taskPatch(): Record<string, unknown> {
+    const out: Record<string, unknown> = {};
+    if (input.title !== undefined) out.title = own(str(input, "title", LIMITS.title));
+    if (typeof input.body === "string") out.body = own(input.body).slice(0, LIMITS.body);
+    if (input.due_on !== undefined && input.due_on !== null) out.dueOn = input.due_on === "" ? null : day(input.due_on, "due_on");
+    if (input.assignee_id !== undefined && input.assignee_id !== null) out.assigneeId = core.mustBeMember(s, String(input.assignee_id) || null);
+    if (input.priority !== undefined && input.priority !== null) {
+      if (!Number.isInteger(input.priority) || !PRIORITIES[input.priority as number]) throw bad("priority must be 0 to 3.");
+      out.priority = input.priority;
+    }
+    return out;
+  }
+  const drafted = async (d: Draft) => {
+    await keep(d);
+    return "Drafted. Nothing has happened yet: the person will see the draft under your answer, and it's done only if they approve it.";
+  };
+
+  switch (name) {
+    case "search": {
+      const found = (await core.search(s, str(input, "words", 200), 8)).filter((r) => !hidden(r, settings));
+      return found.length ? JSON.stringify(found.map(show)) : "Nothing found.";
+    }
+    case "read": {
+      const ref = await look(str(input, "kind", 50), str(input, "id", 200));
+      const said = (await core.read(s, ref))?.text;
+      if (!said) return JSON.stringify({ ...show(ref), text: "There's nothing more that can be read here." });
+      return JSON.stringify({ ...show(ref), text: said.length > MOST ? `${said.slice(0, MOST)}\n[The rest was left out: it's too long.]` : said });
+    }
+    case "my_tasks":
+      return JSON.stringify((await team.tasks.list(s, { assignee: "me" })).slice(0, 100).map((t) => ({ kind: "task", id: t.id, title: t.title, status: t.status, priority: PRIORITIES[t.priority], due: t.dueOn, link: mentionToken({ kind: "task", id: t.id, label: t.title }) })));
+    case "events": {
+      const from = new Date(`${day(input.from, "from")}T00:00:00Z`);
+      const to = new Date(`${day(input.to, "to")}T23:59:59Z`);
+      if (to < from || to.getTime() - from.getTime() > 61 * 86_400_000) throw bad("Ask for at most 60 days, with the earlier date first.");
+      const all = await team.events.between(s, from, to);
+      return JSON.stringify(all.filter((e) => !hidden({ kind: "event", isPrivate: e.ownerId !== null }, settings)).slice(0, 100).map((e) => ({ kind: "event", id: e.id, title: e.title, starts: e.startsAt.toISOString(), ends: e.endsAt.toISOString(), all_day: e.allDay, where: e.location || undefined, link: mentionToken({ kind: "event", id: e.id, label: e.title }) })));
+    }
+    case "create_task":
+      core.allow(s, "editor");
+      str(input, "title", LIMITS.title);
+      return drafted({ action: name, args: taskPatch() });
+    case "update_task": {
+      core.allow(s, "editor");
+      const { id } = await look("task", str(input, "id", 200));
+      const patch = taskPatch();
+      if (input.status !== undefined) {
+        if (!TASK_STATUSES.includes(input.status as never)) throw bad(`status must be one of ${TASK_STATUSES.join(", ")}.`);
+        patch.status = input.status;
+      }
+      const now = (await team.tasks.get(s, id)).task as unknown as Record<string, unknown>;
+      for (const k of Object.keys(patch)) if (patch[k] === now[k]) delete patch[k];
+      if (!Object.keys(patch).length) throw bad("That wouldn't change anything.");
+      return drafted({ action: name, args: { id, patch, was: Object.fromEntries(Object.keys(patch).map((k) => [k, now[k]])) } });
+    }
+    case "create_note":
+      core.allow(s, "editor");
+      return drafted({ action: name, args: { title: own(str(input, "title", LIMITS.title)), text: own(str(input, "text", LIMITS.body * 5)), isPrivate: input.private !== false } });
+    case "chat_message": {
+      const { id } = await look("channel", str(input, "channel_id", 200));
+      return drafted({ action: name, args: { channelId: id, text: own(str(input, "text", LIMITS.body)) } });
+    }
+    case "mail_reply": {
+      core.allow(s, "editor");
+      const { id } = await look("thread", str(input, "thread_id", 200));
+      const { mailbox, messages } = await team.mail.thread(s, id);
+      if (!mailbox.mine) throw bad(`The person can read this ${kindLabel("thread")}, but can't answer it.`);
+      // Who it goes to comes from the mail itself. The model has no say in it.
+      const last = messages.filter((m) => m.state === "received").at(-1);
+      if (!last) throw bad("Nobody has written in this mail yet, so there's no one to reply to.");
+      return drafted({ action: name, args: { threadId: id, mailboxId: mailbox.id, to: last.from.address, text: own(str(input, "text", LIMITS.body)) } });
+    }
+  }
+  throw new ModelProblem("There's no such tool.");
+}

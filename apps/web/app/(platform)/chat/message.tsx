@@ -1,6 +1,7 @@
 import { REACTIONS } from "@platform/team/model";
 import type { MessageView } from "@platform/team/server";
 import Link from "@/components/link";
+import { Approved, type Approval } from "@/components/approved";
 import { ActionButton, ActionForm } from "@/components/forms";
 import { MentionInput } from "@/components/mention-input";
 import { TaskMark } from "@/components/record";
@@ -9,7 +10,7 @@ import { brief, fullDate } from "@/lib/dates";
 import { makeTaskFrom } from "../tasks/actions";
 import { editMessage, react, removeMessage } from "./actions";
 
-export function Message({ m, tz, canEdit, isAdmin, open, threadHref }: { m: MessageView; tz: string; canEdit: boolean; isAdmin: boolean; /** In a channel everyone can read. */ open: boolean; threadHref?: string }) {
+export function Message({ m, approvals, tz, canEdit, isAdmin, open, threadHref }: { m: MessageView; approvals: ReadonlyMap<string, Approval[]>; tz: string; canEdit: boolean; isAdmin: boolean; /** In a channel everyone can read. */ open: boolean; threadHref?: string }) {
   if (m.deletedAt)
     return (
       <div className="msg">
@@ -26,6 +27,7 @@ export function Message({ m, tz, canEdit, isAdmin, open, threadHref }: { m: Mess
         {m.editedAt && <span className="note"> edited</span>}
       </p>
       <Rich text={m.body} base={3} />
+      <Approved list={approvals.get(m.id)} tz={tz} />
       {m.reactions.length > 0 && (
         <p className="reacts">
           {m.reactions.map((r) => (

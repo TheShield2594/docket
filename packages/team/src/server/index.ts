@@ -1,7 +1,9 @@
 /** @platform/team/server: the services behind the team apps. Server-only. */
 import type { Auth, Session } from "@platform/auth";
+import type { Model, ModelConfig } from "@platform/llm/model";
 import type { Billing } from "@platform/billing";
 import type { Database } from "@platform/db";
+import { createAssistant } from "./assistant/index";
 import { createCalendars } from "./calendars/index";
 import { createCalls, type CallServer } from "./calls";
 import { createChat } from "./chat";
@@ -25,13 +27,15 @@ export interface TeamDeps {
   calendars?: OAuthOptions | undefined;
   /** Carries calls. They aren't offered without it. */
   calls?: CallServer | undefined;
+  /** Makes a connection to a language model. The assistant isn't offered without it. */
+  model?: ((config: ModelConfig) => Model) | undefined;
   /** Told how much the files take up. */
   billing: Billing;
   /** Things from other modules that can be linked, mentioned and searched. */
   entities?: EntityProvider[];
 }
 
-export function createTeam({ db, auth, mail, calendars, calls: callServer, billing, entities = [] }: TeamDeps) {
+export function createTeam({ db, auth, mail, calendars, calls: callServer, model, billing, entities = [] }: TeamDeps) {
   const core = createCore({ db, auth });
   const comments = createComments(core);
   const { service: mailService, invitations } = createMail(core, mail);
@@ -62,7 +66,7 @@ export function createTeam({ db, auth, mail, calendars, calls: callServer, billi
     resolve: core.resolve,
   };
   for (const e of entities) core.register(e);
-  return team;
+  return { ...team, assistant: createAssistant(core, team, { model, secrets: mail.secrets }) };
 }
 export type Team = ReturnType<typeof createTeam>;
 
@@ -80,5 +84,6 @@ export { NOTE_FIELD } from "./notes";
 export type { ChannelView, MessageView } from "./chat";
 export type { HistoryItem } from "./comments";
 export { INBOX_SHOW, type InboxItem, type InboxQuery, type InboxShow } from "./inbox";
+export type { AssistantSettings, DraftView, RunView } from "./assistant/index";
 export type { SeenBy } from "./shares";
 export type { TaskListItem, TaskQuery } from "./tasks";
