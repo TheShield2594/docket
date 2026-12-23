@@ -186,21 +186,24 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
   /**
    * Conversations matching a search, newest first. Subjects and messages are
    * looked through apart, as together no index could be used. Each side has the
-   * whole of `where`, so nothing a person may not see is ever fetched. The newest
-   * thousand messages that match are considered.
+   * whole of `where`, so nothing a person may not see is ever fetched. Normally the
+   * newest thousand messages that match are considered.
    */
   async function searchThreads(where: SQL | undefined, q: string, limit: number) {
-    const [bySubject, byMessage] = await Promise.all([
-      db.select({ id: mailThreads.id }).from(mailThreads).innerJoin(mailboxes, eq(mailboxes.id, mailThreads.mailboxId)).where(and(where, ilike(mailThreads.subject, like(q)))).orderBy(desc(mailThreads.lastAt)).limit(limit),
+    const matching = () =>
       db
         .select({ id: mailMessages.threadId })
         .from(mailMessages)
         .innerJoin(mailThreads, eq(mailThreads.id, mailMessages.threadId))
         .innerJoin(mailboxes, eq(mailboxes.id, mailThreads.mailboxId))
-        .where(and(where, or(ilike(mailMessages.text, like(q)), ilike(senderText(mailMessages.from), like(q)))))
-        .orderBy(desc(mailMessages.sentAt))
-        .limit(MAX_MATCHES),
+        .where(and(where, or(ilike(mailMessages.text, like(q)), ilike(senderText(mailMessages.from), like(q)))));
+    let [bySubject, byMessage] = await Promise.all([
+      db.select({ id: mailThreads.id }).from(mailThreads).innerJoin(mailboxes, eq(mailboxes.id, mailThreads.mailboxId)).where(and(where, ilike(mailThreads.subject, like(q)))).orderBy(desc(mailThreads.lastAt)).limit(limit),
+      matching().orderBy(desc(mailMessages.sentAt)).limit(MAX_MATCHES),
     ]);
+    // A few long conversations can use all of those up. Then look at every match, so shorter ones aren't left out.
+    if (byMessage.length === MAX_MATCHES && new Set(byMessage.map((r) => r.id)).size < limit)
+      byMessage = await matching().groupBy(mailMessages.threadId, mailThreads.lastAt).orderBy(desc(mailThreads.lastAt)).limit(limit);
     const ids = [...new Set([...bySubject, ...byMessage].map((r) => r.id))];
     return ids.length ? find(db).where(and(where, inArray(mailThreads.id, ids))).orderBy(desc(mailThreads.lastAt)).limit(limit) : [];
   }
@@ -245,12 +248,15 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
     return files;
   }
 
+  /** Uploads this person made in this workspace. */
+  const uploadOf = (s: Session) => and(eq(mailAttachments.uploadedBy, s.user.id), eq(mailAttachments.storageKey, sql`${`team/${s.workspaceId}/`} || ${mailAttachments.id}`));
+
   /** Puts someone's uploads on the message they were for. */
   async function claim(tx: Tx, s: Session, messageId: string, wanted: string[]): Promise<void> {
     const ids = [...new Set(wanted)];
     if (!ids.length) return;
     if (ids.length > LIMITS.mailAttachments) throw new TeamError("invalid", `Attach ${LIMITS.mailAttachments} files at most.`);
-    const got = await tx.update(mailAttachments).set({ messageId }).where(and(inArray(mailAttachments.id, ids), eq(mailAttachments.uploadedBy, s.user.id), isNull(mailAttachments.messageId))).returning({ size: mailAttachments.size });
+    const got = await tx.update(mailAttachments).set({ messageId }).where(and(inArray(mailAttachments.id, ids), uploadOf(s), isNull(mailAttachments.messageId))).returning({ size: mailAttachments.size });
     if (got.length !== ids.length) throw new TeamError("invalid", "A file you attached isn't there any more. Remove it and attach it again.");
     if (got.reduce((n, a) => n + a.size, 0) > LIMITS.attachment) throw new TeamError("invalid", `The files are too big to send together. A message can carry ${LIMITS.attachment / 1_000_000} MB.`);
   }
@@ -281,7 +287,7 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
     return db.transaction(async (tx) => {
       // Holding the mailbox's row keeps two syncs from splitting one conversation.
       await tx.select({ id: mailboxes.id }).from(mailboxes).where(eq(mailboxes.id, box.id)).for("update");
-      if (cursor) await tx.update(mailboxes).set({ uidValidity: cursor.uidValidity, lastUid: cursor.uid, nextSyncAt: new Date(Date.now() + HOLD_MS) }).where(eq(mailboxes.id, box.id));
+      if (cursor) await tx.update(mailboxes).set({ uidValidity: cursor.uidValidity, lastUid: cursor.uid, heldUntil: new Date(Date.now() + HOLD_MS) }).where(eq(mailboxes.id, box.id));
       const [dup] = await tx.select({ id: mailMessages.id }).from(mailMessages).where(and(eq(mailMessages.mailboxId, box.id), eq(mailMessages.messageId, m.messageId)));
       if (dup) return false;
 
@@ -367,12 +373,13 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
     }
   }
 
-  async function receive({ id }: { id: string }): Promise<void> {
-    // Someone asking for a mailbox that's waiting after a failure gets it now. One being checked already is left to finish.
+  /** Checks a mailbox that's due, or with `now` one that's waiting after a failure too. One being checked already, or checked since it was `seen`, is left alone. */
+  async function receive(seen: Pick<MailboxRow, "id" | "failures" | "lastSyncAt">, now = false): Promise<void> {
+    const time = new Date();
     const [box] = await db
       .update(mailboxes)
-      .set({ nextSyncAt: new Date(Date.now() + HOLD_MS) })
-      .where(and(eq(mailboxes.id, id), eq(mailboxes.transport, "imap"), isNull(mailboxes.signedOutAt), or(isNull(mailboxes.nextSyncAt), lte(mailboxes.nextSyncAt, new Date()), sql`${mailboxes.failures} > 0`)))
+      .set({ heldUntil: new Date(Date.now() + HOLD_MS) })
+      .where(and(eq(mailboxes.id, seen.id), eq(mailboxes.failures, seen.failures), seen.lastSyncAt ? eq(mailboxes.lastSyncAt, seen.lastSyncAt) : isNull(mailboxes.lastSyncAt), eq(mailboxes.transport, "imap"), isNull(mailboxes.signedOutAt), or(isNull(mailboxes.heldUntil), lte(mailboxes.heldUntil, time)), now ? undefined : or(isNull(mailboxes.nextSyncAt), lte(mailboxes.nextSyncAt, time))))
       .returning();
     if (!box) return;
     let problem: string | null = null;
@@ -409,7 +416,7 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
     const failures = problem ? box.failures + 1 : 0;
     await db
       .update(mailboxes)
-      .set({ lastError: problem, failures, nextSyncAt: problem ? new Date(Date.now() + Math.min(60_000 * 2 ** (failures - 1), MAX_WAIT)) : null, ...(problem ? {} : { lastSyncAt: new Date() }) })
+      .set({ lastError: problem, failures, heldUntil: null, nextSyncAt: problem ? new Date(Date.now() + Math.min(60_000 * 2 ** (failures - 1), MAX_WAIT)) : null, ...(problem ? {} : { lastSyncAt: new Date() }) })
       .where(eq(mailboxes.id, box.id));
     await core.emit(db, box, "mail", undefined, audience(box));
   }
@@ -708,7 +715,7 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
     /** Takes back uploads that weren't sent. Any that were stay with their message. */
     async detach(session: Session | null, ids: string[]): Promise<void> {
       const s = core.allow(session, "editor");
-      if (ids.length) await discard(and(inArray(mailAttachments.id, ids), eq(mailAttachments.uploadedBy, s.user.id)));
+      if (ids.length) await discard(and(inArray(mailAttachments.id, ids), uploadOf(s)));
     },
 
     /** Worker: removes uploads that were never sent. */
@@ -754,7 +761,7 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
     /** Checks the mailboxes this person can see for new mail. */
     async check(session: Session | null): Promise<void> {
       const s = core.allow(session, "viewer");
-      await Promise.all((await db.select().from(mailboxes).where(canSeeBox(s))).map(receive));
+      await Promise.all((await db.select().from(mailboxes).where(canSeeBox(s))).map((b) => receive(b, true)));
     },
 
     /** Worker: checks every mailbox, except those that failed and are waiting to be tried again. */

@@ -34,7 +34,15 @@ export function Attach() {
   const change = (f: (all: Item[]) => Item[]) => setItems((now.current = f(now.current)));
   const edit = (key: number, set: Partial<Item>) => change((all) => all.map((i) => (i.key === key ? { ...i, ...set } : i)));
 
+  /** What's being sent is settled. If sending fails, the form is free again. */
+  function sending(): boolean {
+    const busy = root.current?.closest("form")?.getAttribute("aria-busy") === "true";
+    if (busy) setSaid("Wait until the message has been sent.");
+    return busy;
+  }
+
   async function add(files: File[]) {
+    if (sending()) return;
     setErrors([]);
     const problems: string[] = [];
     const taken: { item: Item; file: File }[] = [];
@@ -69,6 +77,7 @@ export function Attach() {
   }
 
   function remove(item: Item) {
+    if (sending()) return;
     item.stop.abort();
     if (item.id) takeBack(item.id);
     change((all) => all.filter((i) => i.key !== item.key));

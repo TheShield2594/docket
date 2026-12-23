@@ -38,7 +38,7 @@ export default async function EventPage(props: Props) {
   const [firstDay, lastDay] = [dayOf(e.startsAt, "UTC"), dayOf(new Date(e.endsAt.getTime() - 1), "UTC")];
   const theirs = calendar !== null && !calendar.mine;
   const sameDay = dayOf(e.startsAt, tz) === dayOf(e.endsAt, tz);
-  const month = `/calendar?month=${dayOf(e.startsAt, tz).slice(0, 7)}`;
+  const month = `/calendar?month=${dayOf(e.startsAt, e.allDay ? "UTC" : tz).slice(0, 7)}`;
   // A time changed on its own has its own page; the others are this event at a time.
   const own = e.seriesId !== null;
   const at = own ? null : (e.at?.toISOString() ?? null);
@@ -126,6 +126,7 @@ export default async function EventPage(props: Props) {
                 members={members}
                 value={{ title: e.title, location: e.location, body: e.body, starts: e.allDay ? firstDay : localInput(e.startsAt, zone), ends: e.allDay ? lastDay : localInput(e.endsAt, zone), attendees: e.attendees }}
                 allDay={e.allDay}
+                exact={[e.startsAt.toISOString(), e.endsAt.toISOString()]}
                 isPrivate={isPrivate}
                 canHide={!own && e.createdBy === session.user.id}
                 fixed={calendar?.locked ? "all" : calendar?.keepBody ? "body" : undefined}

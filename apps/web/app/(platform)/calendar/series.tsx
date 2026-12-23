@@ -72,12 +72,12 @@ export function Series({ value, repeating, boxes, canInvite }: { value: SeriesVa
             )}
           </div>
           {repeating && <p className="note">Times you changed or deleted on their own stay that way, unless the event no longer happens then.</p>}
-          {!canInvite && !value.guests ? null : boxes.length === 0 && !value.guests ? (
+          {boxes.length === 0 && !value.guests ? (
             <p className="note">
               To invite people outside the workspace, <Link href="/mail/settings">connect a mailbox</Link> first.
             </p>
           ) : (
-            <>
+            <fieldset disabled={!canInvite && !value.guests} style={{ display: !canInvite && !value.guests ? "none" : "contents" }}>
               <label>
                 Guests from outside
                 <textarea name="guests" rows={2} defaultValue={value.guests} onChange={(e) => setInviting(!!e.target.value.trim())} aria-describedby="guests-note" placeholder="priya@example.org" />
@@ -98,7 +98,7 @@ export function Series({ value, repeating, boxes, canInvite }: { value: SeriesVa
               <p className="note" id="guests-note">
                 One address a line. Guests get the title, time, place and details by mail{value.mailbox ? `, from ${boxes.find((b) => b.id === value.mailbox)?.address ?? "the same mailbox as before"}` : ""}. Their answers show here.
               </p>
-            </>
+            </fieldset>
           )}
       </fieldset>
     </>

@@ -31,11 +31,11 @@ const SEARCHES: [string, string][] = [
   ["two common letters", "in"],
 ];
 
-describe.skipIf(!process.env.SEARCH_SPEED)("search in a large workspace", { timeout: 400_000 }, () => {
-  let h: Setup;
+const h = (process.env.SEARCH_SPEED ? await setup() : null) as Setup;
+
+describe.skipIf(!h)("search in a large workspace", { timeout: 400_000 }, () => {
   const report: string[] = [];
   beforeAll(async () => {
-    h = (await setup())!;
     const run = (q: string) => h.pool.query(q);
     // Building the search indexes at the end is much quicker than keeping them up to date meanwhile.
     const { rows: indexes } = await h.pool.query("SELECT indexname, indexdef FROM pg_indexes WHERE indexdef LIKE '%USING gin%'");
@@ -72,11 +72,13 @@ describe.skipIf(!process.env.SEARCH_SPEED)("search in a large workspace", { time
     await run("VACUUM ANALYZE");
   }, 400_000);
   afterAll(async () => {
-    if (!h) return;
     const text = report.join("\n");
-    if (process.env.SEARCH_SPEED_OUT) writeFileSync(process.env.SEARCH_SPEED_OUT, `${text}\n`);
-    else process.stdout.write(`\n${text}\n`);
-    await h.drop();
+    try {
+      if (process.env.SEARCH_SPEED_OUT) writeFileSync(process.env.SEARCH_SPEED_OUT, `${text}\n`);
+      else process.stdout.write(`\n${text}\n`);
+    } finally {
+      await h.drop();
+    }
   });
 
   /** The middle one of five. */

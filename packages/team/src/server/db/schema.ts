@@ -291,6 +291,8 @@ export const mailboxes = pgTable(
     /** Failed checks in a row. The worker waits longer after each, so it doesn't get the account locked. */
     failures: integer("failures").notNull().default(0),
     nextSyncAt: at("next_sync_at"),
+    /** Being checked now, until then at the latest. */
+    heldUntil: at("held_until"),
     createdBy: text("created_by").notNull(),
     createdAt: created(),
   },
@@ -418,6 +420,13 @@ export interface RemoteEvent extends EventFields {
   keepBody: boolean;
   /** Its page in that calendar. */
   url: string | null;
+  /** Google's name for this version, so a change made there meanwhile isn't overwritten. */
+  etag?: string | undefined;
+}
+/** A change on its way to another calendar, kept until we know it arrived. */
+export interface SentEvent {
+  rev: number;
+  fields: Partial<EventFields>;
 }
 
 /** Someone's calendar elsewhere, kept in step with events here. Always personal. */
@@ -485,6 +494,8 @@ export const events = pgTable(
     /** Goes up with every change here. Not the same as `syncedRev` when there's something to send. */
     rev: integer("rev").notNull().default(0),
     syncedRev: integer("synced_rev").notNull().default(0),
+    /** What was last sent there, until its answer comes. If that's lost, this tells our own change from one of theirs. */
+    sending: jsonb("sending").$type<SentEvent>(),
     /** Why the last change wasn't accepted there. */
     syncError: text("sync_error"),
     /** Whose clock a repeating event keeps to. */

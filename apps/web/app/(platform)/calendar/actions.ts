@@ -37,8 +37,8 @@ export async function saveEvent(id: string | null, at: string | null, data: Form
       title: text(data, "title"),
       location: text(data, "location"),
       body: text(data, "body"),
-      startsAt: allDay ? new Date(`${text(data, "starts")}T00:00Z`) : fromLocal(text(data, "starts"), tz),
-      endsAt: allDay ? endOf(text(data, "lastDay")) : fromLocal(text(data, "ends"), tz),
+      startsAt: allDay ? new Date(`${text(data, "starts")}T00:00Z`) : timeOf(data, "starts", tz),
+      endsAt: allDay ? endOf(text(data, "lastDay")) : timeOf(data, "ends", tz),
       tz,
       attendees: data.getAll("attendee").map(String),
       repeat: repeatOf(data),
@@ -51,10 +51,25 @@ export async function saveEvent(id: string | null, at: string | null, data: Form
       const now = await team().events.update(s, id, input, { scope: scopeOf(text(data, "scope")), at: at ? new Date(at) : undefined });
       to = `${now.id}${now.at ? `?at=${now.at.toISOString()}` : ""}`;
     } else to = (await team().events.create(s, input)).id;
+    await share(s, to.split("?")[0]!, data.getAll("uploaded").map(String));
   });
   if (result.error) return result;
   sendSoon(who);
   redirect(`/calendar/${to}`);
+}
+
+/** The time in a field, or exactly what it was if nobody changed it. */
+function timeOf(data: FormData, key: "starts" | "ends", tz: string): Date {
+  const [local, exact] = text(data, `${key}Was`).split(" ");
+  return exact && local === text(data, key) ? new Date(exact) : fromLocal(text(data, key), tz);
+}
+
+/** Files added in the form are private until now, as who can see the event could still change. If everyone can, they can see the files too. */
+async function share(s: Session, eventId: string, uploaded: string[]): Promise<void> {
+  if (!uploaded.length) return;
+  const { event } = await team().events.get(s, eventId);
+  if (event.ownerId) return;
+  for (const id of uploaded) if (event.body.includes(id)) await team().files.move(s, id, { home: "shared" });
 }
 
 const endOf = (day: string) => new Date(/^\d{4}-\d{2}-\d{2}$/.test(day) ? `${addDays(day, 1)}T00:00Z` : NaN);

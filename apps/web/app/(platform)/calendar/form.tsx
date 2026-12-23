@@ -22,6 +22,8 @@ interface Props {
   at?: string | null;
   value: Value;
   allDay?: boolean;
+  /** The start and end in full. The times above leave out seconds, and can mean two moments when the clocks go back. */
+  exact?: [string, string] | undefined;
   /** Who can see it now. */
   isPrivate?: boolean;
   /** Only whoever made an event can change who sees it. */
@@ -39,13 +41,19 @@ interface Props {
   fixed?: "all" | "body" | undefined;
 }
 
-export function EventForm({ id, at = null, value, allDay = false, isPrivate = false, canHide = true, series = { repeat: null, guests: "", mailbox: null }, members, tz, boxes, calendars = [], fixed }: Props) {
+export function EventForm({ id, at = null, value, allDay = false, exact, isPrivate = false, canHide = true, series = { repeat: null, guests: "", mailbox: null }, members, tz, boxes, calendars = [], fixed }: Props) {
   const [hidden, setHidden] = useState(isPrivate);
   const [calendar, setCalendar] = useState("");
   const still = fixed === "all";
   return (
     <ActionForm action={saveEvent.bind(null, id, at)} className="fields">
       <input type="hidden" name="tz" value={tz} />
+      {exact && !allDay && (
+        <>
+          <input type="hidden" name="startsWas" value={`${value.starts} ${exact[0]}`} />
+          <input type="hidden" name="endsWas" value={`${value.ends} ${exact[1]}`} />
+        </>
+      )}
       {still ? (
         <>
           <input type="hidden" name="title" value={value.title} />
@@ -109,7 +117,12 @@ export function EventForm({ id, at = null, value, allDay = false, isPrivate = fa
         </fieldset>
       )}
       {calendar && <p className="note">Repeating events and guests from outside have to be set up in that calendar.</p>}
-      {series && !calendar && !allDay && <Series value={series} repeating={at !== null} boxes={boxes} canInvite={!hidden} />}
+      {series && !allDay && (
+        // Kept while it's hidden, so looking at another choice doesn't lose what was typed. Disabled, none of it is sent.
+        <fieldset disabled={!!calendar} style={{ display: calendar ? "none" : "contents" }}>
+          <Series value={series} repeating={at !== null} boxes={boxes} canInvite={!hidden} />
+        </fieldset>
+      )}
       {!hidden && (
         <fieldset>
           <legend>Who&apos;s coming</legend>
@@ -120,7 +133,7 @@ export function EventForm({ id, at = null, value, allDay = false, isPrivate = fa
           ))}
         </fieldset>
       )}
-      {fixed ? <input type="hidden" name="body" value={value.body} /> : <MentionInput name="body" label="Details" showLabel defaultValue={value.body} rows={4} placeholder="Agenda, links. @ links a note or task." attach={hidden ? "private" : "shared"} />}
+      {fixed ? <input type="hidden" name="body" value={value.body} /> : <MentionInput name="body" label="Details" showLabel defaultValue={value.body} rows={4} placeholder="Agenda, links. @ links a note or task." attach="staged" />}
       <button className="button--primary">{id ? "Save" : "Create event"}</button>
     </ActionForm>
   );

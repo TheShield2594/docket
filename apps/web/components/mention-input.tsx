@@ -48,7 +48,8 @@ interface Props {
   autoFocus?: boolean;
   /** Enter sends, Shift+Enter starts a new line. */
   enterSends?: boolean;
-  /** Offers to attach files, kept in Files where the same people can see them: "shared", "private" or a channel's ID. */
+  /** Offers to attach files, kept in Files where the same people can see them: "shared", "private" or a channel's ID.
+   * "staged" keeps them private and sends their IDs as `uploaded`, for whoever saves the form to share. */
   attach?: string | undefined;
 }
 
@@ -61,6 +62,7 @@ export function MentionInput({ name, label, showLabel, defaultValue = "", placeh
   const [menu, setMenu] = useState<{ start: number; q: string } | null>(null);
   const [found, setFound] = useState<EntityRef[]>([]);
   const [active, setActive] = useState(0);
+  const [staged, setStaged] = useState<string[]>([]);
   const [uploading, setUploading] = useState(false);
   const [early, setEarly] = useState(false);
 
@@ -130,7 +132,8 @@ export function MentionInput({ name, label, showLabel, defaultValue = "", placeh
   }
 
   async function attachFile(f: File) {
-    const file = await sendFile(uploadUrl(f.name, { home: attach! }), f);
+    const file = await sendFile(uploadUrl(f.name, { home: attach === "staged" ? "private" : attach! }), f);
+    if (attach === "staged") setStaged((all) => [...all, file.id]);
     const shown = visible({ kind: "file", id: file.id, title: file.name });
     setText((now) => `${now}${now && !/\s$/.test(now) ? " " : ""}@${shown} `);
     box.current?.focus();
@@ -153,6 +156,9 @@ export function MentionInput({ name, label, showLabel, defaultValue = "", placeh
   const open = menu !== null && found.length > 0;
   return (
     <div className="mention">
+      {staged.map((x) => (
+        <input key={x} type="hidden" name="uploaded" value={x} />
+      ))}
       <label htmlFor={id} className={showLabel ? undefined : "sr-only"}>
         {label}
       </label>

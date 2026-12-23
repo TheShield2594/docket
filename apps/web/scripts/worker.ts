@@ -48,14 +48,14 @@ const wait = (ms: number) =>
     wakes.add(done);
   });
 /** Runs something every few seconds until the worker stops. Each on its own, so a slow mailbox doesn't hold up calendars. */
-async function keep(what: string, run: () => Promise<unknown>): Promise<void> {
+async function keep(what: string, run: () => Promise<unknown>, every = 5_000): Promise<void> {
   while (!stopping) {
     try {
       await run();
     } catch (e) {
       console.error(`${what}:`, e);
     }
-    if (!stopping) await wait(5_000);
+    if (!stopping) await wait(every);
   }
 }
 
@@ -66,10 +66,11 @@ await Promise.all([
     await team.mail.deliver();
     if (Date.now() < nextCheck) return;
     nextCheck = Date.now() + 60_000;
-    await team.files.tidy();
-    await team.mail.tidy();
     await team.mail.receiveAll();
   }),
   keep("Calendar worker", () => team.calendars.syncAll()),
+  // Apart from the rest and from each other: a file that can't be deleted mustn't stop mail.
+  keep("Tidying files", () => team.files.tidy(), 60_000),
+  keep("Tidying attachments", () => team.mail.tidy(), 60_000),
 ]);
 await h.close();

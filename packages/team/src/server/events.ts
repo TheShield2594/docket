@@ -135,6 +135,8 @@ export function createEvents(core: Core, mail: Invitations) {
   }
   const at = (e: EventRow, slot: Date): EventItem => ({ ...e, startsAt: slot, endsAt: new Date(slot.getTime() + length(e)), at: slot, href: `/calendar/${e.id}?at=${iso(slot)}` });
   const whole = (e: EventRow): EventItem => ({ ...e, at: e.slot, href: `/calendar/${e.id}` });
+  /** What a connected calendar says about an event is for its owner, who made it. */
+  const redact = (s: Session, e: EventItem): EventItem => (e.createdBy === s.user.id ? e : { ...e, remote: null, sending: null, externalId: null, syncError: null });
   const length = (e: { startsAt: Date; endsAt: Date }) => e.endsAt.getTime() - e.startsAt.getTime();
   const changedOnes = (tx: Tx, id: string) => tx.select().from(events).where(eq(events.seriesId, id)).orderBy(asc(events.slot));
   const guestsOf = (tx: Tx, id: string) => tx.select().from(eventGuests).where(eq(eventGuests.eventId, id)).orderBy(asc(eventGuests.email));
@@ -144,7 +146,7 @@ export function createEvents(core: Core, mail: Invitations) {
     const [found] = await tx.select({ seriesId: events.seriesId, mailboxId: events.mailboxId, calendarId: events.calendarId }).from(events).where(mine(s, id));
     if (!found) throw notFound();
     // The calendar before the event, as disconnecting it does.
-    const calendar = found.calendarId ? await holdCalendar(tx, found.calendarId) : undefined;
+    const calendar = found.calendarId ? await holdCalendar(tx, found.calendarId, s) : undefined;
     const [box] = found.seriesId ? await tx.select({ id: events.mailboxId }).from(events).where(eq(events.id, found.seriesId)) : [{ id: found.mailboxId }];
     // The mailbox first, as arriving mail does: the other way round, a change and an answer could each wait for the other.
     if (box?.id) await tx.select({ id: mailboxes.id }).from(mailboxes).where(eq(mailboxes.id, box.id)).for("key share");
@@ -155,7 +157,7 @@ export function createEvents(core: Core, mail: Invitations) {
     return { main, row };
   }
 
-  const holdCalendar = async (tx: Tx, id: string): Promise<CalendarRow | undefined> => (await tx.select().from(calendars).where(eq(calendars.id, id)).for("key share"))[0];
+  const holdCalendar = async (tx: Tx, id: string, s: Session): Promise<CalendarRow | undefined> => (await tx.select().from(calendars).where(and(eq(calendars.id, id), eq(calendars.workspaceId, s.workspaceId))).for("key share"))[0];
 
   /** Refuses what an event that's private, all day or in a connected calendar can't have. */
   function mustFit(e: { calendarId: string | null; ownerId: string | null; allDay: boolean }, input: EventInput, had: EventGuestRow[] = []) {
@@ -171,9 +173,8 @@ export function createEvents(core: Core, mail: Invitations) {
 
   /** What the calendar it came from doesn't let anyone change from here. */
   function mustBeAllowed(e: EventRow, set: ReturnType<typeof clean>) {
-    const minute = (d: Date) => iso(d).slice(0, 16);
     const same = (a: string, b: string) => a.replace(/\r\n/g, "\n") === b.replace(/\r\n/g, "\n");
-    if (e.remote?.locked && (set.title !== e.title || !same(set.body, e.body) || set.location !== e.location || minute(set.startsAt) !== minute(e.startsAt) || minute(set.endsAt) !== minute(e.endsAt))) throw new TeamError("invalid", "This event can only be changed in the calendar it came from.");
+    if (e.remote?.locked && (set.title !== e.title || !same(set.body, e.body) || set.location !== e.location || iso(set.startsAt) !== iso(e.startsAt) || iso(set.endsAt) !== iso(e.endsAt))) throw new TeamError("invalid", "This event can only be changed in the calendar it came from.");
     if (e.remote?.keepBody && !same(set.body, e.body)) throw new TeamError("invalid", "The details of this event can only be changed in the calendar it came from. The rest can be changed here.");
   }
 
@@ -251,7 +252,7 @@ export function createEvents(core: Core, mail: Invitations) {
   }
 
   /** Brings the guest list up to date and tells everyone what they need to know. `main` is already saved. */
-  async function invite(tx: Tx, s: Session, main: EventRow, had: EventGuestRow[], hadBox: MailboxRow | null, input: EventInput, o: { changed: boolean; moved: boolean }) {
+  async function invite(tx: Tx, s: Session, main: EventRow, had: EventGuestRow[], hadBox: MailboxRow | null, input: EventInput, o: { changed: boolean; moved: boolean; was?: EventRow }) {
     const wantsNone = input.guests !== undefined && !input.guests.trim();
     if (!had.length && (input.guests === undefined || wantsNone)) return;
     let box = hadBox;
@@ -272,7 +273,9 @@ export function createEvents(core: Core, mail: Invitations) {
     const gone = before.filter((g) => !wanted.some((w) => w.email === g.email));
     const parts = [main, ...(await changedOnes(tx, main.id))];
     if (gone.length) {
-      await tell(tx, s, box, main, gone, "CANCEL", [main], false);
+      // With what they were told before: the new details may not be for them.
+      const last = { ...(o.was ?? main), sequence: main.sequence };
+      await tell(tx, s, box, last, gone, "CANCEL", [last], false);
       await tx.delete(eventGuests).where(and(eq(eventGuests.eventId, main.id), inArray(eventGuests.email, gone.map((g) => g.email))));
     }
     if (o.moved) await tx.update(eventGuests).set({ status: "asked", answeredAt: null, slots: {} }).where(eq(eventGuests.eventId, main.id));
@@ -356,7 +359,7 @@ export function createEvents(core: Core, mail: Invitations) {
     if (set.ownerId !== row.ownerId) await tx.update(events).set({ ownerId: set.ownerId, ...(set.ownerId ? { attendees: set.attendees } : {}) }).where(eq(events.seriesId, row.id));
     const told = await core.recordText(tx, s, { kind: "event", id: row.id }, set.body);
     await notifyChange(tx, s, now!, row, moved, told);
-    await invite(tx, s, now!, had, box, input, { changed, moved });
+    await invite(tx, s, now!, had, box, input, { changed, moved, was: row });
     return now!;
   }
 
@@ -501,7 +504,7 @@ export function createEvents(core: Core, mail: Invitations) {
           .filter((d) => !own.has(`${e.id} ${iso(d)}`))
           .map((d) => at(e, d)),
       );
-      return [...plain.map(whole), ...repeated].sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime());
+      return [...plain.map(whole), ...repeated].map((e) => redact(s, e)).sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime());
     },
 
     /** An event. For a repeating one, the time that starts at `when`, or the next one. */
@@ -530,7 +533,7 @@ export function createEvents(core: Core, mail: Invitations) {
       let box: MailboxRow | null = null;
       if (main!.mailboxId && guests.length) box = await mail.mustSeeBox(db, s, main!.mailboxId).catch(() => null);
       return {
-        event,
+        event: redact(s, event),
         /** The repeating event it's a time of, or is itself. */
         series: main!.rule ? { id: main!.id, tz: main!.tz, repeat: fromRule(main!.rule, main!.tz), text: describeRule(main!.rule, main!.startsAt, main!.tz) } : null,
         guests: guests.map((g): GuestView => ({ email: g.email, name: g.name, status: (event.at && g.slots[iso(event.at)]?.status) || g.status, problem: sent.find((m) => m.threadId === g.threadId && m.state === "failed")?.error ?? null, threadId: g.threadId && visible.has(`thread:${g.threadId}`) ? g.threadId : null })),
@@ -551,7 +554,7 @@ export function createEvents(core: Core, mail: Invitations) {
       mustFit({ calendarId, ownerId: set.ownerId, allDay: false }, input);
       return db.transaction(async (tx) => {
         const id = newId("evt");
-        if (calendarId && (await holdCalendar(tx, calendarId))?.ownerId !== s.user.id) throw new TeamError("not_found", "That calendar isn't connected.");
+        if (calendarId && (await holdCalendar(tx, calendarId, s))?.ownerId !== s.user.id) throw new TeamError("not_found", "That calendar isn't connected.");
         const [row] = await tx.insert(events).values({ id, workspaceId: s.workspaceId, createdBy: s.user.id, tz, uid: `${id.toLowerCase()}@docket`, ...(calendarId ? { calendarId, rev: 1 } : {}), ...set, ...ruleFor(input.repeat ?? null, set.startsAt, set.endsAt, tz) }).returning();
         const told = await core.recordText(tx, s, { kind: "event", id }, set.body);
         await notifyChange(tx, s, row!, null, true, told);

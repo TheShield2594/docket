@@ -207,6 +207,27 @@ describe.skipIf(!h)("mail", () => {
     expect(account.checks).toBe(before + 1);
   });
 
+  it("doesn't start a second check of a mailbox that's failing", async () => {
+    account.away = new MailProblem("Away.", false);
+    await team.mail.check(maria);
+    const before = account.checks;
+    await Promise.all([team.mail.check(maria), team.mail.check(maria)]);
+    expect(account.checks).toBe(before + 1);
+    account.away = null;
+    await team.mail.check(maria);
+  });
+
+  it("finds a short conversation behind a very long one", async () => {
+    const thread = (id: string) => h.pool.query("insert into team_mail_threads (id, workspace_id, mailbox_id, subject, last_at) select $1, workspace_id, id, 'Plain', now() from team_mailboxes where id = $2", [id, desk]);
+    const fill = (id: string, n: number, ago: string) => h.pool.query("insert into team_mail_messages (id, thread_id, mailbox_id, message_id, sender, text, sent_at, state) select $1 || i, $1, $2, '<' || $1 || i || '>', '{\"name\":\"\",\"address\":\"a@x.org\"}', 'quokka', now() - $4::interval, 'received' from generate_series(1, $3::int) i", [id, desk, n, ago]);
+    await thread("long");
+    await thread("short");
+    await fill("long", 1001, "1 minute");
+    await fill("short", 1, "1 day");
+    expect((await team.search(maria, "quokka")).map((x) => x.id).sort()).toEqual(["long", "short"]);
+    await h.pool.query("delete from team_mail_threads where id in ('long', 'short')");
+  });
+
   it("delivers between local mailboxes", async () => {
     const box = await team.mail.addMailbox(james, { name: "James", address: "james@example.test", shared: false });
     await team.mail.addMailbox(lena, { name: "L", address: "l@example.test", shared: false }).then(() => expect.unreachable(), () => {});
@@ -262,6 +283,18 @@ describe.skipIf(!h)("mail", () => {
       expect(got.map((a) => a.storageKey)).not.toContain(sent[0]!.storageKey);
       await expect(team.mail.attachment(james, got[0]!.id)).rejects.toMatchObject({ code: "not_found" });
       await expect(team.mail.attachment(maria, sent[0]!.id)).rejects.toMatchObject({ code: "not_found" });
+    });
+
+    it("keeps an upload in the workspace it was made in", async () => {
+      const [id] = await two();
+      const key = (await row(id!)).storage_key as string;
+      await h.pool.query("update team_mail_attachments set storage_key = $2 where id = $1", [id, `team/wsp_other/${id}`]);
+      await expect(team.mail.compose(james, { mailboxId: desk, to: "ada@x.org", subject: "Elsewhere", text: "x", attachments: [id!] })).rejects.toThrow("isn't there any more");
+      await team.mail.detach(james, [id!]);
+      expect(await row(id!)).toBeDefined();
+      await h.pool.query("update team_mail_attachments set storage_key = $2 where id = $1", [id, key]);
+      await team.mail.detach(james, [id!]);
+      expect(await row(id!)).toBeUndefined();
     });
 
     it("keeps an unsent upload to whoever added it", async () => {

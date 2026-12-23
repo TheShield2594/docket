@@ -26,6 +26,8 @@ export type ProblemKind =
   | "missing"
   /** The place to carry on from is too old: read everything again. */
   | "expired"
+  /** It was changed there since we last looked. */
+  | "changed"
   /** Too many requests, or the provider can't be reached. */
   | "away"
   /** This particular request makes no sense to it. */
@@ -47,9 +49,11 @@ export interface CalendarApi {
   check(token: string): Promise<void>;
   /** Adds an event. Doing it again with the same `key` gives the same event, never a second one. */
   create(token: string, key: string, event: EventFields): Promise<RemoteItem>;
+  get(token: string, id: string): Promise<RemoteItem>;
   /** The event made with this key, or null. */
   find(token: string, key: string): Promise<RemoteItem | null>;
-  update(token: string, id: string, changes: Partial<EventFields>): Promise<RemoteItem>;
+  /** With `etag`, only if it's still that version. */
+  update(token: string, id: string, changes: Partial<EventFields>, etag?: string): Promise<RemoteItem>;
   remove(token: string, id: string): Promise<void>;
   /** Calls `each` with everything in the window, or with what changed since `cursor`. Returns the next cursor. */
   changes(token: string, cursor: string | null, window: Window, each: (items: RemoteItem[]) => Promise<void>): Promise<string>;
@@ -68,7 +72,7 @@ const fromHtml = (s: string) => convert(s.slice(0, 500_000), { wordwrap: false, 
 const webUrl = (s: string) => (/^https:\/\//.test(s) ? s : null);
 
 /** Null for an event with no usable time. */
-function shape(e: { title: string; body: string; location: string; start: number; end: number; allDay: boolean; locked: boolean; keepBody: boolean; url: string }): RemoteEvent | null {
+function shape(e: { title: string; body: string; location: string; start: number; end: number; allDay: boolean; locked: boolean; keepBody: boolean; url: string; etag?: string }): RemoteEvent | null {
   if (!Number.isFinite(e.start) || !Number.isFinite(e.end)) return null;
   const body = clean(e.body);
   const day = (n: number) => Math.round(n / DAY) * DAY;
@@ -85,6 +89,7 @@ function shape(e: { title: string; body: string; location: string; start: number
     locked: e.locked,
     keepBody: e.keepBody || body.length > LIMITS.body,
     url: webUrl(e.url),
+    ...(e.etag ? { etag: e.etag } : {}),
   };
 }
 
@@ -117,6 +122,7 @@ function caller(name: string, send: typeof fetch, headers: Record<string, string
     if (res.status === 429 || res.status >= 500 || (res.status === 403 && reasons.some((r) => TOO_MANY.has(r)))) throw new CalendarProblem("away", `${name} is busy. It will be tried again.`, wait);
     if (res.status === 410 || /^(syncStateNotFound|resyncRequired|syncStateInvalid)$/i.test(code)) throw new CalendarProblem("expired", `${name} asks to start again.`);
     if (res.status === 404) throw new CalendarProblem("missing", `${name} doesn't have that event any more.`);
+    if (res.status === 412) throw new CalendarProblem("changed", `${name} has a newer version of that event. It will be tried again.`);
     if (res.status === 403) throw new CalendarProblem("denied", `${name} doesn't allow this.`);
     throw new CalendarProblem("invalid", `${name} didn't accept the change.`);
   };
@@ -155,6 +161,7 @@ function google(send: typeof fetch): CalendarApi {
         locked: e.locked === true || ["focusTime", "outOfOffice", "fromGmail"].includes(str(e.eventType)) || (e.organizer !== undefined && organiser.self !== true && e.guestsCanModify !== true),
         keepBody: false,
         url: str(e.htmlLink),
+        etag: str(e.etag),
       }),
     };
   }
@@ -187,7 +194,8 @@ function google(send: typeof fetch): CalendarApi {
       }
     },
     // Guests of a meeting hear about it from Google, as they would if it was changed there.
-    update: async (token, id, changes) => must(await call(token, "PATCH", `${at(id)}?sendUpdates=all`, write(changes)).catch(missing)),
+    get: async (token, id) => must(await call(token, "GET", at(id)).catch(missing)),
+    update: async (token, id, changes, etag) => must(await call(token, "PATCH", `${at(id)}?sendUpdates=all`, write(changes), etag ? { "If-Match": etag } : {}).catch(missing)),
     remove: async (token, id) => void (await call(token, "DELETE", `${at(id)}?sendUpdates=all`).catch(missing)),
     async changes(token, cursor, window, each) {
       // What's asked has to stay the same from one time to the next, apart from the window.
@@ -264,6 +272,7 @@ function microsoft(send: typeof fetch): CalendarApi {
       const [e] = list((await call(token, "GET", `${root}/events?$filter=${encodeURIComponent(filter)}`)).value);
       return e ? must(e) : null;
     },
+    get: async (token, id) => must(await call(token, "GET", at(id)).catch(missing)),
     update: async (token, id, changes) => must(await call(token, "PATCH", at(id), write(changes)).catch(missing)),
     remove: async (token, id) => void (await call(token, "DELETE", at(id)).catch(missing)),
     async changes(token, cursor, window, each) {

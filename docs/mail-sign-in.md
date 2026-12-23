@@ -83,8 +83,9 @@ you've done this:
 4. Set `CALENDAR_PROVIDERS` to `google`, `microsoft` or `google,microsoft`, for both the
    web app and the worker, and restart them. The worker does the syncing.
 
-To offer calendars without mail, set the client ID and leave out the mail permissions;
-mail sign-in will then be offered too, but the provider will refuse it.
+Setting a client ID also offers mail sign-in; there's no setting for calendars alone.
+Leaving the mail permissions out of the app doesn't reliably stop it, as Microsoft can ask
+people for permissions the app doesn't list. To prevent it, restrict consent at the provider.
 
 ## What's kept
 

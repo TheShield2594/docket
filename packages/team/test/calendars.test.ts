@@ -28,7 +28,7 @@ const site = {
   withdrawn: false,
   calls: [] as { method: string; url: URL; body: Record<string, any> }[],
   /** Answers the next matching request differently. "lost" does as asked, but the answer never arrives. */
-  next: [] as { method: string; answer: "lost" | Response }[],
+  next: [] as { method: string; answer: "lost" | Response | (() => void) }[],
 };
 const touch = (e: Entry, c: Partial<Entry> = {}) => Object.assign(e, c, { seq: ++site.seq });
 function put(c: Partial<Entry> & { title: string; start: string }): Entry {
@@ -39,14 +39,14 @@ function put(c: Partial<Entry> & { title: string; start: string }): Entry {
 const fail = (status: number, error: object = {}, headers = {}) => Response.json({ error }, { status, headers });
 
 const google = {
-  show: (e: Entry) => (e.deleted ? { id: e.id, status: "cancelled" } : { id: e.id, status: "confirmed", summary: e.title, description: e.body, location: e.location, htmlLink: `https://www.google.com/calendar/event?eid=${e.id}`, organizer: { self: true }, start: e.allDay ? { date: e.start.slice(0, 10) } : { dateTime: e.start }, end: e.allDay ? { date: e.end.slice(0, 10) } : { dateTime: e.end }, ...e.extra }),
+  show: (e: Entry) => (e.deleted ? { id: e.id, status: "cancelled" } : { id: e.id, etag: `"${e.seq}"`, status: "confirmed", summary: e.title, description: e.body, location: e.location, htmlLink: `https://www.google.com/calendar/event?eid=${e.id}`, organizer: { self: true }, start: e.allDay ? { date: e.start.slice(0, 10) } : { dateTime: e.start }, end: e.allDay ? { date: e.end.slice(0, 10) } : { dateTime: e.end }, ...e.extra }),
   read: (b: any): Partial<Entry> => ({
     ...("summary" in b ? { title: b.summary } : {}),
     ...("description" in b ? { body: b.description } : {}),
     ...("location" in b ? { location: b.location } : {}),
     ...(b.start ? { allDay: !!b.start.date, start: b.start.date ? `${b.start.date}T00:00:00.000Z` : b.start.dateTime, end: b.end.date ? `${b.end.date}T00:00:00.000Z` : b.end.dateTime } : {}),
   }),
-  answer(method: string, url: URL, body: any): Response {
+  answer(method: string, url: URL, body: any, match?: string | null): Response {
     const id = url.pathname.split("/events")[1]?.slice(1);
     const q = url.searchParams;
     if (!id && method === "POST") {
@@ -66,6 +66,7 @@ const google = {
     if (method === "GET") return Response.json(this.show(e));
     if (e.deleted) return fail(410);
     if (method === "DELETE") return touch(e, { deleted: true }), new Response(null, { status: 204 });
+    if (match && match !== `"${e.seq}"`) return fail(412);
     return Response.json(this.show(touch(e, this.read(body))));
   },
 };
@@ -118,9 +119,10 @@ const send: typeof fetch = async (input, init) => {
   site.calls.push({ method, url, body });
   const i = site.next.findIndex((x) => x.method === method);
   const odd = i < 0 ? undefined : site.next.splice(i, 1)[0]!.answer;
-  if (odd && odd !== "lost") return odd;
-  const answer = (url.host === "graph.microsoft.com" ? microsoft : google).answer(method, url, body);
-  if (odd) throw new TypeError("fetch failed");
+  if (typeof odd === "function") odd();
+  else if (odd && odd !== "lost") return odd;
+  const answer = (url.host === "graph.microsoft.com" ? microsoft : google).answer(method, url, body, new Headers(init!.headers).get("if-match"));
+  if (odd === "lost") throw new TypeError("fetch failed");
   return answer;
 };
 
@@ -236,6 +238,58 @@ describe.skipIf(!h).each(["google", "microsoft"] as const)("a connected %s calen
     expect(await status()).toMatchObject({ lastError: null });
   });
 
+  it("keeps a newer change when the answer to an earlier one was lost", async () => {
+    const e = await team.events.create(maria, { title: "Draft A", startsAt: new Date(soon(4)), endsAt: new Date(soon(4, 11)), calendarId: id });
+    site.next.push({ method: "POST", answer: "lost" });
+    await sync();
+    await change(e.id, { title: "Draft B" });
+    await sync();
+    expect((await team.events.get(maria, e.id)).event.title).toBe("Draft B");
+    expect(remote("Draft B").length).toBe(1);
+
+    await change(e.id, { title: "Draft C", location: "Here" });
+    site.next.push({ method: "PATCH", answer: "lost" });
+    await sync();
+    expect(remote("Draft C").length).toBe(1);
+    await change(e.id, { title: "Draft D" });
+    await sync();
+    await sync();
+    expect((await team.events.get(maria, e.id)).event).toMatchObject({ title: "Draft D", location: "Here" });
+    expect(remote("Draft D")[0]).toMatchObject({ location: "Here" });
+    await team.events.remove(maria, e.id);
+    await sync();
+  });
+
+  if (provider === "google")
+    it("doesn't overwrite a change made there while ours is on its way", async () => {
+      const e = await team.events.create(maria, { title: "Race", startsAt: new Date(soon(4)), endsAt: new Date(soon(4, 11)), calendarId: id });
+      await sync();
+      await change(e.id, { title: "Ours", location: "Here" });
+      const theirs = remote("Race")[0]!;
+      site.next.push({ method: "PATCH", answer: () => void touch(theirs, { title: "Race (theirs)" }) });
+      await sync();
+      expect(theirs).toMatchObject({ title: "Race (theirs)", location: "Here" });
+      expect((await team.events.get(maria, e.id)).event).toMatchObject({ title: "Race (theirs)", location: "Here" });
+      await team.events.remove(maria, e.id);
+      await sync();
+    });
+
+  it("stops when another sync has taken over", async () => {
+    await team.events.create(maria, { title: "Taken", startsAt: new Date(soon(4)), endsAt: new Date(soon(4, 11)), calendarId: id });
+    const taken = new Date(Date.now() + 60_000);
+    let told = Promise.resolve() as Promise<unknown>;
+    site.next.push({ method: "POST", answer: () => void (told = pool.query("update team_calendars set held_until = $1", [taken])) });
+    await sync();
+    await told;
+    expect((await pool.query("select held_until from team_calendars")).rows[0].held_until).toEqual(taken);
+    await pool.query("update team_calendars set held_until = null");
+    await sync();
+    const e = (await named("Taken"))!;
+    await team.events.remove(maria, e.id);
+    await sync();
+    expect(remote("Taken")).toEqual([]);
+  });
+
   it("deletes on either side", async () => {
     const lunch = (await named("Lunch"))!;
     await team.events.remove(maria, lunch.id);
@@ -277,6 +331,8 @@ describe.skipIf(!h).each(["google", "microsoft"] as const)("a connected %s calen
 
     await change(e.id, { isPrivate: false, attendees: [maria.user.id, james.user.id] });
     expect((await team.events.get(james, e.id)).calendar).toMatchObject({ owner: maria.user.name, mine: false, address: null, url: null });
+    expect((await team.events.get(james, e.id)).event).toMatchObject({ remote: null, syncError: null });
+    expect(await named("Theirs", james)).toMatchObject({ remote: null });
     expect((await team.search(james, "Theirs")).length).toBe(1);
     await expect(team.events.update(james, e.id, { title: "x", startsAt: e.startsAt, endsAt: e.endsAt })).rejects.toThrow("someone else's calendar");
     // Staying shared is up to its owner, not the calendar.
@@ -298,6 +354,9 @@ describe.skipIf(!h).each(["google", "microsoft"] as const)("a connected %s calen
     expect((await team.events.get(maria, m.id)).calendar).toMatchObject({ locked: true });
     await expect(change(m.id, { title: "x" })).rejects.toThrow("only be changed in the calendar");
     await expect(team.events.remove(maria, m.id)).rejects.toThrow("only be deleted");
+    await pool.query("update team_calendars set workspace_id = 'wsp_other'");
+    await expect(team.events.create(maria, { title: "x", startsAt: new Date(soon(1)), endsAt: new Date(soon(2)), calendarId: id })).rejects.toThrow("isn't connected");
+    await pool.query("update team_calendars set workspace_id = $1", [maria.workspaceId]);
     await change(m.id, { isPrivate: false });
     expect(await named("Someone's meeting", james)).toBeDefined();
     if (provider === "microsoft") {
