@@ -37,6 +37,7 @@ export const GO_TO: readonly PaletteCommand[] = [
   { id: "go-mail", label: "Mail", href: "/mail", kind: "go", key: "m", keywords: ["email", "inbox", "threads"] },
   { id: "go-tasks", label: "Tasks", href: "/tasks", kind: "go", key: "t", keywords: ["todo", "projects", "board"] },
   { id: "go-notes", label: "Notes", href: "/notes", kind: "go", key: "n", keywords: ["documents", "docs", "writing"] },
+  { id: "go-canvas", label: "Canvas", href: "/canvas", kind: "go", key: "w", keywords: ["whiteboard", "board", "drawing", "diagram"] },
   { id: "go-chat", label: "Chat", href: "/chat", kind: "go", key: "c", keywords: ["messages", "channels", "direct"] },
   { id: "go-calendar", label: "Calendar", href: "/calendar", kind: "go", key: "l", keywords: ["events", "schedule", "meetings"] },
   { id: "go-contacts", label: "Contacts", href: "/contacts", kind: "go", key: "p", keywords: ["people", "crm", "companies"] },
@@ -46,6 +47,7 @@ export const GO_TO: readonly PaletteCommand[] = [
 export const CREATE: readonly PaletteCommand[] = [
   { id: "create-task", label: "New task", href: "/tasks/new", kind: "create", key: "t", keywords: ["todo", "add", "create"] },
   { id: "create-note", label: "New note", href: "/notes?new=1", kind: "create", key: "n", keywords: ["document", "write", "create"] },
+  { id: "create-canvas", label: "New canvas", href: "/canvas?new=1", kind: "create", key: "w", keywords: ["whiteboard", "drawing", "diagram", "create"] },
   { id: "create-mail", label: "New mail", href: "/mail/new", kind: "create", key: "m", keywords: ["compose", "email", "create"] },
   { id: "create-event", label: "New event", href: "/calendar/new", kind: "create", key: "e", keywords: ["meeting", "calendar", "create"] },
   { id: "create-contact", label: "New contact", href: "/contacts?new=1", kind: "create", key: "p", keywords: ["person", "company", "crm", "create"] },
@@ -54,6 +56,10 @@ export const CREATE: readonly PaletteCommand[] = [
 const KIND_PLURAL: Readonly<Record<string, string>> = {
   task: "Tasks",
   note: "Notes",
+  canvas: "Canvases",
+  file: "Files",
+  database: "Databases",
+  row: "Database rows",
   thread: "Mail",
   mail: "Mail",
   message: "Messages",
@@ -66,7 +72,7 @@ const KIND_PLURAL: Readonly<Record<string, string>> = {
   form: "Forms",
 };
 
-const KIND_ORDER = ["task", "note", "thread", "mail", "message", "channel", "contact", "event", "response", "user", "person", "form"];
+const KIND_ORDER = ["task", "note", "canvas", "thread", "mail", "message", "channel", "contact", "event", "file", "database", "row", "response", "user", "person", "form"];
 
 export function groupLabelFor(kind: string): string {
   const known = KIND_PLURAL[kind];

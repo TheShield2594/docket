@@ -122,6 +122,8 @@ export const notes = pgTable(
   {
     id: text("id").primaryKey(),
     workspaceId: workspace(),
+    /** "note" or "canvas": both are documents people edit together, kept the same way. */
+    type: text("type").notNull().default("note"),
     title: text("title").notNull(),
     /** The document as text, kept in step with the updates, for reading and search. */
     text: text("text").notNull().default(""),

@@ -39,7 +39,7 @@ export function Nav({ items }: { items: NavEntry[] }) {
 export type LiveDetail = LiveEvent & { data?: string };
 /** Everything but these topics only matters on its own pages; these also change the counts in the sidebar. */
 const EVERYWHERE: LiveTopic[] = ["inbox", "chat", "mail"];
-const PAGES: Record<string, string[]> = { tasks: ["/tasks", "/calendar", "/chat", "/mail"], notes: ["/notes"], events: ["/calendar"], contacts: ["/contacts", "/mail"], files: ["/files"], databases: ["/databases"] };
+const PAGES: Record<string, string[]> = { tasks: ["/tasks", "/calendar", "/chat", "/mail"], notes: ["/notes"], canvas: ["/canvas"], events: ["/calendar"], contacts: ["/contacts", "/mail"], files: ["/files"], databases: ["/databases"] };
 
 /** Keeps the page current. One connection, dropped while the tab is hidden. */
 export function Live() {
@@ -71,7 +71,7 @@ export function Live() {
     const heard = (e: LiveDetail) => {
       window.dispatchEvent(new CustomEvent("team-live", { detail: e }));
       if (e.data !== undefined) return;
-      if (EVERYWHERE.includes(e.topic) || PAGES[e.topic]?.some((p) => path.current.startsWith(p))) refresh(e.topic === "notes" ? 3000 : 250);
+      if (EVERYWHERE.includes(e.topic) || PAGES[e.topic]?.some((p) => path.current.startsWith(p))) refresh(e.topic === "notes" || e.topic === "canvas" ? 3000 : 250);
     };
     const connected = () => {
       // Anything could have changed while disconnected.

@@ -15,11 +15,12 @@ import * as Y from "yjs";
 import { searchAll } from "@/components/mention-input";
 import { currentRefs, useRefs } from "@/components/refs";
 import { PickFiles } from "@/components/upload";
+import { colourOf } from "@/lib/colours";
+import { DocSync, STATE, type SyncState } from "@/lib/doc-sync";
 import { sendFile, uploadUrl } from "@/lib/send-file";
 import { Rich } from "@/components/rich";
 import { moveTask } from "../../tasks/actions";
 import { taskFromLine } from "../actions";
-import { NoteSync, type SyncState } from "./sync";
 
 class Chip extends WidgetType {
   constructor(
@@ -114,12 +115,6 @@ const look = syntaxHighlighting(
     { tag: tags.quote, color: "var(--muted)" },
   ]),
 );
-/** Cursor colours. Each is over 4.5:1 with the dark name label on it. Amber is kept for "new". */
-const COLOURS = ["#7fb3e8", "#8fd0a5", "#d9a3d6", "#e59a8c", "#b9b4f0", "#8ccfd1"];
-const colourOf = (id: string) => COLOURS[[...id].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7) % COLOURS.length]!;
-
-const STATE: Record<SyncState, string> = { saved: "Saved", saving: "Saving…", offline: "Offline. Your changes are kept here and will be sent.", refused: "Not saved" };
-
 export function NoteEditor({ id, start, user, canEdit, isPrivate }: { id: string; isPrivate: boolean; start: { seq: number; update: string | null }; user: { id: string; name: string }; canEdit: boolean }) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView>(null);
@@ -137,7 +132,7 @@ export function NoteEditor({ id, start, user, canEdit, isPrivate }: { id: string
   const enter = useRef<(v: EditorView) => boolean>(() => false);
 
   useEffect(() => {
-    const sync = new NoteSync(id, first.current, (s, message) => setState({ s, message }));
+    const sync = new DocSync("notes", id, first.current, (s, message) => setState({ s, message }));
     const body = sync.doc.getText("body");
     const color = colourOf(user.id);
     if (canEdit) sync.awareness.setLocalStateField("user", { name: user.name, color, colorLight: `${color}33`, id: user.id });

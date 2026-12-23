@@ -12,7 +12,7 @@ import { createEvents } from "./events";
 import { createFiles } from "./files";
 import { createInbox } from "./inbox";
 import { createMail, type MailDeps, type OAuthOptions } from "./mail/index";
-import { createNotes } from "./notes";
+import { createCanvases, createNotes } from "./notes";
 import { createShares } from "./shares";
 import { createTasks } from "./tasks";
 
@@ -36,6 +36,7 @@ export function createTeam({ db, auth, mail, calendars, billing, entities = [] }
   const team = {
     tasks: createTasks(core, comments),
     notes: createNotes(core),
+    canvases: createCanvases(core),
     chat: chat.service,
     shares: createShares(core, chat),
     mail: mailService,

@@ -29,6 +29,7 @@ export const GO_KEYS: Readonly<Record<string, string>> = {
   m: "/mail",
   t: "/tasks",
   n: "/notes",
+  w: "/canvas",
   c: "/chat",
   l: "/calendar",
   p: "/contacts",
@@ -40,6 +41,7 @@ export const GO_LABELS: Readonly<Record<string, string>> = {
   m: "Mail",
   t: "Tasks",
   n: "Notes",
+  w: "Canvas",
   c: "Chat",
   l: "Calendar",
   p: "Contacts",
@@ -50,6 +52,7 @@ export const GO_LABELS: Readonly<Record<string, string>> = {
 export const CREATE_KEYS: Readonly<Record<string, string>> = {
   t: "/tasks/new",
   n: "/notes?new=1",
+  w: "/canvas?new=1",
   m: "/mail/new",
   e: "/calendar/new",
   p: "/contacts?new=1",
@@ -58,6 +61,7 @@ export const CREATE_KEYS: Readonly<Record<string, string>> = {
 export const CREATE_LABELS: Readonly<Record<string, string>> = {
   t: "New task",
   n: "New note",
+  w: "New canvas",
   m: "New mail",
   e: "New event",
   p: "New contact",

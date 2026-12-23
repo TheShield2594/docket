@@ -10,6 +10,7 @@
     "./text": "./src/text/index.ts",
     "./model": "./src/model.ts",
     "./tasks": "./src/tasks.ts",
+    "./canvas": "./src/canvas.ts",
     "./table": "./src/table.ts",
     "./time": "./src/time.ts",
     "./repeat": "./src/repeat.ts"
