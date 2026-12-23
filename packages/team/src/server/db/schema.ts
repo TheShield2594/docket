@@ -5,7 +5,7 @@
  * After changing this file: `pnpm --filter @platform/team db:generate`, and
  * commit the SQL. Never edit a migration that has been released.
  */
-import { sql } from "drizzle-orm";
+import { sql, type SQL } from "drizzle-orm";
 import { boolean, check, customType, date, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, type AnyPgColumn } from "drizzle-orm/pg-core";
 import { CONTACT_STAGES, TASK_STATUSES } from "../../model";
 import type { RowData, TableField, ViewConfig } from "../../table";
@@ -18,6 +18,12 @@ const bytes = customType<{ data: Uint8Array; driverData: Buffer }>({
   toDriver: (v) => Buffer.from(v),
   fromDriver: (v) => new Uint8Array(v),
 });
+
+/**
+ * Finds any part of a text quickly, so `ILIKE '%…%'` doesn't read every row. It
+ * needs three letters or more to go on: shorter searches read them all.
+ */
+const searchable = (name: string, text: AnyPgColumn | SQL) => index(name).using("gin", sql`${text} gin_trgm_ops`);
 
 /** Per-workspace numbering, for references like T-12. */
 export const counters = pgTable("team_counters", { workspaceId: workspace(), name: text("name").notNull(), value: integer("value").notNull() }, (t) => [
@@ -54,6 +60,8 @@ export const tasks = pgTable(
     uniqueIndex("team_tasks_number_key").on(t.workspaceId, t.number),
     index("team_tasks_list_idx").on(t.workspaceId, t.status, t.assigneeId),
     index("team_tasks_due_idx").on(t.workspaceId, t.dueOn),
+    searchable("team_tasks_title_search", t.title),
+    searchable("team_tasks_body_search", t.body),
     check("team_tasks_status", sql`${t.status} IN ('backlog', 'todo', 'doing', 'done', 'cancelled')`),
     check("team_tasks_priority", sql`${t.priority} BETWEEN 0 AND 3`),
   ],
@@ -101,7 +109,7 @@ export const notes = pgTable(
     updatedBy: text("updated_by").notNull(),
     updatedAt: at("updated_at").notNull().defaultNow(),
   },
-  (t) => [index("team_notes_workspace_idx").on(t.workspaceId, t.updatedAt)],
+  (t) => [index("team_notes_workspace_idx").on(t.workspaceId, t.updatedAt), searchable("team_notes_title_search", t.title), searchable("team_notes_text_search", t.text)],
 );
 
 /** Yjs updates. Merging them in any order gives the same document, so people can edit at once or offline. */
@@ -161,7 +169,7 @@ export const messages = pgTable(
     /** Deleted messages keep their place in the thread, with the text erased. */
     deletedAt: at("deleted_at"),
   },
-  (t) => [index("team_messages_channel_idx").on(t.channelId, t.createdAt), index("team_messages_parent_idx").on(t.parentId, t.createdAt)],
+  (t) => [index("team_messages_channel_idx").on(t.channelId, t.createdAt), index("team_messages_parent_idx").on(t.parentId, t.createdAt), index("team_messages_recent_idx").on(t.workspaceId, t.createdAt), searchable("team_messages_search", t.body)],
 );
 
 export const reactions = pgTable(
@@ -210,7 +218,7 @@ export const files = pgTable(
     updatedBy: text("updated_by").notNull(),
     updatedAt: at("updated_at").notNull().defaultNow(),
   },
-  (t) => [index("team_files_folder_idx").on(t.workspaceId, t.folderId), index("team_files_channel_idx").on(t.channelId), index("team_files_note_idx").on(t.noteId), check("team_files_place", sql`${t.channelId} IS NULL OR (${t.folderId} IS NULL AND ${t.ownerId} IS NULL)`)],
+  (t) => [index("team_files_folder_idx").on(t.workspaceId, t.folderId), index("team_files_channel_idx").on(t.channelId), index("team_files_note_idx").on(t.noteId), searchable("team_files_name_search", t.name), check("team_files_place", sql`${t.channelId} IS NULL OR (${t.folderId} IS NULL AND ${t.ownerId} IS NULL)`)],
 );
 
 /** Every version kept, the newest included. Each counts towards storage. */
@@ -280,6 +288,9 @@ export const mailboxes = pgTable(
     lastUid: integer("last_uid").notNull().default(0),
     lastSyncAt: at("last_sync_at"),
     lastError: text("last_error"),
+    /** Failed checks in a row. The worker waits longer after each, so it doesn't get the account locked. */
+    failures: integer("failures").notNull().default(0),
+    nextSyncAt: at("next_sync_at"),
     createdBy: text("created_by").notNull(),
     createdAt: created(),
   },
@@ -303,10 +314,13 @@ export const mailThreads = pgTable(
     archivedAt: at("archived_at"),
     assigneeId: text("assignee_id"),
   },
-  (t) => [index("team_mail_threads_list_idx").on(t.mailboxId, t.lastAt), index("team_mail_threads_assignee_idx").on(t.workspaceId, t.assigneeId)],
+  (t) => [index("team_mail_threads_list_idx").on(t.mailboxId, t.lastAt), index("team_mail_threads_assignee_idx").on(t.workspaceId, t.assigneeId), index("team_mail_threads_recent_idx").on(t.workspaceId, t.lastAt), searchable("team_mail_threads_search", t.subject)],
 );
 
 export const MAIL_STATES = ["received", "queued", "sending", "sent", "failed"] as const;
+
+/** A sender's name and address, as search looks through them. */
+export const senderText = (from: AnyPgColumn): SQL => sql`(coalesce(${from} ->> 'name', '') || ' ' || coalesce(${from} ->> 'address', ''))`;
 
 export const mailMessages = pgTable(
   "team_mail_messages",
@@ -337,6 +351,9 @@ export const mailMessages = pgTable(
     uniqueIndex("team_mail_messages_id_key").on(t.mailboxId, t.messageId),
     index("team_mail_messages_thread_idx").on(t.threadId, t.sentAt),
     index("team_mail_messages_sender_idx").on(sql`lower(${t.from} ->> 'address')`),
+    index("team_mail_messages_recent_idx").on(t.sentAt),
+    searchable("team_mail_messages_text_search", t.text),
+    searchable("team_mail_messages_sender_search", senderText(t.from)),
     index("team_mail_messages_outbox_idx").on(t.nextAttemptAt).where(sql`${t.state} IN ('queued', 'sending')`),
   ],
 );
@@ -382,7 +399,7 @@ export const contacts = pgTable(
     createdAt: created(),
     updatedAt: at("updated_at").notNull().defaultNow(),
   },
-  (t) => [uniqueIndex("team_contacts_email_key").on(t.workspaceId, t.email), check("team_contacts_stage", sql`${t.stage} IN ('lead', 'talking', 'active', 'past')`)],
+  (t) => [uniqueIndex("team_contacts_email_key").on(t.workspaceId, t.email), searchable("team_contacts_name_search", t.name), searchable("team_contacts_email_search", t.email), searchable("team_contacts_company_search", t.company), check("team_contacts_stage", sql`${t.stage} IN ('lead', 'talking', 'active', 'past')`)],
 );
 
 export const events = pgTable(
@@ -423,6 +440,7 @@ export const events = pgTable(
     index("team_events_series_idx").on(t.workspaceId, t.seriesEndsAt).where(sql`${t.rule} IS NOT NULL`),
     uniqueIndex("team_events_slot_key").on(t.seriesId, t.slot),
     index("team_events_uid_idx").on(t.uid),
+    searchable("team_events_title_search", t.title),
     check("team_events_order", sql`${t.endsAt} > ${t.startsAt}`),
     check("team_events_slot", sql`(${t.seriesId} IS NULL) = (${t.slot} IS NULL) AND (${t.seriesId} IS NULL OR ${t.rule} IS NULL)`),
     check("team_events_rule", sql`(${t.rule} IS NULL) = (${t.seriesEndsAt} IS NULL)`),
@@ -484,7 +502,7 @@ export const tableRows = pgTable(
     createdAt: created(),
     updatedAt: at("updated_at").notNull().defaultNow(),
   },
-  (t) => [uniqueIndex("team_rows_number_key").on(t.databaseId, t.number)],
+  (t) => [uniqueIndex("team_rows_number_key").on(t.databaseId, t.number), searchable("team_rows_search", t.search)],
 );
 
 /** A saved way of looking at a database, shared with everyone. */

@@ -50,6 +50,20 @@
       "when": 1798041544324,
       "tag": "0006_mail_attachments",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1798041661954,
+      "tag": "0007_mail_backoff",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1798042321730,
+      "tag": "0008_search",
+      "breakpoints": true
     }
   ]
 }

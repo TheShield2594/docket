@@ -1,0 +1,111 @@
+/**
+ * Checks a real mail account from end to end. Skipped unless one is given; how to
+ * run it is in docs/mail-providers.md. Use a test account: it sends mail to itself
+ * and leaves it there.
+ */
+import { randomBytes } from "node:crypto";
+import { ImapFlow } from "imapflow";
+import { simpleParser } from "mailparser";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createMailTransport } from "../src/server";
+import { setup, type Setup } from "./helpers";
+
+const env = process.env;
+const given = env.MAIL_CHECK_USER && env.MAIL_CHECK_PASSWORD && env.MAIL_CHECK_IMAP && env.MAIL_CHECK_SMTP;
+const at = (value: string, direct: number) => {
+  const [host, port] = value.split(":");
+  return { host: host!, port: Number(port ?? direct), secure: Number(port ?? direct) === direct };
+};
+
+describe.skipIf(!given)("a real mail account", { timeout: 180_000 }, () => {
+  const user = env.MAIL_CHECK_USER ?? "";
+  const password = env.MAIL_CHECK_PASSWORD ?? "";
+  const address = (env.MAIL_CHECK_ADDRESS ?? user).toLowerCase();
+  const config = { user, imap: at(env.MAIL_CHECK_IMAP ?? "", 993), smtp: at(env.MAIL_CHECK_SMTP ?? "", 465) };
+  const tag = `check-${randomBytes(4).toString("hex")}`;
+  const id = (n: string) => `<${tag}-${n}@${address.split("@")[1]}>`;
+  const transport = createMailTransport();
+  const send = (n: string, headers: string, body: Buffer | string) =>
+    transport.send(config, { password }, { from: address, to: [address] }, Buffer.concat([Buffer.from(`From: Check <${address}>\r\nTo: ${address}\r\nMessage-ID: ${id(n)}\r\nDate: ${new Date().toUTCString()}\r\nMIME-Version: 1.0\r\n${headers}\r\n\r\n`), Buffer.from(body as string)]));
+
+  let h: Setup;
+  let box = "";
+  beforeAll(async () => void (h = (await setup(transport))!));
+  afterAll(() => h?.drop());
+
+  /** Looks at the account directly, as another mail program would. */
+  async function look<T>(run: (c: ImapFlow) => Promise<T>): Promise<T> {
+    const c = new ImapFlow({ ...config.imap, auth: { user, pass: password }, logger: false, ...(config.imap.secure ? {} : { doSTARTTLS: true }) });
+    await c.connect();
+    try {
+      return await run(c);
+    } finally {
+      await c.logout();
+    }
+  }
+  const find = (folder: string, messageId: string) =>
+    look(async (c) => {
+      const lock = await c.getMailboxLock(folder, { readOnly: true });
+      try {
+        const uids = (await c.search({ header: { "message-id": messageId } }, { uid: true })) || [];
+        return await Promise.all(uids.map(async (u) => c.fetchOne(String(u), { flags: true, source: true }, { uid: true })));
+      } finally {
+        lock.release();
+      }
+    });
+  async function arrived(messageId: string) {
+    for (let i = 0; i < 40; i++) {
+      const [m] = await find("INBOX", messageId);
+      if (m) return m;
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+    throw new Error(`${messageId} never arrived. If the provider changed its Message-ID, replies can't be matched.`);
+  }
+  const subjects = async () => (await h.team.mail.threads(h.maria)).filter((t) => t.subject.includes(tag));
+  const textOf = async (subject: string) => (await h.team.mail.thread(h.maria, (await subjects()).find((t) => t.subject.endsWith(subject))!.id)).messages[0]!.text.trim();
+
+  it("brings in mail in unusual encodings on the first sync, and leaves it unread", async () => {
+    await send("latin", `Subject: ${tag} latin\r\nContent-Type: text/plain; charset=windows-1252\r\nContent-Transfer-Encoding: quoted-printable`, "Caf=E9 =80 5 =93ok=94\r\n");
+    await send("jp", `Subject: ${tag} jp\r\nContent-Type: text/plain; charset=iso-2022-jp\r\nContent-Transfer-Encoding: 7bit`, Buffer.from("1b2442467c4b5c1b28420d0a", "hex"));
+    await send("wrong", `Subject: ${tag} wrong\r\nContent-Type: text/plain; charset=no-such-charset\r\nContent-Transfer-Encoding: base64`, `${Buffer.from("still arrives").toString("base64")}\r\n`);
+    await send("subject", `Subject: =?utf-8?B?${Buffer.from(`${tag} 🎉 é`).toString("base64")}?=\r\nContent-Type: text/html; charset=utf-8\r\nContent-Transfer-Encoding: base64`, `${Buffer.from("<p>Only <b>HTML</b> ✓</p>").toString("base64")}\r\n`);
+    for (const n of ["latin", "jp", "wrong", "subject"]) await arrived(id(n));
+    box = await h.team.mail.addMailbox(h.maria, { name: "Check", address, shared: false, server: { ...config, password } });
+    await h.team.mail.check(h.maria);
+    expect((await h.team.mail.mailboxes(h.maria))[0]).toMatchObject({ lastError: null });
+    expect(await textOf("latin")).toBe("Café € 5 “ok”");
+    expect(await textOf("jp")).toBe("日本");
+    expect(await textOf("wrong")).toContain("still arrives");
+    expect(await textOf("🎉 é")).toBe("Only HTML ✓");
+    for (const n of ["latin", "jp", "wrong", "subject"]) expect((await arrived(id(n))).flags!.has("\\Seen"), `${n} is still unread`).toBe(false);
+  });
+
+  it("sends with attachments, keeps one copy in Sent, and puts the reply in the same thread", async () => {
+    const data = randomBytes(300_000);
+    const files = [(await h.team.mail.attach(h.maria, "data.bin", data)).id, (await h.team.mail.attach(h.maria, "Übersicht €.csv", Buffer.from("a,b\r\n"))).id];
+    const m = await h.team.mail.compose(h.maria, { mailboxId: box, to: address, subject: `${tag} out`, text: "Grüße ✓", attachments: files });
+    expect(await h.team.mail.deliver()).toBe(1);
+    const sent = await h.team.mail.thread(h.maria, m.threadId);
+    expect(sent.messages[0]).toMatchObject({ state: "sent", error: null });
+
+    const got = await simpleParser((await arrived(m.messageId)).source!);
+    expect(got.text).toContain("Grüße ✓");
+    expect(got.attachments.map((a) => a.filename)).toEqual(["data.bin", "Übersicht €.csv"]);
+    expect(got.attachments[0]!.content.equals(data)).toBe(true);
+
+    // A provider that files it itself can take a moment.
+    await new Promise((r) => setTimeout(r, 5000));
+    const folder = await look(async (c) => (await c.list()).find((f) => f.specialUse === "\\Sent")?.path);
+    expect(folder, "a Sent folder").toBeTruthy();
+    expect(await find(folder!, m.messageId)).toHaveLength(1);
+
+    await send("reply", `Subject: Re: ${tag} out\r\nIn-Reply-To: ${m.messageId}\r\nReferences: ${m.messageId}\r\nContent-Type: text/plain; charset=utf-8`, "Answering\r\n");
+    await arrived(id("reply"));
+    await h.team.mail.check(h.maria);
+    expect((await h.team.mail.thread(h.maria, m.threadId)).messages.map((x) => x.text.trim())).toEqual(["Grüße ✓", "Answering"]);
+  });
+
+  it("says so when the password is wrong", async () => {
+    await expect(transport.verify(config, { password: "not-the-password" })).rejects.toMatchObject({ permanent: true, refused: true });
+  });
+});

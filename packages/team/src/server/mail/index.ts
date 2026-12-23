@@ -9,14 +9,14 @@
 import type { Session } from "@platform/auth";
 import { newId } from "@platform/core";
 import { cleanFileName, sniffType, type Storage } from "@platform/storage";
-import { and, asc, count, desc, eq, exists, ilike, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, exists, ilike, inArray, isNotNull, isNull, lte, or, sql, type SQL } from "drizzle-orm";
 import { convert } from "html-to-text";
 import { simpleParser, type AddressObject, type ParsedMail } from "mailparser";
 import MailComposer from "nodemailer/lib/mail-composer";
 import { LIMITS, type EntityRef } from "../../model";
 import { EMAIL } from "../contacts";
 import { like, optional, required, TeamError, type Core, type Tx } from "../core";
-import { mailAttachments, mailboxes, mailMessages, mailThreads, type MailAddress, type MailAttachmentRow, type MailboxConfig, type MailboxRow, type MailMessageRow, type MailThreadRow, type OAuthProviderId } from "../db/schema";
+import { mailAttachments, mailboxes, mailMessages, mailThreads, senderText, type MailAddress, type MailAttachmentRow, type MailboxConfig, type MailboxRow, type MailMessageRow, type MailThreadRow, type OAuthProviderId } from "../db/schema";
 import { createOAuth, SignedOut, type OAuthOptions, type Tokens } from "./oauth";
 import type { SecretBox } from "./secret";
 import { MailProblem, type FetchedMail, type MailAuth, type MailTransport } from "./transport";
@@ -104,6 +104,9 @@ export type AnswerHandler = (tx: Tx, box: MailboxRow, from: string, file: string
 
 const PORTS = { imap: [143, 993], smtp: [25, 465, 587, 2525] };
 const MAX_ATTEMPTS = 6;
+/** Conversations listed at once. */
+const THREADS = 200;
+const MAX_MATCHES = 1000;
 const MAX_HTML = 2_000_000;
 /** An upload that isn't sent within this long is removed. */
 const UNSENT_MS = 24 * 3_600_000;
@@ -112,7 +115,17 @@ export const SIGN_IN_MINUTES = 15;
 /** An access token this close to its end is replaced before use. */
 const FRESH_MS = 5 * 60_000;
 const isCalendar = (a: { name: string; mimeType: string }) => /^(text\/calendar|application\/ics)/i.test(a.mimeType) || /\.ics$/i.test(a.name);
-const noNul = (s: string) => s.replaceAll("\0", "");
+/** Without what PostgreSQL can't store: NUL, and halves of characters. */
+const noNul = (s: string) => s.replaceAll("\0", "").replace(/\p{Surrogate}/gu, "\ufffd");
+/** A message PostgreSQL refuses because of what's in it (class 22) or how long part of it is (54), not because of a passing problem. */
+const unstorable = (e: unknown): boolean => /^(22|54)/.test(String((e as { code?: string })?.code ?? (e as { cause?: { code?: string } })?.cause?.code ?? ""));
+/** Longer ones than a mail header line may be can't be told apart safely, or indexed. */
+const usableId = (id: string | undefined) => (id && id.length <= 998 ? noNul(id) : "");
+/** Mailboxes checked at once by the worker, so a slow one doesn't hold up the rest. */
+const AT_ONCE = 5;
+const MAX_WAIT = 60 * 60_000;
+/** While a mailbox is being checked nobody else checks it, for this long after its last message. */
+const HOLD_MS = 5 * 60_000;
 
 /** Splits "Ada <ada@x.org>, bob@y.org". Throws on anything that isn't an address. */
 export function parseAddresses(input: string, what: string): MailAddress[] {
@@ -139,7 +152,7 @@ function fromParsed(p: ParsedMail, m: FetchedMail): Incoming {
   const refs = [p.references ?? []].flat();
   if (p.inReplyTo && !refs.includes(p.inReplyTo)) refs.push(p.inReplyTo);
   return {
-    messageId: noNul(p.messageId ?? "") || `<uid-${m.uid}-${m.envelope.date.getTime()}@unknown>`,
+    messageId: usableId(p.messageId) || `<uid-${m.uid}-${m.envelope.date.getTime()}@unknown>`,
     references: refs.map(noNul).slice(-50),
     from: flat(p.from)[0] ?? { name: "", address: m.envelope.from || "unknown" },
     to: flat(p.to),
@@ -170,12 +183,32 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
   const audience = (b: MailboxRow) => (b.ownerId ? [b.ownerId] : undefined);
   const find = (tx: Tx) => tx.select({ t: mailThreads, b: mailboxes }).from(mailThreads).innerJoin(mailboxes, eq(mailboxes.id, mailThreads.mailboxId));
   const ref = ({ t, b }: { t: MailThreadRow; b: MailboxRow }): EntityRef => ({ kind: "thread", id: t.id, title: t.subject, detail: b.name, href: `/mail/${t.id}` });
-  const matching = (q: string) => or(ilike(mailThreads.subject, like(q)), exists(db.select({ x: sql`1` }).from(mailMessages).where(and(eq(mailMessages.threadId, mailThreads.id), or(ilike(mailMessages.text, like(q)), ilike(sql`${mailMessages.from}::text`, like(q)))))));
+  /**
+   * Conversations matching a search, newest first. Subjects and messages are
+   * looked through apart, as together no index could be used. Each side has the
+   * whole of `where`, so nothing a person may not see is ever fetched. The newest
+   * thousand messages that match are considered.
+   */
+  async function searchThreads(where: SQL | undefined, q: string, limit: number) {
+    const [bySubject, byMessage] = await Promise.all([
+      db.select({ id: mailThreads.id }).from(mailThreads).innerJoin(mailboxes, eq(mailboxes.id, mailThreads.mailboxId)).where(and(where, ilike(mailThreads.subject, like(q)))).orderBy(desc(mailThreads.lastAt)).limit(limit),
+      db
+        .select({ id: mailMessages.threadId })
+        .from(mailMessages)
+        .innerJoin(mailThreads, eq(mailThreads.id, mailMessages.threadId))
+        .innerJoin(mailboxes, eq(mailboxes.id, mailThreads.mailboxId))
+        .where(and(where, or(ilike(mailMessages.text, like(q)), ilike(senderText(mailMessages.from), like(q)))))
+        .orderBy(desc(mailMessages.sentAt))
+        .limit(MAX_MATCHES),
+    ]);
+    const ids = [...new Set([...bySubject, ...byMessage].map((r) => r.id))];
+    return ids.length ? find(db).where(and(where, inArray(mailThreads.id, ids))).orderBy(desc(mailThreads.lastAt)).limit(limit) : [];
+  }
 
   core.register({
     kind: "thread",
     resolve: async (tx, s, ids) => (await find(tx).where(and(canSeeBox(s), inArray(mailThreads.id, ids)))).map(ref),
-    search: async (s, q, limit) => (q ? (await find(db).where(and(canSeeBox(s), matching(q))).orderBy(desc(mailThreads.lastAt)).limit(limit)).map(ref) : []),
+    search: async (s, q, limit) => (q ? (await searchThreads(canSeeBox(s), q, limit)).map(ref) : []),
   });
 
   let onAnswer: AnswerHandler | undefined;
@@ -248,7 +281,7 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
     return db.transaction(async (tx) => {
       // Holding the mailbox's row keeps two syncs from splitting one conversation.
       await tx.select({ id: mailboxes.id }).from(mailboxes).where(eq(mailboxes.id, box.id)).for("update");
-      if (cursor) await tx.update(mailboxes).set({ uidValidity: cursor.uidValidity, lastUid: cursor.uid }).where(eq(mailboxes.id, box.id));
+      if (cursor) await tx.update(mailboxes).set({ uidValidity: cursor.uidValidity, lastUid: cursor.uid, nextSyncAt: new Date(Date.now() + HOLD_MS) }).where(eq(mailboxes.id, box.id));
       const [dup] = await tx.select({ id: mailMessages.id }).from(mailMessages).where(and(eq(mailMessages.mailboxId, box.id), eq(mailMessages.messageId, m.messageId)));
       if (dup) return false;
 
@@ -334,24 +367,50 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
     }
   }
 
-  async function receive(box: MailboxRow): Promise<void> {
-    if (box.transport === "local" || box.signedOutAt) return;
+  async function receive({ id }: { id: string }): Promise<void> {
+    // Someone asking for a mailbox that's waiting after a failure gets it now. One being checked already is left to finish.
+    const [box] = await db
+      .update(mailboxes)
+      .set({ nextSyncAt: new Date(Date.now() + HOLD_MS) })
+      .where(and(eq(mailboxes.id, id), eq(mailboxes.transport, "imap"), isNull(mailboxes.signedOutAt), or(isNull(mailboxes.nextSyncAt), lte(mailboxes.nextSyncAt, new Date()), sql`${mailboxes.failures} > 0`)))
+      .returning();
+    if (!box) return;
     let problem: string | null = null;
     try {
       // The first time brings in a month of old mail: don't notify anyone about it.
       const first = box.lastSyncAt === null;
       const each = async (m: FetchedMail, uidValidity: string) => {
-        const incoming: Incoming = m.source
-          ? fromParsed(await simpleParser(m.source, { maxHtmlLengthToParse: MAX_HTML }), m)
-          : { messageId: m.envelope.messageId || `<uid-${m.uid}-${uidValidity}@unknown>`, references: [], from: { name: "", address: m.envelope.from || "unknown" }, to: [], cc: [], subject: m.envelope.subject, text: "This message is too large to show here. Open it in your mail account.", sentAt: m.envelope.date, attachments: [] };
-        await ingest(box, incoming, first, { uid: m.uid, uidValidity });
+        const cursor = { uid: m.uid, uidValidity };
+        const instead = (text: string): Incoming => ({ messageId: usableId(m.envelope.messageId) || `<uid-${m.uid}-${uidValidity}@unknown>`, references: [], from: { name: "", address: noNul(m.envelope.from).slice(0, 320) || "unknown" }, to: [], cc: [], subject: noNul(m.envelope.subject), text, sentAt: m.envelope.date, attachments: [] });
+        if (!m.source) return void (await ingest(box, instead("This message is too large to show here. Open it in your mail account."), first, cursor));
+        // One message that can't be read mustn't keep every later one from arriving.
+        const unreadable = (e: unknown) => {
+          console.error(`A message in ${box.id} (UID ${m.uid}) couldn't be read:`, e);
+          return ingest(box, instead("This message couldn't be read here. Open it in your mail account."), first, cursor);
+        };
+        let incoming: Incoming;
+        try {
+          incoming = fromParsed(await simpleParser(m.source, { maxHtmlLengthToParse: MAX_HTML }), m);
+        } catch (e) {
+          return void (await unreadable(e));
+        }
+        try {
+          await ingest(box, incoming, first, cursor);
+        } catch (e) {
+          if (!unstorable(e)) throw e;
+          await unreadable(e);
+        }
       };
       await signedIn(box, (auth) => transport.receive(box.config!, auth, box, each));
     } catch (e) {
       problem = e instanceof MailProblem ? e.message : "Something went wrong while checking this mailbox. It will be tried again.";
       if (!(e instanceof MailProblem)) console.error(`Mail sync failed for ${box.id}:`, e);
     }
-    await db.update(mailboxes).set({ lastError: problem, ...(problem ? {} : { lastSyncAt: new Date() }) }).where(eq(mailboxes.id, box.id));
+    const failures = problem ? box.failures + 1 : 0;
+    await db
+      .update(mailboxes)
+      .set({ lastError: problem, failures, nextSyncAt: problem ? new Date(Date.now() + Math.min(60_000 * 2 ** (failures - 1), MAX_WAIT)) : null, ...(problem ? {} : { lastSyncAt: new Date() }) })
+      .where(eq(mailboxes.id, box.id));
     await core.emit(db, box, "mail", undefined, audience(box));
   }
 
@@ -527,7 +586,7 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
         }
         const id = box?.id ?? newId("mbx");
         const connected = { config, ...sealed(id, got) };
-        if (box) await db.update(mailboxes).set({ ...connected, signedOutAt: null, lastError: null }).where(eq(mailboxes.id, id));
+        if (box) await db.update(mailboxes).set({ ...connected, signedOutAt: null, lastError: null, failures: 0, nextSyncAt: null }).where(eq(mailboxes.id, id));
         else {
           const rows = await db
             .insert(mailboxes)
@@ -564,17 +623,12 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
       const s = core.allow(session, "viewer");
       const view = query.view ?? "inbox";
       const has = (state: "in" | "out") => exists(db.select({ x: sql`1` }).from(mailMessages).where(and(eq(mailMessages.threadId, mailThreads.id), state === "in" ? eq(mailMessages.state, "received") : sql`${mailMessages.state} <> 'received'`)));
-      const rows = await find(db)
-        .where(
-          and(
-            canSeeBox(s),
-            query.mailboxId ? eq(mailboxes.id, query.mailboxId) : undefined,
-            query.q?.trim() ? matching(query.q) : undefined,
-            view === "archive" ? isNotNull(mailThreads.archivedAt) : view === "sent" ? has("out") : and(isNull(mailThreads.archivedAt), view === "mine" ? eq(mailThreads.assigneeId, s.user.id) : has("in")),
-          ),
-        )
-        .orderBy(desc(mailThreads.lastAt))
-        .limit(200);
+      const where = and(
+        canSeeBox(s),
+        query.mailboxId ? eq(mailboxes.id, query.mailboxId) : undefined,
+        view === "archive" ? isNotNull(mailThreads.archivedAt) : view === "sent" ? has("out") : and(isNull(mailThreads.archivedAt), view === "mine" ? eq(mailThreads.assigneeId, s.user.id) : has("in")),
+      );
+      const rows = await (query.q?.trim() ? searchThreads(where, query.q, THREADS) : find(db).where(where).orderBy(desc(mailThreads.lastAt)).limit(THREADS));
       if (!rows.length) return [];
       const parts = await db.select({ threadId: mailMessages.threadId, from: mailMessages.from }).from(mailMessages).where(inArray(mailMessages.threadId, rows.map((r) => r.t.id))).orderBy(asc(mailMessages.sentAt));
       return rows.map(({ t }) => {
@@ -703,9 +757,14 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
       await Promise.all((await db.select().from(mailboxes).where(canSeeBox(s))).map(receive));
     },
 
-    /** Worker: checks every mailbox. */
+    /** Worker: checks every mailbox, except those that failed and are waiting to be tried again. */
     async receiveAll(): Promise<void> {
-      for (const box of await db.select().from(mailboxes).where(eq(mailboxes.transport, "imap"))) await receive(box);
+      const due = await db.select().from(mailboxes).where(and(eq(mailboxes.transport, "imap"), or(isNull(mailboxes.nextSyncAt), lte(mailboxes.nextSyncAt, new Date()))));
+      await Promise.all(
+        Array.from({ length: AT_ONCE }, async () => {
+          for (let box = due.shift(); box; box = due.shift()) await receive(box);
+        }),
+      );
     },
 
     /** Worker, and right after sending: sends everything due in the outbox. Safe to run in several places at once. */

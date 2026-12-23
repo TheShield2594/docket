@@ -84,7 +84,8 @@ pnpm --filter web worker
 
 Set `MAIL_SECRET` before connecting a mailbox, and keep it: saved mail passwords
 can't be read without it. To let people connect Google and Microsoft mailboxes by
-signing in there, see [docs/mail-sign-in.md](docs/mail-sign-in.md). How the team apps work, and what they don't do yet, is in
+signing in there, see [docs/mail-sign-in.md](docs/mail-sign-in.md). Settings and limits for each
+mail provider are in [docs/mail-providers.md](docs/mail-providers.md). How the team apps work, and what they don't do yet, is in
 [docs/design/03-team-apps.md](docs/design/03-team-apps.md).
 
 After changing `packages/docket/src/server/db/schema.ts` (or the same file in

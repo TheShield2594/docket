@@ -62,7 +62,7 @@ export function createChat(core: Core) {
   core.register({
     kind: "message",
     resolve: async (tx, s, ids) => (await findMessages(tx).where(and(visible(s), isNull(messages.deletedAt), inArray(messages.id, ids)))).map(messageRef(s)),
-    search: async (s, q, limit) => (q ? (await findMessages(db).where(and(visible(s), isNull(messages.deletedAt), ilike(messages.body, like(q)))).orderBy(desc(messages.createdAt)).limit(limit)).map(messageRef(s)) : []),
+    search: async (s, q, limit) => (q ? (await findMessages(db).where(and(visible(s), eq(messages.workspaceId, s.workspaceId), isNull(messages.deletedAt), ilike(messages.body, like(q)))).orderBy(desc(messages.createdAt)).limit(limit)).map(messageRef(s)) : []),
   });
 
   const membersOf = async (tx: Tx, channelId: string) => (await tx.select({ id: channelMembers.userId }).from(channelMembers).where(eq(channelMembers.channelId, channelId))).map((m) => m.id);

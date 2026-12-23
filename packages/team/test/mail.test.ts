@@ -1,4 +1,6 @@
-import { afterAll, describe, expect, it } from "vitest";
+import { randomBytes } from "node:crypto";
+import { createServer, type Server } from "node:net";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { simpleParser } from "mailparser";
 import { SMTPServer } from "smtp-server";
 import { createMailTransport, createSecretBox, MailProblem, type MailTransport } from "../src/server";
@@ -9,13 +11,15 @@ import { setup, type Setup } from "./helpers";
 const server = { user: "desk", password: "hunter2-secret", imap: { host: "mail.test", port: 993, secure: true }, smtp: { host: "mail.test", port: 465, secure: true } };
 
 /** Stands in for a mail account. */
-const account = { inbox: [] as string[], validity: "1", sent: [] as { envelope: { from: string; to: string[] }; raw: Buffer }[], fail: null as MailProblem | null };
+const account = { inbox: [] as string[], validity: "1", sent: [] as { envelope: { from: string; to: string[] }; raw: Buffer }[], fail: null as MailProblem | null, away: null as MailProblem | null, checks: 0 };
 const transport: MailTransport = {
   verify: async (_c, auth) => {
     if (!("password" in auth) || auth.password !== server.password) throw new MailProblem("Wrong password.", true);
   },
   async receive(_c, auth, cursor, each) {
     expect(auth).toEqual({ password: server.password });
+    account.checks++;
+    if (account.away) throw account.away;
     const last = cursor.uidValidity === account.validity ? cursor.lastUid : 0;
     for (const [i, raw] of account.inbox.entries()) {
       const m: FetchedMail = { uid: i + 1, source: Buffer.from(raw), envelope: { from: "", subject: "", messageId: "", date: new Date() } };
@@ -139,6 +143,68 @@ describe.skipIf(!h)("mail", () => {
     account.fail = null;
     await team.mail.retry(maria, bad.id);
     expect(await team.mail.deliver()).toBe(1);
+  });
+
+  it("finds mail by subject, text and sender, in the view and mailboxes being looked at", async () => {
+    const found = async (q: string, view?: "inbox" | "archive" | "sent", s = maria) => (await team.mail.threads(s, { q, view })).map((t) => t.subject);
+    expect(await found("OILER brok")).toHaveLength(2);
+    expect(await found("still cold")).toEqual(["Boiler broken"]);
+    expect(await found("ada love")).toContain("Html");
+    expect(await found("da@x.o")).toContain("Html");
+    // The names of the parts a sender is kept in aren't text anyone wrote.
+    expect(await found("address")).toEqual([]);
+    const t = (await team.mail.threads(maria, { q: "hello there" }))[0]!;
+    await team.mail.setArchived(maria, t.id, true);
+    expect(await found("hello there")).toEqual([]);
+    expect(await found("hello there", "archive")).toEqual(["Html"]);
+    expect(await found("someone is coming", "sent")).toEqual(["Boiler broken"]);
+    expect(await found("boiler", "inbox", other)).toEqual([]);
+    const own = await team.mail.addMailbox(maria, { name: "Own", address: "own@example.test", shared: false });
+    await team.mail.compose(maria, { mailboxId: own, to: "own@example.test", subject: "Secret subject", text: "hidden words" });
+    for (const q of ["secret subj", "hidden wor", "own@exam"]) {
+      expect(await found(q, "sent"), q).toEqual(["Secret subject"]);
+      expect(await found(q, "sent", james), q).toEqual([]);
+      expect((await team.search(james, q)).filter((r) => r.kind === "thread"), q).toEqual([]);
+    }
+    await team.mail.removeMailbox(maria, own);
+  });
+
+  it("isn't stopped by a message it can't keep", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const long = randomBytes(6000).toString("hex");
+    account.inbox.push(eml({ "Message-ID": "<odd1@x.org>", From: `<${long}@x.org>`, Subject: "Odd" }, "x"));
+    account.inbox.push(eml({ "Message-ID": `<${long}@x.org>`, Subject: "Long ID" }, "x"));
+    account.inbox.push(eml({ "Message-ID": "<after@x.org>", Subject: "After" }, "Fine."));
+    await team.mail.check(maria);
+    const subjects = (await team.mail.threads(maria, { mailboxId: desk })).map((t) => t.subject);
+    expect(subjects).toContain("After");
+    expect(subjects).toContain("Long ID");
+    expect((await team.mail.threads(maria, { mailboxId: desk })).some((t) => t.snippet.startsWith("This message couldn't be read here"))).toBe(true);
+    expect((await team.mail.mailboxes(maria)).find((b) => b.id === desk)!.lastError).toBeNull();
+    log.mockRestore();
+  });
+
+  it("waits longer after each failed check, unless someone asks", async () => {
+    const box = async () => (await h.pool.query("select failures, extract(epoch from next_sync_at - now())::int wait from team_mailboxes where id = $1", [desk])).rows[0];
+    account.away = new MailProblem("Away.", false);
+    await team.mail.receiveAll();
+    await team.mail.receiveAll();
+    expect((await box()).failures).toBe(1);
+    await team.mail.check(maria);
+    expect((await box()).failures).toBe(2);
+    expect((await box()).wait).toBeGreaterThan(100);
+    await h.pool.query("update team_mailboxes set next_sync_at = now(), failures = 30 where id = $1", [desk]);
+    await team.mail.receiveAll();
+    expect((await box()).wait).toBeLessThanOrEqual(3600);
+    account.away = null;
+    await team.mail.check(maria);
+    expect(await box()).toEqual({ failures: 0, wait: null });
+  });
+
+  it("checks a mailbox once, however many ask at the same time", async () => {
+    const before = account.checks;
+    await Promise.all([team.mail.receiveAll(), team.mail.receiveAll(), team.mail.check(maria)]);
+    expect(account.checks).toBe(before + 1);
   });
 
   it("delivers between local mailboxes", async () => {
@@ -279,4 +345,50 @@ it("speaks SMTP to a real server", async () => {
   await expect(t.send(config, { password: "right" }, { from: "a@x.org", to: ["bad@y.org"] }, Buffer.from("x"))).rejects.toMatchObject({ permanent: true });
   await expect(t.verify(config, { password: "right" })).rejects.toMatchObject({ permanent: false });
   await new Promise<void>((r) => smtp.close(() => r()));
+});
+
+describe("refusals", () => {
+  const listen = (server: Server) => new Promise<number>((r) => server.listen(0, "127.0.0.1", () => r((server.address() as { port: number }).port)));
+  const at = (port: number) => ({ host: "127.0.0.1", port, secure: false });
+  const t = createMailTransport({ insecure: true });
+
+  async function smtpSays(code: number, message: string) {
+    const smtp = new SMTPServer({ allowInsecureAuth: true, logger: false, onAuth: (_a, _s, cb) => cb(Object.assign(new Error(message), { responseCode: code })) });
+    smtp.on("error", () => {});
+    const port = await listen(smtp.server as Server);
+    const problem = await t.send({ user: "u", smtp: at(port), imap: at(1) }, { password: "x" }, { from: "a@x.org", to: ["b@y.org"] }, Buffer.from("x")).catch((e: unknown) => e);
+    await new Promise<void>((r) => smtp.close(() => r()));
+    return problem;
+  }
+  async function imapSays(answer: string) {
+    const imap = createServer((c) => {
+      c.on("error", () => {});
+      c.write("* OK ready\r\n");
+      c.on("data", (d) => {
+        for (const line of d.toString().split("\r\n").slice(0, -1)) {
+          const [tag, cmd] = line.split(" ");
+          if (cmd === "CAPABILITY") c.write(`* CAPABILITY IMAP4rev1\r\n${tag} OK\r\n`);
+          else c.write(`${tag} ${cmd === "LOGIN" ? answer : "OK"}\r\n`);
+        }
+      });
+    });
+    const port = await listen(imap);
+    const problem = await t.receive({ user: "u", smtp: at(1), imap: at(port) }, { password: "x" }, { uidValidity: null, lastUid: 0 }, async () => {}).catch((e: unknown) => e);
+    imap.close();
+    return problem;
+  }
+
+  // Answers as Gmail, Microsoft and Dovecot give them.
+  it("tries again when a provider turns a sign-in away for now", async () => {
+    expect(await smtpSays(454, "4.7.0 Too many login attempts, please try again later.")).toMatchObject({ permanent: false, refused: false });
+    expect(await smtpSays(432, "4.3.2 Concurrent connections limit exceeded.")).toMatchObject({ permanent: false, refused: false });
+    expect(await imapSays("NO [ALERT] Too many simultaneous connections. (Failure)")).toMatchObject({ permanent: false, refused: false });
+    expect(await imapSays("NO [UNAVAILABLE] Temporary authentication failure.")).toMatchObject({ permanent: false, refused: false });
+  });
+  it("gives up when the sign-in is wrong, and says when it takes an app password", async () => {
+    expect(await smtpSays(535, "5.7.8 Username and Password not accepted.")).toMatchObject({ permanent: true, refused: true });
+    expect(await imapSays("NO [AUTHENTICATIONFAILED] Invalid credentials (Failure)")).toMatchObject({ permanent: true, refused: true });
+    expect(await smtpSays(534, "5.7.9 Application-specific password required.")).toMatchObject({ permanent: true, message: expect.stringContaining("app password") });
+    expect(await imapSays("NO [ALERT] Application-specific password required (Failure)")).toMatchObject({ permanent: true, message: expect.stringContaining("app password") });
+  });
 });
