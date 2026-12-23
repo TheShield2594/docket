@@ -1,7 +1,7 @@
 /** Names and limits shared by the server and the browser. No Node or database imports. */
 
 /** Things that can be linked, mentioned and searched. Other modules add kinds through `EntityProvider`. */
-export const TEAM_KINDS = ["task", "note", "message", "channel", "thread", "contact", "event"] as const;
+export const TEAM_KINDS = ["task", "note", "message", "channel", "thread", "contact", "event", "file"] as const;
 export type TeamKind = (typeof TEAM_KINDS)[number];
 
 /** What a kind is called on screen. */
@@ -33,10 +33,14 @@ export const CONTACT_STAGE_LABEL: Record<ContactStage, string> = { lead: "Lead",
 
 export const REACTIONS = ["👍", "❤️", "🎉", "👀", "✅", "😄"] as const;
 
-export const LIMITS = { title: 200, body: 20_000, note: 500_000, noteUpdate: 1_000_000, attachment: 25_000_000 } as const;
+export const LIMITS = { title: 200, body: 20_000, note: 500_000, noteUpdate: 1_000_000, attachment: 25_000_000, file: 100_000_000 } as const;
+
+/** Types shown on the page instead of only downloaded. Decided by a file's content, never by its name. */
+export const isPreviewable = (mime: string): boolean => mime === "application/pdf" || isImage(mime);
+export const isImage = (mime: string): boolean => ["image/png", "image/jpeg", "image/gif", "image/webp"].includes(mime);
 
 /** What a live event is about. Events carry IDs only; pages re-read what they may see. */
-export type LiveTopic = "tasks" | "notes" | "chat" | "mail" | "events" | "contacts" | "inbox";
+export type LiveTopic = "tasks" | "notes" | "chat" | "mail" | "events" | "contacts" | "files" | "inbox";
 export interface LiveEvent {
   topic: LiveTopic;
   id?: string | undefined;

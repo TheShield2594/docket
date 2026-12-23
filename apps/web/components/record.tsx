@@ -78,7 +78,7 @@ function change(h: Extract<HistoryItem, { type: "change" }>, names: (id: string 
   }
 }
 
-export function Discussion({ items, tz, members, comment }: { items: HistoryItem[]; tz: string; members: Member[]; comment: (data: FormData) => Promise<{ error?: string }> }) {
+export function Discussion({ items, tz, members, comment, attach }: { items: HistoryItem[]; tz: string; members: Member[]; comment: (data: FormData) => Promise<{ error?: string }>; attach?: string | undefined }) {
   const names = (id: string | null | undefined) => members.find((m) => m.user.id === id)?.user.name ?? "a former member";
   return (
     <section className="talk" aria-labelledby="talk-h">
@@ -102,7 +102,7 @@ export function Discussion({ items, tz, members, comment }: { items: HistoryItem
         ))}
       </ol>
       <ActionForm action={comment} reset className="talk__form">
-        <MentionInput name="body" label="Comment" placeholder="Comment. @ links people, tasks, notes, mail…" rows={2} required />
+        <MentionInput name="body" label="Comment" placeholder="Comment. @ links people, tasks, notes, mail…" rows={2} required attach={attach} />
         <button type="submit">Comment</button>
       </ActionForm>
     </section>

@@ -1,5 +1,6 @@
 /** Demo data for the team apps, made through the same services people use. Safe to run again. */
 import { createDevAuth, devMembers, type Session } from "@platform/auth";
+import { createMemoryBilling } from "@platform/billing";
 import type { DbHandle } from "@platform/db";
 import { createLocalStorage } from "@platform/storage";
 import { mentionToken } from "@platform/team/text";
@@ -9,6 +10,7 @@ export async function seedTeam(h: DbHandle, env: { SESSION_SECRET: string; STORA
   const team = createTeam({
     db: h.db,
     auth: createDevAuth({ secret: env.SESSION_SECRET, members: devMembers }),
+    billing: createMemoryBilling(),
     mail: { storage: createLocalStorage({ root: env.STORAGE_DIR ?? "./.data/files", secret: env.STORAGE_SECRET, urlBase: "/api/files" }), secrets: createSecretBox(env.MAIL_SECRET), transport: createMailTransport() },
   });
   const [maria, james] = devMembers.map((m): Session => ({ user: m.user, workspaceId: m.workspaceId })) as [Session, Session];
@@ -43,6 +45,9 @@ export async function seedTeam(h: DbHandle, env: { SESSION_SECRET: string; STORA
   await team.chat.post(james, desk.id, `Someone called about their decision letter. I've put notes on ${link("task", letters)}.`);
   const dm = await team.chat.openDm(james, [maria.user.id]);
   await team.chat.post(james, dm.id, "Have you got ten minutes this afternoon?");
+
+  const forms = await team.files.createFolder(maria, { name: "Printed forms" });
+  await team.files.upload(maria, { name: "Phone script.txt", bytes: new TextEncoder().encode("Say your name and the team. Ask for the reference.\n"), folderId: forms.id });
 
   const box = await team.mail.addMailbox(maria, { name: "Benefits", address: "benefits@docket.internal", shared: true });
   await team.mail.addMailbox(maria, { name: "Maria", address: "maria@docket.internal", shared: false });

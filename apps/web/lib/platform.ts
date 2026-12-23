@@ -95,11 +95,12 @@ export function inbox(): InboxService {
 }
 
 let teamInstance: Team | undefined;
-/** Mail, tasks, notes, chat, calendar, contacts and the inbox. */
+/** Mail, tasks, notes, files, chat, calendar, contacts and the inbox. */
 export function team(): Team {
   teamInstance ??= createTeam({
     db: db(),
     auth: auth(),
+    billing,
     mail: { storage: storage(), secrets: createSecretBox(required("MAIL_SECRET")), transport: createMailTransport(), oauth: oauthFromEnv(process.env) },
     entities: [
       {

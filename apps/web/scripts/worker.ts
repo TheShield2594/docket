@@ -4,6 +4,7 @@
  * Several can run at once; no message is sent twice.
  */
 import { createDevAuth, devMembers } from "@platform/auth";
+import { createMemoryBilling } from "@platform/billing";
 import { connect } from "@platform/db";
 import { createLocalStorage } from "@platform/storage";
 import { createMailTransport, createSecretBox, createTeam, oauthFromEnv } from "@platform/team/server";
@@ -20,6 +21,8 @@ const team = createTeam({
   db: h.db,
   // Only used to look up who to notify.
   auth: createDevAuth({ secret: need("SESSION_SECRET"), members: devMembers, allowInProduction: process.env.PLATFORM_DEV_AUTH === "allow" }),
+  // Nothing here adds or deletes files.
+  billing: createMemoryBilling(),
   mail: {
     storage: createLocalStorage({ root: process.env.STORAGE_DIR ?? "./.data/files", secret: need("STORAGE_SECRET"), urlBase: "/api/files" }),
     secrets: createSecretBox(need("MAIL_SECRET")),

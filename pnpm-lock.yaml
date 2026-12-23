@@ -238,6 +238,9 @@ importers:
       '@platform/auth':
         specifier: workspace:*
         version: link:../platform-auth
+      '@platform/billing':
+        specifier: workspace:*
+        version: link:../platform-billing
       '@platform/core':
         specifier: workspace:*
         version: link:../platform-core

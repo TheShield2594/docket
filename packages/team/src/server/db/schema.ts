@@ -169,6 +169,62 @@ export const reactions = pgTable(
   (t) => [primaryKey({ columns: [t.messageId, t.userId, t.emoji] })],
 );
 
+/* ---- Files ---- */
+
+export const folders = pgTable(
+  "team_folders",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: workspace(),
+    parentId: text("parent_id").references((): AnyPgColumn => folders.id),
+    name: text("name").notNull(),
+    /** Null when everyone in the workspace can see it; otherwise only this person can. The same for everything inside. */
+    ownerId: text("owner_id"),
+    createdBy: text("created_by").notNull(),
+    createdAt: created(),
+  },
+  (t) => [index("team_folders_parent_idx").on(t.workspaceId, t.parentId)],
+);
+
+export const files = pgTable(
+  "team_files",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: workspace(),
+    /** Null at the top level. */
+    folderId: text("folder_id").references(() => folders.id),
+    /** As on folders. */
+    ownerId: text("owner_id"),
+    /** Added in a private channel or direct message: only the people in it can see the file. */
+    channelId: text("channel_id").references(() => channels.id),
+    name: text("name").notNull(),
+    /** Of the newest version, as its content shows, not as its name or sender claims. */
+    mimeType: text("mime_type").notNull(),
+    size: integer("size").notNull(),
+    version: integer("version").notNull().default(1),
+    createdBy: text("created_by").notNull(),
+    createdAt: created(),
+    updatedBy: text("updated_by").notNull(),
+    updatedAt: at("updated_at").notNull().defaultNow(),
+  },
+  (t) => [index("team_files_folder_idx").on(t.workspaceId, t.folderId), index("team_files_channel_idx").on(t.channelId), check("team_files_place", sql`${t.channelId} IS NULL OR (${t.folderId} IS NULL AND ${t.ownerId} IS NULL)`)],
+);
+
+/** Every version kept, the newest included. Each counts towards storage. */
+export const fileVersions = pgTable(
+  "team_file_versions",
+  {
+    fileId: text("file_id").notNull().references(() => files.id, { onDelete: "cascade" }),
+    number: integer("number").notNull(),
+    storageKey: text("storage_key").notNull(),
+    mimeType: text("mime_type").notNull(),
+    size: integer("size").notNull(),
+    createdBy: text("created_by").notNull(),
+    createdAt: created(),
+  },
+  (t) => [primaryKey({ columns: [t.fileId, t.number] })],
+);
+
 /* ---- Mail ---- */
 
 export interface MailServer {
@@ -368,6 +424,9 @@ export type CommentRow = typeof comments.$inferSelect;
 export type ActivityRow = typeof activity.$inferSelect;
 export type NoteRow = typeof notes.$inferSelect;
 export type NoteVersionRow = typeof noteVersions.$inferSelect;
+export type FolderRow = typeof folders.$inferSelect;
+export type FileRow = typeof files.$inferSelect;
+export type FileVersionRow = typeof fileVersions.$inferSelect;
 export type ChannelRow = typeof channels.$inferSelect;
 export type MessageRow = typeof messages.$inferSelect;
 export type MailboxRow = typeof mailboxes.$inferSelect;

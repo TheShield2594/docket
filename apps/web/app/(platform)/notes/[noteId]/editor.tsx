@@ -13,6 +13,8 @@ import { useEffect, useRef, useState } from "react";
 import { yCollab, yUndoManagerKeymap } from "y-codemirror.next";
 import * as Y from "yjs";
 import { searchAll } from "@/components/mention-input";
+import { PickFiles } from "@/components/upload";
+import { sendFile, uploadUrl } from "@/lib/send-file";
 import { Rich } from "@/components/rich";
 import { taskFromLine } from "../actions";
 import { NoteSync, type SyncState } from "./sync";
@@ -82,7 +84,7 @@ const colourOf = (id: string) => COLOURS[[...id].reduce((n, c) => (n * 31 + c.ch
 
 const STATE: Record<SyncState, string> = { saved: "Saved", saving: "Saving…", offline: "Offline. Your changes are kept here and will be sent.", refused: "Not saved" };
 
-export function NoteEditor({ id, start, user, canEdit }: { id: string; start: { seq: number; update: string | null }; user: { id: string; name: string }; canEdit: boolean }) {
+export function NoteEditor({ id, start, user, canEdit, attach }: { id: string; start: { seq: number; update: string | null }; user: { id: string; name: string }; canEdit: boolean; attach: "shared" | "private" }) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView>(null);
   // Only what was loaded first matters: from then on the document keeps itself up to date.
@@ -158,6 +160,16 @@ export function NoteEditor({ id, start, user, canEdit }: { id: string; start: { 
     v.focus();
   }
 
+  async function attachFile(f: File) {
+    const file = await sendFile(uploadUrl(f.name, { home: attach }), f);
+    const v = view.current!;
+    const at = v.state.selection.main.head;
+    const insert = `${mentionToken({ label: file.name, kind: "file", id: file.id })} `;
+    v.dispatch({ changes: { from: at, insert }, selection: { anchor: at + insert.length } });
+    v.focus();
+    return file.overLimit ? "Attached. The workspace is now over its storage allowance." : undefined;
+  }
+
   return (
     <div className="editor">
       <div className="editor__bar">
@@ -175,6 +187,11 @@ export function NoteEditor({ id, start, user, canEdit }: { id: string; start: { 
           <button type="button" className="quiet" onClick={() => void makeTask()}>
             Make this line a task
           </button>
+        )}
+        {canEdit && !reading && (
+          <PickFiles onFile={attachFile} multiple className="quiet">
+            Attach files
+          </PickFiles>
         )}
         <span className="editor__who">
           {others.map((o) => (

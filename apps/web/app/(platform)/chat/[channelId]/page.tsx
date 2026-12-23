@@ -121,7 +121,7 @@ export default async function ChannelPage({ params, searchParams }: Props) {
           </p>
         ) : (
           <ActionForm action={post.bind(null, channelId, undefined)} reset className="send">
-            <MentionInput name="body" label={`Message ${title}`} placeholder={`Message ${title}`} rows={2} required enterSends autoFocus={!thread} key={channelId} />
+            <MentionInput name="body" label={`Message ${title}`} placeholder={`Message ${title}`} rows={2} required enterSends attach={role === "viewer" ? undefined : channelId} autoFocus={!thread} key={channelId} />
             <button>Send</button>
           </ActionForm>
         )}
@@ -143,7 +143,7 @@ export default async function ChannelPage({ params, searchParams }: Props) {
             </div>
           </Stream>
           <ActionForm action={post.bind(null, channelId, thread.root.id)} reset className="send">
-            <MentionInput name="body" label="Reply" placeholder="Reply" rows={2} required enterSends autoFocus key={thread.root.id} />
+            <MentionInput name="body" label="Reply" placeholder="Reply" rows={2} required enterSends attach={role === "viewer" ? undefined : channelId} autoFocus key={thread.root.id} />
             <button>Reply</button>
           </ActionForm>
         </section>

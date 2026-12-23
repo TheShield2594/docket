@@ -581,12 +581,12 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
       await db.update(mailMessages).set({ state: "queued", attempts: 0, error: null, nextAttemptAt: new Date() }).where(and(eq(mailMessages.id, messageId), eq(mailMessages.state, "failed")));
     },
 
-    async attachment(session: Session | null, id: string): Promise<MailAttachmentRow> {
+    async attachment(session: Session | null, id: string): Promise<MailAttachmentRow & { threadId: string; shared: boolean }> {
       const s = core.allow(session, "viewer");
       const [r] = await db.select({ a: mailAttachments, threadId: mailMessages.threadId }).from(mailAttachments).innerJoin(mailMessages, eq(mailMessages.id, mailAttachments.messageId)).where(eq(mailAttachments.id, id));
       if (!r) throw notFound();
-      await mustSeeThread(db, s, r.threadId);
-      return r.a;
+      const { b } = await mustSeeThread(db, s, r.threadId);
+      return { ...r.a, threadId: r.threadId, shared: b.ownerId === null };
     },
 
     /** Checks the mailboxes this person can see for new mail. */

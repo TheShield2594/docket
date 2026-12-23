@@ -32,6 +32,8 @@ const config: NextConfig = {
   async headers() {
     return [
       { source: "/:path*", headers: [...common, { key: "X-Frame-Options", value: "DENY" }] },
+      // A file's preview is shown in a frame on its own page.
+      { source: "/api/files/:id", headers: [{ key: "X-Frame-Options", value: "SAMEORIGIN" }] },
       { source: "/f/:path*", headers: [{ key: "Content-Security-Policy", value: respondentCsp }] },
       // Resume links carry a private token: never cache the page or let search engines keep it.
       {

@@ -12,6 +12,8 @@ import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
 import type { Readable } from "node:stream";
 
+export { cleanFileName, isKnownType, sniffType, typeOfExtension } from "./files";
+
 export interface ObjectMeta {
   mimeType: string;
   size: number;

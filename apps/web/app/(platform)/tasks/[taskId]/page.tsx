@@ -53,12 +53,12 @@ export default async function TaskPage({ params }: Props) {
                   Title
                   <input name="title" defaultValue={task.title} required maxLength={200} />
                 </label>
-                <MentionInput name="body" label="Description" showLabel defaultValue={task.body} rows={8} />
+                <MentionInput name="body" label="Description" showLabel defaultValue={task.body} rows={8} attach="shared" />
                 <button>Save</button>
               </ActionForm>
             </details>
           )}
-          <Discussion items={history} tz={tz} members={members} comment={commentOnTask.bind(null, id)} />
+          <Discussion items={history} tz={tz} members={members} comment={commentOnTask.bind(null, id)} attach={canEdit ? "shared" : undefined} />
         </div>
         <aside className="record__side" aria-label="Details">
           <ActionForm action={update} auto className="fields block" key={version}>

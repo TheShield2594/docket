@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createDevAuth, devMembers, type Member } from "@platform/auth";
+import { createMemoryBilling } from "@platform/billing";
 import { connect, runMigrations } from "@platform/db";
 import { createLocalStorage } from "@platform/storage";
 import pg from "pg";
@@ -33,10 +34,12 @@ export async function setup(transport: MailTransport = noTransport, oauth?: OAut
   const as = (id: string) => auth.sessionFromCookie(auth.signIn(id))!;
   const root = await mkdtemp(join(tmpdir(), "team-"));
   const storage = createLocalStorage({ root, secret: "x".repeat(32), urlBase: "/f" });
-  const team = createTeam({ db: h.db, auth, mail: { storage, secrets: createSecretBox("m".repeat(32)), transport, oauth, anyPort: true } });
+  const billing = createMemoryBilling();
+  const team = createTeam({ db: h.db, auth, billing, mail: { storage, secrets: createSecretBox("m".repeat(32)), transport, oauth, anyPort: true } });
   return {
     ...h,
     team,
+    billing,
     storage,
     /** Admin, editor, viewer, and an admin of a different workspace. */
     maria: as("usr_dev_maria"),
