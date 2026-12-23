@@ -273,6 +273,23 @@ describe.skipIf(!h)("inbox service", () => {
       await expectError(inbox.reopen(editor, a.id), "conflict");
     });
 
+    it("applies bulk close, reopen and assign in one pass", async () => {
+      const form = await publish();
+      const a = await submit(form, "A");
+      const b = await submit(form, "B");
+      const c = await submit(form, "C");
+      await inbox.close(editor, a.id);
+      expect(await inbox.closeMany(editor, [a.id, b.id, "missing"])).toEqual({ changed: [b.id], skipped: [a.id, "missing"] });
+      expect((await inbox.get(viewer, b.id)).response.closedAt).toBeInstanceOf(Date);
+      expect((await inbox.reopenMany(editor, [a.id, b.id, c.id])).changed.sort()).toEqual([a.id, b.id].sort());
+      expect(await inbox.reopenMany(editor, [a.id])).toEqual({ changed: [], skipped: [a.id] });
+      expect(await inbox.assignMany(editor, [a.id, b.id, a.id], "usr_dev_lena")).toEqual({ changed: [a.id, b.id], skipped: [] });
+      expect(await inbox.assignMany(editor, [a.id], "usr_dev_lena")).toEqual({ changed: [], skipped: [a.id] });
+      await expectError(inbox.assignMany(editor, [a.id], "usr_other"), "invalid");
+      await expect(inbox.closeMany(viewer, [c.id])).rejects.toBeInstanceOf(AccessDenied);
+      expect((await activity(b.id)).map((x) => x.type).sort()).toEqual(["assigned", "closed", "reopened", "submitted"]);
+    });
+
     it("lets viewers read but not change anything, and refuses other workspaces", async () => {
       const form = await publish();
       const a = await submit(form, "A");

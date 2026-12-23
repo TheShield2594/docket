@@ -24,10 +24,31 @@ main:has(> .ib), main:has(> .rd) { max-width: 1320px; }
 .ib-clear { align-self: center; color: var(--muted); }
 .ib-empty-links { display: flex; flex-wrap: wrap; gap: 16px; margin: 8px 0 0; }
 
+/* Triage strip and selection actions */
+.ib-triage { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 0 0 12px; font-size: 13px; color: var(--muted); }
+.ib-triage__keys { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 3px; }
+.ib-triage__keys kbd { margin: 0 1px; }
+.ib-triage__help { margin-left: auto; }
+.ib-triage__selection { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 4px 8px; border: 1px solid var(--line); background: var(--surface); }
+.ib-triage__selection button { min-height: 32px; padding: 4px 10px; font-size: 13px; }
+.ib-empty-keys { margin: 12px 0 0; font-size: 13px; color: var(--muted); }
+.ib-empty-keys kbd { margin: 0 1px; }
+.ib-help { width: min(520px, calc(100vw - 32px)); padding: 24px; }
+.ib-help h2 { margin: 0 0 16px; }
+.ib-help dl { margin: 0 0 16px; }
+.ib-help dl div { display: flex; gap: 12px; padding: 5px 0; }
+.ib-help dt { flex: none; min-width: 80px; }
+.ib-help dd { margin: 0; color: var(--muted); font-size: 14px; }
+.ib-help form { margin-top: 16px; }
+
 /* Table: the respondent's name is the link, and the whole row opens it. */
 .ib-table tbody tr { position: relative; }
 .ib-table tbody tr:hover { background: var(--surface); }
 .ib-table tbody tr:focus-within { background: var(--surface); }
+.ib-table tbody tr.is-active { background: var(--surface); box-shadow: inset 2px 0 var(--text); }
+.ib-table tbody tr.is-selected { background: var(--raise); }
+.ib-table .ib-select { position: relative; z-index: 1; width: 34px; padding-right: 4px; }
+.ib-table .ib-select input { cursor: pointer; }
 .ib-open { font-weight: 600; text-decoration: none; }
 .ib-open::after { content: ""; position: absolute; inset: 0; }
 .ib-open:focus-visible { outline: none; }
@@ -52,10 +73,11 @@ main:has(> .ib), main:has(> .rd) { max-width: 1320px; }
   .ib-groups ul { flex-wrap: nowrap; overflow-x: auto; max-width: calc(100vw - 48px); padding-bottom: 4px; }
   .ib-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
   .ib-table, .ib-table tbody { display: block; }
-  .ib-table tbody tr { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; padding: 14px 12px; border: 1px solid var(--line); margin: 0 0 8px; }
+  .ib-table tbody tr { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 12px; padding: 14px 12px; border: 1px solid var(--line); margin: 0 0 8px; }
   .ib-table td { padding: 0; border: 0; }
-  .ib-table .ib-who { grid-column: 1; grid-row: 1; font-size: 16px; }
-  .ib-table td.tag { grid-column: 2; grid-row: 1; align-self: center; }
+  .ib-table .ib-who { grid-column: 2; grid-row: 1; font-size: 16px; }
+  .ib-table td.tag { grid-column: 3; grid-row: 1; align-self: center; }
+  .ib-table .ib-select { grid-column: 1; grid-row: 1; align-self: center; width: auto; }
   .ib-table .ib-standing-cell { grid-column: 1 / -1; }
   .ib-table td:nth-last-child(-n + 2) { color: var(--muted); font-size: 14px; }
   .ib-table .ib-form { grid-column: 1 / -1; }
