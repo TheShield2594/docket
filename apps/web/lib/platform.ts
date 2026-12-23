@@ -9,13 +9,17 @@ import {
   createInboxService,
   createResponseService,
   createUploadService,
+  InboxError,
   spam,
+  summarise,
   type FormService,
   type InboxService,
   type ResponseService,
   type UploadService,
 } from "@platform/docket/server";
 import { createLocalStorage, type Storage } from "@platform/storage";
+import { teamModules } from "@platform/team/modules";
+import { createLiveBus, createMailTransport, createSecretBox, createTeam, type LiveBus, type Team } from "@platform/team/server";
 import { cookies, headers } from "next/headers";
 
 /**
@@ -29,15 +33,18 @@ function required(name: string): string {
   return value;
 }
 
-const g = globalThis as typeof globalThis & { __platformDb?: DbHandle };
+const g = globalThis as typeof globalThis & { __platformDb?: DbHandle; __platformLive?: LiveBus };
 
 /** One connection pool per process, kept across dev hot reloads. */
-export function db(): DbHandle["db"] {
-  g.__platformDb ??= connect({ url: required("DATABASE_URL") });
-  return g.__platformDb.db;
+function database(): DbHandle {
+  return (g.__platformDb ??= connect({ url: required("DATABASE_URL") }));
 }
+export const db = (): DbHandle["db"] => database().db;
 
-export const modules = new ModuleRegistry().register(docketModule);
+/** Live events for open pages. Holds one of the pool's connections. */
+export const live = (): LiveBus => (g.__platformLive ??= createLiveBus(database()));
+
+export const modules = [...teamModules, docketModule].reduce((r, m) => r.register(m), new ModuleRegistry());
 
 let authInstance: ReturnType<typeof createDevAuth> | undefined;
 export function auth() {
@@ -85,6 +92,43 @@ let inboxService: InboxService | undefined;
 export function inbox(): InboxService {
   inboxService ??= createInboxService({ db: db(), auth: auth() });
   return inboxService;
+}
+
+let teamInstance: Team | undefined;
+/** Mail, tasks, notes, chat, calendar, contacts and the inbox. */
+export function team(): Team {
+  teamInstance ??= createTeam({
+    db: db(),
+    auth: auth(),
+    mail: { storage: storage(), secrets: createSecretBox(required("MAIL_SECRET")), transport: createMailTransport() },
+    entities: [
+      {
+        // Docket responses can be linked, mentioned and searched like anything else.
+        kind: "response",
+        async resolve(_tx, s, ids) {
+          const found = await Promise.all(
+            ids.map((id) =>
+              inbox()
+                .get(s, id)
+                .catch((e: unknown) => {
+                  if (e instanceof InboxError) return null;
+                  throw e;
+                }),
+            ),
+          );
+          return found.flatMap((r) =>
+            r ? [{ kind: "response", id: r.response.id, title: `${summarise(r.form.definition, r.response.data) || r.reference} · ${r.form.title}`, detail: `Response ${r.reference}`, href: `/docket/responses/${r.response.id}`, done: r.response.closedAt !== null }] : [],
+          );
+        },
+        async search(s, q, limit) {
+          if (!q) return [];
+          const { rows } = await inbox().list(s, { q, group: "all" });
+          return rows.slice(0, limit).map((r) => ({ kind: "response", id: r.id, title: `${r.summary || r.reference} · ${r.formTitle}`, detail: `Response ${r.reference}`, href: `/docket/responses/${r.id}`, done: r.closed }));
+        },
+      },
+    ],
+  });
+  return teamInstance;
 }
 
 /** Spam protection state for this process: secret, rate limits, used challenges. */

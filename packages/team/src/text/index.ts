@@ -1,0 +1,139 @@
+/**
+ * The text format used everywhere people write: a small, safe subset of
+ * Markdown plus mentions. Mentions are stored as `@[Label](kind:id)`, so a
+ * link keeps working when the thing it points at is renamed.
+ *
+ * `parse` returns plain data, never HTML, so nothing anyone types can become markup.
+ */
+
+export interface Mention {
+  label: string;
+  kind: string;
+  id: string;
+}
+
+const MENTION = /@\[([^\]\n]{1,200})\]\(([a-z]{2,16}):([A-Za-z0-9_]{1,64})\)/;
+
+export function mentionToken(m: Mention): string {
+  const label = m.label.replace(/[[\]\n]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 200) || "Untitled";
+  return `@[${label}](${m.kind}:${m.id})`;
+}
+
+/** Every distinct thing a text mentions, in order. */
+export function findMentions(text: string): Mention[] {
+  const seen = new Map<string, Mention>();
+  for (const m of text.matchAll(new RegExp(MENTION, "g"))) {
+    const key = `${m[2]}:${m[3]}`;
+    if (!seen.has(key)) seen.set(key, { label: m[1]!, kind: m[2]!, id: m[3]! });
+  }
+  return [...seen.values()];
+}
+
+/** The text as one plain line, for previews and notifications. */
+export function plainText(text: string, max = 160): string {
+  const flat = text
+    .replace(new RegExp(MENTION, "g"), (_, label: string, kind: string) => (kind === "user" ? `@${label}` : label))
+    .replace(/^\s*(?:#{1,4}|>|[-*]|\d+\.)\s+(?:\[[ xX]\]\s+)?/gm, "")
+    .replace(/[*`]+/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return flat.length > max ? `${flat.slice(0, max - 1).trimEnd()}…` : flat;
+}
+
+export type Inline =
+  | { type: "text"; text: string }
+  | { type: "strong" | "em"; children: Inline[] }
+  | { type: "code"; text: string }
+  | { type: "link"; href: string; text: string }
+  | ({ type: "mention" } & Mention);
+
+export type Block =
+  | { type: "heading"; level: 1 | 2 | 3 | 4; children: Inline[] }
+  | { type: "paragraph" | "quote"; children: Inline[] }
+  | { type: "code"; text: string }
+  | { type: "rule" }
+  | { type: "list"; ordered: boolean; items: { checked: boolean | null; depth: number; children: Inline[] }[] };
+
+const RULES: { re: RegExp; make: (m: RegExpExecArray) => Inline }[] = [
+  { re: MENTION, make: (m) => ({ type: "mention", label: m[1]!, kind: m[2]!, id: m[3]! }) },
+  { re: /`([^`\n]+)`/, make: (m) => ({ type: "code", text: m[1]! }) },
+  // Only web and mail links: `javascript:` and friends stay plain text.
+  { re: /\[([^\]\n]+)\]\(((?:https?:\/\/|mailto:)[^\s)]+)\)/, make: (m) => ({ type: "link", text: m[1]!, href: m[2]! }) },
+  { re: /https?:\/\/[^\s<>"')\]]*[^\s<>"')\].,;:!?]/, make: (m) => ({ type: "link", text: m[0], href: m[0] }) },
+  { re: /\*\*([^*\n]+)\*\*/, make: (m) => ({ type: "strong", children: parseInline(m[1]!) }) },
+  { re: /(?<![\w*])\*([^*\s](?:[^*\n]*[^*\s])?)\*(?![\w*])/, make: (m) => ({ type: "em", children: parseInline(m[1]!) }) },
+];
+
+export function parseInline(text: string): Inline[] {
+  const out: Inline[] = [];
+  let rest = text;
+  while (rest) {
+    let best: { at: number; m: RegExpExecArray; make: (m: RegExpExecArray) => Inline } | null = null;
+    for (const r of RULES) {
+      const m = r.re.exec(rest);
+      if (m && (!best || m.index < best.at)) best = { at: m.index, m, make: r.make };
+    }
+    if (!best) {
+      out.push({ type: "text", text: rest });
+      break;
+    }
+    if (best.at > 0) out.push({ type: "text", text: rest.slice(0, best.at) });
+    out.push(best.make(best.m));
+    rest = rest.slice(best.at + best.m[0].length);
+  }
+  return out;
+}
+
+export function parse(source: string): Block[] {
+  const lines = source.replace(/\r\n?/g, "\n").split("\n");
+  const blocks: Block[] = [];
+  let para: string[] = [];
+  const flush = () => {
+    if (para.length) blocks.push({ type: "paragraph", children: parseInline(para.join("\n")) });
+    para = [];
+  };
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    if (/^```/.test(line)) {
+      flush();
+      const code: string[] = [];
+      while (++i < lines.length && !/^```\s*$/.test(lines[i]!)) code.push(lines[i]!);
+      blocks.push({ type: "code", text: code.join("\n") });
+      continue;
+    }
+    const heading = /^(#{1,4})\s+(.+)$/.exec(line);
+    if (heading) {
+      flush();
+      blocks.push({ type: "heading", level: heading[1]!.length as 1 | 2 | 3 | 4, children: parseInline(heading[2]!) });
+      continue;
+    }
+    if (/^\s*(?:-{3,}|\*{3,})\s*$/.test(line)) {
+      flush();
+      blocks.push({ type: "rule" });
+      continue;
+    }
+    const quote = /^>\s?(.*)$/.exec(line);
+    if (quote) {
+      flush();
+      const text = [quote[1]!];
+      while (i + 1 < lines.length && /^>/.test(lines[i + 1]!)) text.push(lines[++i]!.replace(/^>\s?/, ""));
+      blocks.push({ type: "quote", children: parseInline(text.join("\n")) });
+      continue;
+    }
+    const item = /^(\s*)(?:([-*])|\d{1,9}\.)\s+(?:\[([ xX])\]\s+)?(.*)$/.exec(line);
+    if (item) {
+      flush();
+      const ordered = item[2] === undefined;
+      const last = blocks.at(-1);
+      const list = last?.type === "list" && last.ordered === ordered && i > 0 && lines[i - 1]!.trim() ? last : null;
+      const entry = { checked: item[3] === undefined ? null : item[3] !== " ", depth: Math.min(4, Math.floor(item[1]!.length / 2)), children: parseInline(item[4]!) };
+      if (list) list.items.push(entry);
+      else blocks.push({ type: "list", ordered, items: [entry] });
+      continue;
+    }
+    if (!line.trim()) flush();
+    else para.push(line);
+  }
+  flush();
+  return blocks;
+}

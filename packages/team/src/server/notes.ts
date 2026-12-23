@@ -1,0 +1,195 @@
+/**
+ * Notes several people can write in at once. The document is a Yjs text: every
+ * edit is a small update that merges in any order, so nobody's typing is lost
+ * and edits made offline join in later. The plain text is kept beside it.
+ */
+import type { Session } from "@platform/auth";
+import { newId } from "@platform/core";
+import { and, asc, desc, eq, gt, ilike, inArray, or, sql } from "drizzle-orm";
+import * as Y from "yjs";
+import { LIMITS, type EntityRef } from "../model";
+import { like, required, TeamError, type Core, type Tx } from "./core";
+import { notes, noteUpdates, noteVersions, type NoteRow, type NoteVersionRow } from "./db/schema";
+
+/** The Yjs text both ends edit. */
+export const NOTE_FIELD = "body";
+const COMPACT_AFTER = 100;
+const VERSION_EVERY_MS = 10 * 60_000;
+
+export function createNotes(core: Core) {
+  const { db } = core;
+  const notFound = () => new TeamError("not_found", "That note doesn't exist, or it's private.");
+  const visible = (s: Session) => and(eq(notes.workspaceId, s.workspaceId), or(eq(notes.isPrivate, false), eq(notes.createdBy, s.user.id)));
+  const ref = (n: Pick<NoteRow, "id" | "title" | "isPrivate">): EntityRef => ({ kind: "note", id: n.id, title: n.title, detail: n.isPrivate ? "Private" : undefined, href: `/notes/${n.id}` });
+  const audience = (n: NoteRow) => (n.isPrivate ? [n.createdBy] : undefined);
+
+  core.register({
+    kind: "note",
+    resolve: async (tx, s, ids) => (await tx.select().from(notes).where(and(visible(s), inArray(notes.id, ids)))).map(ref),
+    search: async (s, q, limit) => (await db.select().from(notes).where(and(visible(s), or(ilike(notes.title, like(q)), ilike(notes.text, like(q))))).orderBy(desc(notes.updatedAt)).limit(limit)).map(ref),
+  });
+
+  async function lock(tx: Tx, s: Session, id: string): Promise<NoteRow> {
+    const [row] = await tx.select().from(notes).where(and(eq(notes.id, id), visible(s))).for("update");
+    if (!row) throw notFound();
+    return row;
+  }
+
+  async function load(tx: Tx, id: string): Promise<{ doc: Y.Doc; count: number }> {
+    const rows = await tx.select().from(noteUpdates).where(eq(noteUpdates.noteId, id)).orderBy(asc(noteUpdates.seq));
+    const doc = new Y.Doc();
+    for (const r of rows) Y.applyUpdate(doc, r.data);
+    return { doc, count: rows.length };
+  }
+
+  /** Adds an update to a locked note, keeping an earlier version now and then. */
+  async function append(tx: Tx, s: Session, note: NoteRow, doc: Y.Doc, count: number, update: Uint8Array, alwaysKeep = false): Promise<number> {
+    const text = doc.getText(NOTE_FIELD).toString();
+    if (text.length > LIMITS.note) throw new TeamError("invalid", "This note is too long. Split it into two.");
+    const now = new Date();
+    const seq = note.seq + 1;
+    if (text !== note.text && note.text.trim()) {
+      const [latest] = await tx.select({ at: noteVersions.createdAt }).from(noteVersions).where(eq(noteVersions.noteId, note.id)).orderBy(desc(noteVersions.createdAt)).limit(1);
+      if (alwaysKeep || !latest || now.getTime() - latest.at.getTime() > VERSION_EVERY_MS)
+        await tx.insert(noteVersions).values({ id: newId("ver"), noteId: note.id, text: note.text, savedAt: note.updatedAt, savedBy: note.updatedBy, createdAt: now });
+    }
+    if (count >= COMPACT_AFTER) {
+      await tx.delete(noteUpdates).where(eq(noteUpdates.noteId, note.id));
+      update = Y.encodeStateAsUpdate(doc);
+    }
+    await tx.insert(noteUpdates).values({ noteId: note.id, seq, data: update });
+    await tx.update(notes).set({ seq, text, ...(text !== note.text ? { updatedAt: now, updatedBy: s.user.id } : {}) }).where(eq(notes.id, note.id));
+    if (text !== note.text) await core.recordText(tx, s, { kind: "note", id: note.id }, text);
+    await core.emit(tx, s, "notes", note.id, audience(note));
+    return seq;
+  }
+
+  return {
+    async list(session: Session | null, q?: string) {
+      const s = core.allow(session, "viewer");
+      const rows = await db
+        .select({ id: notes.id, title: notes.title, isPrivate: notes.isPrivate, updatedAt: notes.updatedAt, updatedBy: notes.updatedBy, start: sql<string>`left(${notes.text}, 400)` })
+        .from(notes)
+        .where(and(visible(s), q?.trim() ? or(ilike(notes.title, like(q)), ilike(notes.text, like(q))) : undefined))
+        .orderBy(desc(notes.updatedAt))
+        .limit(300);
+      return rows.map((r) => ({ ...r, updatedByName: core.nameOf(s, r.updatedBy)! }));
+    },
+
+    async create(session: Session | null, input: { title: string; text?: string | undefined; isPrivate?: boolean | undefined }): Promise<NoteRow> {
+      const s = core.allow(session, "editor");
+      return db.transaction(async (tx) => {
+        const now = new Date();
+        const [row] = await tx.insert(notes).values({ id: newId("nte"), workspaceId: s.workspaceId, title: required(input.title, "The title", LIMITS.title), isPrivate: input.isPrivate ?? false, createdBy: s.user.id, updatedBy: s.user.id, createdAt: now, updatedAt: now }).returning();
+        if (input.text) {
+          const doc = new Y.Doc();
+          doc.getText(NOTE_FIELD).insert(0, input.text);
+          await append(tx, s, row!, doc, 0, Y.encodeStateAsUpdate(doc));
+        } else await core.emit(tx, s, "notes", row!.id, audience(row!));
+        return row!;
+      });
+    },
+
+    async get(session: Session | null, id: string) {
+      const s = core.allow(session, "viewer");
+      const [note] = await db.select().from(notes).where(and(eq(notes.id, id), visible(s)));
+      if (!note) throw notFound();
+      return { note, linked: await core.linked(s, { kind: "note", id }) };
+    },
+
+    async rename(session: Session | null, id: string, title: string): Promise<void> {
+      const s = core.allow(session, "editor");
+      await db.transaction(async (tx) => {
+        const note = await lock(tx, s, id);
+        await tx.update(notes).set({ title: required(title, "The title", LIMITS.title), updatedAt: new Date(), updatedBy: s.user.id }).where(eq(notes.id, id));
+        await core.emit(tx, s, "notes", id, audience(note));
+      });
+    },
+
+    /** Only the person who started a note can make it private or share it again. */
+    async setPrivate(session: Session | null, id: string, isPrivate: boolean): Promise<void> {
+      const s = core.allow(session, "editor");
+      await db.transaction(async (tx) => {
+        const note = await lock(tx, s, id);
+        if (note.createdBy !== s.user.id) throw new TeamError("invalid", "Only the person who started a note can change who sees it.");
+        await tx.update(notes).set({ isPrivate }).where(eq(notes.id, id));
+        await core.emit(tx, s, "notes", id);
+      });
+    },
+
+    async remove(session: Session | null, id: string): Promise<void> {
+      const s = core.allow(session, "editor");
+      await db.transaction(async (tx) => {
+        const note = await lock(tx, s, id);
+        if (note.createdBy !== s.user.id) core.allow(s, "admin");
+        await core.forget(tx, "note", [id]);
+        await tx.delete(notes).where(eq(notes.id, id));
+        await core.emit(tx, s, "notes", id, audience(note));
+      });
+    },
+
+    /** Everything after update `since`, merged into one. `since` 0 is the whole document. */
+    async pull(session: Session | null, id: string, since: number): Promise<{ seq: number; update: Uint8Array | null }> {
+      const s = core.allow(session, "viewer");
+      const [note] = await db.select({ seq: notes.seq }).from(notes).where(and(eq(notes.id, id), visible(s)));
+      if (!note) throw notFound();
+      const rows = await db.select().from(noteUpdates).where(and(eq(noteUpdates.noteId, id), gt(noteUpdates.seq, since))).orderBy(asc(noteUpdates.seq));
+      const last = rows.at(-1);
+      return last ? { seq: last.seq, update: Y.mergeUpdates(rows.map((r) => r.data)) } : { seq: Math.max(since, note.seq), update: null };
+    },
+
+    async push(session: Session | null, id: string, update: Uint8Array): Promise<{ seq: number }> {
+      const s = core.allow(session, "editor");
+      if (update.byteLength > LIMITS.noteUpdate) throw new TeamError("invalid", "That change is too large to save in one go.");
+      return db.transaction(async (tx) => {
+        const note = await lock(tx, s, id);
+        const { doc, count } = await load(tx, id);
+        try {
+          Y.applyUpdate(doc, update);
+        } catch {
+          throw new TeamError("invalid", "That change couldn't be read.");
+        }
+        return { seq: await append(tx, s, note, doc, count, update) };
+      });
+    },
+
+    /** Passes on where someone's cursor is. Nothing is stored. */
+    async presence(session: Session | null, id: string, data: string): Promise<void> {
+      const s = core.allow(session, "viewer");
+      const [note] = await db.select().from(notes).where(and(eq(notes.id, id), visible(s)));
+      if (!note) throw notFound();
+      if (data.length > 6000) return;
+      await core.emit(db, s, "notes", id, audience(note), data);
+    },
+
+    async versions(session: Session | null, id: string): Promise<(NoteVersionRow & { savedByName: string })[]> {
+      const s = core.allow(session, "viewer");
+      const rows = await db
+        .select({ v: noteVersions })
+        .from(noteVersions)
+        .innerJoin(notes, eq(notes.id, noteVersions.noteId))
+        .where(and(eq(notes.id, id), visible(s)))
+        .orderBy(desc(noteVersions.savedAt))
+        .limit(100);
+      return rows.map(({ v }) => ({ ...v, savedByName: core.nameOf(s, v.savedBy)! }));
+    },
+
+    /** Puts an earlier version back as a new edit. What it replaces is kept as a version too. */
+    async restore(session: Session | null, id: string, versionId: string): Promise<void> {
+      const s = core.allow(session, "editor");
+      await db.transaction(async (tx) => {
+        const note = await lock(tx, s, id);
+        const [version] = await tx.select().from(noteVersions).where(and(eq(noteVersions.id, versionId), eq(noteVersions.noteId, id)));
+        if (!version) throw new TeamError("not_found", "That version doesn't exist.");
+        const { doc, count } = await load(tx, id);
+        const before = Y.encodeStateVector(doc);
+        const text = doc.getText(NOTE_FIELD);
+        doc.transact(() => {
+          text.delete(0, text.length);
+          text.insert(0, version.text);
+        });
+        await append(tx, s, note, doc, count, Y.encodeStateAsUpdate(doc, before), true);
+      });
+    },
+  };
+}

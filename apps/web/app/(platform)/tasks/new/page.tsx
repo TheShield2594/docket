@@ -1,0 +1,70 @@
+import { kindLabel, PRIORITIES } from "@platform/team/model";
+import type { Metadata } from "next";
+import { ActionForm } from "@/components/forms";
+import { MentionInput } from "@/components/mention-input";
+import { PeopleOptions } from "@/components/record";
+import { requireSession } from "@/lib/guard";
+import { auth, team } from "@/lib/platform";
+import { createTask } from "../actions";
+
+export const metadata: Metadata = { title: "New task" };
+
+export default async function NewTask({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
+  const session = await requireSession();
+  const p = await searchParams;
+  const [kind, id] = (p.from ?? "").split(":");
+  const [projects, sources] = await Promise.all([team().tasks.projects(session), kind && id ? team().resolve(session, [{ kind, id }]) : null]);
+  const source = sources && [...sources.values()][0];
+  return (
+    <div className="page page--narrow">
+      <h1>New task</h1>
+      {source && (
+        <p className="note">
+          Linked to <span className="kind">{kindLabel(source.kind)}</span> {source.title}
+        </p>
+      )}
+      <ActionForm action={createTask} className="fields">
+        {source && <input type="hidden" name="from" value={`${kind}:${id}`} />}
+        <label>
+          Title
+          <input name="title" required maxLength={200} defaultValue={(p.title ?? source?.title ?? "").slice(0, 200)} autoFocus autoComplete="off" />
+        </label>
+        <MentionInput name="body" label="Description" showLabel rows={6} placeholder="Optional. Markdown works, and @ links things." />
+        <div className="fields__row">
+          <label>
+            Assigned to
+            <select name="assignee" defaultValue="">
+              <PeopleOptions members={auth().listWorkspaceMembers(session.workspaceId)} />
+            </select>
+          </label>
+          <label>
+            Priority
+            <select name="priority" defaultValue="0">
+              {PRIORITIES.map((x, i) => (
+                <option key={x} value={i}>
+                  {x}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Project
+            <select name="project" defaultValue={p.project ?? ""}>
+              <option value="">None</option>
+              {projects.map((x) => (
+                <option key={x.id} value={x.id}>
+                  {x.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Due
+            <input name="due" type="date" />
+          </label>
+        </div>
+        <button className="button--primary">Create task</button>
+      </ActionForm>
+    </div>
+  );
+}

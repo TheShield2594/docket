@@ -26,8 +26,8 @@ const common = [
 ];
 
 const config: NextConfig = {
-  transpilePackages: ["@platform/docket", "@platform/core", "@platform/auth", "@platform/billing", "@platform/storage", "@platform/db"],
-  serverExternalPackages: ["pg"],
+  transpilePackages: ["@platform/docket", "@platform/core", "@platform/auth", "@platform/billing", "@platform/storage", "@platform/db", "@platform/team"],
+  serverExternalPackages: ["pg", "imapflow", "nodemailer", "mailparser", "html-to-text", "yjs"],
   poweredByHeader: false,
   async headers() {
     return [
@@ -44,7 +44,7 @@ const config: NextConfig = {
     ];
   },
   async redirects() {
-    return [{ source: "/", destination: "/docket", permanent: false }];
+    return [{ source: "/", destination: "/inbox", permanent: false }];
   },
 };
 

@@ -1,0 +1,83 @@
+"use server";
+
+import { mentionToken } from "@platform/team/text";
+import { after } from "next/server";
+import { redirect } from "next/navigation";
+import { attempt, maybe, text } from "@/lib/actions";
+import { requireSession } from "@/lib/guard";
+import { team } from "@/lib/platform";
+
+/** Sends the outbox once the page has been answered, so nobody waits for a mail server. */
+const sendSoon = () => after(() => team().mail.deliver().then(() => {}));
+
+export async function compose(threadId: string | undefined, data: FormData) {
+  let id = "";
+  const result = await attempt(async (s) => {
+    id = (await team().mail.compose(s, { mailboxId: text(data, "mailbox"), to: text(data, "to"), cc: maybe(data, "cc"), subject: text(data, "subject"), text: text(data, "text"), threadId })).threadId;
+  });
+  if (result.error) return result;
+  sendSoon();
+  if (!threadId) redirect(`/mail/${id}`);
+  return {};
+}
+export async function retry(messageId: string) {
+  const result = await attempt((s) => team().mail.retry(s, messageId));
+  if (!result.error) sendSoon();
+  return result;
+}
+export async function setArchived(id: string, archived: boolean) {
+  return attempt((s) => team().mail.setArchived(s, id, archived));
+}
+export async function archiveAndLeave(id: string) {
+  const result = await setArchived(id, true);
+  if (result.error) return result;
+  redirect("/mail");
+}
+export async function markUnread(id: string) {
+  const result = await attempt((s) => team().mail.setUnread(s, id, true));
+  if (result.error) return result;
+  redirect("/mail");
+}
+/** Called when a thread is opened. Viewers can look without marking it read for the team. */
+export async function openThread(id: string, canEdit: boolean) {
+  const s = await requireSession();
+  if (canEdit) await team().mail.setUnread(s, id, false);
+  await team().inbox.markSeen(s, [{ kind: "thread", id }]);
+}
+export async function assignThread(id: string, data: FormData) {
+  return attempt((s) => team().mail.assign(s, id, text(data, "assignee") || null));
+}
+export async function shareThread(id: string, title: string, data: FormData) {
+  let channel = "";
+  const result = await attempt(async (s) => {
+    channel = text(data, "channel");
+    const said = text(data, "body").trim();
+    await team().chat.post(s, channel, `${said ? `${said} ` : ""}${mentionToken({ label: title, kind: "thread", id })}`);
+  });
+  if (result.error) return result;
+  redirect(`/chat/${channel}`);
+}
+export async function checkMail() {
+  return attempt((s) => team().mail.check(s));
+}
+export async function addMailbox(data: FormData) {
+  const server = (kind: "imap" | "smtp", direct: number) => {
+    const port = Number(text(data, `${kind}Port`));
+    return { host: text(data, `${kind}Host`).trim(), port, secure: port === direct };
+  };
+  const result = await attempt((s) =>
+    team().mail.addMailbox(s, {
+      name: text(data, "name"),
+      address: text(data, "address"),
+      shared: data.get("shared") === "on",
+      server: data.get("kind") === "imap" ? { user: text(data, "user").trim(), password: text(data, "password"), imap: server("imap", 993), smtp: server("smtp", 465) } : undefined,
+    }),
+  );
+  if (result.error) return result;
+  const session = await requireSession();
+  after(() => team().mail.check(session));
+  redirect("/mail");
+}
+export async function removeMailbox(id: string) {
+  return attempt((s) => team().mail.removeMailbox(s, id));
+}

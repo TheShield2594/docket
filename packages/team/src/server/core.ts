@@ -1,0 +1,223 @@
+/**
+ * What every team app shares: who may do what, links between things,
+ * notifications, search and live events.
+ *
+ * The rule for links: anyone can link to anything they can see, but a link
+ * never grants access. What each person is shown is always resolved as them.
+ */
+import type { Auth, Member, Role, Session } from "@platform/auth";
+import { newId } from "@platform/core";
+import type { Database } from "@platform/db";
+import { and, eq, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
+import type { EntityRef, LiveTopic } from "../model";
+import { findMentions, plainText } from "../text/index";
+import { activity, counters, links, notifications, type NotificationType } from "./db/schema";
+import { LIVE_CHANNEL } from "./live";
+
+export type TeamErrorCode = "not_found" | "invalid" | "conflict";
+export class TeamError extends Error {
+  override name = "TeamError";
+  constructor(
+    readonly code: TeamErrorCode,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+export type Tx = Database | Parameters<Parameters<Database["transaction"]>[0]>[0];
+
+/** How a kind of thing is looked up. Other modules (such as Docket) add their own. */
+export interface EntityProvider {
+  kind: string;
+  /** The ones of `ids` this person may see. Leave out the rest. */
+  resolve(tx: Tx, s: Session, ids: string[]): Promise<EntityRef[]>;
+  /** Matches for a search. Leave out for kinds that aren't searched. */
+  search?(s: Session, q: string, limit: number): Promise<EntityRef[]>;
+}
+
+export interface Pointer {
+  kind: string;
+  id: string;
+}
+
+export const like = (q: string): string => `%${q.trim().slice(0, 200).replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+
+export function required(value: string, what: string, max: number): string {
+  const text = value.trim();
+  if (!text) throw new TeamError("invalid", `${what} can't be empty.`);
+  if (text.length > max) throw new TeamError("invalid", `${what} is too long (${max.toLocaleString("en-GB")} characters at most).`);
+  return text;
+}
+
+export function optional(value: string | undefined, what: string, max: number): string {
+  const text = (value ?? "").trim();
+  if (text.length > max) throw new TeamError("invalid", `${what} is too long (${max.toLocaleString("en-GB")} characters at most).`);
+  return text;
+}
+
+export function createCore({ db, auth }: { db: Database; auth: Auth }) {
+  const providers = new Map<string, EntityProvider>();
+
+  function allow(session: Session | null, role: Role): Session {
+    auth.requireWorkspaceRole(session, session?.workspaceId ?? "", role);
+    return session!;
+  }
+
+  const members = (s: Session): Member[] => auth.listWorkspaceMembers(s.workspaceId);
+  const nameOf = (s: Session, id: string | null): string | null => (id ? (members(s).find((m) => m.user.id === id)?.user.name ?? "Former member") : null);
+
+  function mustBeMember(s: Session, userId: string | null): string | null {
+    if (userId && !members(s).some((m) => m.user.id === userId)) throw new TeamError("invalid", "That person isn't in this workspace.");
+    return userId;
+  }
+
+  /** Tells open pages something changed. Sent when the transaction commits, to `to` only if given. */
+  async function emit(tx: Tx, s: { workspaceId: string }, topic: LiveTopic, id?: string, to?: string[], data?: string): Promise<void> {
+    let payload = JSON.stringify({ w: s.workspaceId, topic, id, to, data });
+    // PostgreSQL limits payloads to 8000 bytes. Without the ID there's nothing private left to send.
+    if (Buffer.byteLength(payload) > 7800) payload = JSON.stringify({ w: s.workspaceId, topic });
+    await tx.execute(sql`select pg_notify(${LIVE_CHANNEL}, ${payload})`);
+  }
+
+  async function resolve(s: Session, pointers: Pointer[], tx: Tx = db): Promise<Map<string, EntityRef>> {
+    const byKind = new Map<string, Set<string>>();
+    for (const p of pointers) byKind.set(p.kind, (byKind.get(p.kind) ?? new Set()).add(p.id));
+    const out = new Map<string, EntityRef>();
+    for (const [kind, ids] of byKind) {
+      if (kind === "user") {
+        for (const m of members(s)) if (ids.has(m.user.id)) out.set(`user:${m.user.id}`, { kind, id: m.user.id, title: m.user.name, href: `/chat/with/${m.user.id}` });
+        continue;
+      }
+      for (const ref of (await providers.get(kind)?.resolve(tx, s, [...ids])) ?? []) out.set(`${kind}:${ref.id}`, ref);
+    }
+    return out;
+  }
+
+  /** The thing, if this person may see it; otherwise "not found". */
+  async function mustSee(s: Session, p: Pointer, tx: Tx = db): Promise<EntityRef> {
+    // `resolve` keys by the ID asked for, except that comments and similar report their parent.
+    const ref = (await providers.get(p.kind)?.resolve(tx, s, [p.id]))?.[0];
+    if (!ref) throw new TeamError("not_found", "That doesn't exist, or you can't see it.");
+    return ref;
+  }
+
+  async function notify(tx: Tx, s: { workspaceId: string; user?: Session["user"] }, userId: string, type: NotificationType, about: Pointer, excerpt: string): Promise<void> {
+    if (userId === s.user?.id) return;
+    const member = auth.listWorkspaceMembers(s.workspaceId).find((m) => m.user.id === userId);
+    if (!member) return;
+    const visible = await providers.get(about.kind)?.resolve(tx, { user: member.user, workspaceId: s.workspaceId }, [about.id]);
+    if (!visible?.length) return;
+    const now = new Date();
+    const fresh = { actorId: s.user?.id ?? null, excerpt: plainText(excerpt), createdAt: now, readAt: null };
+    await tx
+      .insert(notifications)
+      .values({ id: newId("ntf"), workspaceId: s.workspaceId, userId, type, kind: about.kind, entityId: about.id, ...fresh })
+      .onConflictDoUpdate({
+        target: [notifications.workspaceId, notifications.userId, notifications.type, notifications.kind, notifications.entityId],
+        targetWhere: isNull(notifications.doneAt),
+        set: fresh,
+      });
+    await emit(tx, s, "inbox", undefined, [userId]);
+  }
+
+  /**
+   * Records what a text points at, replacing what an earlier version of it
+   * did, and notifies people newly mentioned. Returns who that was.
+   */
+  async function recordText(tx: Tx, s: Session, from: Pointer, body: string, about: Pointer = from): Promise<string[]> {
+    const mine = and(eq(links.fromKind, from.kind), eq(links.fromId, from.id), eq(links.source, "mention"));
+    const before = await tx.select().from(links).where(mine);
+    const had = new Set(before.map((l) => `${l.toKind}:${l.toId}`));
+    const now = findMentions(body).filter((m) => !(m.kind === from.kind && m.id === from.id) && (m.kind === "user" || providers.has(m.kind)));
+    const has = new Set(now.map((m) => `${m.kind}:${m.id}`));
+    const gone = before.filter((l) => !has.has(`${l.toKind}:${l.toId}`));
+    if (gone.length) await tx.delete(links).where(and(mine, or(...gone.map((l) => and(eq(links.toKind, l.toKind), eq(links.toId, l.toId))))));
+    const added = now.filter((m) => !had.has(`${m.kind}:${m.id}`));
+    if (added.length)
+      await tx
+        .insert(links)
+        .values(added.map((m) => ({ workspaceId: s.workspaceId, fromKind: from.kind, fromId: from.id, toKind: m.kind, toId: m.id, source: "mention" as const })))
+        .onConflictDoNothing();
+    const people = added.filter((m) => m.kind === "user").map((m) => m.id);
+    for (const id of people) await notify(tx, s, id, "mention", about, body);
+    return people;
+  }
+
+  /** Records that `made` was created from `source`, which this person must be able to see. */
+  async function linkSource(tx: Tx, s: Session, made: Pointer, source: Pointer): Promise<void> {
+    await mustSee(s, source, tx);
+    await tx.insert(links).values({ workspaceId: s.workspaceId, fromKind: made.kind, fromId: made.id, toKind: source.kind, toId: source.id, source: "source" }).onConflictDoNothing();
+  }
+
+  /** Everything linked to or from a thing that this person can see. People aren't listed. */
+  async function linked(s: Session, p: Pointer): Promise<EntityRef[]> {
+    const rows = await db
+      .select()
+      .from(links)
+      .where(and(eq(links.workspaceId, s.workspaceId), or(and(eq(links.fromKind, p.kind), eq(links.fromId, p.id)), and(eq(links.toKind, p.kind), eq(links.toId, p.id)))))
+      .orderBy(links.createdAt)
+      .limit(200);
+    const others = rows.map((l) => (l.fromKind === p.kind && l.fromId === p.id ? { kind: l.toKind, id: l.toId } : { kind: l.fromKind, id: l.fromId })).filter((o) => o.kind !== "user");
+    const refs = new Map([...(await resolve(s, others)).values()].map((r) => [r.href, r]));
+    return [...refs.values()].filter((r) => !(r.kind === p.kind && r.id === p.id));
+  }
+
+  /** Removes a deleted thing's links and notifications. */
+  async function forget(tx: Tx, kind: string, ids: string[]): Promise<void> {
+    if (!ids.length) return;
+    await tx.delete(links).where(or(and(eq(links.fromKind, kind), inArray(links.fromId, ids)), and(eq(links.toKind, kind), inArray(links.toId, ids))));
+    await tx.delete(notifications).where(and(eq(notifications.kind, kind), inArray(notifications.entityId, ids)));
+  }
+
+  async function log(tx: Tx, s: Session, about: Pointer, type: string, detail: { from?: string | null; to?: string | null } = {}): Promise<void> {
+    await tx.insert(activity).values({ id: newId("act"), workspaceId: s.workspaceId, kind: about.kind, entityId: about.id, at: new Date(), actorId: s.user.id, type, detail });
+  }
+
+  async function nextNumber(tx: Tx, s: Session, name: string): Promise<number> {
+    const [row] = await tx
+      .insert(counters)
+      .values({ workspaceId: s.workspaceId, name, value: 1 })
+      .onConflictDoUpdate({ target: [counters.workspaceId, counters.name], set: { value: sql`${counters.value} + 1` } })
+      .returning();
+    return row!.value;
+  }
+
+  return {
+    db,
+    auth,
+    allow,
+    members,
+    nameOf,
+    mustBeMember,
+    emit,
+    resolve,
+    mustSee,
+    notify,
+    recordText,
+    linkSource,
+    linked,
+    forget,
+    log,
+    nextNumber,
+    register(p: EntityProvider) {
+      if (providers.has(p.kind)) throw new Error(`Entity kind "${p.kind}" is already registered.`);
+      providers.set(p.kind, p);
+    },
+
+    /** Things matching `q` across every app, plus people. */
+    async search(session: Session | null, q: string, limit = 6): Promise<EntityRef[]> {
+      const s = allow(session, "viewer");
+      const text = q.trim().slice(0, 200);
+      const people = members(s)
+        .filter((m) => m.user.name.toLowerCase().includes(text.toLowerCase()))
+        .slice(0, limit)
+        .map((m): EntityRef => ({ kind: "user", id: m.user.id, title: m.user.name, detail: m.user.email, href: `/chat/with/${m.user.id}` }));
+      const found = await Promise.all([...providers.values()].map((p) => p.search?.(s, text, limit) ?? []));
+      return [...people, ...found.flat()];
+    },
+  };
+}
+
+export type Core = ReturnType<typeof createCore>;
+export type { SQL };

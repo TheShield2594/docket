@@ -1,0 +1,298 @@
+/**
+ * Channels, direct messages and threads. Public channels are open to the whole
+ * workspace; private channels and direct messages only to the people in them.
+ * Every member can take part, whatever their role elsewhere.
+ */
+import type { Session } from "@platform/auth";
+import { newId } from "@platform/core";
+import { and, asc, count, desc, eq, exists, ilike, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
+import { LIMITS, REACTIONS, type EntityRef } from "../model";
+import { plainText } from "../text/index";
+import { like, optional, required, TeamError, type Core, type Tx } from "./core";
+import { channelMembers, channels, messages, reactions, type ChannelRow, type MessageRow } from "./db/schema";
+
+export const MESSAGE_PAGE = 50;
+/** Replies shown under a message before the rest fold into the thread. */
+export const INLINE_REPLIES = 2;
+
+export interface ChannelView extends ChannelRow {
+  /** What this person sees it called. */
+  label: string;
+  memberIds: string[];
+  joined: boolean;
+  unread: number;
+}
+export interface MessageView extends MessageRow {
+  authorName: string;
+  mine: boolean;
+  reactions: { emoji: string; count: number; mine: boolean; names: string[] }[];
+  replyCount: number;
+  replies: MessageView[];
+}
+
+export function createChat(core: Core) {
+  const { db } = core;
+  const notFound = () => new TeamError("not_found", "That conversation doesn't exist, or you're not in it.");
+  const isMember = (s: Session) => exists(db.select({ x: sql`1` }).from(channelMembers).where(and(eq(channelMembers.channelId, channels.id), eq(channelMembers.userId, s.user.id))));
+  const visible = (s: Session) => and(eq(channels.workspaceId, s.workspaceId), or(eq(channels.type, "public"), isMember(s)));
+
+  function label(s: Session, c: ChannelRow): string {
+    if (c.type !== "dm") return c.name;
+    const others = c.dmKey!.split(",").filter((id) => id !== s.user.id);
+    return others.length ? others.map((id) => core.nameOf(s, id)).join(", ") : `${s.user.name} (you)`;
+  }
+  const hash = (s: Session, c: ChannelRow) => (c.type === "dm" ? label(s, c) : `#${c.name}`);
+
+  core.register({
+    kind: "channel",
+    resolve: async (tx, s, ids) => (await tx.select().from(channels).where(and(visible(s), inArray(channels.id, ids)))).map((c): EntityRef => ({ kind: "channel", id: c.id, title: hash(s, c), detail: c.type === "dm" ? "Direct message" : "Channel", href: `/chat/${c.id}` })),
+    search: async (s, q, limit) =>
+      (await db.select().from(channels).where(and(visible(s), ne(channels.type, "dm"), ilike(channels.name, like(q.replace(/^#/, ""))))).orderBy(asc(channels.name)).limit(limit)).map(
+        (c): EntityRef => ({ kind: "channel", id: c.id, title: `#${c.name}`, detail: c.topic || "Channel", href: `/chat/${c.id}` }),
+      ),
+  });
+  const messageRef = (s: Session) => (r: { m: MessageRow; c: ChannelRow }): EntityRef => ({
+    kind: "message",
+    id: r.m.id,
+    title: plainText(r.m.body, 90),
+    detail: `${core.nameOf(s, r.m.authorId)} in ${hash(s, r.c)}`,
+    href: `/chat/${r.c.id}?thread=${r.m.parentId ?? r.m.id}`,
+  });
+  const findMessages = (tx: Tx) => tx.select({ m: messages, c: channels }).from(messages).innerJoin(channels, eq(channels.id, messages.channelId));
+  core.register({
+    kind: "message",
+    resolve: async (tx, s, ids) => (await findMessages(tx).where(and(visible(s), isNull(messages.deletedAt), inArray(messages.id, ids)))).map(messageRef(s)),
+    search: async (s, q, limit) => (q ? (await findMessages(db).where(and(visible(s), isNull(messages.deletedAt), ilike(messages.body, like(q)))).orderBy(desc(messages.createdAt)).limit(limit)).map(messageRef(s)) : []),
+  });
+
+  const membersOf = async (tx: Tx, channelId: string) => (await tx.select({ id: channelMembers.userId }).from(channelMembers).where(eq(channelMembers.channelId, channelId))).map((m) => m.id);
+  const audience = async (tx: Tx, c: ChannelRow) => (c.type === "public" ? undefined : await membersOf(tx, c.id));
+
+  async function mustSee(tx: Tx, s: Session, id: string): Promise<ChannelRow> {
+    const [c] = await tx.select().from(channels).where(and(eq(channels.id, id), visible(s)));
+    if (!c) throw notFound();
+    return c;
+  }
+  async function join(tx: Tx, channelId: string, userIds: string[]) {
+    if (userIds.length) await tx.insert(channelMembers).values(userIds.map((userId) => ({ channelId, userId, lastReadAt: new Date() }))).onConflictDoNothing();
+  }
+  async function mustOwn(tx: Tx, s: Session, id: string) {
+    const [r] = await findMessages(tx).where(and(eq(messages.id, id), visible(s), isNull(messages.deletedAt))).for("update", { of: messages });
+    if (!r) throw new TeamError("not_found", "That message doesn't exist.");
+    return r;
+  }
+
+  /** Fills in authors and reactions. */
+  async function views(s: Session, rows: MessageRow[]): Promise<MessageView[]> {
+    if (!rows.length) return [];
+    const all = await db.select().from(reactions).where(inArray(reactions.messageId, rows.map((r) => r.id))).orderBy(asc(reactions.createdAt));
+    return rows.map((m) => {
+      const by = new Map<string, string[]>();
+      for (const r of all) if (r.messageId === m.id) by.set(r.emoji, [...(by.get(r.emoji) ?? []), r.userId]);
+      return {
+        ...m,
+        authorName: core.nameOf(s, m.authorId)!,
+        mine: m.authorId === s.user.id,
+        reactions: [...by].map(([emoji, ids]) => ({ emoji, count: ids.length, mine: ids.includes(s.user.id), names: ids.map((id) => core.nameOf(s, id)!) })),
+        replyCount: 0,
+        replies: [],
+      };
+    });
+  }
+
+  const cleanName = (name: string) => {
+    const clean = required(name, "The channel name", 60).toLowerCase().replace(/^#/, "").replace(/\s+/g, "-");
+    if (!/^[\p{L}\p{N}][\p{L}\p{N}_-]*$/u.test(clean)) throw new TeamError("invalid", "Use letters, numbers and dashes for the channel name.");
+    return clean;
+  };
+
+  return {
+    async channels(session: Session | null): Promise<ChannelView[]> {
+      const s = core.allow(session, "viewer");
+      const rows = await db.select().from(channels).where(visible(s)).orderBy(asc(channels.name), asc(channels.createdAt));
+      if (!rows.length) return [];
+      const ids = rows.map((c) => c.id);
+      const [people, unread] = await Promise.all([
+        db.select().from(channelMembers).where(inArray(channelMembers.channelId, ids)),
+        db
+          .select({ id: messages.channelId, n: count() })
+          .from(messages)
+          .innerJoin(channelMembers, and(eq(channelMembers.channelId, messages.channelId), eq(channelMembers.userId, s.user.id)))
+          .where(and(inArray(messages.channelId, ids), isNull(messages.parentId), isNull(messages.deletedAt), ne(messages.authorId, s.user.id), sql`${messages.createdAt} > ${channelMembers.lastReadAt}`))
+          .groupBy(messages.channelId),
+      ]);
+      const counts = new Map(unread.map((u) => [u.id, u.n]));
+      return rows.map((c) => {
+        const memberIds = people.filter((p) => p.channelId === c.id).map((p) => p.userId);
+        return { ...c, label: label(s, c), memberIds, joined: memberIds.includes(s.user.id), unread: counts.get(c.id) ?? 0 };
+      });
+    },
+
+    async createChannel(session: Session | null, input: { name: string; topic?: string; isPrivate?: boolean; memberIds?: string[] }): Promise<ChannelRow> {
+      const s = core.allow(session, "editor");
+      const name = cleanName(input.name);
+      const invited = [...new Set(input.memberIds ?? [])].filter((id) => id !== s.user.id);
+      for (const id of invited) core.mustBeMember(s, id);
+      return db.transaction(async (tx) => {
+        const [row] = await tx
+          .insert(channels)
+          .values({ id: newId("chn"), workspaceId: s.workspaceId, type: input.isPrivate ? "private" : "public", name, topic: optional(input.topic, "The topic", 200), createdBy: s.user.id })
+          .onConflictDoNothing()
+          .returning();
+        // Says so even when the existing one is private: names are shared, contents aren't.
+        if (!row) throw new TeamError("conflict", `The name #${name} is already taken.`);
+        await join(tx, row.id, [s.user.id, ...invited]);
+        for (const id of invited) await core.notify(tx, s, id, "invited", { kind: "channel", id: row.id }, `Added you to #${name}`);
+        await core.emit(tx, s, "chat", row.id, await audience(tx, row));
+        return row;
+      });
+    },
+
+    /** The direct conversation between this person and `userIds`, started if it's new. */
+    async openDm(session: Session | null, userIds: string[]): Promise<ChannelRow> {
+      const s = core.allow(session, "viewer");
+      const everyone = [...new Set([s.user.id, ...userIds])].sort();
+      for (const id of everyone) core.mustBeMember(s, id);
+      if (everyone.length > 9) throw new TeamError("invalid", "A direct message can have up to nine people. Make a private channel instead.");
+      const dmKey = everyone.join(",");
+      return db.transaction(async (tx) => {
+        await tx.insert(channels).values({ id: newId("chn"), workspaceId: s.workspaceId, type: "dm", dmKey, createdBy: s.user.id }).onConflictDoNothing();
+        const [row] = await tx.select().from(channels).where(and(eq(channels.workspaceId, s.workspaceId), eq(channels.dmKey, dmKey)));
+        await join(tx, row!.id, everyone);
+        return row!;
+      });
+    },
+
+    async addMembers(session: Session | null, channelId: string, userIds: string[]): Promise<void> {
+      const s = core.allow(session, "viewer");
+      for (const id of userIds) core.mustBeMember(s, id);
+      await db.transaction(async (tx) => {
+        const c = await mustSee(tx, s, channelId);
+        if (c.type === "dm") throw new TeamError("invalid", "Start a new direct message to include more people.");
+        await join(tx, c.id, userIds);
+        for (const id of userIds) await core.notify(tx, s, id, "invited", { kind: "channel", id: c.id }, `Added you to #${c.name}`);
+        await core.emit(tx, s, "chat", c.id, await audience(tx, c));
+      });
+    },
+
+    /** Leaving a private channel means losing sight of it until someone adds you back. */
+    async leave(session: Session | null, channelId: string): Promise<void> {
+      const s = core.allow(session, "viewer");
+      const c = await mustSee(db, s, channelId);
+      if (c.type === "dm") throw new TeamError("invalid", "You can't leave a direct message.");
+      await db.delete(channelMembers).where(and(eq(channelMembers.channelId, c.id), eq(channelMembers.userId, s.user.id)));
+      await core.emit(db, s, "chat", c.id, [s.user.id, ...(await membersOf(db, c.id))]);
+    },
+
+    /** The newest messages (oldest first), each with its first replies. `before` is a message ID, for older ones. */
+    async messages(session: Session | null, channelId: string, before?: string): Promise<{ messages: MessageView[]; more: boolean }> {
+      const s = core.allow(session, "viewer");
+      await mustSee(db, s, channelId);
+      const [edge] = before ? await db.select().from(messages).where(and(eq(messages.id, before), eq(messages.channelId, channelId))) : [];
+      const older = edge ? or(lt(messages.createdAt, edge.createdAt), and(eq(messages.createdAt, edge.createdAt), lt(messages.id, edge.id))) : undefined;
+      const rows = await db.select().from(messages).where(and(eq(messages.channelId, channelId), isNull(messages.parentId), older)).orderBy(desc(messages.createdAt), desc(messages.id)).limit(MESSAGE_PAGE + 1);
+      const page = rows.slice(0, MESSAGE_PAGE).reverse();
+      const replyRows = page.length ? await db.select().from(messages).where(and(inArray(messages.parentId, page.map((m) => m.id)), isNull(messages.deletedAt))).orderBy(asc(messages.createdAt), asc(messages.id)) : [];
+      const byParent = new Map<string, MessageRow[]>();
+      for (const r of replyRows) byParent.set(r.parentId!, [...(byParent.get(r.parentId!) ?? []), r]);
+      const inline = [...byParent.values()].flatMap((r) => r.slice(0, INLINE_REPLIES));
+      const viewed = new Map((await views(s, [...page, ...inline])).map((v) => [v.id, v]));
+      const out = page
+        .map((m) => ({ ...viewed.get(m.id)!, replyCount: byParent.get(m.id)?.length ?? 0, replies: (byParent.get(m.id) ?? []).slice(0, INLINE_REPLIES).map((r) => viewed.get(r.id)!) }))
+        .filter((m) => !m.deletedAt || m.replyCount);
+      return { messages: out, more: rows.length > MESSAGE_PAGE };
+    },
+
+    async thread(session: Session | null, channelId: string, messageId: string): Promise<{ root: MessageView; replies: MessageView[] }> {
+      const s = core.allow(session, "viewer");
+      await mustSee(db, s, channelId);
+      const rows = await db
+        .select()
+        .from(messages)
+        .where(and(eq(messages.channelId, channelId), or(eq(messages.id, messageId), and(eq(messages.parentId, messageId), isNull(messages.deletedAt)))))
+        .orderBy(asc(messages.createdAt), asc(messages.id));
+      const all = await views(s, rows);
+      const root = all.find((m) => m.id === messageId);
+      if (!root) throw new TeamError("not_found", "That message doesn't exist.");
+      const replies = all.filter((m) => m !== root);
+      return { root: { ...root, replyCount: replies.length }, replies };
+    },
+
+    async post(session: Session | null, channelId: string, body: string, parentId?: string): Promise<MessageRow> {
+      const s = core.allow(session, "viewer");
+      const text = required(body, "The message", LIMITS.body);
+      return db.transaction(async (tx) => {
+        const c = await mustSee(tx, s, channelId);
+        let root: MessageRow | undefined;
+        if (parentId) {
+          [root] = await tx.select().from(messages).where(and(eq(messages.id, parentId), eq(messages.channelId, c.id)));
+          if (!root) throw new TeamError("not_found", "The message you're replying to doesn't exist.");
+          if (root.parentId) [root] = await tx.select().from(messages).where(eq(messages.id, root.parentId));
+        }
+        await join(tx, c.id, [s.user.id]);
+        const [row] = await tx.insert(messages).values({ id: newId("msg"), workspaceId: s.workspaceId, channelId: c.id, parentId: root?.id ?? null, authorId: s.user.id, body: text, createdAt: new Date() }).returning();
+        const about = { kind: "message", id: row!.id };
+        const told = new Set(await core.recordText(tx, s, about, text));
+        if (c.type === "dm") {
+          for (const id of await membersOf(tx, c.id)) if (!told.has(id)) await core.notify(tx, s, id, "dm", { kind: "channel", id: c.id }, text);
+        } else if (root) {
+          const others = await tx.selectDistinct({ id: messages.authorId }).from(messages).where(and(eq(messages.parentId, root.id), isNull(messages.deletedAt)));
+          for (const id of new Set([root.authorId, ...others.map((o) => o.id)])) if (!told.has(id)) await core.notify(tx, s, id, "reply", { kind: "message", id: root.id }, text);
+        }
+        await core.emit(tx, s, "chat", c.id, await audience(tx, c));
+        return row!;
+      });
+    },
+
+    async edit(session: Session | null, messageId: string, body: string): Promise<void> {
+      const s = core.allow(session, "viewer");
+      const text = required(body, "The message", LIMITS.body);
+      await db.transaction(async (tx) => {
+        const { m, c } = await mustOwn(tx, s, messageId);
+        if (m.authorId !== s.user.id) throw new TeamError("invalid", "Only the person who wrote a message can change it.");
+        await tx.update(messages).set({ body: text, editedAt: new Date() }).where(eq(messages.id, m.id));
+        await core.recordText(tx, s, { kind: "message", id: m.id }, text);
+        await core.emit(tx, s, "chat", c.id, await audience(tx, c));
+      });
+    },
+
+    /** Erases a message's text. Its author can, and admins. */
+    async remove(session: Session | null, messageId: string): Promise<void> {
+      const s = core.allow(session, "viewer");
+      await db.transaction(async (tx) => {
+        const { m, c } = await mustOwn(tx, s, messageId);
+        if (m.authorId !== s.user.id) core.allow(s, "admin");
+        await tx.update(messages).set({ body: "", deletedAt: new Date() }).where(eq(messages.id, m.id));
+        await tx.delete(reactions).where(eq(reactions.messageId, m.id));
+        await core.forget(tx, "message", [m.id]);
+        await core.emit(tx, s, "chat", c.id, await audience(tx, c));
+      });
+    },
+
+    /** Adds a reaction, or takes it back. */
+    async react(session: Session | null, messageId: string, emoji: string): Promise<void> {
+      const s = core.allow(session, "viewer");
+      if (!(REACTIONS as readonly string[]).includes(emoji)) throw new TeamError("invalid", "Choose one of the reactions shown.");
+      await db.transaction(async (tx) => {
+        const { m, c } = await mustOwn(tx, s, messageId);
+        const mine = and(eq(reactions.messageId, m.id), eq(reactions.userId, s.user.id), eq(reactions.emoji, emoji));
+        const gone = await tx.delete(reactions).where(mine).returning();
+        if (!gone.length) await tx.insert(reactions).values({ messageId: m.id, userId: s.user.id, emoji });
+        await core.emit(tx, s, "chat", c.id, await audience(tx, c));
+      });
+    },
+
+    /** Marks a channel read up to a message this person has on screen. True if that changed anything. */
+    async markRead(session: Session | null, channelId: string, upTo: string): Promise<boolean> {
+      const s = core.allow(session, "viewer");
+      const [m] = await db.select().from(messages).where(and(eq(messages.id, upTo), eq(messages.channelId, channelId)));
+      if (!m) return false;
+      const changed = await db
+        .update(channelMembers)
+        .set({ lastReadAt: m.createdAt })
+        .where(and(eq(channelMembers.channelId, channelId), eq(channelMembers.userId, s.user.id), lt(channelMembers.lastReadAt, m.createdAt)))
+        .returning();
+      return changed.length > 0;
+    },
+  };
+}
