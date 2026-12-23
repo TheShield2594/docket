@@ -155,9 +155,105 @@ describe.skipIf(!h)("mail", () => {
     expect((await team.mail.thread(james, lost.threadId)).messages[0]).toMatchObject({ state: "failed" });
   });
 
+  describe("attachments", () => {
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 255, 13, 10]);
+    const csv = Buffer.from("name,sum\r\nÅsa,1\n");
+    const two = async (s = james) => [(await team.mail.attach(s, "../photo.png", png)).id, (await team.mail.attach(s, "Übersicht.csv", csv)).id];
+    const read = async (key: string) => {
+      const parts: Buffer[] = [];
+      for await (const p of (await h.storage.getObject(key))!.body) parts.push(p as Buffer);
+      return Buffer.concat(parts);
+    };
+    const row = async (id: string) => (await h.pool.query("select * from team_mail_attachments where id = $1", [id])).rows[0];
+
+    it("sends two files intact over SMTP, after a retry, and only once", async () => {
+      const before = account.sent.length;
+      account.fail = new MailProblem("Away.", false);
+      const m = await team.mail.compose(james, { mailboxId: desk, to: "ada@x.org", subject: "Files", text: "Here.", attachments: await two() });
+      await team.mail.deliver();
+      account.fail = null;
+      await h.pool.query("update team_mail_messages set next_attempt_at = now() - interval '1 second' where id = $1", [m.id]);
+      await Promise.all([team.mail.deliver(), team.mail.deliver()]);
+      expect(account.sent.length).toBe(before + 1);
+      const p = await simpleParser(account.sent.at(-1)!.raw);
+      expect(p.text).toContain("Here.");
+      expect(p.attachments.map((a) => [a.filename, a.contentType])).toEqual([["photo.png", "image/png"], ["Übersicht.csv", "text/csv"]]);
+      expect(p.attachments.map((a) => a.content.equals(a.filename === "photo.png" ? png : csv))).toEqual([true, true]);
+      const [shown] = (await team.mail.thread(lena, m.threadId)).messages;
+      expect(shown!.attachments.map((a) => a.name)).toEqual(["photo.png", "Übersicht.csv"]);
+    });
+
+    it("gives each internal mailbox its own copy, for its own people only", async () => {
+      const boxes = await team.mail.mailboxes(james);
+      const own = boxes.find((b) => b.address === "james@example.test")!.id;
+      const m = await team.mail.compose(james, { mailboxId: own, to: "maria@example.test", subject: "Two files", text: "x", attachments: await two() });
+      await team.mail.deliver();
+      const t = (await team.mail.threads(maria)).find((x) => x.subject === "Two files")!;
+      const got = (await team.mail.thread(maria, t.id)).messages[0]!.attachments;
+      const sent = (await team.mail.thread(james, m.threadId)).messages[0]!.attachments;
+      expect(got.map((a) => a.name).sort()).toEqual(["photo.png", "Übersicht.csv"].sort());
+      expect(await read(got.find((a) => a.name === "photo.png")!.storageKey)).toEqual(png);
+      expect(got.map((a) => a.storageKey)).not.toContain(sent[0]!.storageKey);
+      await expect(team.mail.attachment(james, got[0]!.id)).rejects.toMatchObject({ code: "not_found" });
+      await expect(team.mail.attachment(maria, sent[0]!.id)).rejects.toMatchObject({ code: "not_found" });
+    });
+
+    it("keeps an unsent upload to whoever added it", async () => {
+      const [id] = await two();
+      await expect(team.mail.attachment(james, id!)).rejects.toMatchObject({ code: "not_found" });
+      const compose = (s: typeof maria) => team.mail.compose(s, { mailboxId: desk, to: "ada@x.org", subject: "Mine", text: "x", attachments: [id!] });
+      await expect(compose(maria)).rejects.toThrow("isn't there any more");
+      expect((await team.mail.threads(maria, { view: "sent" })).some((t) => t.subject === "Mine")).toBe(false);
+      await team.mail.detach(maria, [id!]);
+      expect(await row(id!)).toBeDefined();
+      await compose(james);
+      // Used already, so it can't go out with another, or be taken back.
+      await expect(compose(james)).rejects.toThrow("isn't there any more");
+      await team.mail.detach(james, [id!]);
+      expect((await row(id!)).message_id).not.toBeNull();
+      await expect(team.mail.attach(lena, "a.txt", csv)).rejects.toThrow("access");
+    });
+
+    it("limits the files together as well as each one", async () => {
+      const big = Buffer.alloc(13_000_000, 1);
+      const ids = [(await team.mail.attach(james, "a.bin", big)).id, (await team.mail.attach(james, "b.bin", big)).id];
+      await expect(team.mail.compose(james, { mailboxId: desk, to: "ada@x.org", subject: "S", text: "x", attachments: ids })).rejects.toThrow("too big to send together");
+      await expect(team.mail.attach(james, "c.bin", Buffer.alloc(25_000_001))).rejects.toThrow("too big");
+      await expect(team.mail.attach(james, "d.bin", Buffer.alloc(0))).rejects.toThrow("empty");
+      const { storage_key } = await row(ids[0]!);
+      await team.mail.detach(james, ids);
+      expect(await row(ids[0]!)).toBeUndefined();
+      expect(await h.storage.getObject(storage_key)).toBeNull();
+    });
+
+    it("removes uploads that were never sent, after a day", async () => {
+      const [old, fresh] = await two();
+      await h.pool.query("update team_mail_attachments set created_at = now() - interval '25 hours' where id = $1 or message_id is not null", [old]);
+      const { rows: sent } = await h.pool.query("select count(*)::int n from team_mail_attachments where message_id is not null");
+      const { storage_key } = await row(old!);
+      await team.mail.tidy();
+      expect(await row(old!)).toBeUndefined();
+      expect(await h.storage.getObject(storage_key)).toBeNull();
+      expect(await row(fresh!)).toBeDefined();
+      expect((await h.pool.query("select count(*)::int n from team_mail_attachments where message_id is not null")).rows).toEqual(sent);
+      await team.mail.detach(james, [fresh!]);
+    });
+
+    it("doesn't send a message without a file it should have", async () => {
+      await team.mail.deliver();
+      const [id] = await two();
+      const m = await team.mail.compose(james, { mailboxId: desk, to: "ada@x.org", subject: "Lost", text: "x", attachments: [id!] });
+      await h.storage.deleteObject((await row(id!)).storage_key);
+      const before = account.sent.length;
+      await team.mail.deliver();
+      expect(account.sent.length).toBe(before);
+      expect((await team.mail.thread(james, m.threadId)).messages[0]).toMatchObject({ state: "failed", error: expect.stringContaining("missing from storage") });
+    });
+  });
+
   it("removes a mailbox with its mail and files", async () => {
     await team.mail.removeMailbox(maria, desk);
-    const { rows } = await h.pool.query("select (select count(*) from team_mail_messages where mailbox_id = $1)::int m, (select count(*) from team_mail_attachments)::int a", [desk]);
+    const { rows } = await h.pool.query("select (select count(*) from team_mail_messages where mailbox_id = $1)::int m, (select count(*) from team_mail_attachments where message_id not in (select id from team_mail_messages))::int a", [desk]);
     expect(rows[0]).toEqual({ m: 0, a: 0 });
   });
 });

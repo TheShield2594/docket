@@ -343,8 +343,23 @@ export const mailMessages = pgTable(
 
 export const mailAttachments = pgTable(
   "team_mail_attachments",
-  { id: text("id").primaryKey(), messageId: text("message_id").notNull().references(() => mailMessages.id, { onDelete: "cascade" }), name: text("name").notNull(), mimeType: text("mime_type").notNull(), size: integer("size").notNull(), storageKey: text("storage_key").notNull() },
-  (t) => [index("team_mail_attachments_message_idx").on(t.messageId)],
+  {
+    id: text("id").primaryKey(),
+    /** Null while someone is still writing the message it's for. */
+    messageId: text("message_id").references(() => mailMessages.id, { onDelete: "cascade" }),
+    /** Who added it to a message they're writing. Null for files that arrived. */
+    uploadedBy: text("uploaded_by"),
+    name: text("name").notNull(),
+    mimeType: text("mime_type").notNull(),
+    size: integer("size").notNull(),
+    storageKey: text("storage_key").notNull(),
+    createdAt: created(),
+  },
+  (t) => [
+    index("team_mail_attachments_message_idx").on(t.messageId),
+    index("team_mail_attachments_unsent_idx").on(t.createdAt).where(sql`${t.messageId} IS NULL`),
+    check("team_mail_attachments_owner", sql`${t.messageId} IS NOT NULL OR ${t.uploadedBy} IS NOT NULL`),
+  ],
 );
 
 /* ---- Contacts and calendar ---- */

@@ -1,6 +1,7 @@
 /**
  * Keeps mail moving: checks connected mailboxes and sends what's in the outbox.
- * Also finishes deleting files that storage couldn't delete at the time.
+ * Also finishes deleting files that storage couldn't delete at the time, and removes
+ * files attached to mail that was never sent.
  * Run it beside the web app, as a service: `pnpm --filter web worker`.
  * Several can run at once; no message is sent twice.
  */
@@ -52,6 +53,7 @@ while (!stopping) {
     if (Date.now() >= nextCheck) {
       nextCheck = Date.now() + 60_000;
       await team.files.tidy();
+      await team.mail.tidy();
       await team.mail.receiveAll();
     }
   } catch (e) {

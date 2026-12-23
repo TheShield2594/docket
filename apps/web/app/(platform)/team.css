@@ -304,6 +304,12 @@ details[open] > summary > .mails__peek { visibility: hidden; }
 .files li { border: 1px solid var(--hair); padding: 6px 10px; font-size: 14px; }
 
 .files li { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
+.attach { outline: 2px dashed transparent; outline-offset: 8px; }
+.attach.is-over { outline-color: var(--text); }
+.attach .inline, .attach .files { margin: 0 0 8px; }
+.attach .note[role="status"]:empty { display: none; }
+.attach__name { overflow-wrap: anywhere; }
+.attach progress { width: 96px; accent-color: var(--text); }
 
 /* Calendar */
 .answer { font-size: 13px; color: var(--muted); }

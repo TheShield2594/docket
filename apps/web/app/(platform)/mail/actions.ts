@@ -16,7 +16,7 @@ const sendSoon = () => after(() => team().mail.deliver().then(() => {}));
 export async function compose(threadId: string | undefined, data: FormData) {
   let id = "";
   const result = await attempt(async (s) => {
-    id = (await team().mail.compose(s, { mailboxId: text(data, "mailbox"), to: text(data, "to"), cc: maybe(data, "cc"), subject: text(data, "subject"), text: text(data, "text"), threadId })).threadId;
+    id = (await team().mail.compose(s, { mailboxId: text(data, "mailbox"), to: text(data, "to"), cc: maybe(data, "cc"), subject: text(data, "subject"), text: text(data, "text"), threadId, attachments: data.getAll("attachment").map(String) })).threadId;
   });
   if (result.error) return result;
   sendSoon();

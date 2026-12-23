@@ -8,7 +8,7 @@
  */
 import type { Session } from "@platform/auth";
 import { newId } from "@platform/core";
-import type { Storage } from "@platform/storage";
+import { cleanFileName, sniffType, type Storage } from "@platform/storage";
 import { and, asc, count, desc, eq, exists, ilike, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
 import { convert } from "html-to-text";
 import { simpleParser, type AddressObject, type ParsedMail } from "mailparser";
@@ -73,6 +73,8 @@ export interface ComposeInput {
   text: string;
   /** Replying within this thread. */
   threadId?: string | undefined;
+  /** Files added with `attach`. */
+  attachments?: string[] | undefined;
 }
 interface Incoming {
   messageId: string;
@@ -94,6 +96,8 @@ interface Outgoing {
   /** Carries on this thread, which must be in the same mailbox. */
   threadId?: string | null | undefined;
   calendar?: MailMessageRow["calendar"] | undefined;
+  /** Uploads of this person's to send with it. */
+  attachments?: string[] | undefined;
 }
 /** Told about calendar files that arrive. True if it was an answer to an invitation, and is dealt with. */
 export type AnswerHandler = (tx: Tx, box: MailboxRow, from: string, file: string, sentAt: Date) => Promise<boolean>;
@@ -101,6 +105,8 @@ export type AnswerHandler = (tx: Tx, box: MailboxRow, from: string, file: string
 const PORTS = { imap: [143, 993], smtp: [25, 465, 587, 2525] };
 const MAX_ATTEMPTS = 6;
 const MAX_HTML = 2_000_000;
+/** An upload that isn't sent within this long is removed. */
+const UNSENT_MS = 24 * 3_600_000;
 /** How long someone has to sign in at the provider. */
 export const SIGN_IN_MINUTES = 15;
 /** An access token this close to its end is replaced before use. */
@@ -185,6 +191,49 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
     return r;
   }
 
+  async function keep(workspaceId: string, f: Incoming["attachments"][number]) {
+    const id = newId("att");
+    const storageKey = `team/${workspaceId}/${id}`;
+    await storage.putObject(storageKey, f.content, { mimeType: f.mimeType, size: f.content.byteLength });
+    return { id, name: f.name, mimeType: f.mimeType, size: f.content.byteLength, storageKey };
+  }
+
+  /** The files going out with a message. Without all of them it isn't the message that was written, so it isn't sent. */
+  async function filesOf(messageId: string): Promise<Incoming["attachments"]> {
+    const rows = await db.select().from(mailAttachments).where(eq(mailAttachments.messageId, messageId)).orderBy(asc(mailAttachments.createdAt), asc(mailAttachments.id));
+    const files: Incoming["attachments"] = [];
+    for (const a of rows) {
+      const object = await storage.getObject(a.storageKey);
+      if (!object) throw new MailProblem(`"${a.name}" is missing from storage, so the message wasn't sent.`, true);
+      const parts: Buffer[] = [];
+      for await (const part of object.body) parts.push(part as Buffer);
+      files.push({ name: a.name, mimeType: a.mimeType, content: Buffer.concat(parts) });
+    }
+    return files;
+  }
+
+  /** Puts someone's uploads on the message they were for. */
+  async function claim(tx: Tx, s: Session, messageId: string, wanted: string[]): Promise<void> {
+    const ids = [...new Set(wanted)];
+    if (!ids.length) return;
+    if (ids.length > LIMITS.mailAttachments) throw new TeamError("invalid", `Attach ${LIMITS.mailAttachments} files at most.`);
+    const got = await tx.update(mailAttachments).set({ messageId }).where(and(inArray(mailAttachments.id, ids), eq(mailAttachments.uploadedBy, s.user.id), isNull(mailAttachments.messageId))).returning({ size: mailAttachments.size });
+    if (got.length !== ids.length) throw new TeamError("invalid", "A file you attached isn't there any more. Remove it and attach it again.");
+    if (got.reduce((n, a) => n + a.size, 0) > LIMITS.attachment) throw new TeamError("invalid", `The files are too big to send together. A message can carry ${LIMITS.attachment / 1_000_000} MB.`);
+  }
+
+  /** Removes uploads that no message was sent with. The row is held, so one being sent right now is left alone. */
+  async function discard(which: ReturnType<typeof and>): Promise<void> {
+    const rows = await db.select({ id: mailAttachments.id }).from(mailAttachments).where(and(isNull(mailAttachments.messageId), which)).limit(1000);
+    for (const { id } of rows)
+      await db.transaction(async (tx) => {
+        const [a] = await tx.select().from(mailAttachments).where(and(eq(mailAttachments.id, id), isNull(mailAttachments.messageId))).for("update", { skipLocked: true });
+        if (!a) return;
+        await storage.deleteObject(a.storageKey);
+        await tx.delete(mailAttachments).where(eq(mailAttachments.id, id));
+      });
+  }
+
   /** Stores a message that arrived. False if it was already here. */
   async function ingest(box: MailboxRow, m: Incoming, quiet: boolean, cursor?: { uid: number; uidValidity: string }): Promise<boolean> {
     const id = newId("mms");
@@ -193,10 +242,7 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
     const files: (typeof mailAttachments.$inferInsert)[] = [];
     if (!known.length)
       for (const a of m.attachments.filter((x) => x.content.byteLength <= LIMITS.attachment)) {
-        const attId = newId("att");
-        const storageKey = `team/${box.workspaceId}/${attId}`;
-        await storage.putObject(storageKey, a.content, { mimeType: a.mimeType, size: a.content.byteLength });
-        files.push({ id: attId, messageId: id, name: a.name, mimeType: a.mimeType, size: a.content.byteLength, storageKey });
+        files.push({ ...(await keep(box.workspaceId, a)), messageId: id });
       }
 
     return db.transaction(async (tx) => {
@@ -316,11 +362,13 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
     const [prev] = m.references.length ? await db.select().from(mailMessages).where(and(eq(mailMessages.mailboxId, m.mailboxId), eq(mailMessages.messageId, m.references.at(-1)!))) : [];
     const quote = prev ? `\n\nOn ${prev.sentAt.toUTCString()}, ${prev.from.name || prev.from.address} wrote:\n${prev.text.split("\n").map((l) => `> ${l}`).join("\n")}` : "";
 
+    const files = await filesOf(m.id);
+
     if (box!.transport === "local") {
       const boxes = await db.select().from(mailboxes).where(and(eq(mailboxes.workspaceId, box!.workspaceId), eq(mailboxes.transport, "local"), inArray(mailboxes.address, recipients)));
       const missing = recipients.filter((r) => !boxes.some((b) => b.address === r));
       if (missing.length) throw new MailProblem(`${missing.join(", ")} can't be reached: this mailbox only sends to other mailboxes on this platform.`, true);
-      for (const b of boxes) await ingest(b, { ...m, text: m.text, attachments: [] }, false);
+      for (const b of boxes) await ingest(b, { ...m, text: m.text, attachments: files }, false);
       return;
     }
     const raw = await new MailComposer({
@@ -332,6 +380,8 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
       subject: m.subject,
       text: m.calendar ? m.text : m.text + quote,
       ...(m.calendar ? { icalEvent: { method: m.calendar.method, filename: "invite.ics", content: m.calendar.ics } } : {}),
+      // Without a type we're sure of, it's worked out from the name.
+      attachments: files.map((f) => ({ filename: f.name, content: Buffer.from(f.content), ...(f.mimeType === "application/octet-stream" ? {} : { contentType: f.mimeType }) })),
       ...(m.references.length ? { inReplyTo: m.references.at(-1)!, references: m.references } : {}),
       disableFileAccess: true,
       disableUrlAccess: true,
@@ -369,6 +419,7 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
       .insert(mailMessages)
       .values({ id, threadId, mailboxId: box.id, messageId: `<${id.toLowerCase()}@${box.address.split("@")[1]}>`, references, from: { name: box.ownerId ? s.user.name : box.name, address: box.address }, to: m.to, cc: m.cc ?? [], subject, text: m.text, sentAt: now, state: "queued", nextAttemptAt: now, authorId: s.user.id, calendar: m.calendar ?? null })
       .returning();
+    await claim(tx, s, id, m.attachments ?? []);
     await core.emit(tx, s, "mail", threadId, audience(box));
     return row!;
   }
@@ -584,6 +635,33 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
       });
     },
 
+    /** Keeps a file for a message this person is writing. Nobody can open it until it's sent. */
+    async attach(session: Session | null, name: string, bytes: Uint8Array): Promise<{ id: string; name: string; size: number }> {
+      const s = core.allow(session, "editor");
+      const clean = cleanFileName(name);
+      if (!bytes.byteLength) throw new TeamError("invalid", `"${clean}" is empty.`);
+      if (bytes.byteLength > LIMITS.attachment) throw new TeamError("invalid", `"${clean}" is too big. A message can carry ${LIMITS.attachment / 1_000_000} MB.`);
+      const file = await keep(s.workspaceId, { name: clean, mimeType: sniffType(bytes) ?? "application/octet-stream", content: bytes });
+      try {
+        await db.insert(mailAttachments).values({ ...file, uploadedBy: s.user.id });
+      } catch (e) {
+        await storage.deleteObject(file.storageKey).catch((x: unknown) => console.error("Couldn't tidy up after a failed upload:", x));
+        throw e;
+      }
+      return { id: file.id, name: clean, size: file.size };
+    },
+
+    /** Takes back uploads that weren't sent. Any that were stay with their message. */
+    async detach(session: Session | null, ids: string[]): Promise<void> {
+      const s = core.allow(session, "editor");
+      if (ids.length) await discard(and(inArray(mailAttachments.id, ids), eq(mailAttachments.uploadedBy, s.user.id)));
+    },
+
+    /** Worker: removes uploads that were never sent. */
+    async tidy(): Promise<void> {
+      await discard(lte(mailAttachments.createdAt, new Date(Date.now() - UNSENT_MS)));
+    },
+
     /** Puts a message in the outbox. Call `deliver` to send it now, or the worker will. */
     async compose(session: Session | null, input: ComposeInput): Promise<MailMessageRow> {
       const s = core.allow(session, "editor");
@@ -598,7 +676,7 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
           const { t } = await mustSeeThread(tx, s, input.threadId);
           if (t.mailboxId !== box.id) throw new TeamError("invalid", "Reply from the mailbox the message came to.");
         }
-        return queue(tx, s, box, { to, cc, subject, text, threadId: input.threadId });
+        return queue(tx, s, box, { to, cc, subject, text, threadId: input.threadId, attachments: input.attachments });
       });
     },
 

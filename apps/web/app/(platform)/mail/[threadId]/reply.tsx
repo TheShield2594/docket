@@ -2,6 +2,7 @@
 
 import { useRef, useState } from "react";
 import { ActionForm } from "@/components/forms";
+import { Attach } from "../attach";
 
 export function Reply({ action, mailboxId, to, cc }: { action: (data: FormData) => Promise<{ error?: string }>; mailboxId: string; to: string; cc: string }) {
   const [open, setOpen] = useState<"one" | "all" | null>(null);
@@ -47,9 +48,10 @@ export function Reply({ action, mailboxId, to, cc }: { action: (data: FormData) 
           }}
         />
       </label>
+      <Attach />
       <p className="inline">
         <button className="button--primary">Send</button>
-        <button type="button" onClick={() => (box.current?.value.trim() && !window.confirm("Throw away this reply?") ? undefined : setOpen(null))}>
+        <button type="button" onClick={() => ((box.current?.value.trim() || box.current?.form?.elements.namedItem("attachment")) && !window.confirm("Throw away this reply?") ? undefined : setOpen(null))}>
           Cancel
         </button>
       </p>
