@@ -27,6 +27,8 @@ main:has(> .page--wide) { max-width: 1680px; }
 .page--narrow { max-width: 720px; }
 .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; margin: 0 0 24px; }
 .bar h1 { margin: 0; }
+.bar:has(+ .bar--under) { margin-bottom: 4px; }
+.bar--under { margin-bottom: 12px; font-size: 14px; }
 .push { margin-left: auto; }
 .crumb { margin: 0 0 8px; font-family: var(--mono); font-size: 12px; color: var(--muted); }
 .titled { display: flex; align-items: baseline; gap: 12px; }
@@ -267,7 +269,7 @@ dialog::backdrop { background: rgb(0 0 0 / 0.6); }
 .cal__event.is-unanswered { outline: 1px dashed var(--line); outline-offset: -1px; }
 
 /* Days with hours down the side */
-.grid { position: relative; height: calc(100dvh - 190px); min-height: 420px; overflow: auto; border: 1px solid var(--hair); }
+.grid { position: relative; height: calc(100dvh - 200px); min-height: 420px; overflow: auto; border: 1px solid var(--hair); }
 .grid__head, .grid__body { min-width: calc(52px + var(--days) * 92px); padding-left: 52px; }
 .grid__head { position: sticky; top: 0; z-index: 4; background: var(--bg); border-bottom: 1px solid var(--hair); }
 .grid__days { display: grid; }
@@ -304,6 +306,7 @@ dialog::backdrop { background: rgb(0 0 0 / 0.6); }
 .plan ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 6px; }
 .plan li { display: flex; align-items: baseline; gap: 8px; padding: 8px 10px; background: var(--surface); border: 1px solid var(--hair); cursor: grab; font-size: 14px; }
 .plan li a { margin-left: auto; }
+.plan .tag { white-space: nowrap; }
 
 /* What's coming, day by day */
 .agenda section { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 4px 24px; padding: 12px 0; border-top: 1px solid var(--hair); }
@@ -502,7 +505,7 @@ details[open] > summary > .mails__peek { visibility: hidden; }
   .cal thead, .cal .is-empty:not(.is-today), .cal .is-out { display: none; }
   .cal td { border-width: 0 0 1px; padding: 12px 0; }
   .cal__long { position: static; width: auto; height: auto; clip: auto; }
-  .cal__n { display: none; }
+  .cal .cal__n { display: none; }
   .is-today .cal__long { color: var(--text); font-weight: 600; }
   .cal:not(.grid__long) li a { white-space: normal; padding: 6px 8px; }
   .grid__long.cal { display: grid; }

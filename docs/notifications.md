@@ -31,10 +31,10 @@ web app carries on without.
 ## What people choose
 
 - What to hear about: mentions, things given to them, comments and replies, direct messages,
-  invitations and bookings, and new mail (off at first: it can be a lot).
+  invitations, bookings and event reminders, and new mail (off at first: it can be a lot).
 - Whether it says who and what. Otherwise it only says the kind of thing: "Someone mentioned you".
 - Quiet hours, on the clock of the time zone they last saved from. Nothing is sent in them. What's
-  still unread afterwards comes then, as one notification.
+  still unread afterwards comes then, as one notification. That goes for event reminders too.
 - The hour for the daily email. It's only sent if something new is waiting, once a day, and has a
   link that turns it off without signing in.
 - Channels, threads and single things to mute. They still show in the inbox.

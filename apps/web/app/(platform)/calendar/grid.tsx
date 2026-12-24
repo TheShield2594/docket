@@ -55,7 +55,12 @@ export function Grid({ days, events, tasks, plan, tz, today, canEdit }: Props) {
     return () => clearInterval(t);
   }, []);
   useLayoutEffect(() => {
-    if (scroller.current) scroller.current.scrollTop = px(7.5 * 60);
+    if (!scroller.current || !columns.current) return;
+    scroller.current.scrollTop = px(7.5 * 60);
+    // On a narrow screen not every day fits, so today's comes first.
+    scroller.current.scrollLeft = (Math.max(0, days.indexOf(today)) * columns.current.offsetWidth) / days.length;
+    // Only when it's opened: after that it stays where it was scrolled to.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => () => stop.current?.(), []);
   useEffect(() => {

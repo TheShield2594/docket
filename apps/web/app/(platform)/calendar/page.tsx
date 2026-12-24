@@ -83,6 +83,13 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
             Later
           </Link>
         </nav>
+        {canEdit && (
+          <Link href={`/calendar/new${isNow ? "" : `?day=${day}`}`} className="button button--primary push">
+            New event
+          </Link>
+        )}
+      </header>
+      <div className="bar bar--under">
         <nav aria-label="Views" className="tabs">
           {(Object.keys(VIEWS) as View[]).map((v) => (
             <Link key={v} href={`/calendar?view=${v}&day=${view === "month" && isNow ? today : day}`} data-hotkey={HOTKEYS[v]} aria-current={v === view ? "page" : undefined}>
@@ -93,15 +100,8 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
         <Link href="/calendar/settings" className="push">
           Settings
         </Link>
-        {canEdit && (
-          <>
-            <Link href="/calendar/booking">Booking pages</Link>
-            <Link href={`/calendar/new${isNow ? "" : `?day=${day}`}`} className="button button--primary">
-              New event
-            </Link>
-          </>
-        )}
-      </header>
+        {canEdit && <Link href="/calendar/booking">Booking pages</Link>}
+      </div>
       {canEdit && stale.length > 0 && jar.get("zone_kept")?.value !== encodeURIComponent(tz) && <ZoneNotice tz={tz} was={stale} />}
       {view === "month" ? (
         <Month month={day.slice(0, 7)} weeks={weeks} events={events} tasks={tasks} tz={tz} today={today} canEdit={canEdit} />
