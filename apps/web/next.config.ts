@@ -20,7 +20,9 @@ const respondentCsp = [
 ].join("; ");
 
 const common = [
-  { key: "Referrer-Policy", value: "no-referrer" },
+  // Other sites never learn where someone came from. With "no-referrer" browsers also hide it from this
+  // one, and Next refuses forms sent before a page's script has loaded, as it can't tell they're ours.
+  { key: "Referrer-Policy", value: "same-origin" },
   { key: "X-Content-Type-Options", value: "nosniff" },
   { key: "Permissions-Policy", value: "camera=(), microphone=(), display-capture=(), geolocation=(), interest-cohort=(), browsing-topics=()" },
 ];
