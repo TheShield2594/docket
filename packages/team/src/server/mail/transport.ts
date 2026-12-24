@@ -179,7 +179,10 @@ export function createMailTransport({ insecure = false }: TransportOptions = {})
 
   /** The messages with this ID in the open folder. Servers may match part of an ID, so each is checked. */
   async function uidsOf(c: ImapFlow, id: string): Promise<number[]> {
-    const uids = (await c.search({ header: { "message-id": id } }, { uid: true })) || [];
+    if (c.mailbox && !c.mailbox.exists) return [];
+    const uids = await c.search({ header: { "message-id": id } }, { uid: true });
+    // Refused, which isn't the same as nothing found.
+    if (!uids) throw new MailProblem("The mail server refused to look for a message.", false);
     if (!uids.length) return [];
     return (await c.fetchAll(uids, { envelope: true }, { uid: true })).filter((m) => bare(m.envelope?.messageId) === bare(id)).map((m) => m.uid);
   }

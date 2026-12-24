@@ -28,35 +28,46 @@ const KEEPALIVE_MAX = 60_000;
 const token = (prefix: string) => prefix + [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
 
 /** Writes a new mail or an answer. What's written is kept as a draft until it's sent or thrown away. */
-export function Write({ boxes, mailboxId, threadId, contacts, to = "", cc = "", draft, onDone }: { boxes?: { id: string; label: string }[]; mailboxId: string; threadId?: string; contacts?: { id: string; name: string; email: string }[]; to?: string; cc?: string; draft?: Started | undefined; onDone?: (draftId: string) => void }) {
+export function Write({ boxes, mailboxId, threadId, contacts, to = "", cc = "", draft, onDone }: { boxes?: { id: string; label: string }[]; mailboxId: string; threadId?: string; contacts?: { id: string; name: string; email: string }[]; to?: string; cc?: string; draft?: Started | undefined; onDone?: (draftId: string, revs: string[]) => void }) {
   const router = useRouter();
   // As it was when this opened: the page refreshes while someone's writing, and what they've typed is newer.
+  // Its draft too: one that turns up later is another window's, and not to be written over.
+  const [opened] = useState(draft);
   const [start] = useState(() => ({ mailboxId, to, cc, bcc: "", subject: "", text: "", attachments: [] as Attached[], ...draft }));
   const [status, setStatus] = useState<{ text: string; problem?: boolean }>({ text: "" });
   const root = useRef<HTMLDivElement>(null);
   const key = useRef<DraftKey>(null);
-  const now = useRef({ changed: false, exists: !!draft, held: false, stopped: false, timer: 0, last: Promise.resolve() });
+  const now = useRef({ changed: false, saved: false, exists: !!opened, held: false, stopped: false, timer: 0, last: Promise.resolve() });
 
+  /** Every version this form has opened or saved. */
+  const revs = useRef(opened ? [opened.rev] : []);
+
+  /** The next version, and the one it follows. Each save has its own, so another window can tell that there's been one. */
   function keyOf(): DraftKey {
-    return (key.current ??= { id: draft?.id ?? token("mdr_"), rev: token("r"), ...(draft ? { seen: draft.rev } : {}) });
+    return (key.current ??= { id: opened?.id ?? token("mdr_"), rev: token("r"), ...(opened ? { seen: opened.rev } : {}) });
   }
 
   /** Saves what's in the form, after any save that's still going. `leaving` when the form is closing. */
   function save(form: HTMLFormElement, leaving = false) {
     const n = now.current;
     window.clearTimeout(n.timer);
-    if (!n.changed || n.held || n.stopped) return;
+    // On leaving, what was saved before is saved once more, so that other pages hear of it.
+    if (!(n.changed || (leaving && n.saved)) || n.held || n.stopped) return;
     n.changed = false;
     const data = new FormData(form);
     const field = (name: string) => String(data.get(name) ?? "");
-    const { id, ...revs } = keyOf();
-    const body = JSON.stringify({ ...revs, leaving, mailboxId: field("mailbox"), threadId, to: field("to"), cc: field("cc"), bcc: field("bcc"), subject: field("subject"), text: field("text"), attachments: data.getAll("attachment").map(String) });
+    const written = { leaving, mailboxId: field("mailbox"), threadId, to: field("to"), cc: field("cc"), bcc: field("bcc"), subject: field("subject"), text: field("text"), attachments: data.getAll("attachment").map(String) };
     n.last = n.last.then(async () => {
       if (n.stopped) return;
+      // Only now, as the save before this one may just have been answered. One that wasn't answered may have arrived, so its version is tried again.
+      const { id, ...which } = keyOf();
+      const body = JSON.stringify({ ...which, ...written });
       try {
         const answer = await fetch(`/api/mail/drafts/${id}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body, keepalive: body.length * 3 < KEEPALIVE_MAX });
         if (answer.ok) {
-          n.exists = true;
+          n.exists = n.saved = true;
+          revs.current.push(which.rev);
+          key.current = { id, rev: token("r"), seen: which.rev };
           return setStatus({ text: "Saved in Drafts." });
         }
         const { error } = (await answer.json().catch(() => ({}))) as { error?: string };
@@ -123,24 +134,28 @@ export function Write({ boxes, mailboxId, threadId, contacts, to = "", cc = "", 
     n.held = true;
     window.clearTimeout(n.timer);
     await n.last;
-    const { id } = keyOf();
+    const { id, ...which } = keyOf();
     // In a window that's behind, the newer draft isn't this one's to throw away.
     if (n.exists && !n.stopped) {
-      const gone = await fetch(`/api/mail/drafts/${id}`, { method: "DELETE" }).catch(() => null);
+      const gone = await fetch(`/api/mail/drafts/${id}?${new URLSearchParams(which)}`, { method: "DELETE" }).catch(() => null);
       if (!gone?.ok) {
         n.held = false;
+        if (gone?.status === 409) {
+          n.stopped = true;
+          return setStatus({ text: ((await gone.json().catch(() => ({}))) as { error?: string }).error ?? "This draft was changed in another window.", problem: true });
+        }
         return setStatus({ text: "The draft couldn't be thrown away. Check your connection and try again.", problem: true });
       }
     }
     if (!n.stopped) files.forEach(takeBack);
     if (onDone) {
-      onDone(id);
+      onDone(id, revs.current);
       router.refresh();
     } else router.push("/mail");
   }
 
   return (
-    <ActionForm action={send} className={threadId ? "fields block" : "fields"} onInput={changed} onDone={() => onDone?.(keyOf().id)}>
+    <ActionForm action={send} className={threadId ? "fields block" : "fields"} onInput={changed} onDone={() => onDone?.(keyOf().id, revs.current)}>
       {boxes ? (
         <label>
           From

@@ -166,7 +166,10 @@ describe.skipIf(!given)("a real mail account", { timeout: 180_000 }, () => {
         each: async (_p, m) => void whole.push(m.source!.toString()),
       });
     };
-    const seenAs = (n: string) => [...copies].flatMap(([place, c]) => [...c.values()].filter((x) => x.messageId === id(n)).map((x) => `${place}${x.seen ? " seen" : ""}${x.flagged ? " flagged" : ""}`)).sort();
+    // Gmail's archive is All Mail, which has what's in the inbox too.
+    const everything = await look(async (c) => c.capabilities.has("X-GM-EXT-1"));
+    const twice = (place: string, n: string) => everything && place === "archive" && [...(copies.get("inbox")?.values() ?? [])].some((x) => x.messageId === id(n));
+    const seenAs = (n: string) => [...copies].filter(([place]) => !twice(place, n)).flatMap(([place, c]) => [...c.values()].filter((x) => x.messageId === id(n)).map((x) => `${place}${x.seen ? " seen" : ""}${x.flagged ? " flagged" : ""}`)).sort();
     const put = (n: string) => look((c) => c.append("INBOX", `From: x@example.org\r\nSubject: ${n}\r\nMessage-ID: ${id(n)}\r\n\r\nHello\r\n`));
     const change = (x: object, n: string) => transport.change(config, { password }, [{ ids: [id(n)], ...x }]);
     await put("w1");

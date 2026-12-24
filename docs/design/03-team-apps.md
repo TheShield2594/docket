@@ -92,7 +92,7 @@ stopping sharing ends that at once. Each page says who can see it.
   stay here: the mail account doesn't get them.
 - A mailbox can be kept in step with its account: reading, flagging, archiving and deleting,
   both ways, and mail sent or filed elsewhere. It's off until someone turns it on. Nothing is
-  ever deleted for good.
+  ever deleted for good from here, though the provider empties its trash when it likes.
 - Files are attached by choosing or dropping them, up to 25 MB in a message. Until
   the message is sent off, only the person who added a file can open it, and files never sent
   off are removed after a day. If sending fails, they stay with the message for trying again.

@@ -107,7 +107,7 @@ describe.skipIf(!h)("sorting mail", () => {
       await expect(team.mail.setLabel(maria, [id], mine, true)).rejects.toMatchObject({ code: "not_found" });
       await expect(team.mail.setLabel(other, [id], shared, true)).rejects.toMatchObject({ code: "not_found" });
       await expect(team.mail.setLabel(lena, [id], shared, true)).rejects.toThrow("access");
-      expect(await team.mail.setLabel(james, [id, id, "gone"], shared, true)).toBe(1);
+      expect(await team.mail.setLabel(james, [id, id, "gone"], shared, true)).toEqual({ done: 1, left: ["gone"], why: expect.any(String) });
       expect(await list("all", shared)).toEqual(["Labelled"]);
       expect((await team.mail.thread(maria, id)).labels).toEqual([{ id: shared, name: "Urgent now", shared: true }]);
       expect((await team.mail.threads(maria, { mailboxId: desk }))[0]!.labels).toHaveLength(1);
@@ -189,8 +189,8 @@ describe.skipIf(!h)("sorting mail", () => {
     const ids = [await arrive("Bulk 1"), await arrive("Bulk 2")];
     await team.mail.setWritesBack(maria, desk, true);
     asked = [];
-    expect(await team.mail.fileAll(james, [...ids, "gone"], "flag")).toBe(2);
-    expect(await team.mail.fileAll(james, ids, "flag")).toBe(0);
+    expect(await team.mail.fileAll(james, [...ids, "gone"], "flag")).toMatchObject({ done: 2, left: ["gone"] });
+    expect(await team.mail.fileAll(james, ids, "flag")).toEqual({ done: 0, left: [], why: null });
     await team.mail.fileAll(james, ids, "archive");
     await team.mail.pushChanges();
     expect(asked.map((c) => ({ flagged: c.flagged, place: c.place, seen: c.seen }))).toEqual([1, 2].map(() => ({ flagged: true, place: "archive", seen: true })));

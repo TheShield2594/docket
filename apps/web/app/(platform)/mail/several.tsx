@@ -23,14 +23,18 @@ export function Several({ view, labels, ids, find, children }: { view: MailView;
 
   const run = (what: string) =>
     start(async () => {
-      let result: { error?: string | undefined };
+      const sent = new Set(chosen);
+      let result: { error?: string; left?: string[] };
       try {
         result = await fileSeveral(chosen, what);
       } catch {
         result = { error: "That didn't reach the server. Check your connection and try again." };
       }
       setError(result.error);
-      if (!result.error) all(false);
+      if (result.error && !result.left) return;
+      // What was chosen meanwhile stays chosen, and so does what it couldn't be done to.
+      for (const b of boxes()) if (sent.has(b.value) && !result.left?.includes(b.value)) b.checked = false;
+      count();
     });
   const button = (what: string, label: string) => (
     <button type="button" className="quiet" disabled={pending} onClick={() => run(what)}>
@@ -62,7 +66,7 @@ export function Several({ view, labels, ids, find, children }: { view: MailView;
           />
           <span aria-live="polite">{chosen.length ? `${chosen.length} chosen` : "Choose all"}</span>
         </label>
-        {chosen.length > 0 ? (
+        {chosen.length > 0 && (
           <div className="several__acts" role="group" aria-label="Do to the chosen conversations">
             {view === "trash" ? (
               button("restore", "Restore")
@@ -96,9 +100,11 @@ export function Several({ view, labels, ids, find, children }: { view: MailView;
               </select>
             )}
           </div>
-        ) : (
-          find
         )}
+        {/* Hidden rather than gone, so that what's been typed in it stays. */}
+        <div className="push" hidden={chosen.length > 0}>
+          {find}
+        </div>
       </div>
       {error && (
         <p className="form-error" role="alert">

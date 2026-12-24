@@ -129,8 +129,8 @@ the account**. For a shared mailbox, that takes an admin. From then on:
   before this was added, or whose HTML is over a million characters, shows as text only.
 - **Images** that came with a message show straight away, up to 10 MB in all. Images from the web
   don't load until someone asks, each time, because they can tell the sender it was opened.
-- **Labels and snoozing** stay here. Gmail's labels don't show here, and snoozed mail stays where
-  it is in the account. When it comes back it's marked unread, in the account too if the mailbox
+- **Labels and snoozing** stay here. Gmail's labels don't show here, and snoozed mail stays in the
+  account's inbox. Snoozing archived mail puts it back there, if the mailbox is kept in step. When it comes back it's marked unread, in the account too if the mailbox
   is kept in step.
 
 ## Checking an account

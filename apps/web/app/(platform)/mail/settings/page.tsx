@@ -119,7 +119,7 @@ export default async function MailSettings({ searchParams }: { searchParams: Pro
         <h2 id="how-h">How mail works here</h2>
         <ul className="plain">
           <li>Mail shows as its sender laid it out, or as text. Nothing in it can run, and images from the web only load when you ask for them, as they can tell the sender you opened it.</li>
-          <li>Labels and snoozing stay here. In the mail account, snoozed mail is where it was.</li>
+          <li>Labels and snoozing stay here. In the mail account, snoozed mail stays in the inbox.</li>
           <li>Reading, flagging, archiving and deleting here stay here, unless a mailbox is kept in step with its account. Then they&apos;re made there too, and what&apos;s done there shows here within a minute or so.</li>
           <li>Deleting moves mail to Trash. Nothing is deleted for good from here.</li>
           <li>Drafts are kept here, not in the mail account, and only you see yours, in shared mailboxes too.</li>

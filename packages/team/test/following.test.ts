@@ -244,13 +244,39 @@ describe.skipIf(!h)("keeping a mailbox in step", () => {
   });
 
   it("knows its own sent mail, under another Message-ID too", async () => {
-    const m = await team.mail.compose(maria, { mailboxId: box, to: "ada@x.org", cc: "cy@x.org", subject: "From here", text: "x" });
+    const m = await team.mail.compose(maria, { mailboxId: box, to: "ada@x.org", cc: "cy@x.org", subject: "From here", text: "Text of  renamed" });
     await team.mail.deliver();
     put("sent", "renamed", { from: "me@example.test", to: "cy@x.org, ada@x.org", subject: "From here", at: new Date() });
     await sync();
     await sync();
     expect((await team.mail.threads(maria, { view: "sent" })).filter((t) => t.subject === "From here")).toHaveLength(1);
     expect((await team.mail.thread(maria, m.threadId)).messages).toHaveLength(1);
+  });
+
+  it("keeps a message sent elsewhere that's only like one sent from here", async () => {
+    await team.mail.compose(maria, { mailboxId: box, to: "ada@x.org", subject: "Alike", text: "First try" });
+    await team.mail.deliver();
+    put("sent", "second-try", { from: "me@example.test", to: "ada@x.org", subject: "Alike", at: new Date() });
+    await sync();
+    expect((await team.mail.threads(maria, { view: "sent" })).filter((t) => t.subject === "Alike")).toHaveLength(2);
+  });
+
+  it("takes an answer that was filed straight away as one, but keeps a flag off that was taken off here", async () => {
+    put("inbox", "rule");
+    await sync();
+    const { id } = (await where("rule"))!;
+    await team.mail.setFlagged(maria, id, true);
+    await sync();
+    await team.mail.setUnread(maria, id, false);
+    await team.mail.snooze(maria, id, new Date(Date.now() + 3_600_000));
+    await team.mail.setFlagged(maria, id, false);
+    put("archive", "ruled", { refs: "rule", subject: "Re: rule" });
+    there("ruled").flagged = true;
+    // Without sending the change first.
+    await check();
+    expect(await where("rule")).toMatchObject({ view: "inbox", unread: true, flagged: false, count: 2 });
+    await sync();
+    expect(there("ruled").flagged).toBe(false);
   });
 
   it("changes nothing when the server fails halfway or renumbers its messages", async () => {

@@ -29,11 +29,12 @@ export async function PUT(request: Request, { params }: Context) {
   });
 }
 
-/** Throws a draft away. */
-export async function DELETE(_request: Request, { params }: Context) {
+/** Throws a draft away, unless another window has saved it since. */
+export async function DELETE(request: Request, { params }: Context) {
   const { id } = await params;
+  const q = new URL(request.url).searchParams;
   return answer(async () => {
-    await team().mail.discardDraft(await currentSession(), id);
+    await team().mail.discardDraft(await currentSession(), { id, rev: q.get("rev") ?? "", seen: q.get("seen") ?? undefined });
     return {};
   });
 }

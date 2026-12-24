@@ -1,6 +1,6 @@
 "use server";
 
-import { type Filing, FILINGS, SIGN_IN_MINUTES, type SignInInput } from "@platform/team/server";
+import { type Filing, FILINGS, type Several, SIGN_IN_MINUTES, type SignInInput } from "@platform/team/server";
 import { cookies } from "next/headers";
 import { after } from "next/server";
 import { redirect } from "next/navigation";
@@ -34,8 +34,8 @@ export async function forward(messageId: string) {
   if (result.error) return result;
   redirect(`/mail/new?draft=${id}`);
 }
-export async function discardDraft(id: string) {
-  return attempt((s) => team().mail.discardDraft(s, id));
+export async function discardDraft(id: string, rev: string) {
+  return attempt((s) => team().mail.discardDraft(s, { id, rev }));
 }
 export async function retry(messageId: string) {
   const result = await attempt((s) => team().mail.retry(s, messageId));
@@ -66,22 +66,25 @@ export async function trashAndLeave(id: string) {
   redirect("/mail");
 }
 /** Does one thing to several conversations: a filing, or `snooze:`, `label:` or `unlabel:` and which. */
-export async function fileSeveral(ids: string[], what: string) {
+export async function fileSeveral(ids: string[], what: string): Promise<{ error?: string; left?: string[] }> {
   const [verb, which = ""] = what.split(":") as [string, string?];
   const list = Array.isArray(ids) ? ids.map(String) : [];
   const tz = await timeZone();
+  let came: Several | undefined;
   const result = await attempt(async (s) => {
     const { mail } = team();
-    if (verb === "label" || verb === "unlabel") return void (await mail.setLabel(s, list, which, verb === "label"));
+    if (verb === "label" || verb === "unlabel") return void (came = await mail.setLabel(s, list, which, verb === "label"));
     if (verb === "snooze") {
       const until = snoozeUntil(which, tz);
-      return void (await mail.fileAll(s, list, until ? { until } : "inbox"));
+      return void (came = await mail.fileAll(s, list, until ? { until } : "inbox"));
     }
     const filing = FILINGS.find((f): f is Filing => f === verb);
-    if (filing) await mail.fileAll(s, list, filing);
+    if (filing) came = await mail.fileAll(s, list, filing);
   });
-  if (!result.error) changeSoon();
-  return result;
+  if (result.error) return result;
+  changeSoon();
+  if (!came?.left.length) return {};
+  return { left: came.left, error: `${came.left.length === 1 ? "One conversation was" : `${came.left.length} conversations were`} left as before. ${came.why}` };
 }
 export async function snooze(id: string, data: FormData) {
   const tz = await timeZone();

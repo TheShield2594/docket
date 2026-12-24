@@ -143,9 +143,9 @@ export default async function MailPage({ searchParams }: { searchParams: Promise
                 <time dateTime={d.updatedAt.toISOString()} title={fullDate(d.updatedAt, tz)}>
                   {brief(d.updatedAt, tz)}
                 </time>
-                <ActionButton action={discardDraft.bind(null, d.id)} confirm="Throw away this draft?" className="quiet" aria-label={`Discard draft: ${d.subject || d.to || "no subject"}`}>
+                {canEdit && <ActionButton action={discardDraft.bind(null, d.id, d.rev)} confirm="Throw away this draft?" className="quiet" aria-label={`Discard draft: ${d.subject || d.to || "no subject"}`}>
                   Discard
-                </ActionButton>
+                </ActionButton>}
               </li>
             ))}
           </ul>

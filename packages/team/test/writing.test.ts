@@ -107,12 +107,12 @@ describe.skipIf(!h)("writing mail", () => {
         expect(await team.mail.draft(s, { id: k.id })).toBeNull();
       }
       await expect(team.mail.saveDraft(maria, { ...k, seen: k.rev }, write({ text: "Mine now" }))).rejects.toMatchObject({ code: "conflict" });
-      await team.mail.discardDraft(maria, k.id);
+      await team.mail.discardDraft(maria, k);
       await expect(team.mail.saveDraft(lena, key(), write())).rejects.toThrow("access");
       await expect(team.mail.saveDraft(other, key(), write())).rejects.toMatchObject({ code: "not_found" });
       expect((await team.mail.draft(james, { id: k.id }))!.text).toBe("Further");
       expect((await team.search(james, "Further")).filter((r) => r.kind === "thread")).toEqual([]);
-      await team.mail.discardDraft(james, k.id);
+      await team.mail.discardDraft(james, k);
       expect(await team.mail.drafts(james)).toEqual([]);
     });
 
@@ -130,6 +130,24 @@ describe.skipIf(!h)("writing mail", () => {
       expect((await team.mail.draft(james, { id: first.id }))!.text).toBe("From a");
       await team.mail.compose(james, { ...write({ to: "ada@x.org" }), draft: a });
       expect(await team.mail.draft(james, { id: first.id })).toBeNull();
+    });
+
+    it("leaves a newer version and its files alone, whatever an older window does", async () => {
+      const file = (await team.mail.attach(james, "plan.txt", Buffer.from("plan"))).id;
+      const first = key();
+      await team.mail.saveDraft(james, first, write({ attachments: [file] }));
+      const [older, newer] = [key(first.id, first.rev), key(first.id, first.rev)];
+      await team.mail.saveDraft(james, newer, write({ text: "Newer", attachments: [file] }));
+      const whole = async () => expect(await team.mail.draft(james, { id: first.id })).toMatchObject({ text: "Newer", attachments: [{ id: file }] });
+      await expect(team.mail.discardDraft(james, older)).rejects.toMatchObject({ code: "conflict" });
+      await whole();
+      await team.mail.detach(james, [file]);
+      await whole();
+      await expect(team.mail.compose(james, { ...write({ to: "ada@x.org", attachments: [file] }), draft: older })).rejects.toMatchObject({ code: "conflict", message: expect.stringContaining("plan.txt") });
+      await whole();
+      await team.mail.compose(james, { ...write({ to: "ada@x.org", attachments: [file] }), draft: newer });
+      expect(await team.mail.draft(james, { id: first.id })).toBeNull();
+      await team.mail.discardDraft(james, newer);
     });
 
     it("goes when it's emptied, and is never made empty", async () => {
@@ -181,7 +199,7 @@ describe.skipIf(!h)("writing mail", () => {
       const c = await add("c.txt");
       const gone = key();
       await team.mail.saveDraft(james, gone, write({ attachments: [c] }));
-      await team.mail.discardDraft(james, gone.id);
+      await team.mail.discardDraft(james, gone);
       expect(await files(c)).toBeUndefined();
     });
   });
