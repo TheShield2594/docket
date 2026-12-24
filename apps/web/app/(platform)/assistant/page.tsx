@@ -5,12 +5,14 @@ import { brief } from "@/lib/dates";
 import { requireSession } from "@/lib/guard";
 import { auth, team } from "@/lib/platform";
 import { timeZone } from "@/lib/time";
+import { Flash } from "../flash";
 import { ask } from "./actions";
+import { Connect, Connected } from "./connect";
 import { STATUS } from "./status";
 
 export const metadata: Metadata = { title: "Assistant" };
 
-export default async function AssistantPage() {
+export default async function AssistantPage({ searchParams }: { searchParams: Promise<{ untold?: string }> }) {
   const session = await requireSession();
   const [status, runs, tz] = await Promise.all([team().assistant.status(session), team().assistant.runs(session), timeZone()]);
   const isAdmin = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role === "admin";
@@ -18,13 +20,19 @@ export default async function AssistantPage() {
     <div className="page page--narrow">
       <header className="bar">
         <h1>Assistant</h1>
-        {isAdmin && (
-          <Link href="/assistant/settings" className="push">
-            Settings
-          </Link>
-        )}
+        <nav className="push inline" aria-label="Assistant">
+          {status.enabled && status.perPerson && <Link href="/assistant/own">Your provider</Link>}
+          {isAdmin && <Link href="/assistant/settings">Settings</Link>}
+        </nav>
       </header>
-      {status.enabled ? (
+      <Flash error={(await searchParams).untold && "Disconnected here, but OpenAI couldn't be told. Disconnect Docket in ChatGPT's settings too."} />
+      {status.enabled && !status.chosen ? (
+        <p>
+          Everyone here uses the assistant with their own key or plan. <Link href="/assistant/own">Choose your provider</Link> to start.
+        </p>
+      ) : status.enabled && status.connect ? (
+        <Connect email={status.account?.email} />
+      ) : status.enabled ? (
         <>
           <ActionForm action={ask} className="fields">
             <label>
@@ -42,6 +50,7 @@ export default async function AssistantPage() {
           The assistant is off, so nothing is sent to any AI provider. {isAdmin ? <Link href="/assistant/settings">Choose a provider and turn it on</Link> : "An admin can turn it on."}
         </p>
       )}
+      {status.account?.connected && <Connected email={status.account.email} />}
       {runs.length > 0 && (
         <section aria-labelledby="runs-h">
           <h2 id="runs-h">Your questions</h2>

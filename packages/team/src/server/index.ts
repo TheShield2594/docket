@@ -82,7 +82,7 @@ export function createTeam({ db, auth, mail, calendars, calls: callServer, model
     resolve: core.resolve,
   };
   for (const e of entities) core.register(e);
-  return { ...team, assistant: createAssistant(core, team, { model, secrets: mail.secrets }) };
+  return { ...team, assistant: createAssistant(core, team, { model, secrets: mail.secrets, fetch }) };
 }
 export type Team = ReturnType<typeof createTeam>;
 
@@ -105,6 +105,7 @@ export type { GuestPage, GuestSaid, GuestView as ChannelGuest } from "./guests";
 export type { GitHubSettings, TaskPull } from "./github";
 export type { HistoryItem } from "./comments";
 export { INBOX_SHOW, type InboxItem, type InboxQuery, type InboxShow } from "./inbox";
-export type { AssistantSettings, DraftView, RunView } from "./assistant/index";
+export type { AssistantSettings, DraftView, OwnSettings, RunView } from "./assistant/index";
+export { CHATGPT_MINUTES } from "./assistant/chatgpt";
 export type { SeenBy } from "./shares";
 export type { TaskListItem, TaskQuery } from "./tasks";

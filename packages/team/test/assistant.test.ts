@@ -37,7 +37,7 @@ const h = (await setup(undefined, undefined, undefined, undefined, model, [respo
 describe.skipIf(!h)("the assistant", () => {
   afterAll(() => h?.drop());
   const { team, db, maria, james, lena, other } = h ?? ({} as Setup);
-  const open = { enabled: true, provider: "compatible" as const, baseUrl: "http://models.test/v1", model: "local", excludeMail: false, excludePrivate: false, excludeResponses: false };
+  const open = { enabled: true, provider: "compatible" as const, baseUrl: "http://models.test/v1", model: "local", people: [], excludeMail: false, excludePrivate: false, excludeResponses: false };
   beforeEach(async () => {
     script = [];
     made = [];
@@ -212,6 +212,66 @@ describe.skipIf(!h)("the assistant", () => {
     expect((await team.assistant.settings(maria)).hasKey).toBe(false);
     for (const baseUrl of ["", "file:///etc", "http://a:b@models.test", "nonsense"]) await expect(team.assistant.save(maria, { ...open, baseUrl })).rejects.toMatchObject({ code: "invalid" });
     await expect(team.assistant.save(maria, { ...open, provider: "anthropic" })).rejects.toThrow("API key");
+  });
+
+  describe("when each person uses their own", () => {
+    const each = { ...open, provider: null, people: ["groq" as const, "openai" as const] };
+    const own = { provider: "groq" as const, model: "mine", key: "sk-james" };
+    beforeEach(async () => {
+      await team.assistant.save(maria, each);
+      for (const s of [maria, james, lena]) await team.assistant.saveOwn(s, { provider: null, model: "" });
+    });
+
+    it("uses each person's key for their questions only", async () => {
+      expect(await team.assistant.status(james)).toMatchObject({ enabled: true, perPerson: true, chosen: false });
+      await expect(team.assistant.ask(james, "Hello")).rejects.toThrow("Choose your own provider");
+      await team.assistant.saveOwn(james, own);
+      await team.assistant.saveOwn(lena, { provider: "openai", model: "hers", key: "sk-lena" });
+      expect(await ask(james)).toMatchObject({ status: "done", sentTo: "mine, from Groq, using your own key" });
+      expect(made.at(-1)).toMatchObject({ provider: "groq", model: "mine", apiKey: "sk-james" });
+      await ask(lena);
+      expect(made.at(-1)).toMatchObject({ provider: "openai", model: "hers", apiKey: "sk-lena" });
+      expect(JSON.stringify([await db.select().from(tables.assistantOwn), await team.assistant.own(james), await team.assistant.settings(maria)])).not.toContain("sk-");
+      await team.assistant.saveOwn(james, { provider: null, model: "" });
+      await expect(team.assistant.ask(james, "Hello")).rejects.toThrow("Choose your own provider");
+    });
+
+    it("lets people use only what an admin allows, and never an address of their own", async () => {
+      await expect(team.assistant.save(maria, { ...each, people: [] })).rejects.toThrow("at least one");
+      await expect(team.assistant.saveOwn(james, { ...own, provider: "xai" })).rejects.toThrow("hasn't allowed");
+      await team.assistant.save(maria, { ...each, people: ["groq", "compatible"] });
+      expect((await team.assistant.settings(maria)).people).toEqual(["groq"]);
+      await expect(team.assistant.saveOwn(james, { ...own, provider: "compatible" })).rejects.toThrow("hasn't allowed");
+      await team.assistant.saveOwn(james, own);
+      await team.assistant.save(maria, { ...each, people: ["openai"] });
+      expect(await team.assistant.own(james)).toMatchObject({ provider: null, hasKey: false });
+      await expect(team.assistant.ask(james, "Hello")).rejects.toThrow("Choose your own provider");
+    });
+
+    it("uses one for everyone once an admin says so, and nobody's own", async () => {
+      await team.assistant.saveOwn(james, own);
+      await expect(team.assistant.save(maria, { ...open, provider: "chatgpt" })).rejects.toThrow("Choose a provider");
+      await team.assistant.save(maria, { ...open, people: ["groq"] });
+      expect((await team.assistant.settings(maria)).people).toEqual([]);
+      expect(await team.assistant.status(james)).toMatchObject({ perPerson: false, chosen: true });
+      await ask(james);
+      expect(made.at(-1)).toMatchObject({ provider: "compatible", apiKey: undefined });
+      await expect(team.assistant.saveOwn(james, own)).rejects.toThrow("one provider for everyone");
+    });
+
+    it("keeps a key only for the provider it's for, and stops an answer if the provider changes", async () => {
+      await team.assistant.saveOwn(james, own);
+      await team.assistant.saveOwn(james, { ...own, key: "", model: "other" });
+      await ask(james);
+      expect(made.at(-1)).toMatchObject({ model: "other", apiKey: "sk-james" });
+      await expect(team.assistant.saveOwn(james, { provider: "openai", model: "gpt" })).rejects.toThrow("OpenAI needs an API key");
+      const run = await ask(james, async () => {
+        await team.assistant.saveOwn(james, { provider: "openai", model: "gpt", key: "sk-2" });
+        return { calls: [{ id: "x", name: "my_tasks", input: {} }] };
+      });
+      expect(run).toMatchObject({ status: "failed", problem: "You changed your provider while it was answering. Ask again." });
+      expect(made.some((m) => m.provider === "openai")).toBe(false);
+    });
   });
 
   it("explains problems, ends endless loops, and copes with text the database can't hold", async () => {

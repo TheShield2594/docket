@@ -527,6 +527,8 @@ html[data-pane] .side > :not(dialog), html[data-pane] .skip { display: none; }
 .sent pre { max-height: 320px; overflow: auto; margin: 0; padding: 12px; border: 1px solid var(--hair); background: var(--surface); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .approved { margin: 0 0 12px; color: var(--muted); font-size: 13px; }
 .asked ~ section { margin-top: 32px; }
+.connect + section { margin-top: 32px; }
+.check-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px 16px; }
 
 /* Databases shown in notes */
 .embed { margin: 0 0 12px; }
