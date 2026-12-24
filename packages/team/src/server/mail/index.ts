@@ -16,7 +16,7 @@ import MailComposer from "nodemailer/lib/mail-composer";
 import { LIMITS, type EntityRef } from "../../model";
 import { EMAIL } from "../contacts";
 import { containing, like, optional, required, TeamError, type Core, type Tx } from "../core";
-import { channelMembers, mailAttachments, mailboxes, mailMessages, mailThreads, peopleText, senderText, type MailAddress, type MailAttachmentRow, type MailboxConfig, type MailboxRow, type MailMessageRow, type MailThreadRow, type OAuthProviderId, shares } from "../db/schema";
+import { channelMembers, mailAttachments, mailboxes, mailDrafts, mailMessages, mailThreads, peopleText, senderText, type MailAddress, type MailAttachmentRow, type MailboxConfig, type MailboxRow, type MailDraftRow, type MailMessageRow, type MailThreadRow, type OAuthProviderId, shares } from "../db/schema";
 import { createOAuth, SignedOut, type OAuthOptions, type Tokens } from "./oauth";
 import type { SecretBox } from "./secret";
 import { MailProblem, type FetchedMail, type MailAuth, type MailTransport } from "./transport";
@@ -71,12 +71,29 @@ export interface ComposeInput {
   mailboxId: string;
   to: string;
   cc?: string | undefined;
+  bcc?: string | undefined;
   subject: string;
   text: string;
   /** Replying within this thread. */
   threadId?: string | undefined;
   /** Files added with `attach`. */
   attachments?: string[] | undefined;
+  /** The draft it was written in, which goes once it's in the outbox. */
+  draft?: DraftKey | undefined;
+}
+/** A draft, as an open form knows it. The form makes the ID and its own `rev`. */
+export interface DraftKey {
+  id: string;
+  /** What this form saves with. */
+  rev: string;
+  /** What the draft had when this form opened it. */
+  seen?: string | undefined;
+}
+export interface DraftView extends MailDraftRow {
+  attachments: Pick<MailAttachmentRow, "id" | "name" | "size">[];
+}
+export interface DraftListItem extends MailDraftRow {
+  mailboxName: string;
 }
 interface Incoming {
   messageId: string;
@@ -84,6 +101,7 @@ interface Incoming {
   from: MailAddress;
   to: MailAddress[];
   cc: MailAddress[];
+  replyTo: MailAddress[];
   subject: string;
   text: string;
   sentAt: Date;
@@ -93,6 +111,7 @@ interface Incoming {
 interface Outgoing {
   to: MailAddress[];
   cc?: MailAddress[] | undefined;
+  bcc?: MailAddress[] | undefined;
   subject: string;
   text: string;
   /** Carries on this thread, which must be in the same mailbox. */
@@ -110,7 +129,14 @@ const MAX_ATTEMPTS = 6;
 const THREADS = 200;
 const MAX_MATCHES = 500;
 const MAX_HTML = 2_000_000;
-/** An upload that isn't sent within this long is removed. */
+/** The longest message that can be written here. */
+const MAX_WRITTEN = 250_000;
+/** How much of a message is quoted when it's forwarded, which leaves room to write something above it. */
+const MAX_FORWARDED = 200_000;
+const TOO_LARGE = "This message is too large to show here. Open it in your mail account.";
+const UNREADABLE = "This message couldn't be read here. Open it in your mail account.";
+const DRAFT_KEY = /^[a-z0-9_]{8,64}$/;
+/** An upload that isn't sent or on a draft within this long is removed. */
 const UNSENT_MS = 24 * 3_600_000;
 /** How long someone has to sign in at the provider. */
 export const SIGN_IN_MINUTES = 15;
@@ -141,6 +167,16 @@ export function parseAddresses(input: string, what: string): MailAddress[] {
   });
 }
 
+/**
+ * Who an answer to this message goes to: where its sender asked for answers, or
+ * else the sender. A request to send them back to `own`, or to something that
+ * isn't an address, is passed over.
+ */
+export function answerTo(m: Pick<MailMessageRow, "from" | "replyTo">, own: string): MailAddress[] {
+  const asked = [...new Map(m.replyTo.filter((a) => EMAIL.test(a.address) && a.address !== own).map((a) => [a.address, a])).values()];
+  return asked.length ? asked : [m.from];
+}
+
 const flat = (a: AddressObject | AddressObject[] | undefined): MailAddress[] =>
   [a ?? []].flat().flatMap((o) => o.value.flatMap((v) => [v, ...(v.group ?? [])])).filter((v) => v.address).map((v) => ({ name: noNul(v.name), address: noNul(v.address!).toLowerCase() }));
 
@@ -162,6 +198,7 @@ function fromParsed(p: ParsedMail, m: FetchedMail): Incoming {
     from: flat(p.from)[0] ?? { name: "", address: m.envelope.from || "unknown" },
     to: flat(p.to),
     cc: flat(p.cc),
+    replyTo: flat(p.replyTo).slice(0, 20),
     subject: noNul(p.subject ?? ""),
     text: noNul(textOf(p)).slice(0, LIMITS.note),
     // The Date header is the sender's word. Never sort a message into the future because of it.
@@ -297,22 +334,29 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
   /** Uploads this person made in this workspace. */
   const uploadOf = (s: Session) => and(eq(mailAttachments.uploadedBy, s.user.id), eq(mailAttachments.storageKey, sql`${`team/${s.workspaceId}/`} || ${mailAttachments.id}`));
 
+  const lostFile = () => new TeamError("invalid", "A file you attached isn't there any more. Remove it and attach it again.");
+
   /** Puts someone's uploads on the message they were for. */
   async function claim(tx: Tx, s: Session, messageId: string, wanted: string[]): Promise<void> {
     const ids = [...new Set(wanted)];
     if (!ids.length) return;
     if (ids.length > LIMITS.mailAttachments) throw new TeamError("invalid", `Attach ${LIMITS.mailAttachments} files at most.`);
-    const got = await tx.update(mailAttachments).set({ messageId }).where(and(inArray(mailAttachments.id, ids), uploadOf(s), isNull(mailAttachments.messageId))).returning({ size: mailAttachments.size });
-    if (got.length !== ids.length) throw new TeamError("invalid", "A file you attached isn't there any more. Remove it and attach it again.");
+    const got = await tx.update(mailAttachments).set({ messageId, draftId: null }).where(and(inArray(mailAttachments.id, ids), uploadOf(s), isNull(mailAttachments.messageId))).returning({ size: mailAttachments.size });
+    if (got.length !== ids.length) throw lostFile();
     if (got.reduce((n, a) => n + a.size, 0) > LIMITS.attachment) throw new TeamError("invalid", `The files are too big to send together. A message can carry ${LIMITS.attachment / 1_000_000} MB.`);
   }
+
+  /** Drafts this person can go on with: their own, in mailboxes they still work from. */
+  const ownDrafts = (s: Session) => and(eq(mailDrafts.workspaceId, s.workspaceId), eq(mailDrafts.authorId, s.user.id), canSeeBox(s));
+  /** The draft, unless another form has saved it since this one last knew it. */
+  const sameDraft = (s: Session, k: DraftKey) => and(eq(mailDrafts.id, k.id), eq(mailDrafts.workspaceId, s.workspaceId), eq(mailDrafts.authorId, s.user.id), inArray(mailDrafts.rev, [k.rev, ...(k.seen ? [k.seen] : [])]));
 
   /** Removes uploads that no message was sent with. The row is held, so one being sent right now is left alone. */
   async function discard(which: ReturnType<typeof and>): Promise<void> {
     const rows = await db.select({ id: mailAttachments.id }).from(mailAttachments).where(and(isNull(mailAttachments.messageId), which)).limit(1000);
     for (const { id } of rows)
       await db.transaction(async (tx) => {
-        const [a] = await tx.select().from(mailAttachments).where(and(eq(mailAttachments.id, id), isNull(mailAttachments.messageId))).for("update", { skipLocked: true });
+        const [a] = await tx.select().from(mailAttachments).where(and(eq(mailAttachments.id, id), isNull(mailAttachments.messageId), which)).for("update", { skipLocked: true });
         if (!a) return;
         await storage.deleteObject(a.storageKey);
         await tx.delete(mailAttachments).where(eq(mailAttachments.id, id));
@@ -356,7 +400,7 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
         const [t] = await tx.insert(mailThreads).values({ id: threadId, workspaceId: box.workspaceId, mailboxId: box.id, subject: m.subject.trim().slice(0, 500) || "(no subject)", snippet, lastAt: m.sentAt }).returning();
         thread = t!;
       }
-      await tx.insert(mailMessages).values({ id, threadId, mailboxId: box.id, messageId: m.messageId, references: m.references, from: m.from, to: m.to, cc: m.cc, subject: m.subject, text: m.text, sentAt: m.sentAt, state: "received" });
+      await tx.insert(mailMessages).values({ id, threadId, mailboxId: box.id, messageId: m.messageId, references: m.references, from: m.from, to: m.to, cc: m.cc, replyTo: m.replyTo, subject: m.subject, text: m.text, sentAt: m.sentAt, state: "received" });
       if (files.length) await tx.insert(mailAttachments).values(files);
       let answered = false;
       if (onAnswer) for (const a of m.attachments) if (isCalendar(a) && !answered) answered = await onAnswer(tx, box, m.from.address.toLowerCase(), noNul(Buffer.from(a.content).toString("utf8")), m.sentAt);
@@ -456,12 +500,12 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
       const first = box.lastSyncAt === null;
       const each = async (m: FetchedMail, uidValidity: string) => {
         const cursor = { uid: m.uid, uidValidity, holds };
-        const instead = (text: string): Incoming => ({ messageId: usableId(m.envelope.messageId) || `<uid-${m.uid}-${uidValidity}@unknown>`, references: [], from: { name: "", address: noNul(m.envelope.from).slice(0, 320) || "unknown" }, to: [], cc: [], subject: noNul(m.envelope.subject), text, sentAt: m.envelope.date, attachments: [] });
-        if (!m.source) return void (await ingest(box, instead("This message is too large to show here. Open it in your mail account."), first, cursor));
+        const instead = (text: string): Incoming => ({ messageId: usableId(m.envelope.messageId) || `<uid-${m.uid}-${uidValidity}@unknown>`, references: [], from: { name: "", address: noNul(m.envelope.from).slice(0, 320) || "unknown" }, to: [], cc: [], replyTo: [], subject: noNul(m.envelope.subject), text, sentAt: m.envelope.date, attachments: [] });
+        if (!m.source) return void (await ingest(box, instead(TOO_LARGE), first, cursor));
         // One message that can't be read mustn't keep every later one from arriving.
         const unreadable = (e: unknown) => {
           console.error(`A message in ${box.id} (UID ${m.uid}) couldn't be read:`, e);
-          return ingest(box, instead("This message couldn't be read here. Open it in your mail account."), first, cursor);
+          return ingest(box, instead(UNREADABLE), first, cursor);
         };
         let incoming: Incoming;
         try {
@@ -494,7 +538,7 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
 
   async function sendOne(m: MailMessageRow): Promise<void> {
     const [box] = await db.select().from(mailboxes).where(eq(mailboxes.id, m.mailboxId));
-    const recipients = [...new Set([...m.to, ...m.cc].map((a) => a.address))];
+    const recipients = [...new Set([...m.to, ...m.cc, ...m.bcc].map((a) => a.address))];
     // Quote what's being answered, for people reading it elsewhere. Here the thread already shows it.
     const [prev] = m.references.length ? await db.select().from(mailMessages).where(and(eq(mailMessages.mailboxId, m.mailboxId), eq(mailMessages.messageId, m.references.at(-1)!))) : [];
     const quote = prev ? `\n\nOn ${prev.sentAt.toUTCString()}, ${prev.from.name || prev.from.address} wrote:\n${prev.text.split("\n").map((l) => `> ${l}`).join("\n")}` : "";
@@ -505,9 +549,10 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
       const boxes = await db.select().from(mailboxes).where(and(eq(mailboxes.workspaceId, box!.workspaceId), eq(mailboxes.transport, "local"), inArray(mailboxes.address, recipients)));
       const missing = recipients.filter((r) => !boxes.some((b) => b.address === r));
       if (missing.length) throw new MailProblem(`${missing.join(", ")} can't be reached: this mailbox only sends to other mailboxes on this platform.`, true);
-      for (const b of boxes) await ingest(b, { ...m, text: m.text, attachments: files }, false);
+      for (const b of boxes) await ingest(b, { messageId: m.messageId, references: m.references, from: m.from, to: m.to, cc: m.cc, replyTo: [], subject: m.subject, text: m.text, sentAt: m.sentAt, attachments: files }, false);
       return;
     }
+    // Bcc is left out on purpose: those people are only in the envelope.
     const raw = await new MailComposer({
       messageId: m.messageId,
       date: m.sentAt,
@@ -554,7 +599,7 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
     const id = newId("mms");
     const [row] = await tx
       .insert(mailMessages)
-      .values({ id, threadId, mailboxId: box.id, messageId: `<${id.toLowerCase()}@${box.address.split("@")[1]}>`, references, from: { name: box.ownerId ? s.user.name : box.name, address: box.address }, to: m.to, cc: m.cc ?? [], subject, text: m.text, sentAt: now, state: "queued", nextAttemptAt: now, authorId: s.user.id, calendar: m.calendar ?? null })
+      .values({ id, threadId, mailboxId: box.id, messageId: `<${id.toLowerCase()}@${box.address.split("@")[1]}>`, references, from: { name: box.ownerId ? s.user.name : box.name, address: box.address }, to: m.to, cc: m.cc ?? [], bcc: m.bcc ?? [], subject, text: m.text, sentAt: now, state: "queued", nextAttemptAt: now, authorId: s.user.id, calendar: m.calendar ?? null })
       .returning();
     await claim(tx, s, id, m.attachments ?? []);
     await core.emit(tx, s, "mail", threadId, await readers(tx, box, threadId));
@@ -687,6 +732,7 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
       const s = core.allow(session, "editor");
       const box = await mustSeeBox(db, s, id);
       if (!box.ownerId) core.allow(s, "admin");
+      // Files on drafts lose their draft, and are cleared up as uploads that weren't sent.
       const files = await db.select({ key: mailAttachments.storageKey }).from(mailAttachments).innerJoin(mailMessages, eq(mailMessages.id, mailAttachments.messageId)).where(eq(mailMessages.mailboxId, id));
       await db.transaction(async (tx) => {
         const threads = await tx.select({ id: mailThreads.id }).from(mailThreads).where(eq(mailThreads.mailboxId, id));
@@ -719,13 +765,14 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
     async thread(session: Session | null, id: string) {
       const s = core.allow(session, "viewer");
       const { t, b } = await mustRead(db, s, id);
+      const mine = b.ownerId === null || b.ownerId === s.user.id;
       const [rows, files, linked] = await Promise.all([
         db.select().from(mailMessages).where(eq(mailMessages.threadId, id)).orderBy(asc(mailMessages.sentAt), asc(mailMessages.id)),
         db.select({ a: mailAttachments }).from(mailAttachments).innerJoin(mailMessages, eq(mailMessages.id, mailAttachments.messageId)).where(eq(mailMessages.threadId, id)),
         core.linked(s, { kind: "thread", id }),
       ]);
-      const messages: ThreadMessage[] = rows.map((m) => ({ ...m, authorName: core.nameOf(s, m.authorId), attachments: files.filter((f) => f.a.messageId === m.id).map((f) => f.a) }));
-      return { thread: t, mailbox: { id: b.id, name: b.name, address: b.address, shared: b.ownerId === null, mine: b.ownerId === null || b.ownerId === s.user.id }, messages, linked };
+      const messages: ThreadMessage[] = rows.map((m) => ({ ...m, bcc: mine ? m.bcc : [], authorName: core.nameOf(s, m.authorId), attachments: files.filter((f) => f.a.messageId === m.id).map((f) => f.a) }));
+      return { thread: t, mailbox: { id: b.id, name: b.name, address: b.address, shared: b.ownerId === null, mine }, messages, linked };
     },
 
     /**
@@ -811,9 +858,142 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
       if (ids.length) await discard(and(inArray(mailAttachments.id, ids), uploadOf(s)));
     },
 
-    /** Worker: removes uploads that were never sent. */
+    /** What this person has started writing, newest first. */
+    async drafts(session: Session | null, query: { mailboxId?: string | undefined; q?: string | undefined } = {}): Promise<DraftListItem[]> {
+      const s = core.allow(session, "viewer");
+      const q = query.q?.trim() && like(query.q);
+      const rows = await db
+        .select({ d: mailDrafts, name: mailboxes.name })
+        .from(mailDrafts)
+        .innerJoin(mailboxes, eq(mailboxes.id, mailDrafts.mailboxId))
+        .where(and(ownDrafts(s), query.mailboxId ? eq(mailboxes.id, query.mailboxId) : undefined, q ? or(...[mailDrafts.subject, mailDrafts.text, mailDrafts.to, mailDrafts.cc, mailDrafts.bcc].map((c) => ilike(c, q))) : undefined))
+        .orderBy(desc(mailDrafts.updatedAt))
+        .limit(THREADS);
+      return rows.map(({ d, name }) => ({ ...d, mailboxName: name }));
+    },
+
+    /** One of this person's drafts, by its ID or as their answer in a thread. Null if there isn't one. */
+    async draft(session: Session | null, which: { id: string } | { threadId: string }): Promise<DraftView | null> {
+      const s = core.allow(session, "viewer");
+      const [r] = await db.select({ d: mailDrafts }).from(mailDrafts).innerJoin(mailboxes, eq(mailboxes.id, mailDrafts.mailboxId)).where(and(ownDrafts(s), "id" in which ? eq(mailDrafts.id, which.id) : eq(mailDrafts.threadId, which.threadId)));
+      if (!r) return null;
+      const attachments = await db.select({ id: mailAttachments.id, name: mailAttachments.name, size: mailAttachments.size }).from(mailAttachments).where(eq(mailAttachments.draftId, r.d.id)).orderBy(asc(mailAttachments.createdAt), asc(mailAttachments.id));
+      return { ...r.d, attachments };
+    },
+
+    /**
+     * Keeps what someone has written so far. With nothing in it, there's no draft.
+     * Refuses if another form has saved the draft since this one opened it.
+     * `leaving` tells this person's open pages, which then show it as it was left.
+     */
+    async saveDraft(session: Session | null, key: DraftKey, input: Omit<ComposeInput, "draft">, leaving = false): Promise<void> {
+      const s = core.allow(session, "editor");
+      if (!DRAFT_KEY.test(key.id) || !DRAFT_KEY.test(key.rev)) throw new TeamError("invalid", "That isn't a draft.");
+      const field = (value: string | undefined, what: string, max: number) => {
+        const text = noNul(value ?? "");
+        if (text.length > max) throw new TeamError("invalid", `${what} is too long (${max.toLocaleString("en-GB")} characters at most).`);
+        return text;
+      };
+      const written = { to: field(input.to, "To", 20_000), cc: field(input.cc, "Cc", 20_000), bcc: field(input.bcc, "Bcc", 20_000), subject: field(input.subject, "The subject", 500), text: field(input.text, "The message", MAX_WRITTEN) };
+      const files = [...new Set(input.attachments)];
+      if (files.length > LIMITS.mailAttachments) throw new TeamError("invalid", `Attach ${LIMITS.mailAttachments} files at most.`);
+      const has = (v: string) => v.trim() !== "";
+      // An answer is addressed before anyone has written a word of it.
+      const empty = !files.length && !has(written.text) && (input.threadId ? true : ![written.to, written.cc, written.bcc, written.subject].some(has));
+      await db.transaction(async (tx) => {
+        const box = await mustSeeBox(tx, s, input.mailboxId);
+        if (input.threadId && (await mustSeeThread(tx, s, input.threadId)).t.mailboxId !== box.id) throw new TeamError("invalid", "Reply from the mailbox the message came to.");
+        let changed = leaving;
+        if (empty) {
+          changed = (await tx.delete(mailDrafts).where(sameDraft(s, key)).returning({ id: mailDrafts.id })).length > 0 || leaving;
+        } else {
+          const set = { ...written, mailboxId: box.id, rev: key.rev, updatedAt: new Date() };
+          const kept = await tx.update(mailDrafts).set(set).where(sameDraft(s, key)).returning({ id: mailDrafts.id });
+          if (!kept.length) {
+            const made = await tx.insert(mailDrafts).values({ id: key.id, workspaceId: s.workspaceId, authorId: s.user.id, threadId: input.threadId ?? null, ...set }).onConflictDoNothing().returning({ id: mailDrafts.id });
+            if (!made.length) throw new TeamError("conflict", "This draft was changed in another window, so it's not being saved here. Open it again from Drafts to go on with the newer one.");
+            changed = true;
+          }
+          await tx.update(mailAttachments).set({ draftId: null }).where(eq(mailAttachments.draftId, key.id));
+          if (files.length) {
+            const got = await tx.update(mailAttachments).set({ draftId: key.id }).where(and(inArray(mailAttachments.id, files), uploadOf(s), isNull(mailAttachments.messageId), isNull(mailAttachments.draftId))).returning({ id: mailAttachments.id });
+            if (got.length !== files.length) throw lostFile();
+          }
+        }
+        // Only a draft appearing or going is news to other pages; every few words would be too much.
+        if (changed) await core.emit(tx, s, "mail", undefined, [s.user.id]);
+      });
+    },
+
+    /** Throws a draft away, with its files. */
+    async discardDraft(session: Session | null, id: string): Promise<void> {
+      const s = core.allow(session, "editor");
+      const own = and(eq(mailDrafts.id, id), eq(mailDrafts.workspaceId, s.workspaceId), eq(mailDrafts.authorId, s.user.id));
+      const files = await db.select({ id: mailAttachments.id }).from(mailAttachments).innerJoin(mailDrafts, eq(mailDrafts.id, mailAttachments.draftId)).where(own);
+      const gone = await db.delete(mailDrafts).where(own).returning({ id: mailDrafts.id });
+      if (!gone.length) return;
+      if (files.length) await discard(and(inArray(mailAttachments.id, files.map((f) => f.id)), isNull(mailAttachments.draftId)));
+      await core.emit(db, s, "mail", undefined, [s.user.id]);
+    },
+
+    /**
+     * Starts forwarding a message: a draft with its text quoted and copies of its
+     * files, for this person to address. Gives back the one they have if they've
+     * started already.
+     */
+    async forward(session: Session | null, messageId: string): Promise<string> {
+      const s = core.allow(session, "editor");
+      const [m] = await db.select().from(mailMessages).where(eq(mailMessages.id, messageId));
+      if (!m) throw notFound();
+      await mustSeeThread(db, s, m.threadId);
+      const started = async () => (await db.select({ id: mailDrafts.id }).from(mailDrafts).where(and(eq(mailDrafts.forwardOf, m.id), eq(mailDrafts.authorId, s.user.id))))[0]?.id;
+      const before = await started();
+      if (before) return before;
+      if (m.text === TOO_LARGE || m.text === UNREADABLE) throw new TeamError("invalid", "This message couldn't be brought in here, so it can't be forwarded from here. Forward it from your mail account.");
+      const who = (a: MailAddress) => (a.name ? `${a.name} <${a.address}>` : a.address);
+      const cut = m.text.length > MAX_FORWARDED;
+      const text = [
+        "\n\n---------- Forwarded message ----------",
+        `From: ${who(m.from)}`,
+        `Date: ${m.sentAt.toUTCString()}`,
+        `Subject: ${m.subject}`,
+        `To: ${m.to.map(who).join(", ")}`,
+        ...(m.cc.length ? [`Cc: ${m.cc.map(who).join(", ")}`] : []),
+        "",
+        noNul(m.text.slice(0, MAX_FORWARDED)) + (cut ? "\n\n[The rest of this message was left out because it's too long.]" : ""),
+      ].join("\n");
+      let files: Incoming["attachments"];
+      try {
+        files = await filesOf(m.id);
+      } catch (e) {
+        if (e instanceof MailProblem) throw new TeamError("invalid", "A file on this message is missing from storage, so it can't be forwarded.");
+        throw e;
+      }
+      const id = newId("mdr").toLowerCase();
+      const copies: Awaited<ReturnType<typeof keep>>[] = [];
+      let made = false;
+      try {
+        for (const f of files) copies.push(await keep(s.workspaceId, f));
+        made = await db.transaction(async (tx) => {
+          const subject = (/^fwd?:/i.test(m.subject) ? m.subject : `Fwd: ${m.subject}`).trim().slice(0, 500);
+          const rows = await tx.insert(mailDrafts).values({ id, workspaceId: s.workspaceId, mailboxId: m.mailboxId, authorId: s.user.id, forwardOf: m.id, subject, text, rev: id, updatedAt: new Date() }).onConflictDoNothing().returning({ id: mailDrafts.id });
+          if (!rows.length) return false;
+          if (copies.length) await tx.insert(mailAttachments).values(copies.map((c) => ({ ...c, uploadedBy: s.user.id, draftId: id })));
+          await core.emit(tx, s, "mail", undefined, [s.user.id]);
+          return true;
+        });
+      } finally {
+        if (!made) for (const c of copies) await storage.deleteObject(c.storageKey).catch((e: unknown) => console.error("Couldn't tidy up after a forward that wasn't made:", e));
+      }
+      // Pressed twice at once: the other one made it.
+      const now = made ? id : await started();
+      if (!now) throw notFound();
+      return now;
+    },
+
+    /** Worker: removes uploads that were never sent and aren't on a draft. */
     async tidy(): Promise<void> {
-      await discard(lte(mailAttachments.createdAt, new Date(Date.now() - UNSENT_MS)));
+      await discard(and(isNull(mailAttachments.draftId), lte(mailAttachments.createdAt, new Date(Date.now() - UNSENT_MS))));
     },
 
     /** Puts a message in the outbox. Call `deliver` to send it now, or the worker will. */
@@ -821,8 +1001,9 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
       const s = core.allow(session, "editor");
       const to = parseAddresses(input.to, "To");
       const cc = parseAddresses(input.cc ?? "", "Cc");
-      if (!to.length) throw new TeamError("invalid", "Say who it's to.");
-      const text = noNul(required(input.text, "The message", LIMITS.body * 5));
+      const bcc = parseAddresses(input.bcc ?? "", "Bcc");
+      if (!to.length && !cc.length && !bcc.length) throw new TeamError("invalid", "Say who it's to.");
+      const text = noNul(required(input.text, "The message", MAX_WRITTEN));
       return db.transaction(async (tx) => {
         const box = await mustSeeBox(tx, s, input.mailboxId);
         const subject = optional(input.subject, "The subject", 500).replace(/[\r\n]+/g, " ");
@@ -830,7 +1011,10 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
           const { t } = await mustSeeThread(tx, s, input.threadId);
           if (t.mailboxId !== box.id) throw new TeamError("invalid", "Reply from the mailbox the message came to.");
         }
-        return queue(tx, s, box, { to, cc, subject, text, threadId: input.threadId, attachments: input.attachments });
+        const sent = await queue(tx, s, box, { to, cc, bcc, subject, text, threadId: input.threadId, attachments: input.attachments });
+        // A newer version saved in another window stays.
+        if (input.draft) await tx.delete(mailDrafts).where(sameDraft(s, input.draft));
+        return sent;
       });
     },
 

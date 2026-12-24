@@ -155,6 +155,13 @@
       "when": 1798079481500,
       "tag": "0021_assistant_own",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1798081582079,
+      "tag": "0022_mail_drafts",
+      "breakpoints": true
     }
   ]
 }

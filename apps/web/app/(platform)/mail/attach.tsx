@@ -16,23 +16,42 @@ interface Item {
   stop: AbortController;
 }
 
-const takeBack = (id: string) => void fetch(`/api/mail/attachments/${id}`, { method: "DELETE", keepalive: true }).catch(() => {});
+export const takeBack = (id: string) => void fetch(`/api/mail/attachments/${id}`, { method: "DELETE", keepalive: true }).catch(() => {});
 
-/** Files to send with the mail this is in the form of. They upload as soon as they're chosen or dropped anywhere on the form. */
-export function Attach() {
-  const [items, setItems] = useState<Item[]>([]);
+/** A file that's uploaded already. */
+export interface Attached {
+  id: string;
+  name: string;
+  size: number;
+}
+
+/**
+ * Files to send with the mail this is in the form of. They upload as soon as they're chosen or
+ * dropped anywhere on the form. `onChange` hears when one is ready or removed.
+ */
+export function Attach({ start, onChange }: { start: Attached[]; onChange: () => void }) {
+  const [items, setItems] = useState<Item[]>(() => start.map((a, i) => ({ ...a, key: i, done: 1, stop: new AbortController() })));
   const [errors, setErrors] = useState<string[]>([]);
   const [said, setSaid] = useState("");
   const [over, setOver] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const button = useRef<HTMLButtonElement>(null);
-  const now = useRef<Item[]>([]);
-  const nextKey = useRef(0);
+  const now = useRef<Item[]>(items);
+  const nextKey = useRef(start.length);
 
   /** The list, for handlers that run between renders too. */
   const change = (f: (all: Item[]) => Item[]) => setItems((now.current = f(now.current)));
   const edit = (key: number, set: Partial<Item>) => change((all) => all.map((i) => (i.key === key ? { ...i, ...set } : i)));
+
+  // Once the list is in the form, where whoever hears of it will look.
+  const ready = items.flatMap((i) => i.id ?? []).join();
+  const told = useRef(ready);
+  useEffect(() => {
+    if (told.current === ready) return;
+    told.current = ready;
+    onChange();
+  });
 
   /** What's being sent is settled. If sending fails, the form is free again. */
   function sending(): boolean {
@@ -118,11 +137,8 @@ export function Attach() {
       form.removeEventListener("dragleave", onLeave);
       form.removeEventListener("drop", onDrop);
       form.removeEventListener("submit", onSubmit);
-      // Leaving without sending. The server keeps any that were sent.
-      for (const i of now.current) {
-        i.stop.abort();
-        if (i.id) takeBack(i.id);
-      }
+      // The rest stay with the draft. The server clears up any that aren't on one.
+      for (const i of now.current) if (!i.id) i.stop.abort();
     };
   }, []);
 

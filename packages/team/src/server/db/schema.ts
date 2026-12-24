@@ -444,6 +444,10 @@ export const mailMessages = pgTable(
     from: jsonb("sender").$type<MailAddress>().notNull(),
     to: jsonb("recipients").$type<MailAddress[]>().notNull().default([]),
     cc: jsonb("cc").$type<MailAddress[]>().notNull().default([]),
+    /** Only on mail sent from here, and only for people who work from the mailbox. It never goes out in a header. */
+    bcc: jsonb("bcc").$type<MailAddress[]>().notNull().default([]),
+    /** Where the sender asked for answers to go. Empty when that's the sender. */
+    replyTo: jsonb("reply_to").$type<MailAddress[]>().notNull().default([]),
     subject: text("subject").notNull().default(""),
     /** Always plain text: HTML mail is converted, so no remote images or trackers ever load. */
     text: text("text").notNull().default(""),
@@ -469,12 +473,43 @@ export const mailMessages = pgTable(
   ],
 );
 
+/** Mail someone has started writing. Only they see it, in a shared mailbox too. */
+export const mailDrafts = pgTable(
+  "team_mail_drafts",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: workspace(),
+    mailboxId: text("mailbox_id").notNull().references(() => mailboxes.id, { onDelete: "cascade" }),
+    authorId: text("author_id").notNull(),
+    /** Answering this thread. */
+    threadId: text("thread_id").references(() => mailThreads.id, { onDelete: "cascade" }),
+    /** Forwarding this message. */
+    forwardOf: text("forward_of").references(() => mailMessages.id, { onDelete: "set null" }),
+    /** As typed so far, so they needn't be addresses yet. */
+    to: text("recipients").notNull().default(""),
+    cc: text("cc").notNull().default(""),
+    bcc: text("bcc").notNull().default(""),
+    subject: text("subject").notNull().default(""),
+    text: text("text").notNull().default(""),
+    /** Which open form saved it last, so an older one can't overwrite what a newer one wrote. */
+    rev: text("rev").notNull(),
+    updatedAt: at("updated_at").notNull(),
+  },
+  (t) => [
+    index("team_mail_drafts_list_idx").on(t.workspaceId, t.authorId, t.updatedAt),
+    uniqueIndex("team_mail_drafts_reply_key").on(t.threadId, t.authorId).where(sql`${t.threadId} IS NOT NULL`),
+    uniqueIndex("team_mail_drafts_forward_key").on(t.forwardOf, t.authorId).where(sql`${t.forwardOf} IS NOT NULL`),
+  ],
+);
+
 export const mailAttachments = pgTable(
   "team_mail_attachments",
   {
     id: text("id").primaryKey(),
     /** Null while someone is still writing the message it's for. */
     messageId: text("message_id").references(() => mailMessages.id, { onDelete: "cascade" }),
+    /** The draft it's on. Files on no message and no draft are cleared up after a while. */
+    draftId: text("draft_id").references(() => mailDrafts.id, { onDelete: "set null" }),
     /** Who added it to a message they're writing. Null for files that arrived. */
     uploadedBy: text("uploaded_by"),
     name: text("name").notNull(),
@@ -485,6 +520,7 @@ export const mailAttachments = pgTable(
   },
   (t) => [
     index("team_mail_attachments_message_idx").on(t.messageId),
+    index("team_mail_attachments_draft_idx").on(t.draftId).where(sql`${t.draftId} IS NOT NULL`),
     index("team_mail_attachments_unsent_idx").on(t.createdAt).where(sql`${t.messageId} IS NULL`),
     check("team_mail_attachments_owner", sql`${t.messageId} IS NOT NULL OR ${t.uploadedBy} IS NOT NULL`),
   ],
@@ -1009,6 +1045,7 @@ export type MessageRow = typeof messages.$inferSelect;
 export type MailboxRow = typeof mailboxes.$inferSelect;
 export type MailThreadRow = typeof mailThreads.$inferSelect;
 export type MailMessageRow = typeof mailMessages.$inferSelect;
+export type MailDraftRow = typeof mailDrafts.$inferSelect;
 export type MailAttachmentRow = typeof mailAttachments.$inferSelect;
 export type ContactRow = typeof contacts.$inferSelect;
 export type CompanyRow = typeof companies.$inferSelect;

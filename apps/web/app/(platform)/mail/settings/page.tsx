@@ -43,7 +43,7 @@ export default async function MailSettings({ searchParams }: { searchParams: Pro
                 </ActionButton>
               )}
               {(b.ownerId || role === "admin") && role !== "viewer" && (
-                <ActionButton action={removeMailbox.bind(null, b.id)} className="quiet danger" confirm={`Remove ${b.address} and its mail from here? The mail account itself isn't touched. Mail still waiting to be sent is lost, and guests invited to events from it won't hear about changes unless they're invited again from another mailbox.`}>
+                <ActionButton action={removeMailbox.bind(null, b.id)} className="quiet danger" confirm={`Remove ${b.address} and its mail from here? The mail account itself isn't touched. Drafts and mail still waiting to be sent are lost, and guests invited to events from it won't hear about changes unless they're invited again from another mailbox.`}>
                   Remove
                 </ActionButton>
               )}
@@ -62,6 +62,7 @@ export default async function MailSettings({ searchParams }: { searchParams: Pro
         <ul className="plain">
           <li>Messages are shown as text. Remote images and tracking pixels never load.</li>
           <li>Reading, archiving and assigning here don&apos;t change anything in the mail account.</li>
+          <li>Drafts are kept here, not in the mail account, and only you see yours, in shared mailboxes too.</li>
           <li>New mail is fetched by the mail worker about once a minute.</li>
         </ul>
       </section>

@@ -71,6 +71,18 @@ haven't checked against a real account may behave differently from how they're d
 - A message that can't be read shows as a note to open it in the account. It doesn't hold
   up the ones after it.
 
+## Writing and answering
+
+- **Replies** go to the address in the sender's `Reply-To`, if there is one. Mail that arrived
+  before this was added has no `Reply-To` kept, so replies to it go to the sender.
+- **Bcc** addresses are never in the message itself, so the copy in the account's Sent folder
+  doesn't show them. Here, everyone who works from the mailbox can see them.
+- **Forwarding** sends the message's text and copies of its files, in a new conversation. The
+  first 200,000 characters are quoted. A message that was too large to bring in has to be
+  forwarded from the account.
+- **Drafts** are kept here and aren't put in the account's Drafts folder. Only their writer sees
+  them, in shared mailboxes too. Removing a mailbox removes its drafts.
+
 ## Checking an account
 
 This sends a few messages from a test account to itself and checks unusual encodings, that

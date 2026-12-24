@@ -6,12 +6,13 @@ import { brief, fullDate } from "@/lib/dates";
 import { orNotFound, requireSession } from "@/lib/guard";
 import { auth, team } from "@/lib/platform";
 import { timeZone } from "@/lib/time";
-import { checkMail, setArchived } from "./actions";
+import { checkMail, discardDraft, setArchived } from "./actions";
 
 export const metadata: Metadata = { title: "Mail" };
-const VIEWS: { id: MailView; label: string }[] = [
+const VIEWS: { id: MailView | "drafts"; label: string }[] = [
   { id: "inbox", label: "Inbox" },
   { id: "mine", label: "Assigned to me" },
+  { id: "drafts", label: "Drafts" },
   { id: "sent", label: "Sent" },
   { id: "archive", label: "Archive" },
 ];
@@ -20,7 +21,7 @@ export default async function MailPage({ searchParams }: { searchParams: Promise
   const session = await requireSession();
   const p = await searchParams;
   const view = VIEWS.find((v) => v.id === p.view)?.id ?? "inbox";
-  const [boxes, threads, tz] = await Promise.all([orNotFound(team().mail.mailboxes(session)), team().mail.threads(session, { mailboxId: p.box || undefined, view, q: p.q }), timeZone()]);
+  const [boxes, threads, drafts, tz] = await Promise.all([orNotFound(team().mail.mailboxes(session)), view === "drafts" ? [] : team().mail.threads(session, { mailboxId: p.box || undefined, view, q: p.q }), view === "drafts" ? team().mail.drafts(session, { mailboxId: p.box || undefined, q: p.q }) : [], timeZone()]);
   const canEdit = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role !== "viewer";
   const href = (change: Record<string, string | undefined>) => {
     const q = new URLSearchParams();
@@ -95,9 +96,29 @@ export default async function MailPage({ searchParams }: { searchParams: Promise
               </p>
             )}
           </div>
+        ) : drafts.length > 0 ? (
+          <ul className="rows">
+            {drafts.map((d) => (
+              <li key={d.id} data-row className="row">
+                <Link href={d.threadId ? `/mail/${d.threadId}` : `/mail/new?draft=${d.id}`} className="row__main row__main--mail">
+                  <span className="row__from">{d.to.trim() || "Nobody yet"}</span>
+                  <span className="row__line">
+                    <span className="row__subject">{d.subject.trim() || (d.threadId ? "Reply" : "(no subject)")}</span> <span className="row__snip">{d.text.replace(/\s+/g, " ").trim().slice(0, 200)}</span>
+                  </span>
+                </Link>
+                {boxes.length > 1 && <span className="kind">{d.mailboxName}</span>}
+                <time dateTime={d.updatedAt.toISOString()} title={fullDate(d.updatedAt, tz)}>
+                  {brief(d.updatedAt, tz)}
+                </time>
+                <ActionButton action={discardDraft.bind(null, d.id)} confirm="Throw away this draft?" className="quiet" aria-label={`Discard draft: ${d.subject || d.to || "no subject"}`}>
+                  Discard
+                </ActionButton>
+              </li>
+            ))}
+          </ul>
         ) : threads.length === 0 ? (
           <div className="empty">
-            <p>{p.q ? "No mail matches that." : view === "inbox" ? "Nothing waiting. Archived mail is under Archive." : "Nothing here."}</p>
+            <p>{p.q ? "No mail matches that." : view === "inbox" ? "Nothing waiting. Archived mail is under Archive." : view === "drafts" ? "No drafts. What you start writing is kept here, and only you see it." : "Nothing here."}</p>
           </div>
         ) : (
           <ul className="rows">

@@ -1,4 +1,4 @@
-import type { MailAddress } from "@platform/team/server";
+import { answerTo, type MailAddress } from "@platform/team/server";
 import type { Metadata } from "next";
 import Link from "@/components/link";
 import { Approved } from "@/components/approved";
@@ -16,7 +16,7 @@ import { timeZone } from "@/lib/time";
 import { addSender } from "../../contacts/actions";
 import { saveAttachment } from "../../files/actions";
 import { makeTaskFrom } from "../../tasks/actions";
-import { archiveAndLeave, assignThread, compose, markUnread, openThread, retry, setArchived } from "../actions";
+import { archiveAndLeave, assignThread, forward, markUnread, openThread, retry, setArchived } from "../actions";
 import { Reply } from "./reply";
 
 type Props = { params: Promise<{ threadId: string }> };
@@ -31,7 +31,7 @@ const quoted = (a: MailAddress) => (a.name ? `"${a.name.replaceAll('"', "")}" <$
 export default async function ThreadPage({ params }: Props) {
   const session = await requireSession();
   const { threadId: id } = await params;
-  const [{ thread, mailbox, messages, linked }, seen, tz] = await Promise.all([orNotFound(team().mail.thread(session, id)), orNotFound(team().shares.seenBy(session, { kind: "thread", id })), timeZone()]);
+  const [{ thread, mailbox, messages, linked }, seen, draft, tz] = await Promise.all([orNotFound(team().mail.thread(session, id)), orNotFound(team().shares.seenBy(session, { kind: "thread", id })), team().mail.draft(session, { threadId: id }), timeZone()]);
   const approvals = await team().assistant.approvals(session, "mail", messages.map((m) => m.id));
   const members = auth().listWorkspaceMembers(session.workspaceId);
   const canEdit = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role !== "viewer";
@@ -40,8 +40,8 @@ export default async function ThreadPage({ params }: Props) {
   const last = messages.filter((m) => m.state === "received").at(-1);
   const latest = last ?? messages.at(-1)!;
   const notUs = (a: MailAddress) => a.address !== mailbox.address;
-  const to = last ? [last.from] : latest.to;
-  const everyone = last ? [...last.to, ...last.cc].filter((a) => notUs(a) && a.address !== last.from.address) : latest.cc;
+  const to = last ? answerTo(last, mailbox.address) : latest.to;
+  const everyone = last ? [...last.to, ...last.cc].filter((a) => notUs(a) && !to.some((t) => t.address === a.address)) : latest.cc;
   const outside = [...new Map(messages.flatMap((m) => [m.from, ...m.to, ...m.cc]).filter(notUs).map((a) => [a.address, a])).values()];
   const known = await team().contacts.byEmail(session, outside.map((a) => a.address));
 
@@ -91,6 +91,8 @@ export default async function ThreadPage({ params }: Props) {
                     <p className="mails__to">
                       {show(m.from)} to {m.to.map(show).join(", ") || "undisclosed recipients"}
                       {m.cc.length > 0 && `, cc ${m.cc.map(show).join(", ")}`}
+                      {m.bcc.length > 0 && `, bcc ${m.bcc.map(show).join(", ")}`}
+                      {m.replyTo.some((a) => a.address !== m.from.address) && ` · asks for replies to ${m.replyTo.map((a) => a.address).join(", ")}`}
                     </p>
                     <Approved list={approvals.get(m.id)} tz={tz} />
                     {(m.state === "queued" || m.state === "sending") && <p className="mails__state">{m.error ? `${m.error} It will be tried again.` : "Sending…"}</p>}
@@ -128,12 +130,19 @@ export default async function ThreadPage({ params }: Props) {
                         ))}
                       </ul>
                     )}
+                    {canAct && i < messages.length - 1 && (
+                      <p className="mails__act">
+                        <ActionButton action={forward.bind(null, m.id)} className="quiet" aria-label={`Forward the message from ${m.from.name || m.from.address}`}>
+                          Forward
+                        </ActionButton>
+                      </p>
+                    )}
                   </details>
                 </li>
               );
             })}
           </ol>
-          {canAct && <Reply action={compose.bind(null, id)} mailboxId={mailbox.id} to={to.map(quoted).join(", ")} cc={everyone.map(quoted).join(", ")} />}
+          {canAct && <Reply threadId={id} mailboxId={mailbox.id} newest={messages.at(-1)!.id} to={to.map(quoted).join(", ")} cc={everyone.map(quoted).join(", ")} draft={draft ?? undefined} />}
         </div>
         <aside className="record__side" aria-label="Details">
           {mailbox.shared && (

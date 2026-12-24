@@ -27,6 +27,7 @@ const KEY_ROWS: readonly [string, string][] = [
   ["⇧ O", "Open it beside this page"],
   ["e", "Done, archive or close"],
   ["r", "Reply"],
+  ["f", "Forward"],
   ["u", "Back to the list"],
   ["x", "Select in Docket responses"],
   ["a", "Assign to me in Docket responses"],

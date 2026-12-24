@@ -15,12 +15,24 @@ const sendSoon = () => after(() => team().mail.deliver().then(() => {}));
 export async function compose(threadId: string | undefined, data: FormData) {
   let id = "";
   const result = await attempt(async (s) => {
-    id = (await team().mail.compose(s, { mailboxId: text(data, "mailbox"), to: text(data, "to"), cc: maybe(data, "cc"), subject: text(data, "subject"), text: text(data, "text"), threadId, attachments: data.getAll("attachment").map(String) })).threadId;
+    id = (await team().mail.compose(s, { mailboxId: text(data, "mailbox"), to: text(data, "to"), cc: maybe(data, "cc"), bcc: maybe(data, "bcc"), subject: text(data, "subject"), text: text(data, "text"), threadId, attachments: data.getAll("attachment").map(String), draft: data.has("draft") ? { id: text(data, "draft"), rev: text(data, "rev"), seen: maybe(data, "seen") } : undefined })).threadId;
   });
   if (result.error) return result;
   sendSoon();
   if (!threadId) redirect(`/mail/${id}`);
   return {};
+}
+/** Opens a draft with the message quoted and its files on it. */
+export async function forward(messageId: string) {
+  let id = "";
+  const result = await attempt(async (s) => {
+    id = await team().mail.forward(s, messageId);
+  });
+  if (result.error) return result;
+  redirect(`/mail/new?draft=${id}`);
+}
+export async function discardDraft(id: string) {
+  return attempt((s) => team().mail.discardDraft(s, id));
 }
 export async function retry(messageId: string) {
   const result = await attempt((s) => team().mail.retry(s, messageId));

@@ -8,6 +8,7 @@ import { ModelProblem, type Tool } from "@platform/llm/model";
 import { kindLabel, LIMITS, PRIORITIES, TASK_STATUSES, type EntityRef } from "../../model";
 import { mentionToken, outsideText } from "../../text/index";
 import type { AssistantSettingsRow } from "../db/schema";
+import { answerTo } from "../mail/index";
 import { TeamError, type Core } from "../core";
 import type { Services } from "./index";
 
@@ -142,7 +143,7 @@ export async function useTool(core: Core, team: Services, s: Session, settings: 
       // Who it goes to comes from the mail itself. The model has no say in it.
       const last = messages.filter((m) => m.state === "received").at(-1);
       if (!last) throw bad("Nobody has written in this mail yet, so there's no one to reply to.");
-      return drafted({ action: name, args: { threadId: id, mailboxId: mailbox.id, to: last.from.address, text: own(str(input, "text", LIMITS.body)) } });
+      return drafted({ action: name, args: { threadId: id, mailboxId: mailbox.id, to: answerTo(last, mailbox.address).map((a) => a.address).join(", "), text: own(str(input, "text", LIMITS.body)) } });
     }
   }
   throw new ModelProblem("There's no such tool.");
