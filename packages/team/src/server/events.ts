@@ -8,14 +8,15 @@
  */
 import type { Session } from "@platform/auth";
 import { newId } from "@platform/core";
-import { and, asc, desc, eq, gt, ilike, inArray, isNotNull, isNull, lt, ne, notExists, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, gt, ilike, inArray, isNotNull, isNull, lt, ne, notExists, notInArray, or, sql, type SQL } from "drizzle-orm";
 import type { Busy } from "../booking";
+import { DEFAULT_REMINDER, isAnswer, REMINDERS, type Answer, type CalendarColour } from "../calendar";
 import { LIMITS, type EntityRef } from "../model";
-import { describeRule, fromRule, repeatProblem, times, toRule, wallTimes, type Repeat } from "../repeat";
+import { describeRule, firstTime, fromRule, monthlyShift, repeatProblem, times, toRule, wallTimes, weekdayOf, type Repeat } from "../repeat";
 import { outsideText } from "../text/index";
 import { DAY, dayOf, fromWallClock, validZone, wallClock } from "../time";
 import { like, optional, required, TeamError, type Core, type Tx } from "./core";
-import { calendarDeletions, calendars, eventGuests, events, files, mailboxes, mailMessages, type CalendarRow, type EventGuestRow, type EventRow, type GuestStatus, type MailboxRow } from "./db/schema";
+import { bookings, calendarDeletions, calendarPrefs, calendars, eventAnswers, eventGuests, eventReminders, events, files, noticeSettings, remindersGiven, type EventAnswerRow, mailboxes, mailMessages, type CalendarRow, type EventGuestRow, type EventRow, type GuestStatus, type MailboxRow } from "./db/schema";
 import { PROVIDER_NAME } from "./calendars/index";
 import { readAnswers, writeInvitation, type IcsEvent, type IcsMethod } from "./ics";
 import { parseAddresses, type Invitations } from "./mail/index";
@@ -26,6 +27,8 @@ export interface EventInput {
   location?: string | undefined;
   startsAt: Date;
   endsAt: Date;
+  /** From midnight to midnight UTC, whatever anyone's zone. Leave out to keep it as it is. */
+  allDay?: boolean | undefined;
   /** The zone a repeating event keeps its time in. */
   tz?: string | undefined;
   attendees?: string[] | undefined;
@@ -44,6 +47,9 @@ export interface EventInput {
 }
 /** Which times of a repeating event a change is for. */
 export type EventScope = "this" | "following" | "all";
+/** What an event should become, given what it is. */
+export type Revision = (now: EventRow, guests: EventGuestRow[]) => EventInput;
+
 export interface Which {
   scope?: EventScope | undefined;
   /** The time it's about: when it starts, or was going to. */
@@ -53,7 +59,28 @@ export interface Which {
 export interface EventItem extends EventRow {
   at: Date | null;
   href: string;
+  /** What this person said about coming, if they're asked. */
+  answer?: GuestStatus | null | undefined;
+  /** Of this person's own connected calendar. */
+  colour?: CalendarColour | undefined;
+  /** Whether people outside are invited, who'd be told of a change. */
+  outside?: boolean | undefined;
 }
+export interface PersonView {
+  id: string;
+  name: string;
+  status: GuestStatus;
+}
+/** How someone uses the calendar. */
+export interface CalendarSettings {
+  remind: number | null;
+  remindSynced: boolean;
+  shareBusy: boolean;
+  /** Empty until it's first saved. */
+  tz: string;
+}
+/** A session that does what a booking's guest asked for, so mails say so. */
+export type ForGuest = Session & { forGuest?: true };
 export interface GuestView {
   email: string;
   name: string;
@@ -75,6 +102,11 @@ export interface EventCalendar {
   locked: boolean;
   /** Only the details can't be changed here. */
   keepBody: boolean;
+  /** It repeats there, so every time can be changed at once. */
+  repeats: boolean;
+  /** Its owner's answer to whoever invited them there, and everyone else who's invited. For its owner only. */
+  answer: GuestStatus | null;
+  guests: { email: string; name: string; status: GuestStatus }[];
   /** A change made here hasn't got there yet. */
   waiting: boolean;
   problem: string | null;
@@ -84,7 +116,7 @@ const MAX_GUESTS = 100;
 const ANSWERS: Record<GuestStatus, string> = { asked: "hasn't answered", accepted: "accepted", tentative: "might come", declined: "declined" };
 const iso = (d: Date) => d.toISOString();
 
-export function createEvents(core: Core, mail: Invitations) {
+export function createEvents(core: Core, mail: Invitations, /** Where this platform is, for links in mail. */ baseUrl?: string | undefined) {
   const { db } = core;
   const notFound = () => new TeamError("not_found", "That event doesn't exist, or it's in another workspace.");
   /** Everyone's events and this person's own private ones. Not even an admin sees another person's. */
@@ -125,7 +157,7 @@ export function createEvents(core: Core, mail: Invitations) {
     if (isPrivate && was && was.createdBy !== s.user.id) throw new TeamError("invalid", "Only the person who made this event can make it private.");
     const attendees = isPrivate ? [s.user.id] : [...new Set(input.attendees ?? [])];
     for (const id of attendees) core.mustBeMember(s, id);
-    return { title, body: optional(input.body, "The description", LIMITS.body), location: optional(input.location, "The place", LIMITS.title), startsAt: input.startsAt, endsAt: input.endsAt, attendees, ownerId: isPrivate ? s.user.id : null };
+    return { title, body: optional(input.body, "The description", LIMITS.body), location: optional(input.location, "The place", LIMITS.title), startsAt: input.startsAt, endsAt: input.endsAt, allDay: input.allDay ?? was?.allDay ?? false, attendees, ownerId: isPrivate ? s.user.id : null };
   }
 
   /** The rule to store, and when the last time ends. Refuses one that makes no sense. */
@@ -133,8 +165,20 @@ export function createEvents(core: Core, mail: Invitations) {
     if (!repeat) return { rule: null, seriesEndsAt: null };
     const problem = repeatProblem(startsAt, tz, repeat);
     if (problem) throw new TeamError("invalid", problem);
-    const rule = toRule(repeat, tz);
+    const rule = toRule(repeat, tz, startsAt);
     return { rule, seriesEndsAt: new Date(times(startsAt, tz, rule).at(-1)!.getTime() + (endsAt.getTime() - startsAt.getTime())) };
+  }
+
+  /**
+   * What's meant by a repeat for an event that starts then. One that starts between the days it repeats on
+   * starts on the first of them instead. `was` is the weekday it had: naming just that one changes nothing.
+   */
+  function settle<T extends { startsAt: Date; endsAt: Date }>(repeat: Repeat | null, set: T, tz: string, was?: number): { repeat: Repeat | null; set: T } {
+    if (!repeat?.days) return { repeat, set };
+    const { days, ...rest } = repeat;
+    if (repeat.freq === "weekly" && days.length === 1 && days[0] === (was ?? weekdayOf(set.startsAt, tz))) return { repeat: rest, set };
+    const startsAt = firstTime(set.startsAt, tz, repeat);
+    return { repeat: { ...rest, days: [...days].sort((a, b) => a - b) }, set: { ...set, startsAt, endsAt: new Date(startsAt.getTime() + length(set)) } };
   }
 
   /** When a repeating event starts, leaving out times that were removed. Those changed on their own are still in it. */
@@ -176,14 +220,13 @@ export function createEvents(core: Core, mail: Invitations) {
       if (e.allDay) throw new TeamError("invalid", "Guests can't be invited to an all-day event yet.");
     }
     if (input.repeat && e.calendarId) throw new TeamError("invalid", "An event in a connected calendar can't be made to repeat from here. Make it repeat in that calendar.");
-    if (input.repeat && e.allDay) throw new TeamError("invalid", "An all-day event can't repeat yet.");
     if (e.allDay && [input.startsAt, input.endsAt].some((d) => d.getTime() % DAY !== 0)) throw new TeamError("invalid", "An all-day event starts and ends at midnight.");
   }
 
   /** What the calendar it came from doesn't let anyone change from here. */
   function mustBeAllowed(e: EventRow, set: ReturnType<typeof clean>) {
     const same = (a: string, b: string) => a.replace(/\r\n/g, "\n") === b.replace(/\r\n/g, "\n");
-    if (e.remote?.locked && (set.title !== e.title || !same(set.body, e.body) || set.location !== e.location || iso(set.startsAt) !== iso(e.startsAt) || iso(set.endsAt) !== iso(e.endsAt))) throw new TeamError("invalid", "This event can only be changed in the calendar it came from.");
+    if (e.remote?.locked && (set.title !== e.title || !same(set.body, e.body) || set.location !== e.location || iso(set.startsAt) !== iso(e.startsAt) || iso(set.endsAt) !== iso(e.endsAt) || set.allDay !== e.allDay)) throw new TeamError("invalid", "This event can only be changed in the calendar it came from.");
     if (e.remote?.keepBody && !same(set.body, e.body)) throw new TeamError("invalid", "The details of this event can only be changed in the calendar it came from. The rest can be changed here.");
   }
 
@@ -227,8 +270,10 @@ export function createEvents(core: Core, mail: Invitations) {
     const say = (d: Date) => new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: main.tz }).format(d);
     const what = method === "CANCEL" ? "Cancelled" : isNew ? "Invitation" : "Changed";
     const organiser = { name: box.ownerId ? s.user.name : box.name, address: box.address };
+    const asked = (s as ForGuest).forGuest;
+    const [booked] = method === "CANCEL" || !baseUrl ? [] : await tx.select({ email: bookings.email, token: bookings.token }).from(bookings).where(eq(bookings.eventId, main.id));
     const text = [
-      method === "CANCEL" ? `${s.user.name} cancelled this event.` : isNew ? `${s.user.name} invites you to an event.` : `${s.user.name} changed this event.`,
+      method === "CANCEL" ? (asked ? "This event is cancelled, as you asked." : `${s.user.name} cancelled this event.`) : asked && !isNew ? "This event has moved, as you asked." : isNew ? `${s.user.name} invites you to an event.` : `${s.user.name} changed this event.`,
       "",
       first.title,
       `When: ${say(first.startsAt)} (${main.tz.replaceAll("_", " ")})`,
@@ -240,7 +285,9 @@ export function createEvents(core: Core, mail: Invitations) {
     for (const g of guests) {
       const to = { name: g.name, address: g.email };
       const ics = writeInvitation({ method, uid: main.uid, sequence: main.sequence, tz: main.tz, repeating: main.rule !== null, organiser, guest: to, now: new Date(), events: parts.map((p) => outside(main, p, g)) });
-      const sent = await mail.queue(tx, s, box, { to: [to], subject: `${what}: ${first.title}`, text, threadId: g.threadId, calendar: { method, ics } });
+      // Only whoever booked it can move or cancel it, not others invited since.
+      const link = booked?.token && booked.email === g.email ? `\n\nTo change the time or cancel: ${new URL(`/book/change/${booked.token}`, baseUrl).toString()}` : "";
+      const sent = await mail.queue(tx, s, box, { to: [to], subject: `${what}: ${first.title}`, text: text + link, threadId: g.threadId, calendar: { method, ics } });
       if (!g.threadId) await tx.update(eventGuests).set({ threadId: sent.threadId }).where(and(eq(eventGuests.eventId, g.eventId), eq(eventGuests.email, g.email)));
     }
   }
@@ -362,26 +409,49 @@ export function createEvents(core: Core, mail: Invitations) {
     return (d: Date) => new Date(fromWallClock(wall(d) + by, tz));
   }
 
-  const same = (a: Repeat | null, b: Repeat | null) => a === b || (!!a && !!b && a.freq === b.freq && a.every === b.every && a.count === b.count && a.until === b.until);
+  // ---- What people here answer
+
+  const mainOf = (e: EventRow) => e.seriesId ?? e.id;
+  /** What someone here said about an event, or about one time of it. Whoever made it is coming unless they say otherwise. */
+  function answerOf(a: EventAnswerRow | undefined, e: EventItem, who: string): GuestStatus {
+    return (e.at && a?.slots[iso(e.at)]) || a?.status || (e.createdBy === who ? "accepted" : "asked");
+  }
+  /** An event that moves is asked about again. */
+  async function askAgain(tx: Tx, main: EventRow, slot?: Date) {
+    if (!slot) return void (await tx.delete(eventAnswers).where(eq(eventAnswers.eventId, main.id)));
+    const say = (status: GuestStatus) => ({ slots: sql`${eventAnswers.slots} || ${JSON.stringify({ [iso(slot)]: status })}::jsonb` });
+    await tx.update(eventAnswers).set(say("asked")).where(and(eq(eventAnswers.eventId, main.id), ne(eventAnswers.userId, main.createdBy)));
+    await tx.update(eventAnswers).set(say("accepted")).where(and(eq(eventAnswers.eventId, main.id), eq(eventAnswers.userId, main.createdBy)));
+  }
+
+  const same = (a: Repeat | null, b: Repeat | null) => a === b || (!!a && !!b && a.freq === b.freq && a.every === b.every && a.count === b.count && a.until === b.until && a.on === b.on && String(a.days) === String(b.days));
+  /** The days it repeats on turn with it: an event on Tuesdays and Thursdays that moves a day later is on Wednesdays and Fridays. */
+  function turn(repeat: Repeat | null, old: Repeat | null, slot: Date, slotTz: string, to: Date, tz: string): Repeat | null {
+    if (!repeat?.days || !same(repeat, old)) return repeat;
+    const by = weekdayOf(to, tz) - weekdayOf(slot, slotTz) + 7;
+    return { ...repeat, days: repeat.days.map((d) => (d + by) % 7).sort((a, b) => a - b) };
+  }
   const next = (e: EventRow, moved: boolean) => ({ sequence: e.sequence + 1, ...(moved ? { movedSequence: e.sequence + 1 } : {}) });
 
   /** Every time, or an event that doesn't repeat. */
   async function changeAll(tx: Tx, s: Session, row: EventRow, slot: Date, input: EventInput, set: ReturnType<typeof clean>, had: EventGuestRow[], box: MailboxRow | null): Promise<EventRow> {
-    const tz = row.allDay ? "UTC" : input.tz ? validZone(input.tz) : row.tz;
+    const tz = set.allDay ? "UTC" : input.tz ? validZone(input.tz) : row.tz;
     const old = row.rule ? fromRule(row.rule, row.tz) : null;
-    const repeat = input.repeat === undefined ? old : input.repeat;
-    const shift = shifter(row, slot, set.startsAt, tz);
-    const startsAt = row.rule && repeat ? shift(row.startsAt) : set.startsAt;
+    const asked = settle(input.repeat === undefined ? old : input.repeat, set, tz, old ? weekdayOf(slot, row.tz) : undefined);
+    const repeat = turn(asked.repeat, old, slot, row.tz, set.startsAt, tz);
+    const shift = repeat?.on ? monthlyShift(slot, row.tz, set.startsAt, tz, repeat.on) : shifter(row, slot, set.startsAt, tz);
+    const first = row.rule && repeat ? shift(row.startsAt) : asked.set.startsAt;
+    const startsAt = repeat ? firstTime(first, tz, repeat) : first;
     const endsAt = new Date(startsAt.getTime() + length(set));
     // Unchanged words mean unchanged days: moving a week later moves the last day too.
-    const ends = same(repeat, old) && repeat?.until ? { ...repeat, until: dayOf(shift(times(row.startsAt, row.tz, row.rule!).at(-1)!), tz) } : repeat;
+    const ends = same(asked.repeat, old) && repeat?.until ? { ...repeat, until: dayOf(shift(times(row.startsAt, row.tz, row.rule!).at(-1)!), tz) } : repeat;
     const { rule, seriesEndsAt } = ruleFor(ends, startsAt, endsAt, tz);
-    const keeps = row.rule && same(repeat, old) && iso(startsAt) === iso(row.startsAt) && tz === row.tz;
+    const keeps = row.rule && same(asked.repeat, old) && iso(startsAt) === iso(row.startsAt) && tz === row.tz;
     const finalRule = keeps ? row.rule : rule;
     const exist = new Set(finalRule ? times(startsAt, tz, finalRule).map(iso) : []);
     const exdates = row.exdates.map((d) => iso(shift(new Date(d)))).filter((d) => exist.has(d));
     if (finalRule && exist.size === exdates.length) throw new TeamError("invalid", "Every time of this event has been removed, so there's nothing left to change.");
-    const moved = iso(startsAt) !== iso(row.startsAt) || iso(endsAt) !== iso(row.endsAt) || finalRule !== row.rule || (finalRule !== null && tz !== row.tz);
+    const moved = iso(startsAt) !== iso(row.startsAt) || iso(endsAt) !== iso(row.endsAt) || set.allDay !== row.allDay || finalRule !== row.rule || (finalRule !== null && tz !== row.tz);
     const changed = moved || set.title !== row.title || set.body !== row.body || set.location !== row.location;
     const [now] = await tx
       .update(events)
@@ -389,6 +459,7 @@ export function createEvents(core: Core, mail: Invitations) {
       .where(eq(events.id, row.id))
       .returning();
     await carry(tx, row, now!, await changedOnes(tx, row.id), shift);
+    if (moved) await askAgain(tx, now!);
     if (set.ownerId !== row.ownerId) await tx.update(events).set({ ownerId: set.ownerId, ...(set.ownerId ? { attendees: set.attendees } : {}) }).where(eq(events.seriesId, row.id));
     const told = await core.recordText(tx, s, { kind: "event", id: row.id }, set.body);
     await notifyChange(tx, s, now!, row, moved, told);
@@ -415,6 +486,7 @@ export function createEvents(core: Core, mail: Invitations) {
           .insert(events)
           .values({ id: newId("evt"), workspaceId: s.workspaceId, createdBy: main.createdBy, tz: main.tz, uid: main.uid, movedSequence: main.movedSequence, seriesId: main.id, slot, ...its })
           .returning();
+    if (moved) await askAgain(tx, main, slot);
     // Text it shares with the others is already linked from there.
     const told = await core.recordText(tx, s, { kind: "event", id: now!.id }, set.body === main.body ? "" : set.body);
     await notifyChange(tx, s, now!, was, moved, told);
@@ -438,14 +510,18 @@ export function createEvents(core: Core, mail: Invitations) {
   }
 
   /** This time and every later one: the old event stops, and a new one carries on. */
-  async function changeFollowing(tx: Tx, s: Session, row: EventRow, slot: Date, input: EventInput, set: ReturnType<typeof clean>, had: EventGuestRow[], box: MailboxRow | null): Promise<EventRow> {
-    const tz = input.tz ? validZone(input.tz) : row.tz;
+  async function changeFollowing(tx: Tx, s: Session, row: EventRow, slot: Date, input: EventInput, given: ReturnType<typeof clean>, had: EventGuestRow[], box: MailboxRow | null): Promise<EventRow> {
+    const tz = row.allDay ? "UTC" : input.tz ? validZone(input.tz) : row.tz;
     const old = fromRule(row.rule!, row.tz);
     const all = times(row.startsAt, row.tz, row.rule!);
     const left = all.filter((d) => d >= slot);
-    const shift = shifter(row, slot, set.startsAt, tz, true);
-    let repeat = input.repeat === undefined ? old : input.repeat;
-    if (same(repeat, old)) repeat = old.count ? { ...old, count: left.length } : { ...old, until: dayOf(shift(left.at(-1)!), tz) };
+    const asked = settle(input.repeat === undefined ? old : input.repeat, given, tz, weekdayOf(slot, row.tz));
+    const unchanged = same(asked.repeat, old);
+    let repeat = turn(asked.repeat, old, slot, row.tz, given.startsAt, tz);
+    // Moved to another day, it repeats on that one from then on.
+    const set = unchanged ? given : asked.set;
+    const shift = repeat?.on ? monthlyShift(slot, row.tz, set.startsAt, tz, repeat.on) : shifter(row, slot, set.startsAt, tz, true);
+    if (unchanged && repeat) repeat = old.count ? { ...repeat, count: left.length } : old.until ? { ...repeat, until: dayOf(shift(left.at(-1)!), tz) } : repeat;
     const plan = ruleFor(repeat, set.startsAt, set.endsAt, tz);
     const ones = (await changedOnes(tx, row.id)).filter((o) => o.slot! >= slot);
     const stopped = await endBefore(tx, row, slot);
@@ -537,20 +613,64 @@ export function createEvents(core: Core, mail: Invitations) {
     return [...plain.map(whole), ...repeated];
   }
 
-  async function make(tx: Tx, s: Session, input: EventInput, /** Tells nobody here: whoever asks does that. */ quiet = false): Promise<EventRow> {
-    const set = clean(s, input);
-    const tz = validZone(input.tz);
+  async function make(tx: Tx, s: Session, input: EventInput, /** Tells nobody here: whoever asks does that. */ quiet = false, /** Before guests are told. */ then?: (e: EventRow) => Promise<unknown>): Promise<EventRow> {
+    const given = clean(s, input);
+    const tz = given.allDay ? "UTC" : validZone(input.tz);
     const calendarId = input.calendarId ?? null;
-    mustFit({ calendarId, ownerId: set.ownerId, allDay: false }, input);
+    mustFit({ calendarId, ownerId: given.ownerId, allDay: given.allDay }, input);
+    const { repeat, set } = settle(input.repeat ?? null, given, tz);
     const id = newId("evt");
-    if (calendarId && (await holdCalendar(tx, calendarId, s))?.ownerId !== s.user.id) throw new TeamError("not_found", "That calendar isn't connected.");
-    const [row] = await tx.insert(events).values({ id, workspaceId: s.workspaceId, createdBy: s.user.id, tz, uid: `${id.toLowerCase()}@docket`, ...(calendarId ? { calendarId, rev: 1 } : {}), ...set, ...ruleFor(input.repeat ?? null, set.startsAt, set.endsAt, tz) }).returning();
+    if (calendarId) {
+      const c = await holdCalendar(tx, calendarId, s);
+      if (c?.ownerId !== s.user.id) throw new TeamError("not_found", "That calendar isn't connected.");
+      if (c.readOnly) throw new TeamError("invalid", "Events can't be added to that calendar.");
+    }
+    const [row] = await tx.insert(events).values({ id, workspaceId: s.workspaceId, createdBy: s.user.id, tz, uid: `${id.toLowerCase()}@docket`, ...(calendarId ? { calendarId, rev: 1 } : {}), ...set, ...ruleFor(repeat, set.startsAt, set.endsAt, tz) }).returning();
     const told = await core.recordText(tx, s, { kind: "event", id }, set.body);
     await shareFiles(tx, s, row!, null, input.uploads);
     if (!quiet) await notifyChange(tx, s, row!, null, true, told);
+    await then?.(row!);
     await invite(tx, s, row!, [], null, input, { changed: false, moved: false });
     await core.emit(tx, s, "events", id, hears(row!));
     return row!;
+  }
+
+  function minutesOf(n: number | null): number | null {
+    if (n !== null && !(REMINDERS as readonly number[]).includes(n)) throw new TeamError("invalid", "Choose one of the times to be reminded.");
+    return n;
+  }
+
+  /** `wanted` can be worked out from the event as it is once nobody else can change it: the time that's meant, and its guests. */
+  async function change(tx: Tx, s: Session, id: string, wanted: EventInput | Revision, which: Which = {}): Promise<{ id: string; at: Date | null }> {
+    const { main, row } = await open(tx, s, id);
+    const had = await guestsOf(tx, main.id);
+    const asItIs = async () => {
+      if (row.seriesId || !main.rule) return row;
+      const slot = slotOf(main, which.at);
+      return (which.scope === "this" && (await changedOnes(tx, id)).find((o) => iso(o.slot!) === iso(slot))) || at(main, slot);
+    };
+    const input = typeof wanted === "function" ? wanted(await asItIs(), had) : wanted;
+    const set = clean(s, input, main);
+    if (set.allDay !== main.allDay && main.rule) throw new TeamError("invalid", "A repeating event can't be changed to all day, or back. Make a new one instead.");
+    mustFit({ ...main, ownerId: set.ownerId, allDay: set.allDay }, input, had);
+    mustBeAllowed(row, set);
+    if (set.ownerId !== main.ownerId && (row.seriesId || (main.rule && (which.scope ?? "all") !== "all"))) throw new TeamError("invalid", "Every time of a repeating event is seen by the same people. To change who sees it, choose to change all of them.");
+    const box = await boxFor(tx, s, main, had);
+    let now: EventRow;
+    let to: Date | null = null;
+    if (row.seriesId) now = await changeOne(tx, s, main, row.slot!, row, input, set, had, box);
+    else {
+      const slot = main.rule ? slotOf(main, which.at) : main.startsAt;
+      const scope = main.rule ? (which.scope ?? "all") : "all";
+      const one = scope === "this" ? (await changedOnes(tx, id)).find((o) => iso(o.slot!) === iso(slot)) : undefined;
+      if (scope === "this") now = await changeOne(tx, s, main, slot, one, input, set, had, box);
+      else if (scope === "following" && slot > slots(main)[0]!) now = await changeFollowing(tx, s, main, slot, input, set, had, box);
+      else now = await changeAll(tx, s, main, slot, input, set, had, box);
+      if (now.rule) to = slots(now, set.startsAt, set.startsAt)[0] ?? null;
+    }
+    await shareFiles(tx, s, now, main, input.uploads);
+    await core.emit(tx, s, "events", now.id, main.ownerId && now.ownerId ? [now.ownerId] : undefined);
+    return { id: now.id, at: to };
   }
 
   /** For the booking pages, which work for people without a session. Never hands out what an event is. */
@@ -559,26 +679,57 @@ export function createEvents(core: Core, mail: Invitations) {
      * When each of these people is taken: events they're in, events only they can see, and
      * everything in their connected calendars. An all-day event takes the whole day by `zoneOf` their clock.
      */
-    async busy(tx: Tx, workspaceId: string, people: string[], from: Date, to: Date, zoneOf: (id: string) => string): Promise<Map<string, Busy[]>> {
+    async busy(tx: Tx, workspaceId: string, people: string[], from: Date, to: Date, zoneOf: (id: string) => string, o: { /** Leaves this event out. */ except?: string | undefined; /** Only counts what everyone can see. */ openly?: ((id: string) => boolean) | undefined } = {}): Promise<Map<string, Busy[]>> {
       const out = new Map(people.map((p) => [p, [] as Busy[]]));
       for (const who of people) {
         const theirs = tx.select({ id: calendars.id }).from(calendars).where(eq(calendars.ownerId, who));
-        const which = and(eq(events.workspaceId, workspaceId), or(eq(events.ownerId, who), sql`${events.attendees} @> ${JSON.stringify([who])}::jsonb`, inArray(events.calendarId, theirs)));
+        const ignored = new Set((await tx.select({ id: calendars.id }).from(calendars).where(and(eq(calendars.ownerId, who), eq(calendars.busy, false)))).map((c) => c.id));
+        const said = new Map((await tx.select({ a: eventAnswers }).from(eventAnswers).innerJoin(events, eq(events.id, eventAnswers.eventId)).where(and(eq(events.workspaceId, workspaceId), eq(eventAnswers.userId, who)))).map(({ a }) => [a.eventId, a]));
+        const which = and(eq(events.workspaceId, workspaceId), o.except ? ne(events.id, o.except) : undefined, o.openly?.(who) ? isNull(events.ownerId) : undefined, or(eq(events.ownerId, who), sql`${events.attendees} @> ${JSON.stringify([who])}::jsonb`, inArray(events.calendarId, theirs)));
         // A repeating event someone was added to, or taken off, for one time: that time has its own row, and `spread` leaves it out of the rest.
-        for (const e of await spread(tx, which, new Date(from.getTime() - DAY), new Date(to.getTime() + DAY)))
+        for (const e of await spread(tx, which, new Date(from.getTime() - DAY), new Date(to.getTime() + DAY))) {
+          // What their own calendar says is free, or was declined there. Others in it may still be going.
+          if (e.remote?.free && e.createdBy === who) continue;
+          if ((e.calendarId && ignored.has(e.calendarId)) || answerOf(said.get(mainOf(e)), e, who) === "declined") continue;
           out.get(who)!.push(e.allDay ? { start: fromWallClock(e.startsAt.getTime(), zoneOf(who)), end: fromWallClock(e.endsAt.getTime(), zoneOf(who)) } : { start: e.startsAt.getTime(), end: e.endsAt.getTime() });
+        }
       }
       return out;
     },
     make,
+    change,
     sendingBox,
+    /** Calls off something booked, for its guest. It stays in the calendar, marked, so its people see what happened to it. */
+    async callOff(tx: Tx, s: ForGuest, id: string): Promise<EventRow> {
+      const { main } = await open(tx, s, id);
+      const had = await guestsOf(tx, id);
+      const box = await boxFor(tx, s, main, had);
+      const [now] = await tx.update(events).set({ title: `Cancelled: ${main.title}`.slice(0, LIMITS.title), mailboxId: null, ...next(main, false) }).where(eq(events.id, id)).returning();
+      if (box) await tell(tx, s, box, { ...main, sequence: now!.sequence }, had, "CANCEL", [main], false);
+      await tx.delete(eventGuests).where(eq(eventGuests.eventId, id));
+      await tx.delete(eventAnswers).where(eq(eventAnswers.eventId, id));
+      if (main.attendees.length) await tx.insert(eventAnswers).values(main.attendees.map((userId) => ({ eventId: id, userId, status: "declined" as const })));
+      await core.emit(tx, s, "events", id);
+      return now!;
+    },
   };
+
+  const FIRST_SETTINGS: CalendarSettings = { remind: DEFAULT_REMINDER, remindSynced: true, shareBusy: false, tz: "UTC" };
+  const LATE = 5 * 60_000;
 
   const service = {
     /** Everything overlapping `[from, to)`, each time of a repeating event on its own. */
     async between(session: Session | null, from: Date, to: Date): Promise<EventItem[]> {
       const s = core.allow(session, "viewer");
-      return (await spread(db, visible(s), from, to, 1000)).map((e) => redact(s, e)).sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime());
+      const own = new Map((await db.select().from(calendars).where(and(eq(calendars.workspaceId, s.workspaceId), eq(calendars.ownerId, s.user.id)))).map((c) => [c.id, c]));
+      const hidden = [...own.values()].filter((c) => !c.shown).map((c) => c.id);
+      const all = await spread(db, and(visible(s), hidden.length ? or(isNull(events.calendarId), notInArray(events.calendarId, hidden)) : undefined), from, to, 1000);
+      const ids = [...new Set(all.map(mainOf))];
+      const said = new Map((ids.length ? await db.select().from(eventAnswers).where(and(eq(eventAnswers.userId, s.user.id), inArray(eventAnswers.eventId, ids))) : []).map((a) => [a.eventId, a]));
+      const invited = new Set((ids.length ? await db.selectDistinct({ id: eventGuests.eventId }).from(eventGuests).where(inArray(eventGuests.eventId, ids)) : []).map((g) => g.id));
+      return all
+        .map((e) => ({ ...redact(s, e), outside: invited.has(mainOf(e)) || (e.createdBy === s.user.id && !!e.remote?.guests?.length), answer: e.createdBy === s.user.id && e.remote?.answer ? e.remote.answer : e.attendees.includes(s.user.id) ? answerOf(said.get(mainOf(e)), e, s.user.id) : null, colour: e.calendarId ? own.get(e.calendarId)?.colour : undefined }))
+        .sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime());
     },
 
     /** An event. For a repeating one, the time that starts at `when`, or the next one. */
@@ -602,12 +753,20 @@ export function createEvents(core: Core, mail: Invitations) {
       const [cal] = main!.calendarId ? await db.select().from(calendars).where(eq(calendars.id, main!.calendarId)) : [];
       const own = cal?.ownerId === s.user.id;
       const calendar: EventCalendar | null = cal
-        ? { name: PROVIDER_NAME[cal.provider], owner: core.nameOf(s, cal.ownerId)!, mine: own, address: own ? cal.address : null, url: own ? (row.remote?.url ?? null) : null, locked: !!row.remote?.locked, keepBody: !!row.remote?.keepBody, waiting: row.rev !== row.syncedRev, problem: own ? row.syncError : null }
+        ? { name: PROVIDER_NAME[cal.provider], owner: core.nameOf(s, cal.ownerId)!, mine: own, address: own ? cal.address : null, url: own ? (row.remote?.url ?? null) : null, locked: !!row.remote?.locked, keepBody: !!row.remote?.keepBody, repeats: own && !!row.remote?.series, answer: own ? (row.remote?.answer ?? null) : null, guests: own ? (row.remote?.guests ?? []) : [], waiting: row.rev !== row.syncedRev, problem: own ? row.syncError : null }
         : null;
       let box: MailboxRow | null = null;
       if (main!.mailboxId && guests.length) box = await mail.mustSeeBox(db, s, main!.mailboxId).catch(() => null);
+      const said = await db.select().from(eventAnswers).where(eq(eventAnswers.eventId, main!.id));
+      const people = event.attendees.map((id): PersonView => ({ id, name: core.nameOf(s, id)!, status: answerOf(said.find((a) => a.userId === id), event, id) }));
+      const [reminder] = await db.select().from(eventReminders).where(and(eq(eventReminders.eventId, main!.id), eq(eventReminders.userId, s.user.id)));
       return {
         event: redact(s, event),
+        people,
+        /** This person's own answer, if they're asked. */
+        answer: people.find((p) => p.id === s.user.id)?.status ?? null,
+        /** Minutes before, or null for none, if they chose something for this event. */
+        reminder: reminder ? { minutes: reminder.minutes } : null,
         /** The repeating event it's a time of, or is itself. */
         series: main!.rule ? { id: main!.id, tz: main!.tz, repeat: fromRule(main!.rule, main!.tz), text: describeRule(main!.rule, main!.startsAt, main!.tz) } : null,
         guests: guests.map((g): GuestView => ({ email: g.email, name: g.name, status: (event.at && g.slots[iso(event.at)]?.status) || g.status, problem: sent.find((m) => m.threadId === g.threadId && m.state === "failed")?.error ?? null, threadId: g.threadId && visible.has(`thread:${g.threadId}`) ? g.threadId : null })),
@@ -628,30 +787,117 @@ export function createEvents(core: Core, mail: Invitations) {
     /** Changes an event. Returns what to show next: for "following" that's a new event. */
     async update(session: Session | null, id: string, input: EventInput, which: Which = {}): Promise<{ id: string; at: Date | null }> {
       const s = core.allow(session, "editor");
-      return db.transaction(async (tx) => {
-        const { main, row } = await open(tx, s, id);
-        const set = clean(s, input, main);
-        const had = await guestsOf(tx, main.id);
-        mustFit({ ...main, ownerId: set.ownerId }, input, had);
-        mustBeAllowed(row, set);
-        if (set.ownerId !== main.ownerId && (row.seriesId || (main.rule && (which.scope ?? "all") !== "all"))) throw new TeamError("invalid", "Every time of a repeating event is seen by the same people. To change who sees it, choose to change all of them.");
-        const box = await boxFor(tx, s, main, had);
-        let now: EventRow;
-        let to: Date | null = null;
-        if (row.seriesId) now = await changeOne(tx, s, main, row.slot!, row, input, set, had, box);
-        else {
-          const slot = main.rule ? slotOf(main, which.at) : main.startsAt;
-          const scope = main.rule ? (which.scope ?? "all") : "all";
-          const one = scope === "this" ? (await changedOnes(tx, id)).find((o) => iso(o.slot!) === iso(slot)) : undefined;
-          if (scope === "this") now = await changeOne(tx, s, main, slot, one, input, set, had, box);
-          else if (scope === "following" && slot > slots(main)[0]!) now = await changeFollowing(tx, s, main, slot, input, set, had, box);
-          else now = await changeAll(tx, s, main, slot, input, set, had, box);
-          if (now.rule) to = slots(now, set.startsAt, set.startsAt)[0] ?? null;
-        }
-        await shareFiles(tx, s, now, main, input.uploads);
-        await core.emit(tx, s, "events", now.id, main.ownerId && now.ownerId ? [now.ownerId] : undefined);
-        return { id: now.id, at: to };
+      return db.transaction((tx) => change(tx, s, id, input, which));
+    },
+
+    /** Changes an event by what it is at that moment, so nothing saved in between is lost. */
+    async revise(session: Session | null, id: string, revision: Revision, which: Which = {}): Promise<{ id: string; at: Date | null }> {
+      const s = core.allow(session, "editor");
+      return db.transaction((tx) => change(tx, s, id, revision, which));
+    },
+
+    /** Gives an event another time and leaves the rest as it is. */
+    async move(session: Session | null, id: string, to: { startsAt: Date; endsAt: Date }, which: Which = {}): Promise<{ id: string; at: Date | null }> {
+      const s = core.allow(session, "editor");
+      return db.transaction((tx) => change(tx, s, id, (e) => ({ title: e.title, body: e.body, location: e.location, attendees: e.attendees, ...to }), which));
+    },
+
+    /** Says whether this person is coming. For a repeating event, to one time of it or to all. */
+    async answer(session: Session | null, id: string, status: string, which: { at?: Date | undefined; all?: boolean | undefined } = {}): Promise<void> {
+      const s = core.allow(session, "viewer");
+      if (!isAnswer(status)) throw new TeamError("invalid", "Answer yes, no or maybe.");
+      const said: Answer = status;
+      await db.transaction(async (tx) => {
+        const [found] = await tx.select().from(events).where(mine(s, id));
+        if (!found) throw notFound();
+        // Held, so a change of time can't slip in between.
+        const [main] = await tx.select().from(events).where(eq(events.id, mainOf(found))).for("update");
+        const [row] = await tx.select().from(events).where(mine(s, id));
+        if (!main || !row) throw notFound();
+        if (!row.attendees.includes(s.user.id)) throw new TeamError("invalid", "You aren't asked to this event.");
+        const [had] = await tx.select().from(eventAnswers).where(and(eq(eventAnswers.eventId, main.id), eq(eventAnswers.userId, s.user.id)));
+        const slot = row.slot ?? (main.rule && !which.all ? slotOf(main, which.at) : null);
+        const key = slot && !which.all ? iso(slot) : null;
+        const first: GuestStatus = main.createdBy === s.user.id ? "accepted" : "asked";
+        const before = (key && had?.slots[key]) || had?.status || first;
+        const set = key ? { status: had?.status ?? first, slots: { ...had?.slots, [key]: said } } : { status: said, slots: {} };
+        await tx.insert(eventAnswers).values({ eventId: main.id, userId: s.user.id, ...set }).onConflictDoUpdate({ target: [eventAnswers.eventId, eventAnswers.userId], set });
+        // From nobody, so it reads as an answer rather than as something they did to the event.
+        if (before !== said && main.createdBy !== s.user.id) await core.notify(tx, { workspaceId: s.workspaceId }, main.createdBy, "answered", { kind: "event", id: row.id }, `${s.user.name} ${ANSWERS[said]}: ${row.title}`);
+        await core.emit(tx, s, "events", main.id, hears(main));
       });
+    },
+
+    // ---- Settings and reminders
+
+    async settings(session: Session | null): Promise<CalendarSettings> {
+      const s = core.allow(session, "viewer");
+      const [p] = await db.select().from(calendarPrefs).where(and(eq(calendarPrefs.workspaceId, s.workspaceId), eq(calendarPrefs.userId, s.user.id)));
+      return p ? { remind: p.remind, remindSynced: p.remindSynced, shareBusy: p.shareBusy, tz: p.tz } : { ...FIRST_SETTINGS, tz: "" };
+    },
+    async saveSettings(session: Session | null, input: CalendarSettings): Promise<void> {
+      const s = core.allow(session, "viewer");
+      const set = { remind: minutesOf(input.remind), remindSynced: input.remindSynced, shareBusy: input.shareBusy, tz: validZone(input.tz) };
+      await db.insert(calendarPrefs).values({ workspaceId: s.workspaceId, userId: s.user.id, ...set }).onConflictDoUpdate({ target: [calendarPrefs.workspaceId, calendarPrefs.userId], set });
+    },
+    /** This person's own reminder for one event and all its times. Undefined goes back to their usual one. */
+    async setReminder(session: Session | null, id: string, minutes: number | null | undefined): Promise<void> {
+      const s = core.allow(session, "viewer");
+      const [e] = await db.select().from(events).where(mine(s, id));
+      if (!e) throw notFound();
+      const key = { eventId: mainOf(e), userId: s.user.id };
+      if (minutes === undefined) await db.delete(eventReminders).where(and(eq(eventReminders.eventId, key.eventId), eq(eventReminders.userId, key.userId)));
+      else await db.insert(eventReminders).values({ ...key, minutes: minutesOf(minutes) }).onConflictDoUpdate({ target: [eventReminders.eventId, eventReminders.userId], set: { minutes: minutesOf(minutes) } });
+    },
+
+    /**
+     * Worker: reminds people of what's about to start, once each. Those who come to an event are reminded,
+     * or whoever made it when it names nobody. Not of all-day events, which have no time to be ready for.
+     */
+    async remind(now = new Date()): Promise<number> {
+      await db.delete(remindersGiven).where(lt(remindersGiven.clearAt, now));
+      // A worker that was away a moment still reminds of what has only just begun.
+      const soon = (await spread(db, eq(events.allDay, false), new Date(now.getTime() - LATE), new Date(now.getTime() + Math.max(...REMINDERS) * 60_000 + 60_000))).filter((e) => e.startsAt.getTime() > now.getTime() - LATE);
+      if (!soon.length) return 0;
+      const ids = [...new Set(soon.map(mainOf))];
+      const [prefs, chosen, said, zones, cals, off] = await Promise.all([
+        db.select().from(calendarPrefs),
+        db.select().from(eventReminders).where(inArray(eventReminders.eventId, ids)),
+        db.select().from(eventAnswers).where(inArray(eventAnswers.eventId, ids)),
+        db.select({ workspaceId: noticeSettings.workspaceId, userId: noticeSettings.userId, tz: noticeSettings.tz }).from(noticeSettings),
+        db.select({ id: calendars.id, ownerId: calendars.ownerId, busy: calendars.busy }).from(calendars),
+        db.select({ id: bookings.eventId }).from(bookings).where(and(inArray(bookings.eventId, ids), isNotNull(bookings.cancelledAt))),
+      ]);
+      const cancelled = new Set(off.map((b) => b.id));
+      const key = (a: string, b: string) => `${a} ${b}`;
+      const prefsOf = new Map(prefs.map((p) => [key(p.workspaceId, p.userId), p]));
+      const zoneOf = new Map(zones.map((z) => [key(z.workspaceId, z.userId), z.tz]));
+      const chosenBy = new Map(chosen.map((c) => [key(c.eventId, c.userId), c]));
+      const saidBy = new Map(said.map((a) => [key(a.eventId, a.userId), a]));
+      let given = 0;
+      for (const e of soon) {
+        if (cancelled.has(mainOf(e))) continue;
+        const cal = cals.find((c) => c.id === e.calendarId);
+        for (const who of e.attendees.length ? e.attendees : [e.ownerId ?? e.createdBy]) {
+          const p = prefsOf.get(key(e.workspaceId, who)) ?? { ...FIRST_SETTINGS, tz: null };
+          const own = chosenBy.get(key(mainOf(e), who));
+          const theirs = cal?.ownerId === who;
+          if (!own && theirs && (!p.remindSynced || !cal.busy || e.remote?.free)) continue;
+          const minutes = own ? own.minutes : p.remind;
+          if (minutes === null || e.startsAt.getTime() - minutes * 60_000 > now.getTime()) continue;
+          if (answerOf(saidBy.get(key(mainOf(e), who)), e, who) === "declined" || (theirs && e.remote?.answer === "declined")) continue;
+          given += await db.transaction(async (tx) => {
+            // By the event it's a time of: a time that gets its own title is still the same one.
+            const [first] = await tx.insert(remindersGiven).values({ eventId: mainOf(e), userId: who, startsAt: e.startsAt, clearAt: new Date(e.startsAt.getTime() + DAY) }).onConflictDoNothing().returning({ id: remindersGiven.eventId });
+            if (!first) return 0;
+            const tz = p.tz ?? zoneOf.get(key(e.workspaceId, who)) ?? e.tz;
+            const time = new Intl.DateTimeFormat("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit", timeZone: tz }).format(e.startsAt);
+            await core.notify(tx, { workspaceId: e.workspaceId }, who, "reminder", { kind: "event", id: e.id }, `${time} (${tz.replaceAll("_", " ")})${e.location ? `, ${e.location}` : ""}`);
+            return 1;
+          });
+        }
+      }
+      return given;
     },
 
     /** Deletes an event, or some of its times, and tells its guests. */

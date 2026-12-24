@@ -9,7 +9,8 @@ import { PROVIDERS, type Provider } from "@platform/llm/model";
 import { sql, type SQL } from "drizzle-orm";
 import { bigint, boolean, check, customType, date, foreignKey, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, type AnyPgColumn } from "drizzle-orm/pg-core";
 import type { PullChecks, PullState } from "../../model";
-import type { BookingMode, WeekHours } from "../../booking";
+import type { BookingMode, BookingQuestion, SpecialHours, WeekHours } from "../../booking";
+import { DEFAULT_REMINDER, type CalendarColour } from "../../calendar";
 import { CONTACT_STAGES, TASK_STATUSES } from "../../model";
 import { NOTIFICATION_TYPES, type NoticeKind, type NotificationType } from "../../notices";
 import type { TaskView } from "../../tasks";
@@ -682,6 +683,14 @@ export interface RemoteEvent extends EventFields {
   locked: boolean;
   /** Changing the details from here would lose something, such as the link to join. */
   keepBody: boolean;
+  /** It doesn't take its owner's time: it's shown as free there, or they've declined it. */
+  free?: boolean | undefined;
+  /** Its owner's own answer, when someone else invited them. */
+  answer?: GuestStatus | undefined;
+  /** Everyone else invited there. */
+  guests?: { email: string; name: string; status: GuestStatus }[] | undefined;
+  /** What that calendar calls the repeating event it's a time of. */
+  series?: string | undefined;
   /** Its page in that calendar. */
   url: string | null;
   /** Google's name for this version, so a change made there meanwhile isn't overwritten. */
@@ -702,6 +711,21 @@ export const calendars = pgTable(
     ownerId: text("owner_id").notNull(),
     provider: text("provider").$type<OAuthProviderId>().notNull(),
     address: text("address").notNull(),
+    /** For another calendar in an account: the account's main one, which holds the sign-in. */
+    accountId: text("account_id").references((): AnyPgColumn => calendars.id, { onDelete: "cascade" }),
+    /** What the provider calls it, and what its owner does. Empty for an account's main one. */
+    remoteId: text("remote_id").notNull().default(""),
+    title: text("title").notNull().default(""),
+    /** Events in it can't be changed from here. */
+    readOnly: boolean("read_only").notNull().default(false),
+    /** One of CALENDAR_COLOURS. */
+    colour: text("colour").$type<CalendarColour>().notNull().default("grey"),
+    /** Whether its owner sees it in their calendar here. */
+    shown: boolean("shown").notNull().default(true),
+    /** Whether what's in it takes their time. */
+    busy: boolean("busy").notNull().default(true),
+    /** Whether what people book with them is copied to it. */
+    takesBookings: boolean("takes_bookings").notNull().default(false),
     /** The refresh token and a short-lived access token, encrypted with MAIL_SECRET. */
     secret: text("secret").notNull(),
     accessSecret: text("access_secret"),
@@ -720,7 +744,23 @@ export const calendars = pgTable(
     heldUntil: at("held_until"),
     createdAt: created(),
   },
-  (t) => [uniqueIndex("team_calendars_address_key").on(t.workspaceId, t.ownerId, t.provider, t.address)],
+  (t) => [uniqueIndex("team_calendars_address_key").on(t.workspaceId, t.ownerId, t.provider, t.address, t.remoteId)],
+);
+
+/** Bookings copied to a host's connected calendar. One way: the booking here is what counts. */
+export const eventCopies = pgTable(
+  "team_event_copies",
+  {
+    /** Kept when the event goes, until the copy has gone too. */
+    eventId: text("event_id").notNull(),
+    calendarId: text("calendar_id").notNull().references(() => calendars.id, { onDelete: "cascade" }),
+    externalId: text("external_id"),
+    /** What was sent last. */
+    fields: jsonb("fields").$type<EventFields>().notNull(),
+    /** Its owner deleted it there, or it was refused. It isn't sent again. */
+    gone: boolean("gone").notNull().default(false),
+  },
+  (t) => [primaryKey({ columns: [t.eventId, t.calendarId] }), index("team_event_copies_calendar_idx").on(t.calendarId, t.externalId)],
 );
 
 /** Events deleted here that still have to be deleted in the calendar they came from. */
@@ -803,7 +843,60 @@ export const events = pgTable(
 export const GUEST_STATUSES = ["asked", "accepted", "tentative", "declined"] as const;
 export type GuestStatus = (typeof GUEST_STATUSES)[number];
 
-/** People outside the workspace, invited by mail to an event and all its times. */
+/** What people here said about coming to an event and all its times. No row until they answer. */
+export const eventAnswers = pgTable(
+  "team_event_answers",
+  {
+    eventId: text("event_id").notNull().references(() => events.id, { onDelete: "cascade" }),
+    userId: text("user_id").notNull(),
+    status: text("status", { enum: GUEST_STATUSES }).notNull(),
+    /** Answers for single times of a repeating event, by when the time was going to start. */
+    slots: jsonb("slots").$type<Record<string, GuestStatus>>().notNull().default({}),
+  },
+  (t) => [primaryKey({ columns: [t.eventId, t.userId] })],
+);
+
+/** How someone uses the calendar. No row means as it comes. */
+export const calendarPrefs = pgTable(
+  "team_calendar_prefs",
+  {
+    workspaceId: workspace(),
+    userId: text("user_id").notNull(),
+    /** Minutes before an event to be reminded. Null for not at all. */
+    remind: integer("remind").default(DEFAULT_REMINDER),
+    /** Also about events from connected calendars, which may remind them already. */
+    remindSynced: boolean("remind_synced").notNull().default(true),
+    /** Whether colleagues can see when events only they can see take their time. Never what they are. */
+    shareBusy: boolean("share_busy").notNull().default(false),
+    tz: text("tz").notNull().default("UTC"),
+  },
+  (t) => [primaryKey({ columns: [t.workspaceId, t.userId] })],
+);
+
+/** A reminder someone chose for one event, in place of their usual one. */
+export const eventReminders = pgTable(
+  "team_event_reminders",
+  {
+    eventId: text("event_id").notNull().references(() => events.id, { onDelete: "cascade" }),
+    userId: text("user_id").notNull(),
+    /** Null for none. */
+    minutes: integer("minutes"),
+  },
+  (t) => [primaryKey({ columns: [t.eventId, t.userId] })],
+);
+
+/** Reminders given, so each is given once. Cleared when the event is over. */
+export const remindersGiven = pgTable(
+  "team_reminders_given",
+  {
+    eventId: text("event_id").notNull().references(() => events.id, { onDelete: "cascade" }),
+    userId: text("user_id").notNull(),
+    startsAt: at("starts_at").notNull(),
+    clearAt: at("clear_at").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.eventId, t.userId, t.startsAt] }), index("team_reminders_given_clear_idx").on(t.clearAt)],
+);
+
 /** When someone can be booked by people outside. Nobody can be until they've set this themselves. */
 export const availability = pgTable(
   "team_availability",
@@ -815,6 +908,8 @@ export const availability = pgTable(
     bufferBefore: integer("buffer_before").notNull().default(0),
     bufferAfter: integer("buffer_after").notNull().default(0),
     noticeHours: integer("notice_hours").notNull().default(24),
+    /** Days with hours of their own. None at all is a day off. */
+    special: jsonb("special").$type<SpecialHours>().notNull().default({}),
     updatedAt: at("updated_at").notNull().defaultNow(),
   },
   (t) => [primaryKey({ columns: [t.workspaceId, t.userId] })],
@@ -841,6 +936,10 @@ export const bookingPages = pgTable(
     tz: text("tz").notNull(),
     mailboxId: text("mailbox_id").references(() => mailboxes.id, { onDelete: "set null" }),
     isOpen: boolean("is_open").notNull().default(true),
+    /** Bookings taken for one day, at most. */
+    perDay: integer("per_day"),
+    /** What guests are asked besides their name and address. */
+    questions: jsonb("questions").$type<BookingQuestion[]>().notNull().default([]),
     createdAt: created(),
   },
   (t) => [uniqueIndex("team_booking_pages_slug_key").on(t.slug), index("team_booking_pages_workspace_idx").on(t.workspaceId)],
@@ -856,11 +955,22 @@ export const bookings = pgTable(
     hostId: text("host_id"),
     /** What the guest wrote. It isn't in the event's text, which is mailed out. */
     note: text("note").notNull().default(""),
+    answers: jsonb("answers").$type<{ question: string; answer: string }[]>().notNull().default([]),
+    /** Whose booking it is. Others may be invited to the event later. */
+    email: text("email").notNull().default(""),
+    name: text("name").notNull().default(""),
+    /** When the guest called it off. The event stays, so its people see that it's off. */
+    cancelledAt: at("cancelled_at"),
+    /** In the link the guest can move or cancel it with. Only ever shown to them. */
+    token: text("token"),
+    /** The guest didn't turn up. */
+    missed: boolean("missed").notNull().default(false),
     createdAt: created(),
   },
-  (t) => [index("team_bookings_page_idx").on(t.pageId, t.createdAt)],
+  (t) => [index("team_bookings_page_idx").on(t.pageId, t.createdAt), uniqueIndex("team_bookings_token_key").on(t.token)],
 );
 
+/** People outside the workspace, invited by mail to an event and all its times. */
 export const eventGuests = pgTable(
   "team_event_guests",
   {
@@ -1159,6 +1269,10 @@ export type PullRow = typeof pulls.$inferSelect;
 export type AvailabilityRow = typeof availability.$inferSelect;
 export type BookingPageRow = typeof bookingPages.$inferSelect;
 export type EventGuestRow = typeof eventGuests.$inferSelect;
+export type EventAnswerRow = typeof eventAnswers.$inferSelect;
+export type CalendarPrefsRow = typeof calendarPrefs.$inferSelect;
+export type EventCopyRow = typeof eventCopies.$inferSelect;
+export type BookingRow = typeof bookings.$inferSelect;
 export type DatabaseRow = typeof databases.$inferSelect;
 export type TableRow = typeof tableRows.$inferSelect;
 export type TableViewRow = typeof tableViews.$inferSelect;

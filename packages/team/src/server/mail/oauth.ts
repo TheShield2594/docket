@@ -63,7 +63,7 @@ function provider(id: OAuthProviderId, client: OAuthClient, purpose: OAuthPurpos
       name: "Google",
       authorize: "https://accounts.google.com/o/oauth2/v2/auth",
       token: "https://oauth2.googleapis.com/token",
-      scope: `openid email ${calendar ? "https://www.googleapis.com/auth/calendar.events" : "https://mail.google.com/"}`,
+      scope: `openid email ${calendar ? "https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.calendarlist.readonly" : "https://mail.google.com/"}`,
       params: { access_type: "offline", prompt: "consent" },
       servers: { imap: { host: "imap.gmail.com", port: 993, secure: true }, smtp: { host: "smtp.gmail.com", port: 465, secure: true } },
     };

@@ -77,8 +77,11 @@ you've done this:
 
 1. Add a second redirect URI to each app: `https://<your platform>/api/calendar/oauth/callback`.
 2. **Google:** turn on the **Google Calendar API** in the project, and add the scope
-   `https://www.googleapis.com/auth/calendar.events`. Check in the console whether Google
-   wants to review your app for it.
+   `https://www.googleapis.com/auth/calendar.events`, and
+   `https://www.googleapis.com/auth/calendar.calendarlist.readonly` to list someone's other
+   calendars. Check in the console whether Google wants to review your app for them.
+   Calendars connected before the second one was added keep working. Their owners only need
+   "Connect again" to add other calendars.
 3. **Microsoft:** add the delegated Microsoft Graph permission `Calendars.ReadWrite`.
 4. Set `CALENDAR_PROVIDERS` to `google`, `microsoft` or `google,microsoft`, for both the
    web app and the worker, and restart them. The worker does the syncing.

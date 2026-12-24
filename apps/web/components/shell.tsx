@@ -135,6 +135,7 @@ export function Live() {
 const GO: Record<string, [string, string]> = { i: ["/inbox", "Inbox"], m: ["/mail", "Mail"], t: ["/tasks", "Tasks"], n: ["/notes", "Notes"], f: ["/files", "Files"], c: ["/chat", "Chat"], a: ["/calendar", "Calendar"], p: ["/contacts", "Contacts"], b: ["/databases", "Databases"], d: ["/docket/responses", "Docket"] };
 const CREATE: Record<string, [string, string]> = { t: ["/tasks/new", "New task"], n: ["/notes?new=1", "New note"], m: ["/mail/new", "New mail"], e: ["/calendar/new", "New event"], p: ["/contacts?new=1", "New contact"] };
 const LIST: [string, string][] = [["j", "Next row"], ["k", "Previous row"], ["o", "Open"], ["e", "Done, or archive"], ["r", "Reply"], ["f", "Forward"], ["u", "Back to the list"]];
+const CALENDAR: [string, string][] = [["d", "Day"], ["y", "3 days"], ["w", "Week"], ["m", "Month"], ["a", "Agenda"], ["t", "Today"], ["p", "Earlier"], ["n", "Later"]];
 
 type Item = { key: string; title: string; detail?: string | undefined; kind: string; href: string; done?: boolean | undefined };
 
@@ -321,6 +322,18 @@ export function Commands() {
               </div>
             ))}
           </dl>
+          {path === "/calendar" && (
+            <dl aria-label="In the calendar">
+              {CALENDAR.map(([k, what]) => (
+                <div key={k}>
+                  <dt>
+                    <kbd>{k}</kbd>
+                  </dt>
+                  <dd>{what}</dd>
+                </div>
+              ))}
+            </dl>
+          )}
         </div>
         <label className="check">
           <input

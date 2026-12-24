@@ -8,6 +8,7 @@ import { savePage } from "./actions";
 
 /** Makes a booking page, or changes one. */
 export function PageForm({ page, me, people, boxes, tz }: { page?: BookingPageView; me: string; /** Those who have set their hours, or are on the page already. */ people: { id: string; name: string }[]; boxes: { id: string; address: string }[]; tz: string }) {
+  const [questions, setQuestions] = useState(() => (page?.questions ?? []).map((q, key) => ({ ...q, key })));
   const [mode, setMode] = useState<BookingMode>(page?.mode ?? "one");
   return (
     <ActionForm action={savePage.bind(null, page?.id ?? null)} className="fields">
@@ -40,6 +41,10 @@ export function PageForm({ page, me, people, boxes, tz }: { page?: BookingPageVi
           <input name="daysAhead" type="number" min={1} max={BOOKING_LIMITS.daysAhead} required defaultValue={page?.daysAhead ?? 60} />
         </label>
         <label>
+          Most in a day
+          <input name="perDay" type="number" min={1} max={BOOKING_LIMITS.perDay} defaultValue={page?.perDay ?? ""} placeholder="Any number" />
+        </label>
+        <label>
           Send invitations from
           <select name="mailbox" required defaultValue={page?.mailboxId ?? boxes[0]?.id}>
             {boxes.map((b) => (
@@ -70,6 +75,25 @@ export function PageForm({ page, me, people, boxes, tz }: { page?: BookingPageVi
           ))}
         </fieldset>
       )}
+      <fieldset>
+        <legend>Questions to ask, besides name, email address and a note</legend>
+        {questions.map((q, i) => (
+          <div key={q.key} className="inline question">
+            <input name="question" aria-label={`Question ${i + 1}`} maxLength={BOOKING_LIMITS.question} defaultValue={q.question} placeholder="What would you like to talk about?" autoComplete="off" />
+            <label className="check">
+              <input type="checkbox" name="needed" value={i} defaultChecked={q.needed} /> Must be answered
+            </label>
+            <button type="button" className="quiet" aria-label={`Remove question ${i + 1}`} onClick={() => setQuestions(questions.filter((x) => x !== q))}>
+              Remove
+            </button>
+          </div>
+        ))}
+        {questions.length < BOOKING_LIMITS.questions && (
+          <button type="button" className="quiet" onClick={() => setQuestions([...questions, { question: "", needed: false, key: Math.max(-1, ...questions.map((q) => q.key)) + 1 }])}>
+            Add a question
+          </button>
+        )}
+      </fieldset>
       <button>{page ? "Save" : "Make the page"}</button>
     </ActionForm>
   );

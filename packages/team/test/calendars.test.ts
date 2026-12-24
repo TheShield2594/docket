@@ -18,6 +18,8 @@ interface Entry {
   /** Goes up with every change, so "what changed since" can be answered. */
   seq: number;
   extra: Record<string, unknown>;
+  /** Which calendar of the account it's in. Empty for the main one. */
+  cal: string;
 }
 const site = {
   entries: new Map<string, Entry>(),
@@ -26,37 +28,43 @@ const site = {
   address: "maria@cal.test",
   access: "",
   withdrawn: false,
+  /** Whether they let us see their list of calendars. */
+  listed: true,
   calls: [] as { method: string; url: URL; body: Record<string, any> }[],
   /** Answers the next matching request differently. "lost" does as asked, but the answer never arrives. */
   next: [] as { method: string; answer: "lost" | Response | (() => unknown) }[],
 };
 const touch = (e: Entry, c: Partial<Entry> = {}) => Object.assign(e, c, { seq: ++site.seq });
 function put(c: Partial<Entry> & { title: string; start: string }): Entry {
-  const e: Entry = { id: `ext${++site.n}`, body: "", location: "", end: new Date(Date.parse(c.start) + 3_600_000).toISOString(), allDay: false, deleted: false, seq: 0, extra: {}, ...c };
+  const e: Entry = { id: `ext${++site.n}`, body: "", location: "", end: new Date(Date.parse(c.start) + 3_600_000).toISOString(), allDay: false, deleted: false, seq: 0, extra: {}, cal: "", ...c };
   site.entries.set(e.id, e);
   return touch(e);
 }
 const fail = (status: number, error: object = {}, headers = {}) => Response.json({ error }, { status, headers });
 
+const lists = [{ id: "team@group.test", name: "Team" }, { id: "holidays@group.test", name: "Holidays" }];
 const google = {
   show: (e: Entry) => (e.deleted ? { id: e.id, status: "cancelled" } : { id: e.id, etag: `"${e.seq}"`, status: "confirmed", summary: e.title, description: e.body, location: e.location, htmlLink: `https://www.google.com/calendar/event?eid=${e.id}`, organizer: { self: true }, start: e.allDay ? { date: e.start.slice(0, 10) } : { dateTime: e.start }, end: e.allDay ? { date: e.end.slice(0, 10) } : { dateTime: e.end }, ...e.extra }),
-  read: (b: any): Partial<Entry> => ({
+  read: (b: any, e?: Entry): Partial<Entry> => ({
     ...("summary" in b ? { title: b.summary } : {}),
     ...("description" in b ? { body: b.description } : {}),
     ...("location" in b ? { location: b.location } : {}),
     ...(b.start ? { allDay: !!b.start.date, start: b.start.date ? `${b.start.date}T00:00:00.000Z` : b.start.dateTime, end: b.end.date ? `${b.end.date}T00:00:00.000Z` : b.end.dateTime } : {}),
+    ...(b.attendees ? { extra: { ...e?.extra, attendees: b.attendees } } : {}),
   }),
   answer(method: string, url: URL, body: any, match?: string | null): Response {
+    if (url.pathname.endsWith("/calendarList")) return site.listed ? Response.json({ items: [{ id: site.address, primary: true, accessRole: "owner" }, ...lists.map((l, i) => ({ id: l.id, summary: l.name, accessRole: i ? "reader" : "owner" }))] }) : fail(403, { errors: [{ reason: "insufficientPermissions" }] });
     const id = url.pathname.split("/events")[1]?.slice(1);
     const q = url.searchParams;
+    const cal = decodeURIComponent(/calendars\/([^/]+)\//.exec(url.pathname)![1]!).replace("primary", "");
     if (!id && method === "POST") {
       if (site.entries.has(body.id)) return fail(409, { errors: [{ reason: "duplicate" }] });
-      return Response.json(this.show(put({ title: "", start: "2000-01-01T00:00:00Z", ...this.read(body), id: body.id })));
+      return Response.json(this.show(put({ title: "", start: "2000-01-01T00:00:00Z", ...this.read(body), id: body.id, cal })));
     }
     if (!id) {
       if (q.get("syncToken") && q.get("timeMin")) return fail(400);
       const [since, page] = [Number(q.get("syncToken") ?? -1), Number(q.get("pageToken") ?? 0)];
-      const all = [...site.entries.values()].filter((e) => e.seq > since && (since >= 0 || (!e.deleted && e.end > q.get("timeMin")! && e.start < q.get("timeMax")!)));
+      const all = [...site.entries.values()].filter((e) => e.cal === cal && !e.extra.recurrence && e.seq > since && (since >= 0 || (!e.deleted && e.end > q.get("timeMin")! && e.start < q.get("timeMax")!)));
       // Two to a page, so there's more than one.
       const more = all.length > page + 2;
       return Response.json({ items: all.slice(page, page + 2).map((e) => this.show(e)), ...(more ? { nextPageToken: String(page + 2) } : { nextSyncToken: String(site.seq) }) });
@@ -67,31 +75,39 @@ const google = {
     if (e.deleted) return fail(410);
     if (method === "DELETE") return touch(e, { deleted: true }), new Response(null, { status: 204 });
     if (match && match !== `"${e.seq}"`) return fail(412);
-    return Response.json(this.show(touch(e, this.read(body))));
+    return Response.json(this.show(touch(e, this.read(body, e))));
   },
 };
 const plain = (iso: string) => ({ dateTime: iso.replace("Z", "0000"), timeZone: "UTC" });
 const microsoft = {
   show: (e: Entry) => (e.deleted ? { id: e.id, "@removed": { reason: "deleted" } } : { id: e.id, type: "singleInstance", subject: e.title, body: { contentType: "html", content: `<html><body><div>${e.body.replaceAll("\n", "<br>")}</div></body></html>` }, location: { displayName: e.location }, isAllDay: e.allDay, isOrganizer: true, webLink: `https://outlook.live.com/${e.id}`, start: plain(e.start), end: plain(e.end), ...e.extra }),
-  read: (b: any): Partial<Entry> => ({
+  read: (b: any, e?: Entry): Partial<Entry> => ({
     ...("subject" in b ? { title: b.subject } : {}),
     ...(b.body ? { body: b.body.content } : {}),
     ...(b.location ? { location: b.location.displayName } : {}),
-    ...(b.start ? { allDay: b.isAllDay, start: `${b.start.dateTime}Z`, end: `${b.end.dateTime}Z` } : {}),
+    ...(b.start ? { allDay: !!b.isAllDay, start: `${b.start.dateTime}Z`, end: `${b.end.dateTime}Z` } : {}),
+    ...(b.attendees ? { extra: { ...e?.extra, attendees: b.attendees } } : {}),
   }),
   answer(method: string, url: URL, body: any): Response {
     const q = url.searchParams;
+    if (url.pathname.endsWith("/me/calendars")) return Response.json({ value: [{ id: "main", isDefaultCalendar: true, canEdit: true }, ...lists.map((l, i) => ({ id: l.id, name: l.name, canEdit: !i }))] });
+    const cal = decodeURIComponent(/me\/calendars\/([^/]+)\//.exec(url.pathname)?.[1] ?? "");
     if (url.pathname.endsWith("/calendarView/delta")) {
       const since = Number(q.get("$deltatoken") ?? -1);
       const page = Number(q.get("$skiptoken") ?? 0);
-      const all = [...site.entries.values()].filter((e) => e.seq > since && (since >= 0 || !e.deleted));
+      const all = [...site.entries.values()].filter((e) => e.cal === cal && !e.extra.recurrence && e.seq > since && (since >= 0 || !e.deleted));
       const at = (x: object) => `${url.origin}${url.pathname}?${new URLSearchParams(x as Record<string, string>)}`;
       return Response.json({ value: all.slice(page, page + 2).map((e) => this.show(e)), ...(all.length > page + 2 ? { "@odata.nextLink": at({ $skiptoken: String(page + 2), $deltatoken: String(since) }) } : { "@odata.deltaLink": at({ $deltatoken: String(site.seq) }) }) });
     }
-    const id = url.pathname.split("/events")[1]?.slice(1);
+    const [id, verb] = (url.pathname.split("/events")[1]?.slice(1) ?? "").split("/");
+    if (id && verb) {
+      const said = { accept: "accepted", tentativelyAccept: "tentativelyAccepted", decline: "declined" }[verb];
+      touch(site.entries.get(id)!, { extra: { ...site.entries.get(id)!.extra, responseStatus: { response: said } } });
+      return new Response(null, { status: 202 });
+    }
     if (!id && method === "POST") {
       const key = body.singleValueExtendedProperties[0].value;
-      return Response.json(this.show(put({ title: "", start: "2000-01-01T00:00:00Z", ...this.read(body), key })));
+      return Response.json(this.show(put({ title: "", start: "2000-01-01T00:00:00Z", ...this.read(body), key, cal })));
     }
     if (!id) {
       const key = /ep\/value eq '(\w+)'/.exec(q.get("$filter") ?? "")?.[1];
@@ -101,7 +117,7 @@ const microsoft = {
     if (!e || e.deleted) return fail(404, { code: "ErrorItemNotFound" });
     if (method === "GET") return Response.json(this.show(e));
     if (method === "DELETE") return touch(e, { deleted: true }), new Response(null, { status: 204 });
-    return Response.json(this.show(touch(e, this.read(body))));
+    return Response.json(this.show(touch(e, this.read(body, e))));
   },
 };
 
@@ -172,7 +188,7 @@ describe.skipIf(!h).each(["google", "microsoft"] as const)("a connected %s calen
   it("asks only for the calendar, and keeps tokens encrypted", async () => {
     const { url } = await team.calendars.startSignIn(maria, { provider });
     const scope = new URL(url).searchParams.get("scope")!;
-    expect(scope).toMatch(provider === "google" ? /auth\/calendar\.events$/ : /Calendars\.ReadWrite$/);
+    expect(scope).toMatch(provider === "google" ? /auth\/calendar\.events https:\/\/www\.googleapis\.com\/auth\/calendar\.calendarlist\.readonly$/ : /Calendars\.ReadWrite$/);
     expect(scope).not.toMatch(/mail\.google|IMAP|SMTP/);
     expect(JSON.stringify((await pool.query("select * from team_calendars")).rows)).not.toMatch(/refresh-\d|access-\d/);
     await expect(connect()).rejects.toThrow("already connected");
@@ -190,6 +206,181 @@ describe.skipIf(!h).each(["google", "microsoft"] as const)("a connected %s calen
     expect(await named("Holiday")).toMatchObject({ allDay: true, endsAt: new Date(soon(7, 0)) });
     expect(await status()).toMatchObject({ lastError: null, signedOut: false });
     expect((await status()).lastSyncAt).not.toBeNull();
+  });
+
+  it("leaves time open for what's shown as free, or declined", async () => {
+    const [free, declined, going] =
+      provider === "google"
+        ? [{ transparency: "transparent" }, { attendees: [{ self: true, responseStatus: "declined" }] }, { attendees: [{ self: true, responseStatus: "accepted" }, { responseStatus: "declined" }] }]
+        : [{ showAs: "free" }, { showAs: "tentative", responseStatus: { response: "declined" } }, { showAs: "busy", responseStatus: { response: "accepted" } }];
+    const all = [put({ title: "Reminder", start: soon(20, 9), extra: free }), put({ title: "Not for me", start: soon(20, 10), extra: declined }), put({ title: "Going", start: soon(20, 11), extra: going })];
+    await sync();
+    const box = await team.mail.addMailbox(maria, { name: "Work", address: `${provider}@firm.test`, shared: false, server: { user: "u", password: "p", imap: { host: "mail.firm.test", port: 993, secure: true }, smtp: { host: "mail.firm.test", port: 465, secure: true } } });
+    await team.bookings.setAvailability(maria, { tz: "UTC", hours: Array.from({ length: 7 }, () => [[540, 780]] as [number, number][]), bufferBefore: 0, bufferAfter: 0, noticeHours: 0 });
+    const page = await team.bookings.savePage(maria, null, { title: "Call", slug: `free-${provider}`, mode: "one", durations: [60], daysAhead: 60, tz: "UTC", mailboxId: box });
+    const open = async () => (await team.bookings.openTimes(page.slug, { minutes: 60, from: soon(20).slice(0, 10), days: 1 })).map((d) => d.toISOString().slice(11, 16));
+    expect(await open()).toEqual(["09:00", "09:30", "10:00", "12:00"]);
+    touch(all[0]!, { extra: {} });
+    await sync();
+    expect(await open()).toEqual(["10:00", "12:00"]);
+    for (const e of all) touch(e, { deleted: true });
+    await team.bookings.removePage(maria, page.id);
+    await sync();
+  });
+
+  it("answers an invitation, and invites people, at the provider", async () => {
+    const theirs = put({
+      title: "Their meeting",
+      start: soon(9),
+      extra:
+        provider === "google"
+          ? { organizer: { self: false }, attendees: [{ email: "boss@firm.test", responseStatus: "accepted" }, { email: site.address, self: true, responseStatus: "needsAction" }] }
+          : { isOrganizer: false, responseStatus: { response: "notResponded" }, attendees: [{ type: "required", emailAddress: { address: "Boss@firm.test", name: "Boss" }, status: { response: "accepted" } }] },
+    });
+    await sync();
+    const e = (await named("Their meeting"))!;
+    expect(e.answer).toBe("asked");
+    expect((await team.events.get(maria, e.id)).calendar).toMatchObject({ answer: "asked", guests: [{ email: "boss@firm.test", status: "accepted" }] });
+    await expect(team.calendars.answer(james, e.id, "accepted")).rejects.toThrow("isn't in one of your");
+    await team.calendars.answer(maria, e.id, "declined");
+    expect((await named("Their meeting"))!.answer).toBe("declined");
+    if (provider === "google") expect(theirs.extra.attendees).toEqual([{ email: "boss@firm.test", responseStatus: "accepted" }, { email: site.address, self: true, responseStatus: "declined" }]);
+    await team.calendars.answer(maria, e.id, "accepted");
+    expect((await team.events.get(maria, e.id)).calendar).toMatchObject({ answer: "accepted" });
+    await expect(team.calendars.invite(maria, e.id, "x@y.test")).rejects.toThrow("Only whoever made");
+
+    const mine = put({ title: "Mine", start: soon(9) });
+    await sync();
+    const m = (await named("Mine"))!;
+    await expect(team.calendars.answer(maria, m.id, "accepted")).rejects.toThrow("Nobody else invited you");
+    await team.calendars.invite(maria, m.id, "Bo <bo@out.test>\ncy@out.test");
+    expect((await team.events.get(maria, m.id)).calendar!.guests.map((g) => g.email)).toEqual(["bo@out.test", "cy@out.test"]);
+    await team.calendars.invite(maria, m.id, "cy@out.test, di@out.test");
+    expect((await team.events.get(maria, m.id)).calendar!.guests.map((g) => g.email)).toEqual(["cy@out.test", "di@out.test"]);
+    // Shared, colleagues don't see whom it's with.
+    await change(m.id, { isPrivate: false });
+    expect((await team.events.get(james, m.id)).calendar).toMatchObject({ guests: [], answer: null, repeats: false });
+    for (const x of [theirs, mine]) touch(x, { deleted: true });
+    await sync();
+  });
+
+  it("changes every time of what repeats there", async () => {
+    const series = provider === "google" ? "recurringEventId" : "seriesMasterId";
+    const [start, end] = [soon(10, 9), soon(10, 10)];
+    const master = put({ id: `series-${provider}`, title: "Weekly", start, end, extra: { recurrence: ["RRULE:FREQ=WEEKLY"], ...(provider === "microsoft" ? { originalStartTimeZone: "UTC" } : {}) } });
+    const one = put({ title: "Weekly", start: soon(17, 9), end: soon(17, 10), extra: { [series]: master.id } });
+    await sync();
+    const e = (await named("Weekly"))!;
+    expect((await team.events.get(maria, e.id)).calendar).toMatchObject({ repeats: true });
+    const input = { title: "Weekly 2", body: "", location: "Room 9", startsAt: new Date(soon(17, 11)), endsAt: new Date(soon(17, 12)), tz: "UTC" };
+    await expect(team.calendars.changeSeries(maria, e.id, { ...input, startsAt: new Date(soon(18, 9)), endsAt: new Date(soon(18, 10)) })).rejects.toThrow("not to another day");
+    await team.calendars.changeSeries(maria, e.id, input);
+    expect(master).toMatchObject({ title: "Weekly 2", location: "Room 9" });
+    expect(new Date(master.start).toISOString()).toBe(soon(10, 11));
+    expect(new Date(master.end).toISOString()).toBe(soon(10, 12));
+    await team.calendars.removeSeries(maria, e.id);
+    expect(master.deleted).toBe(true);
+    touch(one, { deleted: true });
+    await sync();
+  });
+
+  it("brings in the account's other calendars, each with its own colour and whether it takes time", async () => {
+    if (provider === "google") {
+      site.listed = false;
+      await expect(team.calendars.others(maria, id)).rejects.toThrow("Connect again");
+      site.listed = true;
+    }
+    expect(await team.calendars.others(maria, id)).toEqual([{ id: "team@group.test", title: "Team", readOnly: false }, { id: "holidays@group.test", title: "Holidays", readOnly: true }]);
+    await expect(team.calendars.others(james, id)).rejects.toThrow("isn't connected");
+    const [shared, holidays] = [await team.calendars.add(maria, id, "team@group.test"), await team.calendars.add(maria, id, "holidays@group.test")];
+    await expect(team.calendars.add(maria, id, "team@group.test")).rejects.toThrow("here already");
+    put({ title: "Team day", start: soon(11), cal: "team@group.test" });
+    put({ title: "Bank holiday", start: soon(11, 0), end: soon(12, 0), allDay: true, cal: "holidays@group.test" });
+    await sync();
+    expect((await team.events.get(maria, (await named("Bank holiday"))!.id)).calendar).toMatchObject({ locked: true });
+    expect((await team.calendars.list(maria)).map((c) => [c.title, c.busy, c.readOnly])).toEqual([["", true, false], ["Team", true, false], ["Holidays", false, true]]);
+    const taken = async () => (await team.bookings.teamTimes(maria, { people: [maria.user.id], minutes: 60, from: soon(11).slice(0, 10), days: 1, tz: "UTC" })).people[0]!.busy.length;
+    expect(await taken()).toBe(1);
+
+    // What's made here goes to the calendar that was chosen.
+    const made = await team.events.create(maria, { title: "For the team", startsAt: new Date(soon(12)), endsAt: new Date(soon(12, 11)), calendarId: shared });
+    await expect(team.events.create(maria, { title: "x", startsAt: new Date(soon(12)), endsAt: new Date(soon(12, 11)), calendarId: holidays })).rejects.toThrow("can't be added");
+    await sync();
+    expect(remote("For the team")[0]).toMatchObject({ cal: "team@group.test" });
+    await team.events.remove(maria, made.id);
+
+    await team.calendars.setUp(maria, shared, { colour: "blue", shown: true, busy: false, takesBookings: false });
+    expect((await named("Team day"))!.colour).toBe("blue");
+    expect(await taken()).toBe(0);
+    await team.calendars.setUp(maria, shared, { colour: "blue", shown: false, busy: true, takesBookings: false });
+    expect(await named("Team day")).toBeUndefined();
+    expect(await taken()).toBe(1);
+    await expect(team.calendars.setUp(maria, shared, { colour: "puce", shown: true, busy: true, takesBookings: false })).rejects.toThrow("colours");
+    await expect(team.calendars.setUp(james, shared, { colour: "blue", shown: true, busy: true, takesBookings: false })).rejects.toThrow("isn't connected");
+    await expect(team.calendars.setUp(maria, holidays, { colour: "grey", shown: true, busy: false, takesBookings: true })).rejects.toThrow("can't change");
+    await expect(team.calendars.startSignIn(maria, { calendarId: shared })).rejects.toThrow("isn't connected");
+    await team.calendars.disconnect(maria, shared);
+    await team.calendars.disconnect(maria, holidays);
+    expect(remote("Team day")).toHaveLength(1);
+    expect(await named("Bank holiday")).toBeUndefined();
+    expect((await team.calendars.list(maria)).map((c) => c.id)).toEqual([id]);
+  });
+
+  it("copies bookings to the calendar chosen for them, one way", async () => {
+    const at = (port: number) => ({ host: "mail.firm.test", port, secure: true });
+    const box = await team.mail.addMailbox(maria, { name: "Work", address: `${provider}-copies@firm.test`, shared: false, server: { user: "u", password: "p", imap: at(993), smtp: at(465) } });
+    await team.bookings.setAvailability(maria, { tz: "UTC", hours: Array.from({ length: 7 }, () => [[540, 1020]] as [number, number][]), bufferBefore: 0, bufferAfter: 0, noticeHours: 0 });
+    const slug = `copies-${provider}`;
+    const page = await team.bookings.savePage(maria, null, { title: "Chat", slug, mode: "one", durations: [60], daysAhead: 60, tz: "UTC", mailboxId: box });
+    await team.calendars.setUp(maria, id, { colour: "grey", shown: true, busy: true, takesBookings: true });
+    const book = (n: number) => team.bookings.book(slug, { minutes: 60, startsAt: new Date(soon(30, n)), name: "Ada", email: `ada${n}@out.test` });
+    await book(9);
+    await book(14);
+    site.next.push({ method: "POST", answer: "lost" });
+    await sync();
+    await sync();
+    await sync();
+    const copies = () => remote("Chat: Ada").sort((a, b) => a.start.localeCompare(b.start));
+    expect(copies().map((c) => new Date(c.start).toISOString())).toEqual([soon(30, 9), soon(30, 14)]);
+    // They don't come back as events of their own.
+    expect(await named("Chat: Ada")).toBeUndefined();
+    const [first, second] = (await team.bookings.booked(maria)).filter((b) => b.page === "Chat");
+    await team.events.move(maria, first!.id, { startsAt: new Date(soon(30, 11)), endsAt: new Date(soon(30, 12)) });
+    // Deleted there, it stays deleted there, and stays booked here.
+    touch(copies()[1]!, { deleted: true });
+    await sync();
+    await sync();
+    expect(copies().map((c) => new Date(c.start).toISOString())).toEqual([soon(30, 11)]);
+    expect((await team.events.get(maria, second!.id)).event.title).toBe("Chat: Ada");
+    // Turned off and on again, they go and come back, though Google won't have the same name twice.
+    const setUp = (takesBookings: boolean) => team.calendars.setUp(maria, id, { colour: "grey", shown: true, busy: true, takesBookings });
+    await setUp(false);
+    await sync();
+    expect(copies()).toEqual([]);
+    await setUp(true);
+    await sync();
+    expect(copies().map((c) => new Date(c.start).toISOString())).toContain(soon(30, 11));
+    for (const c of copies()) if (new Date(c.start).toISOString() !== soon(30, 11)) touch(c, { deleted: true });
+    await sync();
+    // Refused, a copy that stays there doesn't come back as an event of its own.
+    site.next.push({ method: "DELETE", answer: fail(403) });
+    await team.events.remove(maria, first!.id);
+    await sync();
+    await sync();
+    expect(copies()).toHaveLength(1);
+    expect(await named("Chat: Ada")).toBeUndefined();
+    touch(copies()[0]!, { deleted: true });
+    await sync();
+    await team.events.remove(maria, second!.id);
+    await team.calendars.setUp(maria, id, { colour: "grey", shown: true, busy: true, takesBookings: false });
+    await sync();
+    // Remembered only as gone, until they'd have been over, so they can't come back as events.
+    expect((await pool.query("select distinct gone from team_event_copies")).rows).toEqual([{ gone: true }]);
+    await pool.query("update team_event_copies set fields = jsonb_set(fields, '{endsAt}', '\"2020-01-01T00:00:00.000Z\"')");
+    await sync();
+    expect((await pool.query("select * from team_event_copies")).rows).toEqual([]);
+    expect(await status()).toMatchObject({ lastError: null });
+    await team.bookings.removePage(maria, page.id);
   });
 
   it("shows a change made on either side on the other", async () => {

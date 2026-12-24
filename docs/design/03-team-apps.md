@@ -24,6 +24,8 @@ optional assistant, in one package
 | Tasks, contacts, companies, events, databases, notes, public channels | Everyone in the workspace |
 | Events marked "Only me", and events from a connected calendar until they're shared | Only their owner. Not even an admin |
 | When someone can be booked | Anyone with a booking page's address: which times are open, and nothing else |
+| Whether a colleague is busy, when choosing a time | Everyone in the workspace, from events they can see anyway. Private ones count only if that person turns it on in calendar settings, and only as "busy" |
+| A booking, by the link in the guest's invitation | Whoever has the link: its time, title, place and who it's with. They can move or cancel it |
 | Files and folders in Shared | Everyone in the workspace |
 | Files and folders in Only me | Only the person who put them there |
 | Files attached to something private | Whoever can see that thing |
@@ -116,8 +118,25 @@ stopping sharing ends that at once. Each page says who can see it.
 
 ## Calendar
 
-- A repeating event is one event with a rule and an end: at most 730 times or 50
-  years. Changing or deleting can be for one time, that and later ones, or all.
+- It shows a day, three days, a week, a month, or a list of the next 30 days, and opens the way it
+  was last looked at. With a mouse, drawing on the hours adds an event, dragging one moves it, and
+  dragging its lower edge changes when it ends. Everything can also be done from the event's page.
+- A task dragged to a time makes an hour-long event for it that only that person sees.
+- A repeating event is one event with a rule: daily, weekly on any days, monthly by date or by
+  weekday, or yearly. It ends after at most 730 times or 50 years, or goes on, which is worked out
+  for 10 years from its first time. After that it needs a new event. Changing or deleting can be for one time, that and later ones, or all.
+- An all-day event is a day on the calendar, the same one whatever the time zone. It can't have
+  guests, except in a connected calendar, which sends its own invitations, and a repeating event can't be changed to all day or back.
+- People in the workspace who are asked say yes, maybe or no, to one time or to all. Someone who
+  said no isn't busy then. Moving an event clears its answers.
+- **Reminders** come 10 minutes before unless someone chooses otherwise, for everything or for one
+  event, in the inbox and as a notification. The worker gives them, once each. There are none for
+  all-day events, events people said no to, or cancelled bookings. What a connected calendar shows as
+  free has none either, unless someone chose one for that event.
+- **Finding a time** looks at two weeks, in the hours people have set for bookings or else office
+  hours. It says who's busy, never with what, and who might have private events it doesn't count.
+- Times are always shown where someone is. When that changes, their booking hours and reminders stay
+  in the old zone until they say otherwise.
 - "Every month on the 31st" skips months without one.
 - Changing how an event repeats drops changes made to single times that no longer
   exist. The form says so first.
@@ -137,7 +156,8 @@ is with one person, with whoever of several is free (who has had the fewest late
 or with all of them at once.
 
 - **What's busy:** events they're in, events only they can see, and everything from their
-  connected calendars, as of the last sync. An all-day event takes the whole day.
+  connected calendars, as of the last sync. An all-day event takes the whole day. What Google or
+  Outlook shows as free, and meetings declined there, leave the time open.
 - **What the page says:** which times are open, its own title, introduction and place, and who
   it's with unless people take turns. Never what makes a time unavailable, or that anything does.
 - A time is checked again when it's booked, and bookings for one person wait for each other, so
@@ -147,8 +167,16 @@ or with all of them at once.
   guest gets an invitation with a calendar file, and answers it like any other. What they wrote is
   shown with the event but not mailed on, so a page can't be used to send people messages.
 - One visitor can make five bookings an hour, and one address three.
-- A booking isn't copied to a connected calendar, because guests can't be invited to those from
-  here. Guests move or cancel by declining and booking again: there's no link for it yet.
+- **Changing it:** the invitation has a link of the guest's own, `/book/change/<token>`, to choose
+  another time or cancel, until it starts. One visitor can try ten changes an hour, and one booking
+  five, whether they work or not. It can't be moved once the page is closed or deleted, only
+  cancelled. A cancelled booking stays in the calendar, marked as such, and leaves the time open.
+- Pages can ask up to 8 questions of their own and limit bookings in a day. People can give single
+  days other hours, or none.
+- Each person has a list of their bookings, and can note who didn't come.
+- Bookings can be copied to one connected calendar. The copy has the guest's name but doesn't
+  invite them, as they have an invitation already. It follows the booking when that's moved or
+  cancelled, and changes made to the copy don't come back.
 
 ### Connected calendars
 
@@ -157,7 +185,7 @@ is in [mail-sign-in.md](../mail-sign-in.md#calendars).
 
 - **How:** the Google Calendar API and Microsoft Graph, because both say what changed since
   last time. CalDAV would need another way for Outlook, and a feed is one-way.
-- **What:** the main calendar, both ways, from 30 days ago to a year ahead. The worker syncs
+- **What:** the main calendar and any others someone adds from the account, both ways, from 30 days ago to a year ahead. The worker syncs
   about every two minutes, and sends changes made here within seconds. After a problem it
   waits longer each time, up to an hour, or as long as the provider asks.
 - **Which side wins:** what each side changed is compared with what the calendar said last.
@@ -167,7 +195,12 @@ is in [mail-sign-in.md](../mail-sign-in.md#calendars).
 - **Privacy:** events that come in are seen only by their owner, in pages, search, links and
   notifications, until the owner shares them one by one. Once shared, everyone can see them
   but only the owner can change them.
-- **Repeating events** arrive as separate events, one for each time.
+- **Each calendar** has a colour, and can be hidden here or left out of what makes its owner busy.
+  Ones they can only read are left out of that at first.
+- **Invitations** from other people can be answered here, and people invited to someone's own events.
+  Google or Outlook sends the mail.
+- **Repeating events** arrive as separate events, one for each time. Every time can be renamed, moved
+  to another hour, or deleted at once. Moving them to another day has to be done there.
 - **What can't be changed here:** other people's meetings, and the details of a Teams meeting,
   where changing them would lose the link to join.
 - **Disconnecting** deletes the stored sign-in and the owner's private copies here. Shared
@@ -201,7 +234,7 @@ without one. Why LiveKit, how to run it, and which ports and how much bandwidth 
 
 ## The assistant
 
-It answers questions from what's in the workspace, and drafts tasks, notes, chat messages
+It answers questions from what's in the workspace, and drafts tasks, events, notes, chat messages
 and replies to mail. It's off until an admin turns it on and chooses one of:
 
 - **One for everyone:** one provider, with one key or subscription that everyone shares.
@@ -384,13 +417,13 @@ those in its description and comments, and ones added by hand.
 
 ## Not done yet
 
-- A link for guests to move a booking, and bookings copied to a connected calendar
+- Guests at all-day events, and dragging events in the month view
+- Statistics about bookings, tracking time, and a view of who's away
 - Guests in more than one channel at once with one link, files from guests, and mail to invite them
 - Pull requests on GitHub Enterprise servers, or on other sites
 - Guests from outside, recording or transcripts in calls
 - Images and exports in canvases
 - Follow-up questions to the assistant, and changing a draft before approving it
-- Changing how an event repeats, or who outside is invited, in a connected calendar; answering
-  invitations sent from one; and calendars other than the main one of an account
+- Changing how an event repeats, or which day it's on every time, in a connected calendar
 - Notifications on iPhones and iPads, which need an app on the home screen
 - Merging two contacts or companies, and contacts with more than one address

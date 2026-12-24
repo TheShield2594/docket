@@ -12,6 +12,9 @@ export interface BookRequest {
   name: string;
   email: string;
   note: string;
+  answers: string[];
+  /** The questions they're for, as they were shown. */
+  asked: string[];
   stamp: string;
   trap: string;
 }
@@ -40,7 +43,7 @@ export async function book(slug: string, r: BookRequest): Promise<BookResult> {
   const visitor = spamGuard.bookings.hit(spam.visitorKey(secret, "book", await visitorIp()), BOOKINGS_PER_VISITOR);
   if (!visitor.allowed || !spamGuard.bookings.hit(spam.visitorKey(secret, "book address", text(r.email).trim().toLowerCase()), BOOKINGS_PER_ADDRESS).allowed) return { ok: false, message: "That's a lot of bookings in a short time. Try again in an hour." };
   try {
-    const b = await team().bookings.book(slug, { minutes: Number(r.minutes), startsAt: new Date(text(r.startsAt)), name: text(r.name), email: text(r.email), note: text(r.note) });
+    const b = await team().bookings.book(slug, { minutes: Number(r.minutes), startsAt: new Date(text(r.startsAt)), name: text(r.name), email: text(r.email), note: text(r.note), answers: Array.isArray(r.answers) ? r.answers.slice(0, 50).map(text) : [], asked: Array.isArray(r.asked) ? r.asked.slice(0, 50).map(text) : [] });
     // The invitation. The worker tries again if this can't.
     after(() => team().mail.deliver().then(() => {}));
     return { ok: true, with: b.with, startsAt: b.startsAt.toISOString(), endsAt: b.endsAt.toISOString() };

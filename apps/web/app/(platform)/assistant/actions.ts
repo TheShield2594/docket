@@ -34,7 +34,7 @@ export async function remove(id: string) {
 export async function approve(draftId: string) {
   return attempt(async (s) => {
     const made = await team().assistant.approve(s, draftId);
-    if (made.kind === "mail") after(() => team().mail.deliver().then(() => {}));
+    if (made.kind === "mail" || made.kind === "event") after(() => Promise.all([team().mail.deliver(), team().calendars.sync(s, false)]).then(() => {}));
   });
 }
 

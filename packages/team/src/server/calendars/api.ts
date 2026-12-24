@@ -8,8 +8,9 @@ import { createHash } from "node:crypto";
 import { convert } from "html-to-text";
 import { LIMITS } from "../../model";
 import { outsideText } from "../../text/index";
-import { DAY } from "../../time";
-import type { EventFields, OAuthProviderId, RemoteEvent } from "../db/schema";
+import type { Answer } from "../../calendar";
+import { DAY, wallClock } from "../../time";
+import type { EventFields, GuestStatus, OAuthProviderId, RemoteEvent } from "../db/schema";
 
 export type RemoteItem = { id: string; event: RemoteEvent | null };
 export interface Window {
@@ -44,6 +45,22 @@ export class CalendarProblem extends Error {
   }
 }
 
+/** Another calendar in someone's account. */
+export interface OtherCalendar {
+  id: string;
+  title: string;
+  readOnly: boolean;
+}
+/** A change to every time of a repeating event. */
+export interface SeriesChange {
+  title?: string | undefined;
+  body?: string | undefined;
+  location?: string | undefined;
+  /** How much later on the clock it starts and ends, in milliseconds. */
+  start?: number | undefined;
+  end?: number | undefined;
+}
+
 export interface CalendarApi {
   /** Throws unless the calendar can be read. */
   check(token: string): Promise<void>;
@@ -55,11 +72,19 @@ export interface CalendarApi {
   /** With `etag`, only if it's still that version. */
   update(token: string, id: string, changes: Partial<EventFields>, etag?: string): Promise<RemoteItem>;
   remove(token: string, id: string): Promise<void>;
+  /** Their calendars besides the main one. */
+  others(token: string): Promise<OtherCalendar[]>;
+  /** Answers someone else's invitation. The provider tells whoever sent it. */
+  answer(token: string, id: string, status: Answer): Promise<void>;
+  /** Invites these people and nobody else. The provider sends the invitations. */
+  invite(token: string, id: string, emails: string[]): Promise<void>;
+  changeSeries(token: string, id: string, change: SeriesChange): Promise<void>;
   /** Calls `each` with everything in the window, or with what changed since `cursor`. Returns the next cursor. */
   changes(token: string, cursor: string | null, window: Window, each: (items: RemoteItem[]) => Promise<void>): Promise<string>;
 }
 
 const TIMEOUT = 30_000;
+const MOST_GUESTS = 100;
 const MAX_WAIT = 60 * 60_000;
 type Json = Record<string, unknown>;
 const obj = (v: unknown): Json => (v && typeof v === "object" ? (v as Json) : {});
@@ -72,7 +97,7 @@ const fromHtml = (s: string) => convert(s.slice(0, 500_000), { wordwrap: false, 
 const webUrl = (s: string) => (/^https:\/\//.test(s) ? s : null);
 
 /** Null for an event with no usable time. */
-function shape(e: { title: string; body: string; location: string; start: number; end: number; allDay: boolean; locked: boolean; keepBody: boolean; url: string; etag?: string }): RemoteEvent | null {
+function shape(e: { title: string; body: string; location: string; start: number; end: number; allDay: boolean; locked: boolean; keepBody: boolean; free: boolean; answer?: GuestStatus | undefined; guests: { email: string; name: string; status: GuestStatus }[]; series: string; url: string; etag?: string }): RemoteEvent | null {
   if (!Number.isFinite(e.start) || !Number.isFinite(e.end)) return null;
   const body = clean(e.body);
   const day = (n: number) => Math.round(n / DAY) * DAY;
@@ -88,6 +113,10 @@ function shape(e: { title: string; body: string; location: string; start: number
     allDay: e.allDay,
     locked: e.locked,
     keepBody: e.keepBody || body.length > LIMITS.body,
+    free: e.free,
+    ...(e.answer ? { answer: e.answer } : {}),
+    ...(e.guests.length ? { guests: e.guests.filter((g) => g.email).slice(0, MOST_GUESTS).map((g) => ({ ...g, email: g.email.toLowerCase(), name: oneLine(g.name).slice(0, LIMITS.title) })) } : {}),
+    ...(e.series ? { series: e.series } : {}),
     url: webUrl(e.url),
     ...(e.etag ? { etag: e.etag } : {}),
   };
@@ -133,9 +162,14 @@ const missing = (e: unknown): never => {
   throw gone(e) ? new CalendarProblem("missing", (e as Error).message) : e;
 };
 
-function google(send: typeof fetch): CalendarApi {
+/** What a clock shows, as if it were UTC, with no zone: `2027-03-01T10:00:00`. */
+const wall = (ms: number) => new Date(ms).toISOString().slice(0, 19);
+
+function google(send: typeof fetch, calendar: string): CalendarApi {
   const call = caller("Google", send, {});
-  const base = "https://www.googleapis.com/calendar/v3/calendars/primary/events";
+  const root = "https://www.googleapis.com/calendar/v3";
+  const base = `${root}/calendars/${encodeURIComponent(calendar || "primary")}/events`;
+  const ANSWERED: Record<string, GuestStatus> = { needsAction: "asked", accepted: "accepted", tentative: "tentative", declined: "declined" };
   const at = (id: string) => `${base}/${encodeURIComponent(id)}`;
   // Google lets us choose the ID, from a to v and 0 to 9, so asking twice can't make two.
   const idOf = (key: string) => createHash("sha256").update(key).digest("hex").slice(0, 40);
@@ -149,6 +183,8 @@ function google(send: typeof fetch): CalendarApi {
     const [start, end, organiser] = [obj(e.start), obj(e.end), obj(e.organizer)];
     const allDay = !!start.date;
     const description = str(e.description);
+    const invited = list(e.attendees).filter((a) => a.resource !== true);
+    const self = invited.find((a) => a.self === true);
     return {
       id,
       event: shape({
@@ -160,12 +196,16 @@ function google(send: typeof fetch): CalendarApi {
         allDay,
         locked: e.locked === true || ["focusTime", "outOfOffice", "fromGmail"].includes(str(e.eventType)) || (e.organizer !== undefined && organiser.self !== true && e.guestsCanModify !== true),
         keepBody: false,
+        free: e.transparency === "transparent" || self?.responseStatus === "declined",
+        answer: organiser.self === true ? undefined : self && (ANSWERED[str(self.responseStatus)] ?? "asked"),
+        guests: invited.filter((a) => a.self !== true).map((a) => ({ email: str(a.email), name: str(a.displayName), status: ANSWERED[str(a.responseStatus)] ?? "asked" })),
+        series: str(e.recurringEventId),
         url: str(e.htmlLink),
         etag: str(e.etag),
       }),
     };
   }
-  const write = (c: Partial<EventFields>): Json => ({
+  const write = (c: Pick<SeriesChange, "title" | "body" | "location"> & Partial<Omit<EventFields, "title" | "body" | "location">>): Json => ({
     ...(c.title === undefined ? {} : { summary: c.title }),
     ...(c.body === undefined ? {} : { description: c.body }),
     ...(c.location === undefined ? {} : { location: c.location }),
@@ -197,6 +237,39 @@ function google(send: typeof fetch): CalendarApi {
     get: async (token, id) => must(await call(token, "GET", at(id)).catch(missing)),
     update: async (token, id, changes, etag) => must(await call(token, "PATCH", `${at(id)}?sendUpdates=all`, write(changes), etag ? { "If-Match": etag } : {}).catch(missing)),
     remove: async (token, id) => void (await call(token, "DELETE", `${at(id)}?sendUpdates=all`).catch(missing)),
+    async others(token) {
+      const out: OtherCalendar[] = [];
+      let page = "";
+      do {
+        const got = await call(token, "GET", `${root}/users/me/calendarList?${new URLSearchParams({ maxResults: "250", minAccessRole: "reader", ...(page ? { pageToken: page } : {}) })}`);
+        for (const c of list(got.items)) if (str(c.id) && c.primary !== true && c.deleted !== true) out.push({ id: str(c.id), title: oneLine(str(c.summaryOverride) || str(c.summary)).slice(0, LIMITS.title) || "Calendar", readOnly: !["owner", "writer"].includes(str(c.accessRole)) });
+        page = str(got.nextPageToken);
+      } while (page);
+      return out;
+    },
+    async answer(token, id, status) {
+      const e = await call(token, "GET", at(id)).catch(missing);
+      const attendees = list(e.attendees);
+      if (!attendees.some((a) => a.self === true)) throw new CalendarProblem("invalid", "Google doesn't have an invitation for you to this event.");
+      // The list is replaced whole, so everyone else goes back as they were.
+      await call(token, "PATCH", `${at(id)}?sendUpdates=all`, { attendees: attendees.map((a) => (a.self === true ? { ...a, responseStatus: status } : a)) }, e.etag ? { "If-Match": str(e.etag) } : {}).catch(missing);
+    },
+    async invite(token, id, emails) {
+      const e = await call(token, "GET", at(id)).catch(missing);
+      const had = list(e.attendees);
+      const keep = had.filter((a) => a.self === true || a.resource === true || emails.includes(str(a.email).toLowerCase()));
+      const added = emails.filter((m) => !had.some((a) => str(a.email).toLowerCase() === m)).map((email) => ({ email }));
+      await call(token, "PATCH", `${at(id)}?sendUpdates=all`, { attendees: [...keep, ...added] }, e.etag ? { "If-Match": str(e.etag) } : {}).catch(missing);
+    },
+    async changeSeries(token, id, c) {
+      const e = await call(token, "GET", at(id)).catch(missing);
+      const moved = (v: unknown, by: number) => {
+        const { dateTime, timeZone } = obj(v);
+        const zone = str(timeZone) || "UTC";
+        return { dateTime: wall(wallClock(Date.parse(str(dateTime)), zone) + by), timeZone: zone };
+      };
+      await call(token, "PATCH", `${at(id)}?sendUpdates=all`, { ...write(c), ...(c.start || c.end ? { start: moved(e.start, c.start ?? 0), end: moved(e.end, c.end ?? 0) } : {}) }, e.etag ? { "If-Match": str(e.etag) } : {}).catch(missing);
+    },
     async changes(token, cursor, window, each) {
       // What's asked has to stay the same from one time to the next, apart from the window.
       const query = { singleEvents: "true", maxResults: "250", ...(cursor ? { syncToken: cursor } : { timeMin: window.from.toISOString(), timeMax: window.to.toISOString() }) };
@@ -214,11 +287,14 @@ function google(send: typeof fetch): CalendarApi {
   };
 }
 
-function microsoft(send: typeof fetch): CalendarApi {
+function microsoft(send: typeof fetch, calendar: string): CalendarApi {
   const PREFER = 'IdType="ImmutableId", outlook.timezone="UTC"';
   const call = caller("Microsoft", send, { Prefer: PREFER });
   const root = "https://graph.microsoft.com/v1.0/me";
+  /** Where one calendar's events are. Any event can be reached by its ID without it. */
+  const base = calendar ? `${root}/calendars/${encodeURIComponent(calendar)}` : root;
   const at = (id: string) => `${root}/events/${encodeURIComponent(id)}`;
+  const ANSWERED: Record<string, GuestStatus> = { none: "asked", notResponded: "asked", accepted: "accepted", tentativelyAccepted: "tentative", declined: "declined" };
   /** Marks events made here, so one can be found again if we didn't hear back. */
   const MARK = "String {5b1f9d5e-3c0a-4b52-9e57-6d2b7a40c8f1} Name DocketEvent";
   const idOf = (key: string) => createHash("sha256").update(key).digest("hex").slice(0, 40);
@@ -242,11 +318,15 @@ function microsoft(send: typeof fetch): CalendarApi {
         locked: e.isOrganizer === false,
         // The link to join lives in the details, and goes if they're replaced.
         keepBody: e.isOnlineMeeting === true,
+        free: ["free", "workingElsewhere"].includes(str(e.showAs)) || obj(e.responseStatus).response === "declined",
+        answer: e.isOrganizer === false ? (ANSWERED[str(obj(e.responseStatus).response)] ?? "asked") : undefined,
+        guests: list(e.attendees).filter((a) => a.type !== "resource").map((a) => ({ email: str(obj(a.emailAddress).address), name: str(obj(a.emailAddress).name), status: ANSWERED[str(obj(a.status).response)] ?? "asked" })),
+        series: str(e.seriesMasterId),
         url: str(e.webLink),
       }),
     };
   }
-  const write = (c: Partial<EventFields>): Json => ({
+  const write = (c: Pick<SeriesChange, "title" | "body" | "location"> & Partial<Omit<EventFields, "title" | "body" | "location">>): Json => ({
     ...(c.title === undefined ? {} : { subject: c.title }),
     ...(c.body === undefined ? {} : { body: { contentType: "text", content: c.body } }),
     ...(c.location === undefined ? {} : { location: { displayName: c.location } }),
@@ -261,30 +341,57 @@ function microsoft(send: typeof fetch): CalendarApi {
   };
 
   return {
-    check: async (token) => void (await call(token, "GET", `${root}/events?$top=1&$select=id`)),
+    check: async (token) => void (await call(token, "GET", `${base}/events?$top=1&$select=id`)),
     async create(token, key, event) {
       const before = await this.find(token, key);
       if (before) return before;
-      return must(await call(token, "POST", `${root}/events`, { ...write(event), transactionId: idOf(key), singleValueExtendedProperties: [{ id: MARK, value: idOf(key) }] }));
+      return must(await call(token, "POST", `${base}/events`, { ...write(event), transactionId: idOf(key), singleValueExtendedProperties: [{ id: MARK, value: idOf(key) }] }));
     },
     async find(token, key) {
       const filter = `singleValueExtendedProperties/Any(ep: ep/id eq '${MARK}' and ep/value eq '${idOf(key)}')`;
-      const [e] = list((await call(token, "GET", `${root}/events?$filter=${encodeURIComponent(filter)}`)).value);
+      const [e] = list((await call(token, "GET", `${base}/events?$filter=${encodeURIComponent(filter)}`)).value);
       return e ? must(e) : null;
     },
     get: async (token, id) => must(await call(token, "GET", at(id)).catch(missing)),
     update: async (token, id, changes) => must(await call(token, "PATCH", at(id), write(changes)).catch(missing)),
     remove: async (token, id) => void (await call(token, "DELETE", at(id)).catch(missing)),
+    async others(token) {
+      const out: OtherCalendar[] = [];
+      let url = `${root}/calendars?$top=100`;
+      for (;;) {
+        const got = await call(token, "GET", url);
+        for (const c of list(got.value)) if (str(c.id) && c.isDefaultCalendar !== true) out.push({ id: str(c.id), title: oneLine(str(c.name)).slice(0, LIMITS.title) || "Calendar", readOnly: c.canEdit === false });
+        if (!got["@odata.nextLink"]) return out;
+        url = link(got["@odata.nextLink"]);
+      }
+    },
+    answer: async (token, id, status) => void (await call(token, "POST", `${at(id)}/${{ accepted: "accept", tentative: "tentativelyAccept", declined: "decline" }[status]}`, { sendResponse: true }).catch(missing)),
+    async invite(token, id, emails) {
+      const had = list((await call(token, "GET", at(id)).catch(missing)).attendees);
+      const address = (a: Json) => str(obj(a.emailAddress).address).toLowerCase();
+      const added = emails.filter((m) => !had.some((a) => address(a) === m)).map((m) => ({ emailAddress: { address: m }, type: "required" }));
+      await call(token, "PATCH", at(id), { attendees: [...had.filter((a) => a.type === "resource" || emails.includes(address(a))), ...added] }).catch(missing);
+    },
+    async changeSeries(token, id, c) {
+      let times: Json = {};
+      if (c.start || c.end) {
+        // Read again by the clock it's kept in, so it stays right when clocks change. Microsoft has its own names for zones.
+        const zone = str((await call(token, "GET", at(id)).catch(missing)).originalStartTimeZone).replace(/["\r\n]/g, "") || "UTC";
+        const e = await call(token, "GET", at(id), undefined, { Prefer: `IdType="ImmutableId", outlook.timezone="${zone}"` }).catch(missing);
+        times = { start: { dateTime: wall(when(e.start) + (c.start ?? 0)), timeZone: zone }, end: { dateTime: wall(when(e.end) + (c.end ?? 0)), timeZone: zone } };
+      }
+      await call(token, "PATCH", at(id), { ...write(c), ...times }).catch(missing);
+    },
     async changes(token, cursor, window, each) {
-      let url = cursor ? link(cursor) : `${root}/calendarView/delta?${new URLSearchParams({ startDateTime: window.from.toISOString(), endDateTime: window.to.toISOString() })}`;
+      let url = cursor ? link(cursor) : `${base}/calendarView/delta?${new URLSearchParams({ startDateTime: window.from.toISOString(), endDateTime: window.to.toISOString() })}`;
       // Times of a repeating event can come with only what sets them apart. The rest is on the event they repeat.
       const series = new Map<string, Json>();
       const whole = async (e: Json): Promise<Json> => {
         const id = str(e.seriesMasterId);
         if (e.subject !== undefined || e["@removed"] || !id) return e;
         if (!series.has(id)) series.set(id, await call(token, "GET", at(id)).catch((x: unknown) => (gone(x) ? {} : Promise.reject(x))));
-        const { subject, body, location, isAllDay, isOrganizer, isOnlineMeeting, webLink, isCancelled } = series.get(id)!;
-        return { subject, body, location, isAllDay, isOrganizer, isOnlineMeeting, webLink, isCancelled, ...e };
+        const { subject, body, location, isAllDay, isOrganizer, isOnlineMeeting, webLink, isCancelled, showAs, responseStatus, attendees } = series.get(id)!;
+        return { subject, body, location, isAllDay, isOrganizer, isOnlineMeeting, webLink, isCancelled, showAs, responseStatus, attendees, ...e };
       };
       for (;;) {
         const got = await call(token, "GET", url, undefined, { Prefer: `${PREFER}, odata.maxpagesize=100` });
@@ -303,4 +410,5 @@ function microsoft(send: typeof fetch): CalendarApi {
   };
 }
 
-export const calendarApi = (id: OAuthProviderId, send: typeof fetch = fetch): CalendarApi => (id === "google" ? google(send) : microsoft(send));
+/** `calendar` is what the provider calls it, or empty for the account's main one. */
+export const calendarApi = (id: OAuthProviderId, send: typeof fetch = fetch, calendar = ""): CalendarApi => (id === "google" ? google(send, calendar) : microsoft(send, calendar));

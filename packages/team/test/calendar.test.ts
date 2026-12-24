@@ -8,7 +8,7 @@ import { fromLocal, localInput } from "../src/time";
 import { setup, type Setup } from "./helpers";
 
 const NY = "America/New_York";
-const starts = (local: string, tz: string, r: Repeat) => times(fromLocal(local, tz), tz, toRule(r, tz));
+const starts = (local: string, tz: string, r: Repeat) => times(fromLocal(local, tz), tz, toRule(r, tz, fromLocal(local, tz)));
 
 describe("repeating", () => {
   it("keeps to the clock when the clocks change", () => {
@@ -35,10 +35,37 @@ describe("repeating", () => {
     expect(fromRule(toRule(r, NY), NY)).toEqual(r);
     expect(describeRule(toRule(r, NY), fromLocal("2027-03-01T10:00", NY), NY)).toBe("Every 2 weeks on Monday, until 30 June 2027");
   });
+  it("repeats on several weekdays, by the weekday of the month, and every year", () => {
+    const days = (local: string, r: Repeat) => starts(local, NY, r).map((d) => localInput(d, NY).slice(0, 10));
+    expect(days("2027-03-04T10:00", { freq: "weekly", every: 1, days: [1, 3], count: 4 })).toEqual(["2027-03-04", "2027-03-09", "2027-03-11", "2027-03-16"]);
+    expect(days("2027-03-04T10:00", { freq: "weekly", every: 2, days: [1, 3], count: 4 })).toEqual(["2027-03-04", "2027-03-16", "2027-03-18", "2027-03-30"]);
+    expect(days("2027-01-21T10:00", { freq: "monthly", every: 1, on: "weekday", count: 3 })).toEqual(["2027-01-21", "2027-02-18", "2027-03-18"]);
+    expect(days("2027-01-28T10:00", { freq: "monthly", every: 1, on: "last", count: 4 })).toEqual(["2027-01-28", "2027-02-25", "2027-03-25", "2027-04-29"]);
+    expect(days("2028-02-29T10:00", { freq: "yearly", every: 1, count: 2 })).toEqual(["2028-02-29", "2032-02-29"]);
+    expect(days("2027-03-04T10:00", { freq: "yearly", every: 1, until: "2029-12-31" })).toEqual(["2027-03-04", "2028-03-04", "2029-03-04"]);
+    const say = (local: string, r: Repeat) => describeRule(toRule(r, NY, fromLocal(local, NY)), fromLocal(local, NY), NY);
+    expect(say("2027-03-04T10:00", { freq: "weekly", every: 1, days: [1, 3] })).toBe("Every week on Tuesday and Thursday");
+    expect(say("2027-01-21T10:00", { freq: "monthly", every: 1, on: "weekday", count: 3 })).toBe("Every month on the third Thursday, 3 times");
+    expect(say("2027-01-28T10:00", { freq: "monthly", every: 2, on: "last" })).toBe("Every 2 months on the last Thursday");
+    expect(say("2027-03-04T10:00", { freq: "yearly", every: 1 })).toBe("Every year on 4 March");
+    for (const r of [{ freq: "weekly", every: 1, days: [1, 3], count: 4, until: undefined }, { freq: "monthly", every: 1, on: "last", count: 2, until: undefined }] as Repeat[]) expect(fromRule(toRule(r, NY, fromLocal("2027-01-28T10:00", NY)), NY)).toEqual(r);
+  });
+  it("goes on for years when nothing says it stops, and answers quickly for part of that", () => {
+    const [start, rule] = [fromLocal("2027-01-04T09:00", NY), toRule({ freq: "daily", every: 1 }, NY)];
+    expect(rule).toBe("FREQ=DAILY");
+    expect(times(start, NY, rule).at(-1)!.getUTCFullYear()).toBe(2037);
+    const from = Date.parse("2034-06-01T00:00Z");
+    expect(times(start, NY, rule, from, from + 3 * 86_400_000).length).toBe(3);
+  });
   it("refuses rules that make no sense", () => {
     const start = fromLocal("2027-03-01T10:00", NY);
     const bad = (r: Partial<Repeat>) => repeatProblem(start, NY, { freq: "daily", every: 1, ...r });
-    expect(bad({})).toContain("when it stops");
+    expect(bad({})).toBeNull();
+    expect(bad({ count: 3, until: "2027-04-01" })).toContain("once");
+    expect(bad({ freq: "weekly", days: [1, 3], count: 3 })).toContain("one of the days");
+    expect(bad({ freq: "weekly", days: [], count: 3 })).toContain("Choose which days");
+    expect(bad({ freq: "monthly", on: "last", count: 3 })).toContain("last Monday");
+    expect(repeatProblem(fromLocal("2027-03-29T10:00", NY), NY, { freq: "monthly", every: 1, on: "weekday" })).toContain("fifth Monday");
     expect(bad({ count: 731 })).toContain("730");
     expect(bad({ until: "2027-02-28" })).toContain("on or after");
     expect(bad({ until: "2040-01-01" })).toContain("earlier last day");
@@ -76,9 +103,9 @@ describe("invitations as files", () => {
 
   it("mean the same times to another calendar, in every kind of zone", () => {
     for (const tz of ["UTC", NY, "Europe/London", "Asia/Kolkata", "Australia/Lord_Howe", "Pacific/Auckland", "Africa/Casablanca", "America/Santiago"])
-      for (const r of [{ freq: "weekly", every: 1, count: 120 }, { freq: "monthly", every: 1, until: "2029-12-31" }, { freq: "daily", every: 3, count: 200 }] as Repeat[]) {
+      for (const r of [{ freq: "weekly", every: 1, count: 120 }, { freq: "monthly", every: 1, until: "2029-12-31" }, { freq: "daily", every: 3, count: 200 }, { freq: "weekly", every: 2, days: [0, 2, 6], count: 90 }, { freq: "monthly", every: 1, on: "last", count: 40 }, { freq: "yearly", every: 1, count: 6 }] as Repeat[]) {
         const startsAt = fromLocal("2027-01-31T10:00", tz);
-        const rule = toRule(r, tz);
+        const rule = toRule(r, tz, startsAt);
         const ics = writeInvitation({ ...base, tz, repeating: true, events: [{ ...text, startsAt, endsAt: new Date(startsAt.getTime() + 3_600_000), rule }] });
         expect(expand(ics).map((d) => d.toISOString()), `${tz} ${rule}`).toEqual(times(startsAt, tz, rule).map((d) => d.toISOString()));
       }

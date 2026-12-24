@@ -22,13 +22,15 @@ import { PRIORITIES, TASK_STATUS_LABEL, type EntityRef, type TaskStatus } from "
 import { assistantDrafts as drafts, assistantOwn as ownChoices, assistantRuns as runs, assistantSettings as settings, type AssistantDraftRow, type AssistantRunRow, type AssistantSettingsRow } from "../db/schema";
 import { required, TeamError, type Core } from "../core";
 import type { createChat } from "../chat";
-import type { createEvents } from "../events";
+import type { createEvents, Revision } from "../events";
 import type { SecretBox } from "../mail/secret";
 import type { createMail } from "../mail/index";
 import type { createNotes } from "../notes";
 import type { createTasks } from "../tasks";
 import { createChatGpt } from "./chatgpt";
 import { TOOLS, useTool, type Action } from "./tools";
+import { ANSWER_LABEL, type Answer } from "../../calendar";
+import type { createCalendars } from "../calendars/index";
 
 export interface Services {
   tasks: ReturnType<typeof createTasks>;
@@ -36,6 +38,7 @@ export interface Services {
   chat: ReturnType<typeof createChat>["service"];
   mail: ReturnType<typeof createMail>["service"];
   events: ReturnType<typeof createEvents>["service"];
+  calendars: ReturnType<typeof createCalendars>;
 }
 
 export interface AssistantSettings {
@@ -175,6 +178,10 @@ export function createAssistant(core: Core, team: Services, deps: { model?: ((co
   async function show(s: Session, d: AssistantDraftRow): Promise<DraftView> {
     const a = d.args as Record<string, never>;
     const see = async (kind: string | null, id: string | null) => (kind && id ? (await core.resolve(s, [{ kind, id }])).get(`${kind}:${id}`) : undefined);
+    const EVENT: Record<string, string> = { title: "Title", startsAt: "Starts", endsAt: "Ends", location: "Where", body: "Details" };
+    const sayEvent = (k: string, v: unknown, tz: string) => (!v ? "None" : k === "startsAt" || k === "endsAt" ? `${new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: tz }).format(new Date(String(v)))} (${tz.replaceAll("_", " ")})` : String(v));
+    const whichTime = () => (a.at ? [{ label: "Which time", text: sayEvent("startsAt", a.at, a.tz!) }] : []);
+    const eventLines = (o: Record<string, unknown>, tz: string) => Object.keys(EVENT).flatMap((k) => (k in o ? [{ label: EVENT[k]!, text: sayEvent(k, o[k], tz) }] : []));
     const base = { id: d.id, status: d.status, decidedAt: d.decidedAt, made: d.madeKind === "mail" ? undefined : await see(d.madeKind, d.madeId) };
     const FIELD: Record<string, string> = { title: "Title", body: "Description", status: "Status", dueOn: "Due", assigneeId: "Assigned to", priority: "Priority" };
     const say = (k: string, v: unknown): string =>
@@ -195,6 +202,15 @@ export function createAssistant(core: Core, team: Services, deps: { model?: ((co
       }
       case "mail_reply":
         return { ...base, what: "Send a mail", about: await see("thread", a.threadId ?? null), lines: a.text ? [{ label: "To", text: a.to! }, { label: "Message", text: a.text }] : [], seenBy: "Whoever it's sent to, and anyone who can see the mailbox" };
+      case "create_event":
+        return { ...base, what: "Add an event", lines: a.title ? [...eventLines(a, a.tz!), { label: "Who", text: (a.attendees as unknown as string[]).map((id) => core.nameOf(s, id)).filter(Boolean).join(", ") }] : [], seenBy: a.isPrivate === false ? everyone : "Only you" };
+      case "update_event": {
+        const about = await see("event", a.id ?? null);
+        const was = (a.was ?? {}) as Record<string, unknown>;
+        return { ...base, what: a.at ? "Change one time of an event" : "Change an event", about, lines: a.patch ? [...whichTime(), ...Object.keys(EVENT).flatMap((k) => (k in (a.patch as unknown as object) ? [{ label: EVENT[k]!, was: sayEvent(k, was[k], a.tz!), text: sayEvent(k, (a.patch as unknown as Record<string, unknown>)[k], a.tz!) }] : []))] : [], seenBy: `${about?.isPrivate ? "Only you" : everyone}${a.told ? ", and its guests, who are sent the change" : ""}` };
+      }
+      case "answer_event":
+        return { ...base, what: a.at ? "Answer about one time of an event" : "Answer about an event", about: await see("event", a.id ?? null), lines: a.answer ? [...whichTime(), { label: "Coming", was: a.was === "asked" ? "No answer" : ANSWER_LABEL[a.was as unknown as Answer], text: ANSWER_LABEL[a.answer as unknown as Answer] }] : [], seenBy: a.outside ? "Whoever invited you" : everyone };
     }
   }
 
@@ -216,6 +232,25 @@ export function createAssistant(core: Core, team: Services, deps: { model?: ((co
         return { kind: "message", id: (await team.chat.post(s, a.channelId!, a.text!)).id };
       case "mail_reply":
         return { kind: "mail", id: (await team.mail.compose(s, { mailboxId: a.mailboxId!, threadId: a.threadId!, to: a.to!, subject: "", text: a.text! })).id };
+      case "create_event":
+        return { kind: "event", id: (await team.events.create(s, { title: a.title!, body: a.body, location: a.location, startsAt: new Date(a.startsAt!), endsAt: new Date(a.endsAt!), tz: a.tz, attendees: a.attendees, isPrivate: a.isPrivate })).id };
+      case "update_event": {
+        const at = a.at ? new Date(a.at) : undefined;
+        const p = a.patch as unknown as Partial<Record<"title" | "location" | "body" | "startsAt" | "endsAt", string>>;
+        const revision: Revision = (e, guests) => {
+          const now: Record<string, unknown> = { title: e.title, location: e.location, body: e.body, startsAt: e.startsAt.toISOString(), endsAt: e.endsAt.toISOString() };
+          if (Object.entries(a.was as unknown as Record<string, unknown>).some(([k, v]) => now[k] !== v)) throw new TeamError("conflict", "The event has changed since this was drafted. Reject this and ask again.");
+          // The draft said who'd hear of it.
+          if (!a.told && (guests.length || e.remote?.guests?.length)) throw new TeamError("conflict", "Guests have been invited since this was drafted, and they'd be sent the change. Reject this and ask again.");
+          return { title: p.title ?? e.title, body: p.body ?? e.body, location: p.location ?? e.location, startsAt: p.startsAt ? new Date(p.startsAt) : e.startsAt, endsAt: p.endsAt ? new Date(p.endsAt) : e.endsAt, attendees: e.attendees };
+        };
+        const { id } = await team.events.revise(s, a.id!, revision, at ? { scope: "this", at } : {});
+        return { kind: "event", id };
+      }
+      case "answer_event":
+        if (a.outside) await team.calendars.answer(s, a.id!, a.answer!);
+        else await team.events.answer(s, a.id!, a.answer!, { at: a.at ? new Date(a.at) : undefined });
+        return { kind: "event", id: a.id! };
     }
   }
 
@@ -353,7 +388,7 @@ export function createAssistant(core: Core, team: Services, deps: { model?: ((co
           for (const call of reply.calls) {
             let result: { text: string; failed?: boolean };
             try {
-              const text = await useTool(core, team, s, started, call.name, call.input, async (d) => {
+              const text = await useTool(core, team, s, started, call.name, call.input, run.tz, async (d) => {
                 if (kept >= MOST_DRAFTS) throw new TeamError("invalid", `There can be at most ${MOST_DRAFTS} drafts for one question.`);
                 kept++;
                 await db.insert(drafts).values({ id: newId("dft"), workspaceId: s.workspaceId, runId: id, userId: s.user.id, action: d.action, args: JSON.parse(storable(JSON.stringify(d.args))) as Record<string, unknown> });
@@ -446,7 +481,7 @@ export function createAssistant(core: Core, team: Services, deps: { model?: ((co
       const out = new Map<string, { by: string; at: Date; changed: boolean }[]>();
       if (!ids.length) return out;
       const rows = await db.select().from(drafts).where(and(eq(drafts.workspaceId, s.workspaceId), eq(drafts.madeKind, kind), inArray(drafts.madeId, ids))).orderBy(desc(drafts.decidedAt));
-      for (const d of rows) out.set(d.madeId!, [...(out.get(d.madeId!) ?? []), { by: core.nameOf(s, d.decidedBy) ?? "", at: d.decidedAt!, changed: d.action === "update_task" }]);
+      for (const d of rows) out.set(d.madeId!, [...(out.get(d.madeId!) ?? []), { by: core.nameOf(s, d.decidedBy) ?? "", at: d.decidedAt!, changed: ["update_task", "update_event", "answer_event"].includes(d.action) }]);
       return out;
     },
 

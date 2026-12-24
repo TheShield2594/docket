@@ -1,5 +1,8 @@
 "use server";
 
+import type { Answer } from "@platform/team/calendar";
+import { byDay, stretches } from "@platform/team/booking";
+import { mentionToken } from "@platform/team/text";
 import { MAX_TIMES, type Frequency, type Repeat } from "@platform/team/repeat";
 import type { Session } from "@platform/auth";
 import { SIGN_IN_MINUTES, type EventScope } from "@platform/team/server";
@@ -7,9 +10,11 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { after } from "next/server";
 import { attempt, maybe, text } from "@/lib/actions";
-import { addDays, fromLocal, validZone } from "@/lib/dates";
+import { addDays, dayOf, fromLocal, localInput, validZone } from "@/lib/dates";
 import { CALENDAR_COOKIE } from "@/lib/mail";
+import { messageOf, requireSession } from "@/lib/guard";
 import { team } from "@/lib/platform";
+import { timeZone } from "@/lib/time";
 
 /** Sends invitations, and changes to a connected calendar, once the page has been answered. The worker tries again if this can't. */
 const sendSoon = (s: Session) => after(() => Promise.all([team().mail.deliver(), team().calendars.sync(s, false)]).then(() => {}));
@@ -19,8 +24,16 @@ function repeatOf(data: FormData): Repeat | null | undefined {
   const freq = maybe(data, "repeat");
   if (freq === undefined) return undefined;
   if (!freq) return null;
-  const every = Number(text(data, "every"));
-  return text(data, "stops") === "count" ? { freq: freq as Frequency, every, count: Math.min(Number(text(data, "count")), MAX_TIMES + 1) } : { freq: freq as Frequency, every, until: text(data, "until") };
+  const days = data.getAll("weekday").map(Number);
+  const on = text(data, "on");
+  const stops = text(data, "stops");
+  return {
+    freq: freq as Frequency,
+    every: Number(text(data, "every")),
+    ...(stops === "count" ? { count: Math.min(Number(text(data, "count")), MAX_TIMES + 1) } : stops === "until" ? { until: text(data, "until") } : {}),
+    ...(freq === "weekly" && days.length ? { days } : {}),
+    ...(freq === "monthly" && (on === "weekday" || on === "last") ? { on } : {}),
+  };
 }
 
 /** `at` is the time the form was opened for, when the event repeats. */
@@ -39,6 +52,7 @@ export async function saveEvent(id: string | null, at: string | null, data: Form
       body: text(data, "body"),
       startsAt: allDay ? new Date(`${text(data, "starts")}T00:00Z`) : timeOf(data, "starts", tz),
       endsAt: allDay ? endOf(text(data, "lastDay")) : timeOf(data, "ends", tz),
+      allDay,
       tz,
       attendees: data.getAll("attendee").map(String),
       repeat: repeatOf(data),
@@ -74,6 +88,131 @@ export async function deleteEvent(id: string, scope: EventScope, at: string | nu
   if (result.error) return result;
   sendSoon(who);
   redirect(back);
+}
+
+// ---- On the calendar itself
+
+const timesOf = (starts: string, ends: string) => ({ startsAt: new Date(starts), endsAt: new Date(ends) });
+
+/** An event that was dragged. `at` is the time of a repeating one it was. */
+export async function moveEvent(id: string, at: string | null, starts: string, ends: string, scope: EventScope) {
+  return attempt(async (s) => {
+    await team().events.move(s, id, timesOf(starts, ends), { scope: scopeOf(scope), at: at ? new Date(at) : undefined });
+    sendSoon(s);
+  });
+}
+/** An event drawn on the calendar, with nothing but a title. */
+export async function addQuickly(title: string, starts: string, ends: string, tz: string) {
+  return attempt((s) => team().events.create(s, { title, ...timesOf(starts, ends), tz: validZone(tz), attendees: [s.user.id] }));
+}
+/** Time kept for a task. Private, as it's one person's own plan. */
+export async function planTask(taskId: string, starts: string, ends: string, tz: string) {
+  return attempt(async (s) => {
+    const { task } = await team().tasks.get(s, taskId);
+    await team().events.create(s, { title: task.title, body: mentionToken({ kind: "task", id: task.id, label: task.title }), ...timesOf(starts, ends), tz: validZone(tz), isPrivate: true });
+  });
+}
+
+// ---- Answers, reminders and finding a time
+
+export async function answerEvent(id: string, at: string | null, status: Answer, all: boolean) {
+  return attempt((s) => team().events.answer(s, id, status, { at: at ? new Date(at) : undefined, all }));
+}
+/** `usual` is whatever they have for every event, and `none` is no reminder. */
+export async function remindMe(id: string, minutes: string) {
+  return attempt((s) => team().events.setReminder(s, id, minutes === "usual" ? undefined : minutes === "none" ? null : Number(minutes)));
+}
+export async function saveSettings(data: FormData) {
+  const tz = await timeZone();
+  return attempt((s) => team().events.saveSettings(s, { remind: text(data, "remind") === "none" ? null : Number(text(data, "remind")), remindSynced: data.has("remindSynced"), shareBusy: data.has("shareBusy"), tz }));
+}
+/** Moves what someone set for themselves to the zone they're in now. Nine o'clock stays nine o'clock. */
+export async function switchZone(zone: string) {
+  return attempt(async (s) => {
+    const tz = validZone(zone);
+    const [settings, hours] = await Promise.all([team().events.settings(s), team().bookings.availability(s)]);
+    await team().events.saveSettings(s, { ...settings, tz });
+    if (hours) await team().bookings.setAvailability(s, { ...hours, tz });
+  });
+}
+
+export interface Found {
+  people: { id: string; name: string; busy: boolean; partly: boolean }[];
+  /** Starts, as typed into a form, when everyone's free. */
+  free: string[];
+  /** Longer than a day, so no free times were looked for. */
+  tooLong: boolean;
+}
+/** Who's taken at a time, and when everyone's free in the two weeks from that day. */
+export async function findTime(o: { people: string[]; starts: string; ends: string; tz: string; except?: string | undefined }): Promise<Found | { error: string }> {
+  const s = await requireSession();
+  const tz = validZone(o.tz);
+  const [a, b] = [fromLocal(o.starts, tz), fromLocal(o.ends, tz)];
+  if (!(b > a)) return { error: "Choose when it starts and ends first." };
+  try {
+    const long = Math.round((b.getTime() - a.getTime()) / 60_000);
+    const [tooLong, minutes] = [long > 1440, Math.min(1440, long)];
+    const from = dayOf(a, tz) < dayOf(new Date(), tz) ? dayOf(new Date(), tz) : dayOf(a, tz);
+    // The day it's on is looked at apart when it's in the past.
+    const [at, found] = await Promise.all([team().bookings.teamTimes(s, { people: o.people, minutes, from: dayOf(a, tz), days: 14, tz, except: o.except }), team().bookings.teamTimes(s, { people: o.people, minutes, from, days: 14, tz, except: o.except })]);
+    return { people: at.people.map((p) => ({ id: p.id, name: p.name, partly: p.partly, busy: p.busy.some((x) => x.start < b.getTime() && x.end > a.getTime()) })), free: tooLong ? [] : found.free.map((d) => localInput(d, tz)), tooLong };
+  } catch (e) {
+    return { error: messageOf(e) };
+  }
+}
+/** When this person is free in the next week, as words to paste into a message. */
+export async function myFreeTimes(): Promise<{ text: string } | { error: string }> {
+  const s = await requireSession();
+  const tz = await timeZone();
+  try {
+    const { free } = await team().bookings.teamTimes(s, { people: [s.user.id], minutes: 30, from: dayOf(new Date(), tz), days: 7, tz });
+    if (!free.length) return { error: "You aren't free in the next 7 days, in the hours you've set." };
+    const name = (day: string) => new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" }).format(new Date(`${day}T12:00:00Z`));
+    return { text: [`I'm free at these times (${tz.replaceAll("_", " ")} time):`, ...[...byDay(stretches(free, 30), tz)].map(([d, its]) => `${name(d)}: ${its.map(([a, b]) => `${a} to ${b}`).join(", ")}`)].join("\n") };
+  } catch (e) {
+    return { error: messageOf(e) };
+  }
+}
+
+// ---- Events in connected calendars
+
+export async function answerInvitation(id: string, status: Answer) {
+  return attempt((s) => team().calendars.answer(s, id, status));
+}
+export async function inviteThere(id: string, data: FormData) {
+  return attempt((s) => team().calendars.invite(s, id, text(data, "guests")));
+}
+export async function changeEvery(id: string, allDay: boolean, data: FormData) {
+  return attempt((s) => {
+    const tz = validZone(text(data, "tz"));
+    const [startsAt, endsAt] = allDay ? [new Date(text(data, "startsWas")), new Date(text(data, "endsWas"))] : [timeOf(data, "starts", tz), timeOf(data, "ends", tz)];
+    return team().calendars.changeSeries(s, id, { title: text(data, "title"), location: text(data, "location"), body: text(data, "body"), startsAt, endsAt, tz });
+  });
+}
+export async function deleteEvery(id: string, back: string) {
+  const result = await attempt((s) => team().calendars.removeSeries(s, id));
+  if (result.error) return result;
+  redirect(back);
+}
+
+// ---- Connected calendars
+
+export async function setUpCalendar(id: string, data: FormData) {
+  return attempt((s) => team().calendars.setUp(s, id, { colour: text(data, "colour"), shown: data.has("shown"), busy: data.has("busy"), takesBookings: data.has("takesBookings") }));
+}
+export async function otherCalendars(id: string): Promise<{ list: { id: string; title: string }[] } | { error: string }> {
+  const s = await requireSession();
+  try {
+    return { list: (await team().calendars.others(s, id)).map((c) => ({ id: c.id, title: c.title })) };
+  } catch (e) {
+    return { error: messageOf(e) };
+  }
+}
+export async function addCalendar(id: string, other: string) {
+  return attempt(async (s) => {
+    await team().calendars.add(s, id, other);
+    sendSoon(s);
+  });
 }
 
 /** Sends the person to their calendar's provider to sign in. They come back to /api/calendar/oauth/callback. */

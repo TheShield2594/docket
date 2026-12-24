@@ -1,6 +1,6 @@
 "use server";
 
-import { readHours } from "@platform/team/booking";
+import { BOOKING_LIMITS, readHours, readSpecial } from "@platform/team/booking";
 import { TeamError } from "@platform/team/server";
 import { redirect } from "next/navigation";
 import { attempt, text } from "@/lib/actions";
@@ -17,7 +17,9 @@ export async function saveHours(data: FormData) {
       if (!day) throw new TeamError("invalid", `${name}: write the hours like 09:00-12:30, 13:30-17:00, or leave it empty.`);
       return day;
     });
-    return team().bookings.setAvailability(s, { tz: validZone(text(data, "tz")), hours, bufferBefore: number(data, "before"), bufferAfter: number(data, "after"), noticeHours: number(data, "notice") });
+    const special = readSpecial(text(data, "special"));
+    if (!special) throw new TeamError("invalid", `Days that are different: write one day a line, like 2027-05-04 10:00-12:00 or 2027-05-05 off, each day once, and at most ${BOOKING_LIMITS.special} of them.`);
+    return team().bookings.setAvailability(s, { special, tz: validZone(text(data, "tz")), hours, bufferBefore: number(data, "before"), bufferAfter: number(data, "after"), noticeHours: number(data, "notice") });
   });
 }
 export async function stopHours() {
@@ -37,6 +39,11 @@ export async function savePage(id: string | null, data: FormData) {
       daysAhead: number(data, "daysAhead"),
       tz: validZone(text(data, "tz")),
       mailboxId: text(data, "mailbox"),
+      perDay: text(data, "perDay").trim() ? number(data, "perDay") : null,
+      questions: data
+        .getAll("question")
+        .map(String)
+        .flatMap((question, i) => (question.trim() ? [{ question: question.trim(), needed: data.getAll("needed").includes(String(i)) }] : [])),
     }),
   );
   if (result.error || id) return result;
@@ -48,6 +55,9 @@ export async function setPageOpen(id: string, isOpen: boolean) {
 }
 export async function removePage(id: string) {
   return attempt((s) => team().bookings.removePage(s, id));
+}
+export async function missedBooking(eventId: string, missed: boolean) {
+  return attempt((s) => team().bookings.setMissed(s, eventId, missed));
 }
 export async function leavePage(id: string) {
   return attempt((s) => team().bookings.leavePage(s, id));

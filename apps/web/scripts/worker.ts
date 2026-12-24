@@ -91,6 +91,7 @@ await Promise.all([
   ...(team.notices.offered.push ? [keep("Notifications", () => team.notices.push(), 2_000)] : []),
   ...(team.notices.offered.digest ? [keep("Daily emails", () => team.notices.sendDigests(), 60_000)] : []),
   keep("Call worker", () => team.calls.sweep(), 10_000),
+  keep("Reminders", () => team.events.remind(), 20_000),
   keep("Calendar worker", () => team.calendars.syncAll()),
   keep("GitHub worker", () => team.github.refresh()),
   keep("Tidying guests", () => team.guests.tidy(), 3_600_000),
