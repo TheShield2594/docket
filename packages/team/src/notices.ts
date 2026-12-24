@@ -1,4 +1,6 @@
 /** Notifications in words, and when someone wants them outside the app. Shared by server and browser. */
+import { addDays, fromLocal } from "./time";
+
 export const NOTIFICATION_TYPES = ["mention", "assigned", "comment", "reply", "dm", "mail", "invited", "answered", "booked"] as const;
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
 
@@ -63,22 +65,24 @@ export function clock(at: Date, tz: string): { day: string; minute: number } {
   const p = Object.fromEntries(new Intl.DateTimeFormat("en-GB", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(at).map((x) => [x.type, x.value]));
   return { day: `${p.year}-${p.month}-${p.day}`, minute: Number(p.hour) * 60 + Number(p.minute) };
 }
-/** Minutes until quiet hours end, or 0 outside them. */
-export function quietFor(q: Quiet, at: Date): number {
-  if (q.quietFrom === null || q.quietTo === null) return 0;
+/** The next time it's `minute` on the clock in `tz`, after `at`. Clocks that change on the way are allowed for. */
+function next(at: Date, tz: string, minute: number): Date {
+  const { day } = clock(at, tz);
+  return [day, addDays(day, 1)].map((d) => fromLocal(`${d}T${asTime(minute)}`, tz)).find((t) => t > at) ?? new Date(at.getTime() + 60_000);
+}
+/** When quiet hours end, or null outside them. */
+export function quietEnds(q: Quiet, at: Date): Date | null {
+  if (q.quietFrom === null || q.quietTo === null) return null;
   const { minute } = clock(at, q.tz);
   const since = (minute - q.quietFrom + DAY) % DAY;
-  const length = (q.quietTo - q.quietFrom + DAY) % DAY;
-  return since < length ? length - since : 0;
+  return since < (q.quietTo - q.quietFrom + DAY) % DAY ? next(at, q.tz, q.quietTo) : null;
 }
-/** Minutes until quiet hours start, or null without any. */
-export function untilQuiet(q: Quiet, at: Date): number | null {
-  return q.quietFrom === null ? null : (q.quietFrom - clock(at, q.tz).minute + DAY) % DAY;
-}
+/** When quiet hours start next, or null without any. */
+export const quietStarts = (q: Quiet, at: Date): Date | null => (q.quietFrom === null ? null : next(at, q.tz, q.quietFrom));
 /** The day whose digest is due: today's from `hour` on, and yesterday's until then. */
 export function digestDay(at: Date, tz: string, hour: number): string {
   const { day, minute } = clock(at, tz);
-  return minute >= hour * 60 ? day : new Date(Date.parse(`${day}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+  return minute >= hour * 60 ? day : addDays(day, -1);
 }
 export const asTime = (minute: number): string => `${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`;
 export function readTime(text: string): number | null {

@@ -141,7 +141,8 @@ export default async function ChannelPage({ params, searchParams }: Props) {
         <section className="chat__thread" aria-labelledby="thread-h">
           <header className="chat__head">
             <h2 id="thread-h">Thread</h2>
-            <Mute session={session} about={{ kind: "message", id: thread.root.id }} />
+            {/* Direct messages are heard about as a whole. */}
+            {channel.type !== "dm" && <Mute session={session} about={{ kind: "message", id: thread.root.id }} />}
             <Link href={before ? `/chat/${channelId}?before=${before}` : `/chat/${channelId}`} className="push" scroll={false} data-hotkey="u">
               Close
             </Link>

@@ -412,7 +412,7 @@ export function createDatabases(core: Core, comments: Comments) {
       const s = core.allow(session, "viewer");
       if (!rowIds.length) return [];
       const found = await db.select({ r: tableRows, d: databases }).from(tableRows).innerJoin(databases, eq(databases.id, tableRows.databaseId)).where(and(eq(databases.workspaceId, s.workspaceId), inArray(tableRows.id, rowIds))).orderBy(asc(databases.name), desc(tableRows.updatedAt));
-      const { words } = await wordsFor(s, found.flatMap((x) => x.d.fields), found.map((x) => x.r));
+      const { words } = await wordsFor(s, [...new Map(found.map((x) => [x.d.id, x.d.fields])).values()].flat(), found.map((x) => x.r));
       return found.map(({ r, d }) => ({
         id: r.id,
         title: titled(r.name),
@@ -421,14 +421,11 @@ export function createDatabases(core: Core, comments: Comments) {
       }));
     },
 
-    /** Databases whose rows can point at something, with the first field that does. */
-    async linkable(session: Session | null): Promise<{ id: string; name: string; field: TableField }[]> {
+    /** Databases whose rows can point at something. */
+    async linkable(session: Session | null): Promise<{ id: string; name: string }[]> {
       const s = core.allow(session, "viewer");
       const all = await db.select().from(databases).where(eq(databases.workspaceId, s.workspaceId)).orderBy(asc(databases.name));
-      return all.flatMap((d) => {
-        const field = d.fields.find((f) => f.type === "link");
-        return field ? [{ id: d.id, name: d.name, field }] : [];
-      });
+      return all.filter((d) => d.fields.some((f) => f.type === "link")).map((d) => ({ id: d.id, name: d.name }));
     },
 
     /** A database for deals: a row for each, and a board to move them along. It's like any other from then on. */
@@ -445,12 +442,14 @@ export function createDatabases(core: Core, comments: Comments) {
       });
     },
 
-    async addRow(session: Session | null, id: string, input: { name: string; data?: Record<string, CellValue | null> | undefined }): Promise<TableRow> {
+    async addRow(session: Session | null, id: string, input: { name: string; data?: Record<string, CellValue | null> | undefined; /** Something the row is about, for the first field that takes links. */ about?: Pointer | undefined }): Promise<TableRow> {
       const s = core.allow(session, "editor");
       return db.transaction(async (tx) => {
         const d = await hold(tx, s, id);
         const data: RowData = {};
-        for (const [k, v] of Object.entries(input.data ?? {})) {
+        const link = input.about && d.fields.find((f) => f.type === "link");
+        if (input.about && !link) throw new TeamError("invalid", "That database has no field for links any more.");
+        for (const [k, v] of Object.entries({ ...input.data, ...(link ? { [link.id]: `${input.about!.kind}:${input.about!.id}` } : {}) })) {
           const value = await check(tx, s, fieldOf(d, k), v, undefined);
           if (value !== null) data[k] = value;
         }

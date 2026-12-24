@@ -1,6 +1,6 @@
 "use server";
 
-import { TeamError, type Pointer } from "@platform/team/server";
+import type { Pointer } from "@platform/team/server";
 import { redirect } from "next/navigation";
 import { attempt, maybe, text } from "@/lib/actions";
 import { team } from "@/lib/platform";
@@ -32,12 +32,7 @@ export async function deleteCompany(id: string) {
 
 /** Adds a row that points at a contact or company. */
 export async function addRecord(about: Pointer, data: FormData) {
-  return attempt(async (s) => {
-    const d = (await team().databases.linkable(s)).find((x) => x.id === text(data, "database"));
-    // Without its field for links the row wouldn't show here, so say so instead.
-    if (!d) throw new TeamError("not_found", "That database has gone, or can't link to anything any more.");
-    await team().databases.addRow(s, d.id, { name: text(data, "name"), data: { [d.field.id]: `${about.kind}:${about.id}` } });
-  });
+  return attempt((s) => team().databases.addRow(s, text(data, "database"), { name: text(data, "name"), about }));
 }
 export async function startDeals() {
   return attempt((s) => team().databases.createPipeline(s));

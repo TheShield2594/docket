@@ -2,7 +2,7 @@ import { createECDH, randomBytes } from "node:crypto";
 import { MailError, type Message } from "@platform/mail";
 import * as ece from "http_ece";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { asTime, digestDay, kindOf, NOTICE_KINDS, NOTIFICATION_TYPES, quietFor, readTime, untilQuiet, waiting } from "../src/notices";
+import { asTime, digestDay, kindOf, NOTICE_KINDS, NOTIFICATION_TYPES, quietEnds, quietStarts, readTime, waiting } from "../src/notices";
 import { newPushKeys, pushFromEnv } from "../src/server";
 import { mentionToken } from "../src/text";
 import { setup, type Setup } from "./helpers";
@@ -15,12 +15,18 @@ describe("when someone wants to hear about things", () => {
   });
   it("knows quiet hours past midnight and on someone's own clock", () => {
     const q = { tz: "Europe/London", quietFrom: 22 * 60, quietTo: 7 * 60 };
-    expect(quietFor(q, at("2026-01-10T22:00:00Z"))).toBe(9 * 60);
-    expect(quietFor(q, at("2026-01-10T06:59:00Z"))).toBe(1);
-    expect(quietFor(q, at("2026-01-10T07:00:00Z"))).toBe(0);
-    expect(quietFor(q, at("2026-07-10T21:30:00Z"))).toBe(8.5 * 60);
-    expect(untilQuiet(q, at("2026-01-10T21:00:00Z"))).toBe(60);
-    expect(quietFor({ ...q, quietFrom: null, quietTo: null }, at("2026-01-10T23:00:00Z"))).toBe(0);
+    expect(quietEnds(q, at("2026-01-10T22:00:00Z"))).toEqual(at("2026-01-11T07:00:00Z"));
+    expect(quietEnds(q, at("2026-01-10T06:59:30Z"))).toEqual(at("2026-01-10T07:00:00Z"));
+    expect(quietEnds(q, at("2026-01-10T07:00:00Z"))).toBeNull();
+    expect(quietEnds(q, at("2026-07-10T21:30:00Z"))).toEqual(at("2026-07-11T06:00:00Z"));
+    expect(quietStarts(q, at("2026-01-10T21:00:00Z"))).toEqual(at("2026-01-10T22:00:00Z"));
+    expect(quietEnds({ ...q, quietFrom: null, quietTo: null }, at("2026-01-10T23:00:00Z"))).toBeNull();
+  });
+  it("keeps to the clock when it changes in the night", () => {
+    const q = { tz: "Europe/London", quietFrom: 22 * 60, quietTo: 7 * 60 };
+    expect(quietEnds(q, at("2026-03-28T23:00:00Z"))).toEqual(at("2026-03-29T06:00:00Z"));
+    expect(quietEnds(q, at("2026-10-24T22:00:00Z"))).toEqual(at("2026-10-25T07:00:00Z"));
+    expect(quietStarts({ ...q, quietFrom: 3 * 60 }, at("2026-03-29T00:30:00Z"))).toEqual(at("2026-03-29T02:00:00Z"));
   });
   it("knows which day's email is due", () => {
     expect(digestDay(at("2026-03-01T07:59:00Z"), "UTC", 8)).toBe("2026-02-28");
@@ -150,6 +156,10 @@ describe.skipIf(!h)("notifications outside the app", () => {
     await team.notes.setPrivate(maria, note.id, true);
     expect(await drain()).toBe(0);
 
+    const given = await team.tasks.create(maria, { title: "Finished already", assigneeId: james.user.id });
+    await team.tasks.update(maria, given.id, { status: "done" });
+    expect(await drain()).toBe(0);
+
     await team.notices.save(james, { ...off, kinds: ["direct"] as never });
     await task("Not wanted");
     expect(await drain()).toBe(0);
@@ -211,6 +221,21 @@ describe.skipIf(!h)("notifications outside the app", () => {
     later(3_600_000);
     expect(await team.notices.push()).toBe(1);
 
+    // Only the browser that missed it is tried again.
+    await team.notices.addDevice(james, phone.input);
+    answers.set("phone", 503);
+    pushed.length = 0;
+    await task("One each");
+    expect(await drain()).toBe(1);
+    answers.clear();
+    pushed.length = 0;
+    later(3_600_000);
+    expect(await team.notices.push()).toBe(1);
+    expect(pushed.map((p) => p.to)).toEqual(["phone"]);
+    later(3_600_000);
+    expect(await team.notices.push()).toBe(0);
+    await team.notices.removeDevice(james, (await team.notices.settings(james)).devices.find((d) => d.label === "phone")!.id);
+
     pushed.length = 0;
     await task("Once");
     later();
@@ -231,10 +256,17 @@ describe.skipIf(!h)("notifications outside the app", () => {
     expect(second).not.toBe(first);
     expect((await team.notices.settings(james)).devices).toEqual([]);
     await team.notices.removeDevice(james, second);
-    await team.notices.forgetDevice(second, lena.user.id);
     expect((await team.notices.settings(lena)).devices.map((d) => d.id)).toContain(second);
-    await team.notices.forgetDevice(second, maria.user.id);
+
+    // A new address is only taken for a browser that's still on, for the person it's on for.
+    const moved = { ...laptop.input, endpoint: "https://fcm.googleapis.com/fcm/send/moved" };
+    await expect(team.notices.renewDevice(james, second, moved)).rejects.toMatchObject({ code: "not_found" });
+    await expect(team.notices.renewDevice(lena, second, { ...moved, endpoint: "https://localhost/x" })).rejects.toMatchObject({ code: "invalid" });
+    await team.notices.renewDevice(lena, second, moved);
+    expect((await h.pool.query("select endpoint from team_push_devices where id = $1", [second])).rows).toEqual([{ endpoint: moved.endpoint }]);
+    await team.notices.forgetDevice(second);
     expect((await team.notices.settings(lena)).devices.map((d) => d.id)).not.toContain(second);
+    await expect(team.notices.renewDevice(lena, second, moved)).rejects.toMatchObject({ code: "not_found" });
   });
 
   it("emails once a day what's still waiting, with a link that turns it off", async () => {
@@ -291,6 +323,20 @@ describe.skipIf(!h)("notifications outside the app", () => {
     later(31 * 60_000);
     await Promise.all([team.notices.sendDigests(), team.notices.sendDigests()]);
     expect(mails).toHaveLength(1);
+
+    // One that's refused for good isn't counted as sent, or tried again that day.
+    morning(21, 9);
+    await task("Another", at(lena));
+    await settle();
+    later();
+    mailFails = new MailError("refused", "No.");
+    const quietly = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(await team.notices.sendDigests()).toBe(0);
+    expect(quietly).toHaveBeenCalled();
+    quietly.mockRestore();
+    mailFails = null;
+    later(3_600_000);
+    expect(await team.notices.sendDigests()).toBe(0);
   });
 
   it("checks settings, and keeps each person's to themselves", async () => {

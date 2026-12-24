@@ -131,6 +131,28 @@ describe.skipIf(!h)("companies", () => {
     expect((await team.companies.aroundContact(lena, ada)).around.tasks.map((t) => t.id)).toEqual([viaContact.id]);
   });
 
+  it("shows a task whose comment mentions it, however many private things of others do", async () => {
+    const at = mentionToken({ label: "Acme", kind: "company", id: acme });
+    const task = await team.tasks.create(james, { title: "Only in a comment" });
+    await team.tasks.comment(james, task.id, `See ${at}`);
+    const titles = async () => (await team.companies.get(lena, acme)).around.tasks.map((t) => t.title);
+    expect(await titles()).toContain("Only in a comment");
+    const note = await team.notes.create(maria, { title: "Mine", text: at, isPrivate: true });
+    await h.pool.query("insert into team_notes select (jsonb_populate_record(n, jsonb_build_object('id', 'nte_x' || i))).* from team_notes n, generate_series(1, 600) i where n.id = $1", [note.id]);
+    await h.pool.query("insert into team_links (workspace_id, from_kind, from_id, to_kind, to_id, source, created_at) select $1, 'note', 'nte_x' || i, 'company', $2, 'mention', now() + interval '1 minute' from generate_series(1, 600) i", [maria.workspaceId, acme]);
+    expect(await titles()).toContain("Only in a comment");
+    expect((await team.companies.get(lena, acme)).around.others.map((o) => o.title)).toEqual(["Meeting"]);
+    await h.pool.query("delete from team_links where from_id like 'nte_x%'");
+  });
+
+  it("tells long look-alike domains apart", async () => {
+    const long = ["a".repeat(63), "b".repeat(63), "c".repeat(63), "testaaaaaa"].join(".");
+    inboxes.desk!.push(eml(`<x@${long}>`, "desk@us.test", "Long"), eml(`<x@${long}.evil>`, "desk@us.test", "Longer"));
+    await team.mail.check(maria);
+    expect((await team.mail.withPeople(maria, { domain: long })).map((t) => t.subject)).toEqual(["Long"]);
+    expect((await team.mail.withPeople(maria, { addresses: [`x@${long}`] })).map((t) => t.subject)).toEqual(["Long"]);
+  });
+
   it("is found by name and domain", async () => {
     for (const q of ["Acm", "acme.te"]) expect((await team.search(lena, q)).filter((r) => r.kind === "company").map((r) => r.id)).toEqual([acme]);
     expect((await team.search(other, "acme")).map((r) => r.id)).not.toContain(acme);
@@ -140,10 +162,12 @@ describe.skipIf(!h)("companies", () => {
   it("shows deals and rows of other databases that link to it or its people", async () => {
     await expect(team.databases.createPipeline(lena)).rejects.toThrow("access");
     const d = await team.databases.createPipeline(james);
-    const [link] = (await team.databases.linkable(lena)).map((x) => x.field);
+    expect(await team.databases.linkable(lena)).toEqual([{ id: d.id, name: "Deals" }]);
     const stage = d.fields.find((f) => f.name === "Stage")!;
-    await team.databases.addRow(james, d.id, { name: "New boiler", data: { [link!.id]: `company:${acme}`, [stage.id]: stage.options![1]!.id } });
-    await team.databases.addRow(james, d.id, { name: "Repairs", data: { [link!.id]: `contact:${ada}` } });
+    await team.databases.addRow(james, d.id, { name: "New boiler", about: { kind: "company", id: acme }, data: { [stage.id]: stage.options![1]!.id } });
+    await team.databases.addRow(james, d.id, { name: "Repairs", about: { kind: "contact", id: ada } });
+    const plain = await team.databases.create(james, "Plain");
+    await expect(team.databases.addRow(james, plain.id, { name: "x", about: { kind: "company", id: acme } })).rejects.toThrow("no field for links");
     const { records } = (await team.companies.get(lena, acme)).around;
     expect(records.map((r) => [r.title, r.database.name, r.facts]).sort()).toEqual([
       ["New boiler", "Deals", [{ name: "Stage", value: "Proposal" }]],

@@ -1,5 +1,5 @@
 {
-  "id": "4128404b-2846-441d-a13a-2264a7593acc",
+  "id": "df0d65bf-2182-4a58-9e79-f6a4ee46c7bc",
   "prevId": "ddff13bb-2ab1-4f5b-ac42-78926d9cc18c",
   "version": "7",
   "dialect": "postgresql",
@@ -4344,6 +4344,12 @@
         "push_at": {
           "name": "push_at",
           "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "push_to": {
+          "name": "push_to",
+          "type": "text[]",
           "primaryKey": false,
           "notNull": false
         }

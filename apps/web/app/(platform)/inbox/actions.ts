@@ -18,13 +18,15 @@ export async function markSeen(about: Pointer[]) {
 
 export async function saveNotices(data: FormData) {
   const quiet = data.get("quiet") === "on";
+  const [quietFrom, quietTo] = quiet ? [readTime(text(data, "from")), readTime(text(data, "to"))] : [null, null];
+  if (quiet && (quietFrom === null || quietTo === null)) return { error: "Say when quiet hours start and end." };
   const tz = await timeZone();
   return attempt((s) =>
     team().notices.save(s, {
       kinds: data.getAll("kind") as NoticeKind[],
       details: data.get("details") === "on",
-      quietFrom: quiet ? readTime(text(data, "from")) : null,
-      quietTo: quiet ? readTime(text(data, "to")) : null,
+      quietFrom,
+      quietTo,
       digest: data.get("digest") === "on",
       digestHour: Number(text(data, "hour")),
       tz,

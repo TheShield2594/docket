@@ -50,6 +50,7 @@ CREATE TABLE "team_push_devices" (
 );
 --> statement-breakpoint
 ALTER TABLE "team_notifications" ADD COLUMN "push_at" timestamp (3) with time zone;--> statement-breakpoint
+ALTER TABLE "team_notifications" ADD COLUMN "push_to" text[];--> statement-breakpoint
 CREATE UNIQUE INDEX "team_companies_domain_key" ON "team_companies" USING btree ("workspace_id","domain");--> statement-breakpoint
 CREATE INDEX "team_companies_name_search" ON "team_companies" USING gin ("name" gin_trgm_ops);--> statement-breakpoint
 CREATE INDEX "team_companies_domain_search" ON "team_companies" USING gin ("domain" gin_trgm_ops);--> statement-breakpoint

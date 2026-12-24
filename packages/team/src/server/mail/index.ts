@@ -15,7 +15,7 @@ import { simpleParser, type AddressObject, type ParsedMail } from "mailparser";
 import MailComposer from "nodemailer/lib/mail-composer";
 import { LIMITS, type EntityRef } from "../../model";
 import { EMAIL } from "../contacts";
-import { like, optional, required, TeamError, type Core, type Tx } from "../core";
+import { containing, like, optional, required, TeamError, type Core, type Tx } from "../core";
 import { channelMembers, mailAttachments, mailboxes, mailMessages, mailThreads, peopleText, senderText, type MailAddress, type MailAttachmentRow, type MailboxConfig, type MailboxRow, type MailMessageRow, type MailThreadRow, type OAuthProviderId, shares } from "../db/schema";
 import { createOAuth, SignedOut, type OAuthOptions, type Tokens } from "./oauth";
 import type { SecretBox } from "./secret";
@@ -735,8 +735,8 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
     async withPeople(session: Session | null, who: { addresses?: string[] | undefined; domain?: string | null | undefined }, limit = 20): Promise<MailThreadRow[]> {
       const s = core.allow(session, "viewer");
       const people = peopleText(mailMessages);
-      const about = [...new Set(who.addresses)].map((a) => ilike(people, like(`"${a}"`)));
-      if (who.domain) about.push(ilike(people, like(`@${who.domain}"`)));
+      const about = [...new Set(who.addresses)].map((a) => ilike(people, containing(`"${a}"`)));
+      if (who.domain) about.push(ilike(people, containing(`@${who.domain}"`)));
       if (!about.length) return [];
       const theirs = db.select({ id: mailMessages.threadId }).from(mailMessages).where(or(...about));
       const rows = await find(db).where(and(canRead(s), inArray(mailThreads.id, theirs))).orderBy(desc(mailThreads.lastAt)).limit(limit);

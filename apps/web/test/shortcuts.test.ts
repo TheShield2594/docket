@@ -23,6 +23,7 @@ describe("global keyboard shortcut parser", () => {
       c: "/chat",
       l: "/calendar",
       p: "/contacts",
+      o: "/contacts/companies",
       d: "/docket/responses",
     });
     expect(CREATE_KEYS).toMatchObject({

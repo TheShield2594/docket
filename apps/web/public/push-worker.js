@@ -5,6 +5,20 @@
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));
 
+const DEVICES = "/api/notifications/devices";
+const GENERIC = "Something is waiting for you.";
+
+/** True or false when the server says so, and null when it can't be asked. Signing out turns them off. */
+async function stillOn() {
+  try {
+    const { status } = await fetch(DEVICES, { cache: "no-store", signal: AbortSignal.timeout(5000) });
+    return status === 204 ? true : status === 410 ? false : null;
+  } catch {
+    return null;
+  }
+}
+const stop = async () => (await self.registration.pushManager.getSubscription())?.unsubscribe();
+
 self.addEventListener("push", (e) => {
   let said = {};
   try {
@@ -12,7 +26,15 @@ self.addEventListener("push", (e) => {
   } catch {
     // Browsers want something shown for every push, so say the least there is to say.
   }
-  e.waitUntil(self.registration.showNotification("Platform", { body: said.body || "Something is waiting for you.", tag: said.tag || "waiting", data: { url: said.url || "/inbox" } }));
+  e.waitUntil(
+    (async () => {
+      const on = await stillOn();
+      if (on === false) return stop();
+      // Without an answer someone else may be here by now, so it doesn't say what it's about.
+      const body = (on && said.body) || GENERIC;
+      await self.registration.showNotification("Platform", { body, tag: said.tag || "waiting", data: { url: said.url || "/inbox" } });
+    })(),
+  );
 });
 
 self.addEventListener("notificationclick", (e) => {
@@ -23,7 +45,7 @@ self.addEventListener("notificationclick", (e) => {
     (async () => {
       // A tab that's there already may have something half written in it, so only one on that page is used.
       const open = await self.clients.matchAll({ type: "window" });
-      const there = open.find((c) => new URL(c.url).pathname === url.pathname);
+      const there = open.find((c) => c.url.split("#")[0] === url.href.split("#")[0]);
       await (there ? there.focus() : self.clients.openWindow(url.href));
     })(),
   );
@@ -35,11 +57,9 @@ self.addEventListener("pushsubscriptionchange", (e) => {
       const options = e.oldSubscription?.options;
       const next = e.newSubscription ?? (options && (await self.registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: options.applicationServerKey })));
       if (!next) return;
-      await fetch("/api/notifications/devices", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ subscription: next, replaces: e.oldSubscription?.endpoint, tz: Intl.DateTimeFormat().resolvedOptions().timeZone }),
-      });
+      const { status } = await fetch(DEVICES, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ subscription: next }) });
+      // Turned off from somewhere else, or by signing out.
+      if (status === 410) await next.unsubscribe();
     })(),
   );
 });

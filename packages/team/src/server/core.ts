@@ -29,6 +29,9 @@ export type Tx = Database | Parameters<Parameters<Database["transaction"]>[0]>[0
 
 /** How long a notification waits before it's pushed. Someone with the app open sees it there first. */
 export const PUSH_DELAY_MS = 5_000;
+/** Links read at a time when gathering what's around several things, and how often at most. */
+const LINK_BATCH = 500;
+const LINK_BATCHES = 20;
 
 /** How a kind of thing is looked up. Other modules (such as Docket) add their own. */
 export interface EntityProvider {
@@ -59,7 +62,10 @@ export interface Pointer {
   id: string;
 }
 
-export const like = (q: string): string => `%${q.trim().slice(0, 200).replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+/** A pattern for all of this, wherever it is in a text. */
+export const containing = (q: string): string => `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+/** The same for what someone typed to search for. */
+export const like = (q: string): string => containing(q.trim().slice(0, 200));
 
 export function required(value: string, what: string, max: number): string {
   const text = value.trim();
@@ -154,7 +160,7 @@ export function createCore({ db, auth }: { db: Database; auth: Auth }) {
     const now = new Date();
     // Whether they want this one is asked when it's sent, as that may change until then.
     const [device] = await tx.select({ id: pushDevices.id }).from(pushDevices).where(and(eq(pushDevices.workspaceId, s.workspaceId), eq(pushDevices.userId, userId))).limit(1);
-    const fresh = { actorId: s.user?.id ?? null, excerpt: plainText(excerpt), createdAt: now, readAt: null, pushAt: device ? new Date(now.getTime() + PUSH_DELAY_MS) : null };
+    const fresh = { actorId: s.user?.id ?? null, excerpt: plainText(excerpt), createdAt: now, readAt: null, pushAt: device ? new Date(now.getTime() + PUSH_DELAY_MS) : null, pushTo: null };
     await tx
       .insert(notifications)
       .values({ id: newId("ntf"), workspaceId: s.workspaceId, userId, type, kind: about.kind, entityId: about.id, ...fresh })
@@ -213,19 +219,23 @@ export function createCore({ db, auth }: { db: Database; auth: Auth }) {
     return [...refs.values()].filter((r) => !(r.kind === p.kind && r.id === p.id));
   }
 
-  /** Things pointing at any of these, or pointed at by them, that this person can see. The most recently linked come first. */
+  /** Things pointing at any of these, or pointed at by them, that this person can see, the newest links first. */
   async function linkedToAny(s: Session, all: Pointer[], limit = 500): Promise<EntityRef[]> {
     if (!all.length) return [];
     const byKind = new Map<string, string[]>();
     for (const p of all) byKind.set(p.kind, [...(byKind.get(p.kind) ?? []), p.id]);
     const touching = [...byKind].flatMap(([kind, ids]) => [and(eq(links.fromKind, kind), inArray(links.fromId, ids)), and(eq(links.toKind, kind), inArray(links.toId, ids))]);
-    const rows = await db.select().from(links).where(and(eq(links.workspaceId, s.workspaceId), or(...touching))).orderBy(desc(links.createdAt)).limit(limit);
     const own = new Set(all.map((p) => `${p.kind}:${p.id}`));
-    const others = rows.flatMap((l) => [{ kind: l.fromKind, id: l.fromId }, { kind: l.toKind, id: l.toId }]).filter((o) => o.kind !== "user" && !own.has(`${o.kind}:${o.id}`));
-    const seen = await resolve(s, others);
-    // A comment is shown as what it was made on, which may be one of these.
-    const refs = others.flatMap((o) => seen.get(`${o.kind}:${o.id}`) ?? []).filter((r) => !own.has(`${r.kind}:${r.id}`));
-    return [...new Map(refs.map((r) => [r.href, r])).values()];
+    const refs = new Map<string, EntityRef>();
+    // Links from things this person can't see mustn't crowd out the rest, so it reads on until there's enough.
+    for (let batch = 0; batch < LINK_BATCHES && refs.size < limit; batch++) {
+      const rows = await db.select().from(links).where(and(eq(links.workspaceId, s.workspaceId), or(...touching))).orderBy(desc(links.createdAt), links.fromKind, links.fromId, links.toKind, links.toId, links.source).limit(LINK_BATCH).offset(batch * LINK_BATCH);
+      const others = rows.flatMap((l) => [{ kind: l.fromKind, id: l.fromId }, { kind: l.toKind, id: l.toId }]).filter((o) => o.kind !== "user" && !own.has(`${o.kind}:${o.id}`));
+      // A comment is shown as what it was made on, which may be one of these.
+      for (const ref of (await resolve(s, others)).values()) if (!own.has(`${ref.kind}:${ref.id}`) && refs.size < limit) refs.set(ref.href, ref);
+      if (rows.length < LINK_BATCH) break;
+    }
+    return [...refs.values()];
   }
 
   /** Removes a deleted thing's links, notifications, shares and mutes. */

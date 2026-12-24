@@ -45,8 +45,9 @@ web app carries on without.
   marked done, muted, or made private since is left out, checked as that person when it's sent.
 - Pushes go through the browser's maker (Google, Mozilla, Microsoft or Apple). They're encrypted
   for that browser, so the maker sees when one is sent and how long it is, not what it says.
-- Signing out turns pushes off in that browser, and so does someone else signing in there.
-- If a push service can't be reached, it's tried again for a day. Browsers that no longer take them are
+- Signing out turns pushes off in that browser, and so does someone else signing in there. The browser
+  checks that before it shows one, so it holds even if the server couldn't note it down.
+- If a push service can't be reached, it's tried again for a day, only for the browsers that missed it. Browsers that no longer take them are
   forgotten.
 - A push that was already handed over can still show after someone has read the thing elsewhere.
 - iPhones and iPads only allow this for sites added to the home screen as an app, which this isn't

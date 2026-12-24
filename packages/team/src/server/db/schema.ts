@@ -829,6 +829,8 @@ export const notifications = pgTable(
     doneAt: at("done_at"),
     /** When to push it to its person's devices, if it's still unread then. Null when there's nothing to push. */
     pushAt: at("push_at"),
+    /** Devices it still has to reach, when it has reached the others. Null means all of them. */
+    pushTo: text("push_to").array(),
   },
   (t) => [
     index("team_notifications_push_idx").on(t.pushAt).where(sql`${t.pushAt} IS NOT NULL`),

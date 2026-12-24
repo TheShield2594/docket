@@ -12,9 +12,9 @@ import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import type { Session } from "@platform/auth";
 import { newId } from "@platform/core";
 import { MailError, writeNotice, type PlatformMail } from "@platform/mail";
-import { and, asc, desc, eq, inArray, isNotNull, isNull, lte, or } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, lte, ne, or } from "drizzle-orm";
 import type { EntityRef } from "../model";
-import { digestDay, FIRST_KINDS, GENERIC, kindOf, NOTICE_KIND_LABEL, NOTICE_KINDS, quietFor, sentence, untilQuiet, waiting, type NoticeKind } from "../notices";
+import { digestDay, FIRST_KINDS, GENERIC, kindOf, NOTICE_KIND_LABEL, NOTICE_KINDS, quietEnds, quietStarts, sentence, waiting, type NoticeKind } from "../notices";
 import { validZone } from "../time";
 import { TeamError, type Core, type Pointer } from "./core";
 import { messages, mutes, noticeSettings, notifications, pushDevices, type NoticeSettingsRow, type NotificationRow, type PushDeviceRow } from "./db/schema";
@@ -44,6 +44,13 @@ export interface NoticeSettings {
   digest: boolean;
   digestHour: number;
   tz: string;
+}
+
+/** Where a browser takes its pushes, and what to encrypt them with. */
+interface Browser {
+  endpoint: string;
+  p256dh: string;
+  auth: string;
 }
 
 /**
@@ -122,6 +129,8 @@ export function createNotices(core: Core, deps?: NoticeDeps) {
       const about = refs.get(`${row.kind}:${row.entityId}`);
       const m = where.find((x) => row.kind === "message" && x.id === row.entityId);
       const names = [`${row.kind}:${row.entityId}`, ...(m ? [`channel:${m.channelId}`, `message:${m.parentId ?? m.id}`] : [])];
+      // What's finished isn't waiting for anyone any more.
+      if (row.type === "assigned" && about?.done) return [];
       return about && !names.some((n) => isMuted.has(n)) ? [{ row, about }] : [];
     });
   }
@@ -167,24 +176,36 @@ export function createNotices(core: Core, deps?: NoticeDeps) {
     const ids = items.map((i) => i.row.id);
     await then(null, rows.map((r) => r.id).filter((id) => !ids.includes(id)));
     if (!s || !settings || !items.length) return 0;
-    const quiet = quietFor(settings, at);
+    const quiet = quietEnds(settings, at);
     if (quiet) {
-      await then(new Date(Math.floor(at.getTime() / MINUTE) * MINUTE + quiet * MINUTE), ids);
+      await then(quiet, ids);
       return 0;
     }
-    const [{ row, about }] = items as [(typeof items)[number]];
-    const payload =
-      items.length > 1
-        ? { body: `${waiting(items.length)}.`, url: "/inbox", tag: "waiting" }
-        : { body: settings.details ? sentence({ type: row.type, actorName: core.nameOf(s, row.actorId), title: about.title }) : GENERIC[row.type], url: about.href, tag: `${row.kind}:${row.entityId}` };
+    const say = (mine: typeof items) => {
+      const [{ row, about }] = mine as [(typeof items)[number]];
+      if (mine.length > 1) return { body: `${waiting(mine.length)}.`, url: "/inbox", tag: "waiting" };
+      return { body: settings.details ? sentence({ type: row.type, actorName: core.nameOf(s, row.actorId), title: about.title }) : GENERIC[row.type], url: about.href, tag: `${row.kind}:${row.entityId}` };
+    };
     // A device that's off now mustn't be told once quiet hours have begun.
-    const ttl = Math.min(DAY / 1000, (untilQuiet(settings, at) ?? Infinity) * 60 - at.getUTCSeconds());
-    const results = await Promise.all(devices.map((d) => sendTo(d, payload, ttl)));
+    const ttl = Math.min(DAY, (quietStarts(settings, at)?.getTime() ?? Infinity) - at.getTime());
+    const results = await Promise.all(
+      devices.map(async (d) => {
+        const mine = items.filter(({ row }) => !row.pushTo || row.pushTo.includes(d.id));
+        return mine.length ? sendTo(d, say(mine), Math.floor(ttl / 1000)) : null;
+      }),
+    );
     const gone = devices.filter((_, i) => results[i] === "gone").map((d) => d.id);
     if (gone.length) await db.delete(pushDevices).where(inArray(pushDevices.id, gone));
-    const age = at.getTime() - Math.max(...items.map((i) => i.row.createdAt.getTime()));
-    const again = !results.includes("sent") && results.includes("later") && age < DAY;
-    await then(again ? new Date(at.getTime() + Math.min(HOUR, Math.max(MINUTE, age))) : null, ids);
+    // Only the browsers that couldn't be reached are tried again.
+    const away = devices.filter((_, i) => results[i] === "later").map((d) => d.id);
+    for (const { row } of items) {
+      const age = at.getTime() - row.createdAt.getTime();
+      const pushTo = age < DAY ? away.filter((id) => !row.pushTo || row.pushTo.includes(id)) : [];
+      await db
+        .update(notifications)
+        .set(pushTo.length ? { pushAt: new Date(at.getTime() + Math.min(HOUR, Math.max(MINUTE, age))), pushTo } : { pushAt: null, pushTo: null })
+        .where(and(eq(notifications.id, row.id), eq(notifications.pushAt, lease)));
+    }
     return results.filter((r) => r === "sent").length;
   }
 
@@ -207,7 +228,7 @@ export function createNotices(core: Core, deps?: NoticeDeps) {
   async function digestFor(seen: NoticeSettingsRow): Promise<boolean> {
     const at = now();
     const day = digestDay(at, seen.tz, seen.digestHour);
-    if ((seen.digestDay && seen.digestDay >= day) || quietFor(seen, at)) return false;
+    if ((seen.digestDay && seen.digestDay >= day) || quietEnds(seen, at)) return false;
     const held = new Date(at.getTime() + DIGEST_WAIT);
     const [settings] = await db
       .update(noticeSettings)
@@ -215,10 +236,16 @@ export function createNotices(core: Core, deps?: NoticeDeps) {
       .where(and(settingsOf(seen), eq(noticeSettings.digest, true), seen.digestDay ? eq(noticeSettings.digestDay, seen.digestDay) : isNull(noticeSettings.digestDay), or(isNull(noticeSettings.digestHeldUntil), lte(noticeSettings.digestHeldUntil, at))))
       .returning();
     if (!settings) return false;
+    // They may have chosen quiet hours since it was looked up.
+    if (quietEnds(settings, at)) {
+      await db.update(noticeSettings).set({ digestHeldUntil: null }).where(and(settingsOf(settings), eq(noticeSettings.digestHeldUntil, held)));
+      return false;
+    }
     const s = sessionOf(settings);
     const rows = s ? await db.select().from(notifications).where(and(inboxOf(settings), isNull(notifications.readAt), isNull(notifications.doneAt))).orderBy(desc(notifications.createdAt)).limit(500) : [];
     const items = s ? await wanted(s, settings, rows) : [];
     // The same things every morning would soon go unread.
+    let sent = false;
     const fresh = items.some((i) => !settings.digestedAt || i.row.createdAt > settings.digestedAt);
     if (s && fresh) {
       const counts = (Object.keys(NOTICE_KINDS) as NoticeKind[]).flatMap((k) => {
@@ -238,6 +265,7 @@ export function createNotices(core: Core, deps?: NoticeDeps) {
       try {
         const id = createHash("sha256").update(`${settings.workspaceId} ${settings.userId} ${day}`).digest("hex").slice(0, 32);
         await mail!.send({ ...message, id: `digest-${id}@${new URL(base!).hostname}` });
+        sent = true;
       } catch (e) {
         if (!(e instanceof MailError)) throw e;
         console.error(`Couldn't send a digest: ${e.message}`);
@@ -246,7 +274,7 @@ export function createNotices(core: Core, deps?: NoticeDeps) {
       }
     }
     await db.update(noticeSettings).set({ digestDay: day, digestedAt: at, digestHeldUntil: null }).where(and(settingsOf(settings), eq(noticeSettings.digestHeldUntil, held)));
-    return fresh;
+    return sent;
   }
 
   // ---- What people choose
@@ -262,8 +290,13 @@ export function createNotices(core: Core, deps?: NoticeDeps) {
       if (input.quietFrom === input.quietTo) throw new TeamError("invalid", "Quiet hours can't start and end at the same time.");
     }
     if (!Number.isInteger(input.digestHour) || input.digestHour < 0 || input.digestHour > 23) throw new TeamError("invalid", "Choose an hour for the daily email.");
-    if (input.digest && !mail) throw new TeamError("invalid", "This server doesn't send mail.");
     return { ...input, kinds, tz: validZone(input.tz) };
+  }
+
+  function checkBrowser(b: Browser): void {
+    if (!isPushService(b.endpoint)) throw new TeamError("invalid", "This browser gets its notifications from somewhere this server doesn't know.");
+    const key = Buffer.from(b.p256dh, "base64url");
+    if (key.length !== 65 || key[0] !== 4 || Buffer.from(b.auth, "base64url").length !== 16) throw new TeamError("invalid", "The browser didn't give what's needed. Try again.");
   }
 
   return {
@@ -277,11 +310,13 @@ export function createNotices(core: Core, deps?: NoticeDeps) {
       return { settings: row ?? first(validZone(tz)), devices, muted: [...refs.values()] };
     },
 
+    /** While this server sends no mail, what was chosen for the digest stays as it was. */
     async save(session: Session | null, input: NoticeSettings): Promise<void> {
       const s = core.allow(session, "viewer");
-      const set = check(input);
+      const checked = check(input);
       await db.transaction(async (tx) => {
         const [old] = await tx.select().from(noticeSettings).where(settingsOf(who(s))).for("update");
+        const set = mail ? checked : { ...checked, digest: old?.digest ?? false, digestHour: old?.digestHour ?? checked.digestHour };
         // Turned on now, or moved to another hour: the next one is the next time it's that hour.
         const starts = set.digest && (!old?.digest || old.digestHour !== set.digestHour || old.tz !== set.tz);
         const next = { ...set, ...(starts ? { digestDay: digestDay(now(), set.tz, set.digestHour), digestHeldUntil: null } : {}), ...(set.digest && !old?.digest ? { digestedAt: null } : {}) };
@@ -290,17 +325,14 @@ export function createNotices(core: Core, deps?: NoticeDeps) {
     },
 
     /** Turns pushes on in one browser. Returns what to call it when turning them off. */
-    async addDevice(session: Session | null, input: { endpoint: string; p256dh: string; auth: string; label: string; tz: string; replaces?: string | undefined }): Promise<string> {
+    async addDevice(session: Session | null, input: Browser & { label: string; tz: string }): Promise<string> {
       const s = core.allow(session, "viewer");
       if (!push) throw new TeamError("invalid", "This server doesn't send notifications to browsers.");
-      if (!isPushService(input.endpoint)) throw new TeamError("invalid", "This browser gets its notifications from somewhere this server doesn't know.");
-      const key = Buffer.from(input.p256dh, "base64url");
-      if (key.length !== 65 || key[0] !== 4 || Buffer.from(input.auth, "base64url").length !== 16) throw new TeamError("invalid", "The browser didn't give what's needed. Try again.");
+      checkBrowser(input);
       return db.transaction(async (tx) => {
         await tx.insert(noticeSettings).values({ ...who(s), ...first(validZone(input.tz)) }).onConflictDoNothing();
         // Held, so two at once can't go past the limit.
         await tx.select().from(noticeSettings).where(settingsOf(who(s))).for("update");
-        if (input.replaces) await tx.delete(pushDevices).where(and(devicesOf(who(s)), eq(pushDevices.endpoint, input.replaces)));
         const known = await tx.select({ endpoint: pushDevices.endpoint }).from(pushDevices).where(devicesOf(who(s)));
         if (known.length >= MAX_DEVICES && !known.some((d) => d.endpoint === input.endpoint)) throw new TeamError("invalid", `You can turn this on in ${MAX_DEVICES} browsers. Remove one first.`);
         const set = { ...who(s), id: newId("dev"), p256dh: input.p256dh, auth: input.auth, label: input.label.slice(0, 80) || "A browser" };
@@ -310,15 +342,26 @@ export function createNotices(core: Core, deps?: NoticeDeps) {
       });
     },
 
+    /** A browser's address for pushes changed by itself. Only for one that's still on for this person: it's not a way to turn it on. */
+    async renewDevice(session: Session | null, id: string, input: Browser): Promise<void> {
+      const s = core.allow(session, "viewer");
+      checkBrowser(input);
+      await db.transaction(async (tx) => {
+        const [mine] = await tx.select({ id: pushDevices.id }).from(pushDevices).where(and(devicesOf(who(s)), eq(pushDevices.id, id))).for("update");
+        if (!mine) throw new TeamError("not_found", "Notifications are off in this browser.");
+        await tx.delete(pushDevices).where(and(eq(pushDevices.endpoint, input.endpoint), ne(pushDevices.id, id)));
+        await tx.update(pushDevices).set({ endpoint: input.endpoint, p256dh: input.p256dh, auth: input.auth }).where(eq(pushDevices.id, id));
+      });
+    },
+
     async removeDevice(session: Session | null, id: string): Promise<void> {
       const s = core.allow(session, "viewer");
       await db.delete(pushDevices).where(and(devicesOf(who(s)), eq(pushDevices.id, id)));
     },
 
     /** When someone signs out of a browser, or someone else signs in. `id` is only in that browser. */
-    async forgetDevice(id: string, unlessOf?: string): Promise<void> {
-      const [d] = await db.select().from(pushDevices).where(eq(pushDevices.id, id));
-      if (d && d.userId !== unlessOf) await db.delete(pushDevices).where(eq(pushDevices.id, id));
+    async forgetDevice(id: string): Promise<void> {
+      await db.delete(pushDevices).where(eq(pushDevices.id, id));
     },
 
     /** Whether something is muted for this person, or null if they hear nothing outside the app anyway. */
