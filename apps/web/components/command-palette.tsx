@@ -31,7 +31,7 @@ const KEY_ROWS: readonly [string, string][] = [
   ["s", "Flag mail, or remove the flag"],
   ["#", "Delete mail"],
   ["u", "Back to the list"],
-  ["x", "Select in Docket responses"],
+  ["x", "Choose mail, or a Docket response"],
   ["a", "Assign to me in Docket responses"],
 ];
 

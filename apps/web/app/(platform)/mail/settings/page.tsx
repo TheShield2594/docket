@@ -1,12 +1,12 @@
 import type { Metadata } from "next";
 import Link from "@/components/link";
-import { ActionButton } from "@/components/forms";
+import { ActionButton, ActionForm } from "@/components/forms";
 import { fullDate } from "@/lib/dates";
 import { orNotFound, requireSession } from "@/lib/guard";
 import { auth, team } from "@/lib/platform";
 import { timeZone } from "@/lib/time";
 import { Flash } from "../../flash";
-import { reconnectMailbox, removeMailbox, settleChanges, setWritesBack } from "../actions";
+import { addLabel, reconnectMailbox, removeLabel, removeMailbox, renameLabel, settleChanges, setWritesBack } from "../actions";
 import { AddMailbox } from "./add";
 
 export const metadata: Metadata = { title: "Mailboxes" };
@@ -14,7 +14,7 @@ export const metadata: Metadata = { title: "Mailboxes" };
 export default async function MailSettings({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const session = await requireSession();
   const { connected, problem } = await searchParams;
-  const [boxes, tz] = await Promise.all([orNotFound(team().mail.mailboxes(session)), timeZone()]);
+  const [boxes, labels, tz] = await Promise.all([orNotFound(team().mail.mailboxes(session)), team().mail.labels(session), timeZone()]);
   const role = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role;
   return (
     <div className="page page--narrow">
@@ -83,10 +83,43 @@ export default async function MailSettings({ searchParams }: { searchParams: Pro
           <AddMailbox isAdmin={role === "admin"} providers={team().mail.signInProviders()} />
         </section>
       )}
+      {role !== "viewer" && (
+        <section aria-labelledby="labels-h">
+          <h2 id="labels-h">Labels</h2>
+          <p className="note">Yours are for your own mailboxes, and only you see them. Shared ones are for shared mailboxes. Labels stay here and aren&apos;t put on mail in the account.</p>
+          {labels.length > 0 && (
+            <ul className="rows">
+              {labels.map((l) => (
+                <li key={l.id} className="row">
+                  <ActionForm action={renameLabel.bind(null, l.id)} className="quick row__main">
+                    <input name="name" defaultValue={l.name} key={l.name} required maxLength={40} aria-label={`Name of the label ${l.name}`} autoComplete="off" />
+                    <button className="quiet">Rename</button>
+                  </ActionForm>
+                  <span className="kind">{l.shared ? "shared" : "only you"}</span>
+                  <ActionButton action={removeLabel.bind(null, l.id)} className="quiet danger" confirm={`Remove the label ${l.name}${l.shared ? " for everyone" : ""}? The mail that has it stays.`}>
+                    Remove
+                  </ActionButton>
+                </li>
+              ))}
+            </ul>
+          )}
+          <ActionForm action={addLabel.bind(null, undefined, undefined)} reset className="fields">
+            <label>
+              New label
+              <input name="name" required maxLength={40} autoComplete="off" />
+            </label>
+            <label className="check">
+              <input type="checkbox" name="shared" /> For shared mailboxes, for everyone in the workspace
+            </label>
+            <button>Add label</button>
+          </ActionForm>
+        </section>
+      )}
       <section aria-labelledby="how-h">
         <h2 id="how-h">How mail works here</h2>
         <ul className="plain">
-          <li>Messages are shown as text. Remote images and tracking pixels never load.</li>
+          <li>Mail shows as its sender laid it out, or as text. Nothing in it can run, and images from the web only load when you ask for them, as they can tell the sender you opened it.</li>
+          <li>Labels and snoozing stay here. In the mail account, snoozed mail is where it was.</li>
           <li>Reading, flagging, archiving and deleting here stay here, unless a mailbox is kept in step with its account. Then they&apos;re made there too, and what&apos;s done there shows here within a minute or so.</li>
           <li>Deleting moves mail to Trash. Nothing is deleted for good from here.</li>
           <li>Drafts are kept here, not in the mail account, and only you see yours, in shared mailboxes too.</li>

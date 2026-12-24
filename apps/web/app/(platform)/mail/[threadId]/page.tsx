@@ -1,5 +1,6 @@
 import { answerTo, type MailAddress } from "@platform/team/server";
 import type { Metadata } from "next";
+import type { ReactNode } from "react";
 import Link from "@/components/link";
 import { Approved } from "@/components/approved";
 import { ActionButton, ActionForm } from "@/components/forms";
@@ -12,11 +13,13 @@ import { brief, fullDate } from "@/lib/dates";
 import { orNotFound, requireSession } from "@/lib/guard";
 import { auth, team } from "@/lib/platform";
 import { splitQuote } from "@/lib/quote";
+import { SNOOZES } from "@/lib/snooze";
 import { timeZone } from "@/lib/time";
 import { addSender } from "../../contacts/actions";
 import { saveAttachment } from "../../files/actions";
 import { makeTaskFrom } from "../../tasks/actions";
-import { archiveAndLeave, assignThread, forward, markUnread, openThread, retry, setArchived, setFlagged, setTrashed, trashAndLeave } from "../actions";
+import { Original } from "../original";
+import { addLabel, archiveAndLeave, assignThread, forward, markUnread, openThread, retry, setArchived, setFlagged, setLabel, setTrashed, snooze, trashAndLeave, unsnooze } from "../actions";
 import { Reply } from "./reply";
 
 type Props = { params: Promise<{ threadId: string }> };
@@ -28,10 +31,16 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 const show = (a: MailAddress) => (a.name ? `${a.name} <${a.address}>` : a.address);
 const quoted = (a: MailAddress) => (a.name ? `"${a.name.replaceAll('"', "")}" <${a.address}>` : a.address);
 
+/** A message as text, or with a way to see it as its sender laid it out. */
+function Laid({ out, id, from, children }: { out: { rich: boolean; remote: boolean } | null; id: string; from: string; children: ReactNode }) {
+  return out ? <Original id={id} from={from} rich={out.rich} remote={out.remote}>{children}</Original> : children;
+}
+
 export default async function ThreadPage({ params }: Props) {
   const session = await requireSession();
   const { threadId: id } = await params;
-  const [{ thread, mailbox, messages, linked }, seen, draft, tz] = await Promise.all([orNotFound(team().mail.thread(session, id)), orNotFound(team().shares.seenBy(session, { kind: "thread", id })), team().mail.draft(session, { threadId: id }), timeZone()]);
+  const [{ thread, mailbox, messages, linked, labels }, seen, draft, tz, usable] = await Promise.all([orNotFound(team().mail.thread(session, id)), orNotFound(team().shares.seenBy(session, { kind: "thread", id })), team().mail.draft(session, { threadId: id }), timeZone(), team().mail.labels(session)]);
+  const choices = usable.filter((l) => l.shared === mailbox.shared);
   const approvals = await team().assistant.approvals(session, "mail", messages.map((m) => m.id));
   const members = auth().listWorkspaceMembers(session.workspaceId);
   const canEdit = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role !== "viewer";
@@ -52,7 +61,7 @@ export default async function ThreadPage({ params }: Props) {
         <Link href="/mail" data-hotkey="u">
           Mail
         </Link>{" "}
-        / {mailbox.name} {thread.trashedAt && <span className="kind">in the trash</span>} <SeenByBadge seen={seen} />
+        / {mailbox.name} {thread.trashedAt && <span className="kind">in the trash</span>} {thread.snoozedUntil && <span className="kind">snoozed until {fullDate(thread.snoozedUntil, tz)}</span>} <SeenByBadge seen={seen} />
       </p>
       <header className="bar">
         <h1>{thread.subject}</h1>
@@ -118,13 +127,15 @@ export default async function ThreadPage({ params }: Props) {
                         )}
                       </p>
                     )}
-                    <div className="mails__body">{body || <span className="note">No text in this message.</span>}</div>
-                    {quote && (
-                      <details className="mails__quote">
-                        <summary>Earlier messages quoted</summary>
-                        <div className="mails__body">{quote}</div>
-                      </details>
-                    )}
+                    <Laid out={m.original} id={m.id} from={m.from.name || m.from.address}>
+                      <div className="mails__body">{body || <span className="note">No text in this message.</span>}</div>
+                      {quote && (
+                        <details className="mails__quote">
+                          <summary>Earlier messages quoted</summary>
+                          <div className="mails__body">{quote}</div>
+                        </details>
+                      )}
+                    </Laid>
                     {m.attachments.length > 0 && (
                       <ul className="files">
                         {m.attachments.map((a) => (
@@ -157,6 +168,54 @@ export default async function ThreadPage({ params }: Props) {
           {canAct && <Reply threadId={id} mailboxId={mailbox.id} newest={messages.at(-1)!.id} to={to.map(quoted).join(", ")} cc={everyone.map(quoted).join(", ")} draft={draft ?? undefined} />}
         </div>
         <aside className="record__side" aria-label="Details">
+          {canAct && !thread.trashedAt && (
+            <section className="block" aria-labelledby="snooze-h">
+              <h2 id="snooze-h">Snooze</h2>
+              {thread.snoozedUntil ? (
+                <ActionButton action={unsnooze.bind(null, id)}>Back to the inbox now</ActionButton>
+              ) : (
+                <>
+                  <ActionForm action={snooze.bind(null, id)} className="inline">
+                    {SNOOZES.map((s) => (
+                      <button key={s.id} name="until" value={s.id} className="quiet">
+                        {s.label}
+                      </button>
+                    ))}
+                  </ActionForm>
+                  <details>
+                    <summary>Another time</summary>
+                    <ActionForm action={snooze.bind(null, id)} className="fields">
+                      <label>
+                        Until
+                        <input type="datetime-local" name="at" required />
+                      </label>
+                      <button>Snooze</button>
+                    </ActionForm>
+                  </details>
+                </>
+              )}
+            </section>
+          )}
+          {canAct && (
+            <section className="block" aria-labelledby="labels-h">
+              <h2 id="labels-h">Labels</h2>
+              <div className="inline">
+                {choices.map((l) => {
+                  const on = labels.some((x) => x.id === l.id);
+                  return (
+                    <ActionButton key={l.id} action={setLabel.bind(null, id, l.id, !on)} className={on ? "tick tick--on" : "tick"} aria-pressed={on}>
+                      {l.name}
+                    </ActionButton>
+                  );
+                })}
+              </div>
+              <ActionForm action={addLabel.bind(null, id, mailbox.shared)} reset className="quick">
+                <input name="name" required maxLength={40} placeholder="New label" aria-label="New label" autoComplete="off" />
+                <button className="quiet">Add</button>
+              </ActionForm>
+              {mailbox.shared && <p className="note">Everyone in the workspace uses these.</p>}
+            </section>
+          )}
           {mailbox.shared && (
             <ActionForm action={assignThread.bind(null, id)} auto className="fields block" key={thread.assigneeId}>
               <fieldset disabled={!canEdit}>

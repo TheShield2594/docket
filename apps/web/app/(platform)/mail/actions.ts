@@ -1,13 +1,16 @@
 "use server";
 
-import { SIGN_IN_MINUTES, type SignInInput } from "@platform/team/server";
+import { type Filing, FILINGS, SIGN_IN_MINUTES, type SignInInput } from "@platform/team/server";
 import { cookies } from "next/headers";
 import { after } from "next/server";
 import { redirect } from "next/navigation";
 import { attempt, maybe, text } from "@/lib/actions";
+import { fromLocal } from "@/lib/dates";
 import { requireSession } from "@/lib/guard";
 import { SIGN_IN_COOKIE } from "@/lib/mail";
 import { team } from "@/lib/platform";
+import { snoozeUntil } from "@/lib/snooze";
+import { timeZone } from "@/lib/time";
 
 /** Sends the outbox once the page has been answered, so nobody waits for a mail server. */
 const sendSoon = () => after(() => team().mail.deliver().then(() => {}));
@@ -61,6 +64,51 @@ export async function trashAndLeave(id: string) {
   const result = await setTrashed(id, true);
   if (result.error) return result;
   redirect("/mail");
+}
+/** Does one thing to several conversations: a filing, or `snooze:`, `label:` or `unlabel:` and which. */
+export async function fileSeveral(ids: string[], what: string) {
+  const [verb, which = ""] = what.split(":") as [string, string?];
+  const list = Array.isArray(ids) ? ids.map(String) : [];
+  const tz = await timeZone();
+  const result = await attempt(async (s) => {
+    const { mail } = team();
+    if (verb === "label" || verb === "unlabel") return void (await mail.setLabel(s, list, which, verb === "label"));
+    if (verb === "snooze") {
+      const until = snoozeUntil(which, tz);
+      return void (await mail.fileAll(s, list, until ? { until } : "inbox"));
+    }
+    const filing = FILINGS.find((f): f is Filing => f === verb);
+    if (filing) await mail.fileAll(s, list, filing);
+  });
+  if (!result.error) changeSoon();
+  return result;
+}
+export async function snooze(id: string, data: FormData) {
+  const tz = await timeZone();
+  const at = text(data, "at");
+  const result = await attempt((s) => team().mail.snooze(s, id, snoozeUntil(text(data, "until"), tz) ?? fromLocal(at, tz)));
+  if (result.error) return result;
+  changeSoon();
+  redirect("/mail");
+}
+export async function unsnooze(id: string) {
+  return attempt((s) => team().mail.snooze(s, id, null));
+}
+export async function setLabel(threadId: string, labelId: string, on: boolean) {
+  return attempt((s) => team().mail.setLabel(s, [threadId], labelId, on));
+}
+/** Makes a label, and puts it on a conversation if one is given. */
+export async function addLabel(threadId: string | undefined, shared: boolean | undefined, data: FormData) {
+  return attempt(async (s) => {
+    const id = await team().mail.addLabel(s, { name: text(data, "name"), shared: shared ?? data.get("shared") === "on" });
+    if (threadId) await team().mail.setLabel(s, [threadId], id, true);
+  });
+}
+export async function renameLabel(id: string, data: FormData) {
+  return attempt((s) => team().mail.renameLabel(s, id, text(data, "name")));
+}
+export async function removeLabel(id: string) {
+  return attempt((s) => team().mail.removeLabel(s, id));
 }
 export async function setWritesBack(mailboxId: string, on: boolean) {
   return attempt((s) => team().mail.setWritesBack(s, mailboxId, on));

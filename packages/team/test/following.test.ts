@@ -276,6 +276,21 @@ describe.skipIf(!h)("keeping a mailbox in step", () => {
     expect(await where("safe")).toMatchObject({ view: "archive" });
   });
 
+  it("ends a snooze when it's archived in the account, and not when it's only read there", async () => {
+    put("inbox", "napping");
+    await sync();
+    const { id } = (await where("napping"))!;
+    await team.mail.snooze(maria, id, new Date(Date.now() + 3_600_000));
+    there("napping").seen = true;
+    await sync();
+    const snoozed = async () => (await team.mail.threads(maria, { view: "snoozed" })).map((t) => [t.subject, t.unread]);
+    expect(await snoozed()).toEqual([["napping", false]]);
+    move("<napping@x.org>", "archive");
+    await sync();
+    expect(await snoozed()).toEqual([]);
+    expect(await where("napping")).toMatchObject({ view: "archive" });
+  });
+
   it("stops looking when it's turned off, and starts afresh when it's turned on again", async () => {
     put("inbox", "pause");
     await sync();

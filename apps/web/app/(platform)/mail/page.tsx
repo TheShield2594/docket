@@ -1,11 +1,13 @@
-import type { MailView } from "@platform/team/server";
+import type { MailLabel, MailView } from "@platform/team/server";
 import type { Metadata } from "next";
+import type { ComponentProps } from "react";
 import Link from "@/components/link";
 import { ActionButton } from "@/components/forms";
 import { brief, fullDate } from "@/lib/dates";
 import { orNotFound, requireSession } from "@/lib/guard";
 import { auth, team } from "@/lib/platform";
 import { timeZone } from "@/lib/time";
+import { Several } from "./several";
 import { checkMail, discardDraft, setArchived, setFlagged, setTrashed } from "./actions";
 
 export const metadata: Metadata = { title: "Mail" };
@@ -13,6 +15,7 @@ const VIEWS: { id: MailView | "drafts"; label: string }[] = [
   { id: "inbox", label: "Inbox" },
   { id: "mine", label: "Assigned" },
   { id: "flagged", label: "Flagged" },
+  { id: "snoozed", label: "Snoozed" },
   { id: "drafts", label: "Drafts" },
   { id: "sent", label: "Sent" },
   { id: "archive", label: "Archive" },
@@ -22,14 +25,23 @@ const VIEWS: { id: MailView | "drafts"; label: string }[] = [
 export default async function MailPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const session = await requireSession();
   const p = await searchParams;
-  const view = VIEWS.find((v) => v.id === p.view)?.id ?? "inbox";
-  const [boxes, threads, drafts, tz] = await Promise.all([orNotFound(team().mail.mailboxes(session)), view === "drafts" ? [] : team().mail.threads(session, { mailboxId: p.box || undefined, view, q: p.q }), view === "drafts" ? team().mail.drafts(session, { mailboxId: p.box || undefined, q: p.q }) : [], timeZone()]);
+  // A label shows what has it wherever that is, apart from the trash.
+  const view = p.label ? "all" : (VIEWS.find((v) => v.id === p.view)?.id ?? "inbox");
+  const [boxes, labels, threads, drafts, tz] = await Promise.all([orNotFound(team().mail.mailboxes(session)), team().mail.labels(session), view === "drafts" ? [] : team().mail.threads(session, { mailboxId: p.box || undefined, view, labelId: p.label || undefined, q: p.q }), view === "drafts" ? team().mail.drafts(session, { mailboxId: p.box || undefined, q: p.q }) : [], timeZone()]);
   const canEdit = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role !== "viewer";
   const href = (change: Record<string, string | undefined>) => {
     const q = new URLSearchParams();
-    for (const [k, v] of Object.entries({ view: view === "inbox" ? undefined : view, box: p.box, q: p.q, ...change })) if (v) q.set(k, v);
+    for (const [k, v] of Object.entries({ view: view === "inbox" || view === "all" ? undefined : view, label: p.label, box: p.box, q: p.q, ...change })) if (v) q.set(k, v);
     return q.size ? `/mail?${q}` : "/mail";
   };
+  const find = (
+    <form action="/mail" role="search" className="mails__find push">
+      {view !== "inbox" && view !== "all" && <input type="hidden" name="view" value={view} />}
+      {p.label && <input type="hidden" name="label" value={p.label} />}
+      {p.box && <input type="hidden" name="box" value={p.box} />}
+      <input type="search" name="q" defaultValue={p.q} placeholder="Search mail" aria-label="Search mail" />
+    </form>
+  );
   const problems = boxes.filter((b) => b.lastError);
 
   return (
@@ -38,18 +50,13 @@ export default async function MailPage({ searchParams }: { searchParams: Promise
         <h1>Mail</h1>
         <nav aria-label="Mail views" className="tabs">
           {VIEWS.map((v) => (
-            <Link key={v.id} href={href({ view: v.id === "inbox" ? undefined : v.id })} aria-current={view === v.id ? "page" : undefined}>
+            <Link key={v.id} href={href({ view: v.id === "inbox" ? undefined : v.id, label: undefined })} aria-current={view === v.id ? "page" : undefined}>
               {v.label}
             </Link>
           ))}
         </nav>
-        <form action="/mail" role="search" className="push mails__find">
-          {view !== "inbox" && <input type="hidden" name="view" value={view} />}
-          {p.box && <input type="hidden" name="box" value={p.box} />}
-          <input type="search" name="q" defaultValue={p.q} placeholder="Search mail" aria-label="Search mail" />
-        </form>
         {canEdit && boxes.length > 0 && (
-          <Link href={p.box ? `/mail/new?box=${p.box}` : "/mail/new"} className="button button--primary">
+          <Link href={p.box ? `/mail/new?box=${p.box}` : "/mail/new"} className="button button--primary push">
             Write
           </Link>
         )}
@@ -90,12 +97,26 @@ export default async function MailPage({ searchParams }: { searchParams: Promise
               </li>
             ))}
           </ul>
+          {labels.length > 0 && (
+            <>
+              <h2>Labels</h2>
+              <ul>
+                {labels.map((l) => (
+                  <li key={l.id}>
+                    <Link href={href({ label: l.id, view: undefined })} aria-current={p.label === l.id ? "page" : undefined}>
+                      {l.name} {l.shared && <span className="count">shared</span>}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
           {boxes.some((b) => b.transport === "imap") && (
             <ActionButton action={checkMail} className="quiet">
               Check for new mail
             </ActionButton>
           )}
-          {canEdit && <Link href="/mail/settings">Set up mailboxes</Link>}
+          {canEdit && <Link href="/mail/settings">Mailboxes and labels</Link>}
         </aside>
         {boxes.length === 0 ? (
           <div className="empty">
@@ -107,6 +128,8 @@ export default async function MailPage({ searchParams }: { searchParams: Promise
             )}
           </div>
         ) : drafts.length > 0 ? (
+          <div>
+          <div className="several">{find}</div>
           <ul className="rows">
             {drafts.map((d) => (
               <li key={d.id} data-row className="row">
@@ -126,14 +149,24 @@ export default async function MailPage({ searchParams }: { searchParams: Promise
               </li>
             ))}
           </ul>
+          </div>
         ) : threads.length === 0 ? (
+          <div>
+          <div className="several">{find}</div>
           <div className="empty">
-            <p>{p.q ? "No mail matches that." : view === "inbox" ? "Nothing waiting. Archived mail is under Archive." : view === "drafts" ? "No drafts. What you start writing is kept here, and only you see it." : view === "trash" ? "Nothing in the trash." : "Nothing here."}</p>
+            <p>{p.q ? "No mail matches that." : view === "inbox" ? "Nothing waiting. Archived mail is under Archive." : view === "drafts" ? "No drafts. What you start writing is kept here, and only you see it." : view === "trash" ? "Nothing in the trash." : view === "snoozed" ? "Nothing snoozed. Snoozed mail leaves the inbox and comes back when you say." : "Nothing here."}</p>
+          </div>
           </div>
         ) : (
+          <List view={view as MailView} labels={canEdit ? labels : null} ids={threads.map((t) => t.id)} find={find}>
           <ul className="rows">
             {threads.map((t) => (
               <li key={t.id} data-row className={t.unread ? "row row--unread" : "row"}>
+                {canEdit && (
+                  <label className="row__pick">
+                    <input type="checkbox" name="thread" value={t.id} data-hotkey="x" aria-label={`Choose: ${t.subject}`} />
+                  </label>
+                )}
                 <span className={t.unread ? "dot dot--new" : "dot"}>{t.unread && <span className="sr-only">Unread</span>}</span>
                 <Link href={`/mail/${t.id}`} className="row__main row__main--mail">
                   <span className="row__from">
@@ -142,10 +175,20 @@ export default async function MailPage({ searchParams }: { searchParams: Promise
                   <span className="row__line">
                     <span className="row__subject">{t.subject}</span> <span className="row__snip">{t.snippet}</span>
                   </span>
+                  {(t.snoozedUntil || t.labels.length > 0 || t.flagged || t.isShared || t.assigneeName) && (
+                    <span className="row__tags">
+                    {t.snoozedUntil && <span className="kind">until {brief(t.snoozedUntil, tz)}</span>}
+                    {t.labels.map((l) => (
+                      <span key={l.id} className="kind">
+                        {l.name}
+                      </span>
+                    ))}
+                    {t.flagged && <span className="kind">flagged</span>}
+                    {t.isShared && <span className="kind">shared in chat</span>}
+                    {t.assigneeName && <span className="kind">{t.assigneeName}</span>}
+                    </span>
+                  )}
                 </Link>
-                {t.flagged && <span className="kind">flagged</span>}
-                {t.isShared && <span className="kind">shared in chat</span>}
-                {t.assigneeName && <span className="kind">{t.assigneeName}</span>}
                 <time dateTime={t.lastAt.toISOString()} title={fullDate(t.lastAt, tz)}>
                   {brief(t.lastAt, tz)}
                 </time>
@@ -170,8 +213,20 @@ export default async function MailPage({ searchParams }: { searchParams: Promise
               </li>
             ))}
           </ul>
+          </List>
         )}
       </div>
+    </div>
+  );
+}
+
+/** Those who can only look have nothing to choose conversations for. */
+function List({ labels, find, children, ...rest }: Omit<ComponentProps<typeof Several>, "labels"> & { labels: MailLabel[] | null }) {
+  if (labels) return <Several {...rest} labels={labels} find={find}>{children}</Several>;
+  return (
+    <div>
+      <div className="several">{find}</div>
+      {children}
     </div>
   );
 }

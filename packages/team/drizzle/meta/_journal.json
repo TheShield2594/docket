@@ -176,6 +176,13 @@
       "when": 1798083316553,
       "tag": "0024_mail_in_step",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1798083998949,
+      "tag": "0025_mail_labels_snooze",
+      "breakpoints": true
     }
   ]
 }
