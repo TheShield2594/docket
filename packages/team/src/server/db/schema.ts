@@ -11,6 +11,7 @@ import { boolean, check, customType, date, index, integer, jsonb, pgTable, prima
 import type { PullChecks, PullState } from "../../model";
 import type { BookingMode, WeekHours } from "../../booking";
 import { CONTACT_STAGES, TASK_STATUSES } from "../../model";
+import { NOTIFICATION_TYPES, type NoticeKind, type NotificationType } from "../../notices";
 import type { TaskView } from "../../tasks";
 import type { RowData, TableField, ViewConfig } from "../../table";
 
@@ -425,6 +426,12 @@ export const MAIL_STATES = ["received", "queued", "sending", "sent", "failed"] a
 /** A sender's name and address, as search looks through them. */
 export const senderText = (from: AnyPgColumn): SQL => sql`(coalesce(${from} ->> 'name', '') || ' ' || coalesce(${from} ->> 'address', ''))`;
 
+/**
+ * Everyone a message is from or to, as `["ada@acme.org", "bob@bolt.org"]`. The quotation marks
+ * are what tell a whole address, or a whole domain, from part of a longer one.
+ */
+export const peopleText = (m: { from: AnyPgColumn; to: AnyPgColumn; cc: AnyPgColumn }): SQL => sql`(jsonb_path_query_array(${m.from} || ${m.to} || ${m.cc}, '$[*].address')::text)`;
+
 export const mailMessages = pgTable(
   "team_mail_messages",
   {
@@ -457,6 +464,7 @@ export const mailMessages = pgTable(
     index("team_mail_messages_recent_idx").on(t.sentAt),
     searchable("team_mail_messages_text_search", t.text),
     searchable("team_mail_messages_sender_search", senderText(t.from)),
+    searchable("team_mail_messages_people_search", peopleText(t)),
     index("team_mail_messages_outbox_idx").on(t.nextAttemptAt).where(sql`${t.state} IN ('queued', 'sending')`),
   ],
 );
@@ -503,6 +511,25 @@ export const contacts = pgTable(
     updatedAt: at("updated_at").notNull().defaultNow(),
   },
   (t) => [uniqueIndex("team_contacts_email_key").on(t.workspaceId, t.email), searchable("team_contacts_name_search", t.name), searchable("team_contacts_email_search", t.email), searchable("team_contacts_company_search", t.company), check("team_contacts_stage", sql`${t.stage} IN ('lead', 'talking', 'active', 'past')`)],
+);
+
+/** An organisation, and everyone whose address is at its domain. Contacts aren't joined to one: it's worked out. */
+export const companies = pgTable(
+  "team_companies",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: workspace(),
+    name: text("name").notNull(),
+    /** Lowercase, such as `acme.org`. */
+    domain: text("domain"),
+    stage: text("stage", { enum: CONTACT_STAGES }).notNull().default("lead"),
+    ownerId: text("owner_id"),
+    about: text("about").notNull().default(""),
+    createdBy: text("created_by").notNull(),
+    createdAt: created(),
+    updatedAt: at("updated_at").notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("team_companies_domain_key").on(t.workspaceId, t.domain), searchable("team_companies_name_search", t.name), searchable("team_companies_domain_search", t.domain), check("team_companies_stage", sql`${t.stage} IN ('lead', 'talking', 'active', 'past')`)],
 );
 
 /** What another calendar says about an event. Times are ISO strings; an all-day event goes from midnight to midnight UTC. */
@@ -783,8 +810,7 @@ export const links = pgTable(
   (t) => [primaryKey({ columns: [t.fromKind, t.fromId, t.toKind, t.toId, t.source] }), index("team_links_to_idx").on(t.workspaceId, t.toKind, t.toId)],
 );
 
-export const NOTIFICATION_TYPES = ["mention", "assigned", "comment", "reply", "dm", "mail", "invited", "answered", "booked"] as const;
-export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
+export { NOTIFICATION_TYPES, type NotificationType };
 
 export const notifications = pgTable(
   "team_notifications",
@@ -801,12 +827,65 @@ export const notifications = pgTable(
     createdAt: created(),
     readAt: at("read_at"),
     doneAt: at("done_at"),
+    /** When to push it to its person's devices, if it's still unread then. Null when there's nothing to push. */
+    pushAt: at("push_at"),
+    /** Devices it still has to reach, when it has reached the others. Null means all of them. */
+    pushTo: text("push_to").array(),
   },
   (t) => [
+    index("team_notifications_push_idx").on(t.pushAt).where(sql`${t.pushAt} IS NOT NULL`),
     index("team_notifications_list_idx").on(t.workspaceId, t.userId, t.doneAt, t.createdAt),
     // Repeats about the same thing update one row until it's dealt with.
     uniqueIndex("team_notifications_open_key").on(t.workspaceId, t.userId, t.type, t.kind, t.entityId).where(sql`${t.doneAt} IS NULL`),
   ],
+);
+
+/** How someone hears about notifications outside the app. No row, or no device and no digest, means they don't. */
+export const noticeSettings = pgTable(
+  "team_notice_settings",
+  {
+    workspaceId: workspace(),
+    userId: text("user_id").notNull(),
+    kinds: jsonb("kinds").$type<NoticeKind[]>().notNull(),
+    /** Whether messages say who and what, instead of only that there's something. */
+    details: boolean("details").notNull().default(false),
+    tz: text("tz").notNull(),
+    /** Minutes after midnight, there. Both or neither. */
+    quietFrom: integer("quiet_from"),
+    quietTo: integer("quiet_to"),
+    digest: boolean("digest").notNull().default(false),
+    digestHour: integer("digest_hour").notNull().default(8),
+    /** The day of the last digest that's dealt with, and when that was. */
+    digestDay: date("digest_day", { mode: "string" }),
+    digestedAt: at("digested_at"),
+    /** One is being sent, or failed: nobody tries before then. */
+    digestHeldUntil: at("digest_held_until"),
+  },
+  (t) => [primaryKey({ columns: [t.workspaceId, t.userId] }), check("team_notice_settings_quiet", sql`(${t.quietFrom} IS NULL) = (${t.quietTo} IS NULL)`)],
+);
+
+/** Browsers someone has turned pushes on in. */
+export const pushDevices = pgTable(
+  "team_push_devices",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: workspace(),
+    userId: text("user_id").notNull(),
+    /** Where the browser's maker takes messages for it. Whoever knows it still can't write one without our key. */
+    endpoint: text("endpoint").notNull(),
+    p256dh: text("p256dh").notNull(),
+    auth: text("auth").notNull(),
+    label: text("label").notNull(),
+    createdAt: created(),
+  },
+  (t) => [uniqueIndex("team_push_devices_endpoint_key").on(t.endpoint), index("team_push_devices_user_idx").on(t.workspaceId, t.userId)],
+);
+
+/** Channels and things someone doesn't want to hear about outside the app. */
+export const mutes = pgTable(
+  "team_mutes",
+  { workspaceId: workspace(), userId: text("user_id").notNull(), kind: text("kind").notNull(), entityId: text("entity_id").notNull(), createdAt: created() },
+  (t) => [primaryKey({ columns: [t.workspaceId, t.userId, t.kind, t.entityId] })],
 );
 
 /** Whether a workspace has the assistant, and what it may read. No row means it's off. */
@@ -892,6 +971,9 @@ export type MailThreadRow = typeof mailThreads.$inferSelect;
 export type MailMessageRow = typeof mailMessages.$inferSelect;
 export type MailAttachmentRow = typeof mailAttachments.$inferSelect;
 export type ContactRow = typeof contacts.$inferSelect;
+export type CompanyRow = typeof companies.$inferSelect;
+export type NoticeSettingsRow = typeof noticeSettings.$inferSelect;
+export type PushDeviceRow = typeof pushDevices.$inferSelect;
 export type EventRow = typeof events.$inferSelect;
 export type CalendarRow = typeof calendars.$inferSelect;
 export type GuestRow = typeof guests.$inferSelect;

@@ -53,14 +53,14 @@ passwords here still matter.
 | Service | |
 |---|---|
 | `web` | The app. Only reachable from the server itself, on port 3000 (`PORT` in `.env` changes that) |
-| `worker` | Mail, connected calendars, GitHub, calls and clearing up. Run only one |
+| `worker` | Mail, notifications, connected calendars, GitHub, calls and clearing up. Run only one |
 | `clean-up` | Deletes old responses and unfinished uploads, every hour |
 | `migrate` | Brings the database up to date, then stops |
 | `db` | PostgreSQL. Not reachable from outside |
 | `caddy` | HTTPS. Only if you gave a name |
 
-Other settings, such as [mail about forms](platform-mail.md), [Google and Microsoft](mail-sign-in.md) and
-[calls](calls.md), go in `.env` too: they're listed in `.env.example`. Run `docker compose up -d` after
+Other settings, such as [mail about forms](platform-mail.md), [Google and Microsoft](mail-sign-in.md),
+[notifications in browsers](notifications.md) and [calls](calls.md), go in `.env` too: they're listed in `.env.example`. Run `docker compose up -d` after
 changing it. LiveKit, for calls, isn't included.
 
 ## A proxy of your own

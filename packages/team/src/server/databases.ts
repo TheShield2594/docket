@@ -12,7 +12,7 @@ import { csvText, newId, parseCsv, toCsv } from "@platform/core";
 import { and, asc, count, desc, eq, ilike, inArray, max, sql } from "drizzle-orm";
 import { kindLabel, type EntityRef } from "../model";
 import { canGroup, cleanView, display, FIELD_TYPES, fromText, isDay, matches, NAME, PLAIN_VIEW, pointer, sorted, TABLE_LIMITS, toText, type CellValue, type FieldType, type Reader, type RowData, type TableField, type ViewConfig, type Words } from "../table";
-import { findMentions, mentionToken } from "../text/index";
+import { findMentions, mentionToken, plainText } from "../text/index";
 import type { Comments } from "./comments";
 import { like, optional, required, TeamError, type Core, type Pointer, type Tx } from "./core";
 import { databases, tableRows, tableViews, type DatabaseRow, type TableRow, type TableViewRow } from "./db/schema";
@@ -28,7 +28,7 @@ export interface RowView {
 type Row = Pick<TableRow, "id" | "name" | "data">;
 
 /** Things everyone in the workspace can see, so their names can go in shared text. */
-const OPEN_KINDS = ["task", "contact", "event", "database", "row"];
+const OPEN_KINDS = ["task", "contact", "company", "event", "database", "row"];
 
 export function createDatabases(core: Core, comments: Comments) {
   const { db } = core;
@@ -407,12 +407,49 @@ export function createDatabases(core: Core, comments: Comments) {
       return Object.fromEntries(d.fields.map((f) => [f.id, rows.filter((r) => r.data[f.id] !== undefined).length]));
     },
 
-    async addRow(session: Session | null, id: string, input: { name: string; data?: Record<string, CellValue | null> | undefined }): Promise<TableRow> {
+    /** These rows, with what's in them as words. Links to `leaveOut` aren't repeated. */
+    async facts(session: Session | null, rowIds: string[], leaveOut: Pointer): Promise<{ id: string; title: string; database: { id: string; name: string }; facts: { name: string; value: string }[] }[]> {
+      const s = core.allow(session, "viewer");
+      if (!rowIds.length) return [];
+      const found = await db.select({ r: tableRows, d: databases }).from(tableRows).innerJoin(databases, eq(databases.id, tableRows.databaseId)).where(and(eq(databases.workspaceId, s.workspaceId), inArray(tableRows.id, rowIds))).orderBy(asc(databases.name), desc(tableRows.updatedAt));
+      const { words } = await wordsFor(s, [...new Map(found.map((x) => [x.d.id, x.d.fields])).values()].flat(), found.map((x) => x.r));
+      return found.map(({ r, d }) => ({
+        id: r.id,
+        title: titled(r.name),
+        database: { id: d.id, name: d.name },
+        facts: d.fields.flatMap((f) => (r.data[f.id] === undefined || r.data[f.id] === `${leaveOut.kind}:${leaveOut.id}` ? [] : [{ name: f.name, value: f.type === "text" ? plainText(String(r.data[f.id]), 200) : display(r.data[f.id], f, words) }])),
+      }));
+    },
+
+    /** Databases whose rows can point at something. */
+    async linkable(session: Session | null): Promise<{ id: string; name: string }[]> {
+      const s = core.allow(session, "viewer");
+      const all = await db.select().from(databases).where(eq(databases.workspaceId, s.workspaceId)).orderBy(asc(databases.name));
+      return all.filter((d) => d.fields.some((f) => f.type === "link")).map((d) => ({ id: d.id, name: d.name }));
+    },
+
+    /** A database for deals: a row for each, and a board to move them along. It's like any other from then on. */
+    async createPipeline(session: Session | null, name = "Deals"): Promise<DatabaseRow> {
+      const s = core.allow(session, "editor");
+      const field = (n: string, type: FieldType, options?: string[]): TableField => ({ id: newId("fld"), name: n, type, ...(options ? { options: newOptions(options) } : {}) });
+      const stage = field("Stage", "choice", ["Lead", "Proposal", "Negotiation", "Won", "Lost"]);
+      const fields = [stage, field("With", "link"), field("Value", "number"), field("Expected by", "date"), field("Looked after by", "person")];
+      return db.transaction(async (tx) => {
+        const [d] = await tx.insert(databases).values({ id: newId("dbs"), workspaceId: s.workspaceId, name: required(name, "The name", 80), fields, createdBy: s.user.id }).returning();
+        await tx.insert(tableViews).values({ id: newId("viw"), databaseId: d!.id, name: "Pipeline", config: { layout: "board", filters: [], groupBy: stage.id } });
+        await core.emit(tx, s, "databases", d!.id);
+        return d!;
+      });
+    },
+
+    async addRow(session: Session | null, id: string, input: { name: string; data?: Record<string, CellValue | null> | undefined; /** Something the row is about, for the first field that takes links. */ about?: Pointer | undefined }): Promise<TableRow> {
       const s = core.allow(session, "editor");
       return db.transaction(async (tx) => {
         const d = await hold(tx, s, id);
         const data: RowData = {};
-        for (const [k, v] of Object.entries(input.data ?? {})) {
+        const link = input.about && d.fields.find((f) => f.type === "link");
+        if (input.about && !link) throw new TeamError("invalid", "That database has no field for links any more.");
+        for (const [k, v] of Object.entries({ ...input.data, ...(link ? { [link.id]: `${input.about!.kind}:${input.about!.id}` } : {}) })) {
           const value = await check(tx, s, fieldOf(d, k), v, undefined);
           if (value !== null) data[k] = value;
         }

@@ -33,6 +33,7 @@ export const GO_KEYS: Readonly<Record<string, string>> = {
   c: "/chat",
   l: "/calendar",
   p: "/contacts",
+  o: "/contacts/companies",
   d: "/docket/responses",
 };
 
@@ -45,6 +46,7 @@ export const GO_LABELS: Readonly<Record<string, string>> = {
   c: "Chat",
   l: "Calendar",
   p: "Contacts",
+  o: "Companies",
   d: "Docket",
 };
 

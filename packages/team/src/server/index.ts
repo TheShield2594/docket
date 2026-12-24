@@ -9,6 +9,7 @@ import { createCalendars } from "./calendars/index";
 import { createCalls, type CallServer } from "./calls";
 import { createChat } from "./chat";
 import { createComments } from "./comments";
+import { createCompanies } from "./companies";
 import { createContacts } from "./contacts";
 import { createCore, type EntityProvider } from "./core";
 import { createDatabases } from "./databases";
@@ -19,6 +20,7 @@ import { createGuests } from "./guests";
 import { createInbox } from "./inbox";
 import { createMail, type MailDeps, type OAuthOptions } from "./mail/index";
 import { createCanvases, createNotes } from "./notes";
+import { createNotices, type NoticeDeps } from "./notices";
 import { createShares } from "./shares";
 import { createTasks } from "./tasks";
 
@@ -36,17 +38,20 @@ export interface TeamDeps {
   fetch?: typeof fetch | undefined;
   /** Told how much the files take up. */
   billing: Billing;
+  /** Tells people about notifications outside the app. Nothing is offered without it. */
+  notices?: NoticeDeps | undefined;
   /** Things from other modules that can be linked, mentioned and searched. */
   entities?: EntityProvider[];
 }
 
-export function createTeam({ db, auth, mail, calendars, calls: callServer, model, billing, fetch, entities = [] }: TeamDeps) {
+export function createTeam({ db, auth, mail, calendars, calls: callServer, model, billing, fetch, notices, entities = [] }: TeamDeps) {
   const core = createCore({ db, auth });
   const comments = createComments(core);
   const { service: mailService, invitations } = createMail(core, mail);
   const chat = createChat(core);
   const calls = createCalls(core, chat, callServer);
   const { service: events, desk } = createEvents(core, invitations);
+  const databases = createDatabases(core, comments);
   const team = {
     tasks: createTasks(core, comments),
     notes: createNotes(core),
@@ -65,11 +70,13 @@ export function createTeam({ db, auth, mail, calendars, calls: callServer, model
     mail: mailService,
     files: createFiles(core, { storage: mail.storage, billing, mail: mailService }),
     contacts: createContacts(core, comments),
-    databases: createDatabases(core, comments),
+    companies: createCompanies(core, comments, { mail: mailService, databases }),
+    databases,
     events,
     bookings: createBookings(core, desk),
     calendars: createCalendars(core, { secrets: mail.secrets, oauth: calendars }),
     inbox: createInbox(core),
+    notices: createNotices(core, notices),
     search: core.search,
     linked: core.linked,
     resolve: core.resolve,
@@ -91,6 +98,8 @@ export type { CalendarView } from "./calendars/index";
 export type { EventItem, EventScope, GuestView } from "./events";
 export type { FileItem, FileSpace, Upload } from "./files";
 export { NOTE_FIELD } from "./notes";
+export { newPushKeys, pushFromEnv, type NoticeDeps, type NoticeSettings } from "./notices";
+export type { Around } from "./companies";
 export type { ChannelView, MessageView } from "./chat";
 export type { GuestPage, GuestSaid, GuestView as ChannelGuest } from "./guests";
 export type { GitHubSettings, TaskPull } from "./github";

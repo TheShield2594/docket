@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import Link from "@/components/link";
 import { Approved } from "@/components/approved";
 import { ActionButton, ActionForm } from "@/components/forms";
+import { Mute } from "@/components/mute";
 import { Linked, PeopleOptions } from "@/components/record";
 import { SeenByBadge, Sharing } from "@/components/seen-by";
 import { Seen } from "@/components/shell";
@@ -177,6 +178,7 @@ export default async function ThreadPage({ params }: Props) {
           </section>
           <Sharing session={session} about={{ kind: "thread", id }} seen={seen} note="That includes files, and messages that arrive in this conversation later." />
           <Linked items={linked} />
+          <Mute session={session} about={{ kind: "thread", id }} />
         </aside>
       </div>
     </div>

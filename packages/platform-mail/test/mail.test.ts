@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SMTPServer } from "smtp-server";
 import { afterEach, describe, expect, it } from "vitest";
-import { checkMessage, createConsoleMail, createFolderMail, createSmtpMail, mailFromEnv, MailError } from "../src";
+import { checkMessage, createConsoleMail, createFolderMail, createSmtpMail, mailFromEnv, MailError, writeNotice } from "../src";
 
 const hello = { to: "ada@example.org", subject: "Hello", text: "Hi Ada" };
 
@@ -18,6 +18,14 @@ describe("checking a message", () => {
     for (const html of ['<img src="https://t.example/p.gif">', "<p><img\nsrc=x></p>", '<div style="background:url(https://x)">', '<table background="https://x">', '<link rel="stylesheet" href="https://x">', "<style>@import 'x'</style>"]) expect(() => checkMessage({ ...hello, html }), html).toThrow(/load anything/);
     expect(() => checkMessage({ ...hello, html: '<p>My url(x) src=1 is <a href="https://example.org/x">here</a></p>' })).not.toThrow();
   });
+});
+
+it("writes a notice as text and as HTML that loads nothing, with a way to turn it off", () => {
+  const n = writeNotice({ to: "ada@example.org", subject: "2 things", lines: ["Two <things>."], items: [{ words: '<img src="https://t.example/p.gif">', url: "https://us.test/a?b=1&c=2" }], open: { url: "https://us.test/inbox", words: "Open" }, off: { url: "https://us.test/off", words: "Stop" } });
+  expect(() => checkMessage(n)).not.toThrow();
+  expect(n.html).not.toContain("<img");
+  expect(n.text).toContain("Stop: https://us.test/off");
+  expect(n.unsubscribeUrl).toBe("https://us.test/off");
 });
 
 describe("development mail", () => {

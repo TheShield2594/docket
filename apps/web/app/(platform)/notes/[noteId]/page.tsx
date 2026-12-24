@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "@/components/link";
 import { Approved } from "@/components/approved";
 import { ActionButton, ActionForm } from "@/components/forms";
+import { Mute } from "@/components/mute";
 import { Linked } from "@/components/record";
 import { SeenByBadge, Sharing } from "@/components/seen-by";
 import { Seen } from "@/components/shell";
@@ -52,6 +53,7 @@ export default async function NotePage({ params }: Props) {
         <aside className="record__side" aria-label="Details">
           <Sharing session={session} about={{ kind: "note", id }} seen={seen} note="Files attached to it stay private." />
           <Linked items={linked} />
+          <Mute session={session} about={{ kind: "note", id }} />
           {canChange && (
             <section className="block" aria-labelledby="versions-h">
               <h2 id="versions-h">Earlier versions</h2>

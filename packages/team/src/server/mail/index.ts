@@ -15,8 +15,8 @@ import { simpleParser, type AddressObject, type ParsedMail } from "mailparser";
 import MailComposer from "nodemailer/lib/mail-composer";
 import { LIMITS, type EntityRef } from "../../model";
 import { EMAIL } from "../contacts";
-import { like, optional, required, TeamError, type Core, type Tx } from "../core";
-import { channelMembers, mailAttachments, mailboxes, mailMessages, mailThreads, senderText, type MailAddress, type MailAttachmentRow, type MailboxConfig, type MailboxRow, type MailMessageRow, type MailThreadRow, type OAuthProviderId, shares } from "../db/schema";
+import { containing, like, optional, required, TeamError, type Core, type Tx } from "../core";
+import { channelMembers, mailAttachments, mailboxes, mailMessages, mailThreads, peopleText, senderText, type MailAddress, type MailAttachmentRow, type MailboxConfig, type MailboxRow, type MailMessageRow, type MailThreadRow, type OAuthProviderId, shares } from "../db/schema";
 import { createOAuth, SignedOut, type OAuthOptions, type Tokens } from "./oauth";
 import type { SecretBox } from "./secret";
 import { MailProblem, type FetchedMail, type MailAuth, type MailTransport } from "./transport";
@@ -728,13 +728,34 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
       return { thread: t, mailbox: { id: b.id, name: b.name, address: b.address, shared: b.ownerId === null, mine: b.ownerId === null || b.ownerId === s.user.id }, messages, linked };
     },
 
-    /** Threads with this address in them, in mailboxes this person can see. */
-    async withAddress(session: Session | null, address: string, limit = 20): Promise<MailThreadRow[]> {
+    /**
+     * Conversations with any of these addresses in them, or anyone at `domain`, that this
+     * person can read: in mailboxes they can see, or shared with them. Newest first.
+     */
+    async withPeople(session: Session | null, who: { addresses?: string[] | undefined; domain?: string | null | undefined }, limit = 20): Promise<MailThreadRow[]> {
       const s = core.allow(session, "viewer");
-      const a = address.toLowerCase();
-      const about = or(eq(sql`lower(${mailMessages.from} ->> 'address')`, a), sql`${mailMessages.to} @> ${JSON.stringify([{ address: a }])}::jsonb`, sql`${mailMessages.cc} @> ${JSON.stringify([{ address: a }])}::jsonb`);
-      const rows = await find(db).where(and(canSeeBox(s), exists(db.select({ x: sql`1` }).from(mailMessages).where(and(eq(mailMessages.threadId, mailThreads.id), about))))).orderBy(desc(mailThreads.lastAt)).limit(limit);
+      const people = peopleText(mailMessages);
+      const about = [...new Set(who.addresses)].map((a) => ilike(people, containing(`"${a}"`)));
+      if (who.domain) about.push(ilike(people, containing(`@${who.domain}"`)));
+      if (!about.length) return [];
+      const theirs = db.select({ id: mailMessages.threadId }).from(mailMessages).where(or(...about));
+      const rows = await find(db).where(and(canRead(s), inArray(mailThreads.id, theirs))).orderBy(desc(mailThreads.lastAt)).limit(limit);
       return rows.map((r) => r.t);
+    },
+
+    /** The newest files that came or went in these conversations, out of those this person can read. */
+    async filesIn(session: Session | null, threadIds: string[], limit = 50): Promise<{ id: string; name: string; size: number; threadId: string; sentAt: Date }[]> {
+      const s = core.allow(session, "viewer");
+      if (!threadIds.length) return [];
+      return db
+        .select({ id: mailAttachments.id, name: mailAttachments.name, size: mailAttachments.size, threadId: mailMessages.threadId, sentAt: mailMessages.sentAt })
+        .from(mailAttachments)
+        .innerJoin(mailMessages, eq(mailMessages.id, mailAttachments.messageId))
+        .innerJoin(mailThreads, eq(mailThreads.id, mailMessages.threadId))
+        .innerJoin(mailboxes, eq(mailboxes.id, mailThreads.mailboxId))
+        .where(and(canRead(s), inArray(mailThreads.id, threadIds)))
+        .orderBy(desc(mailMessages.sentAt), asc(mailAttachments.name))
+        .limit(limit);
     },
 
     /** Reading in a shared mailbox marks it read for everyone, like a shared desk. Viewers don't count. */

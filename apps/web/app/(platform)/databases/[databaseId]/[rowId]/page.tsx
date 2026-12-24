@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { ActionButton } from "@/components/forms";
 import Link from "@/components/link";
+import { Mute } from "@/components/mute";
 import { Discussion, Linked } from "@/components/record";
 import { Seen } from "@/components/shell";
 import { orNotFound, requireSession } from "@/lib/guard";
@@ -41,6 +42,7 @@ export default async function RowPage({ params }: Props) {
         </div>
         <aside className="record__side" aria-label="Details">
           <Linked items={linked} />
+          <Mute session={session} about={{ kind: "row", id: rowId }} />
           {(role === "admin" || (canEdit && row.createdBy === session.user.id)) && (
             <ActionButton action={deleteRow.bind(null, id, rowId)} className="quiet danger" confirm="Delete this row and its discussion? This can't be undone.">
               Delete row

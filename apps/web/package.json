@@ -1,6 +1,6 @@
 {
   "name": "web",
-  "version": "0.0.0",
+  "version": "0.0.1",
   "private": true,
   "type": "module",
   "scripts": {
@@ -13,6 +13,7 @@
     "db:seed": "tsx --env-file-if-exists=.env.local scripts/seed-dev.ts",
     "db:cleanup": "tsx --env-file-if-exists=.env.local scripts/cleanup.ts",
     "people": "tsx --env-file-if-exists=.env.local scripts/people.ts",
+    "push-keys": "tsx scripts/push-keys.ts",
     "worker": "tsx --env-file-if-exists=.env.local scripts/worker.ts"
   },
   "dependencies": {

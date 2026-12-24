@@ -84,7 +84,7 @@ describe("proof of work", () => {
     const good = (await solveChallenge(ch))!;
     const guard = createReplayGuard(() => now);
     expect(verifySolution(secret, { ...good, number: good.number + 1 }, guard, now)).toBe(false);
-    expect(verifySolution(secret, { ...good, signature: "x" + good.signature.slice(1) }, guard, now)).toBe(false);
+    expect(verifySolution(secret, { ...good, signature: (good.signature[0] === "x" ? "y" : "x") + good.signature.slice(1) }, guard, now)).toBe(false);
     expect(verifySolution("z".repeat(32), good, guard, now)).toBe(false);
     expect(verifySolution(secret, good, guard, now + 2000)).toBe(false);
     expect(verifySolution(secret, { ...good, salt: "nodot" }, guard, now)).toBe(false);

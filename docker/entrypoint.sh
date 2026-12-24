@@ -1,5 +1,5 @@
 #!/bin/sh
-# What a container does: web, worker, migrate, clean-up, or people and its arguments.
+# What a container does: web, worker, migrate, clean-up, push-keys, or people and its arguments.
 set -e
 cd /app/apps/web
 script() {
@@ -9,7 +9,7 @@ script() {
 }
 case "$1" in
   web) exec node node_modules/next/dist/bin/next start --hostname 0.0.0.0 --port 3000 ;;
-  worker | migrate) script "$1" ;;
+  worker | migrate | push-keys) script "$1" ;;
   people)
     shift
     script people "$@"

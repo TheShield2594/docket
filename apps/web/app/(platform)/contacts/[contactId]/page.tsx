@@ -1,8 +1,10 @@
 import { CONTACT_STAGE_LABEL, CONTACT_STAGES } from "@platform/team/model";
 import type { Metadata } from "next";
 import Link from "@/components/link";
+import { AroundLinks, AroundMail, AroundRecords, mailWanted } from "@/components/around";
 import { ActionButton, ActionForm } from "@/components/forms";
-import { Discussion, Linked, PeopleOptions } from "@/components/record";
+import { Mute } from "@/components/mute";
+import { Discussion, PeopleOptions } from "@/components/record";
 import { Rich } from "@/components/rich";
 import { Seen } from "@/components/shell";
 import { brief } from "@/lib/dates";
@@ -11,19 +13,25 @@ import { auth, team } from "@/lib/platform";
 import { timeZone } from "@/lib/time";
 import { markSeen } from "../../inbox/actions";
 import { commentOnContact, deleteContact, updateContact } from "../actions";
+import { createCompanyAt } from "../companies/actions";
 import { ContactFields } from "../fields";
 
-type Props = { params: Promise<{ contactId: string }> };
+type Props = { params: Promise<{ contactId: string }>; searchParams: Promise<Record<string, string | undefined>> };
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   return { title: (await orNotFound(team().contacts.get(await requireSession(), (await params).contactId))).contact.name };
 }
 
-export default async function ContactPage({ params }: Props) {
+export default async function ContactPage({ params, searchParams }: Props) {
   const session = await requireSession();
   const { contactId: id } = await params;
-  const [{ contact: c, history, linked }, tz] = await Promise.all([orNotFound(team().contacts.get(session, id)), timeZone()]);
-  const threads = c.email ? await team().mail.withAddress(session, c.email) : [];
+  const shown = mailWanted((await searchParams).mail);
+  const [{ contact: c, history }, { company, around, suggested }, databases, tz] = await Promise.all([
+    orNotFound(team().contacts.get(session, id)),
+    orNotFound(team().companies.aroundContact(session, id, { mail: shown })),
+    team().databases.linkable(session),
+    timeZone(),
+  ]);
   const members = auth().listWorkspaceMembers(session.workspaceId);
   const role = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role;
   const canEdit = role !== "viewer";
@@ -52,7 +60,13 @@ export default async function ContactPage({ params }: Props) {
       <div className="record">
         <div className="record__main">
           <dl className="facts">
-            {[["Company", c.company], ["Role", c.role], ["Email", c.email], ["Phone", c.phone]].map(([k, v]) =>
+            {(company || c.company) && (
+              <div>
+                <dt>Company</dt>
+                <dd>{company ? <Link href={`/contacts/companies/${company.id}`}>{company.name}</Link> : c.company}</dd>
+              </div>
+            )}
+            {[["Role", c.role], ["Email", c.email], ["Phone", c.phone]].map(([k, v]) =>
               v ? (
                 <div key={k}>
                   <dt>{k}</dt>
@@ -61,6 +75,11 @@ export default async function ContactPage({ params }: Props) {
               ) : null,
             )}
           </dl>
+          {canEdit && suggested && (
+            <p>
+              <ActionButton action={createCompanyAt.bind(null, c.company || suggested, suggested)}>Add {suggested} as a company</ActionButton>
+            </p>
+          )}
           {c.about && <Rich text={c.about} />}
           {canEdit && (
             <details className="edit">
@@ -71,24 +90,8 @@ export default async function ContactPage({ params }: Props) {
               </ActionForm>
             </details>
           )}
-          <section aria-labelledby="mail-h">
-            <h2 id="mail-h">Mail</h2>
-            {threads.length === 0 ? (
-              <p className="note">{c.email ? "No mail with this address in the mailboxes you can see." : "Add an email address to see mail with them here."}</p>
-            ) : (
-              <ul className="rows">
-                {threads.map((t) => (
-                  <li key={t.id} className="row" data-row>
-                    <Link href={`/mail/${t.id}`} className="row__main">
-                      <span className="row__line">{t.subject}</span>
-                      <span className="row__sub">{t.snippet}</span>
-                    </Link>
-                    <time dateTime={t.lastAt.toISOString()}>{brief(t.lastAt, tz)}</time>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
+          <AroundRecords around={around} about={{ kind: "contact", id }} databases={databases} canEdit={canEdit} />
+          <AroundMail around={around} tz={tz} shown={shown} href={`/contacts/${id}`} none={c.email ? "No mail with this address in the mailboxes you can see." : "Add an email address to see mail with them here."} />
           <Discussion items={history} tz={tz} members={members} comment={commentOnContact.bind(null, id)} />
         </div>
         <aside className="record__side" aria-label="Details">
@@ -113,7 +116,8 @@ export default async function ContactPage({ params }: Props) {
               </label>
             </fieldset>
           </ActionForm>
-          <Linked items={linked} />
+          <AroundLinks around={around} />
+          <Mute session={session} about={{ kind: "contact", id }} />
           {(role === "admin" || (canEdit && c.createdBy === session.user.id)) && (
             <ActionButton action={deleteContact.bind(null, id)} className="quiet danger" confirm="Delete this contact and its discussion? Mail stays where it is.">
               Delete contact

@@ -23,7 +23,7 @@ const hits: EntityHit[] = [
 
 describe("command palette catalog", () => {
   it("offers every app and quick-create action", () => {
-    expect(GO_TO.map((c) => c.href)).toEqual(["/inbox", "/mail", "/tasks", "/notes", "/canvas", "/chat", "/calendar", "/contacts", "/docket/responses"]);
+    expect(GO_TO.map((c) => c.href)).toEqual(["/inbox", "/mail", "/tasks", "/notes", "/canvas", "/chat", "/calendar", "/contacts", "/contacts/companies", "/docket/responses"]);
     expect(GO_TO.find((c) => c.href === "/calendar")?.key).toBe("l");
     expect(CREATE.map((c) => c.href)).toEqual(["/tasks/new", "/notes?new=1", "/canvas?new=1", "/mail/new", "/calendar/new", "/contacts?new=1"]);
   });
@@ -35,6 +35,7 @@ describe("command palette catalog", () => {
   it("gives readable plural headings for each entity kind", () => {
     expect(groupLabelFor("task")).toBe("Tasks");
     expect(groupLabelFor("thread")).toBe("Mail");
+    expect(groupLabelFor("company")).toBe("Companies");
     expect(groupLabelFor("response")).toBe("Docket responses");
     expect(groupLabelFor("widget")).toBe("Widgets");
   });
