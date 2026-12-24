@@ -6,15 +6,17 @@ import { brief, fullDate } from "@/lib/dates";
 import { orNotFound, requireSession } from "@/lib/guard";
 import { auth, team } from "@/lib/platform";
 import { timeZone } from "@/lib/time";
-import { checkMail, discardDraft, setArchived } from "./actions";
+import { checkMail, discardDraft, setArchived, setFlagged, setTrashed } from "./actions";
 
 export const metadata: Metadata = { title: "Mail" };
 const VIEWS: { id: MailView | "drafts"; label: string }[] = [
   { id: "inbox", label: "Inbox" },
-  { id: "mine", label: "Assigned to me" },
+  { id: "mine", label: "Assigned" },
+  { id: "flagged", label: "Flagged" },
   { id: "drafts", label: "Drafts" },
   { id: "sent", label: "Sent" },
   { id: "archive", label: "Archive" },
+  { id: "trash", label: "Trash" },
 ];
 
 export default async function MailPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
@@ -41,7 +43,7 @@ export default async function MailPage({ searchParams }: { searchParams: Promise
             </Link>
           ))}
         </nav>
-        <form action="/mail" role="search" className="push">
+        <form action="/mail" role="search" className="push mails__find">
           {view !== "inbox" && <input type="hidden" name="view" value={view} />}
           {p.box && <input type="hidden" name="box" value={p.box} />}
           <input type="search" name="q" defaultValue={p.q} placeholder="Search mail" aria-label="Search mail" />
@@ -57,6 +59,14 @@ export default async function MailPage({ searchParams }: { searchParams: Promise
           {b.name}: {b.lastError} {b.signedOut && canEdit && <Link href="/mail/settings">Connect it again</Link>}
         </p>
       ))}
+      {boxes.map(
+        (b) =>
+          b.stuck && (
+            <p key={b.id} className="flash flash--error" role="status">
+              {b.name}: changes to {b.stuck.count} {b.stuck.count === 1 ? "conversation" : "conversations"} couldn&apos;t be made in the mail account. {b.stuck.error} {canEdit && <Link href="/mail/settings">See what to do</Link>}
+            </p>
+          ),
+      )}
       <div className="with-aside">
         <aside className="aside" aria-label="Mailboxes">
           <h2>Mailboxes</h2>
@@ -118,7 +128,7 @@ export default async function MailPage({ searchParams }: { searchParams: Promise
           </ul>
         ) : threads.length === 0 ? (
           <div className="empty">
-            <p>{p.q ? "No mail matches that." : view === "inbox" ? "Nothing waiting. Archived mail is under Archive." : view === "drafts" ? "No drafts. What you start writing is kept here, and only you see it." : "Nothing here."}</p>
+            <p>{p.q ? "No mail matches that." : view === "inbox" ? "Nothing waiting. Archived mail is under Archive." : view === "drafts" ? "No drafts. What you start writing is kept here, and only you see it." : view === "trash" ? "Nothing in the trash." : "Nothing here."}</p>
           </div>
         ) : (
           <ul className="rows">
@@ -133,15 +143,29 @@ export default async function MailPage({ searchParams }: { searchParams: Promise
                     <span className="row__subject">{t.subject}</span> <span className="row__snip">{t.snippet}</span>
                   </span>
                 </Link>
+                {t.flagged && <span className="kind">flagged</span>}
                 {t.isShared && <span className="kind">shared in chat</span>}
                 {t.assigneeName && <span className="kind">{t.assigneeName}</span>}
                 <time dateTime={t.lastAt.toISOString()} title={fullDate(t.lastAt, tz)}>
                   {brief(t.lastAt, tz)}
                 </time>
-                {canEdit && (
-                  <ActionButton action={setArchived.bind(null, t.id, !t.archivedAt)} hotkey="e" className="quiet" aria-label={`${t.archivedAt ? "Move to inbox" : "Archive"}: ${t.subject}`}>
-                    {t.archivedAt ? "To inbox" : "Archive"}
+                {canEdit && t.trashedAt && (
+                  <ActionButton action={setTrashed.bind(null, t.id, false)} className="quiet" aria-label={`Restore: ${t.subject}`}>
+                    Restore
                   </ActionButton>
+                )}
+                {canEdit && !t.trashedAt && (
+                  <>
+                    <ActionButton action={setFlagged.bind(null, t.id, !t.flagged)} hotkey="s" className="quiet" aria-label={`${t.flagged ? "Remove flag" : "Flag"}: ${t.subject}`}>
+                      {t.flagged ? "Unflag" : "Flag"}
+                    </ActionButton>
+                    <ActionButton action={setArchived.bind(null, t.id, !t.archivedAt)} hotkey="e" className="quiet" aria-label={`${t.archivedAt ? "Move to inbox" : "Archive"}: ${t.subject}`}>
+                      {t.archivedAt ? "To inbox" : "Archive"}
+                    </ActionButton>
+                    <ActionButton action={setTrashed.bind(null, t.id, true)} hotkey="#" className="quiet" aria-label={`Delete: ${t.subject}`}>
+                      Delete
+                    </ActionButton>
+                  </>
                 )}
               </li>
             ))}

@@ -390,6 +390,8 @@ export const mailboxes = pgTable(
     lastUid: integer("last_uid").notNull().default(0),
     lastSyncAt: at("last_sync_at"),
     lastError: text("last_error"),
+    /** Whether reading, flagging, archiving and deleting here is done in the account too. */
+    writesBack: boolean("writes_back").notNull().default(false),
     /** Failed checks in a row. The worker waits longer after each, so it doesn't get the account locked. */
     failures: integer("failures").notNull().default(0),
     nextSyncAt: at("next_sync_at"),
@@ -405,6 +407,9 @@ export const mailboxes = pgTable(
   ],
 );
 
+/** `restored`: it was taken out of the trash. */
+export type AccountChangeKind = "seen" | "flagged" | "place" | "restored";
+
 export const mailThreads = pgTable(
   "team_mail_threads",
   {
@@ -416,9 +421,23 @@ export const mailThreads = pgTable(
     lastAt: at("last_at").notNull(),
     unread: boolean("unread").notNull().default(true),
     archivedAt: at("archived_at"),
+    flagged: boolean("flagged").notNull().default(false),
+    trashedAt: at("trashed_at"),
     assigneeId: text("assignee_id"),
+    /** What has changed here and still has to in the account. It's made as the thread is by then. */
+    changes: text("changes").array().$type<AccountChangeKind[]>().notNull().default(sql`'{}'::text[]`),
+    /** Goes up with each change, so one made during an update isn't taken for done. */
+    changesRev: integer("changes_rev").notNull().default(0),
+    /** When to try them next. Null when there are none, or it was given up. */
+    changesAt: at("changes_at"),
+    changesTries: integer("changes_tries").notNull().default(0),
+    changesError: text("changes_error"),
   },
-  (t) => [index("team_mail_threads_list_idx").on(t.mailboxId, t.lastAt), index("team_mail_threads_assignee_idx").on(t.workspaceId, t.assigneeId), index("team_mail_threads_recent_idx").on(t.workspaceId, t.lastAt), searchable("team_mail_threads_search", t.subject)],
+  (t) => [
+    index("team_mail_threads_changes_idx").on(t.changesAt).where(sql`${t.changesAt} IS NOT NULL`),
+    index("team_mail_threads_stuck_idx").on(t.mailboxId).where(sql`${t.changesError} IS NOT NULL`),
+    index("team_mail_threads_list_idx").on(t.mailboxId, t.lastAt), index("team_mail_threads_assignee_idx").on(t.workspaceId, t.assigneeId), index("team_mail_threads_recent_idx").on(t.workspaceId, t.lastAt), searchable("team_mail_threads_search", t.subject),
+  ],
 );
 
 export const MAIL_STATES = ["received", "queued", "sending", "sent", "failed"] as const;

@@ -105,6 +105,41 @@ describe.skipIf(!given)("a real mail account", { timeout: 180_000 }, () => {
     expect((await h.team.mail.thread(h.maria, m.threadId)).messages.map((x) => x.text.trim())).toEqual(["Grüße ✓", "Answering"]);
   });
 
+  it("flags, archives, deletes and restores single messages, and touches nothing else", async () => {
+    const put = (n: string, flags: string[] = []) => look((c) => c.append("INBOX", `From: x@example.org\r\nTo: ${address}\r\nSubject: ${tag} ${n}\r\nMessage-ID: ${id(n)}\r\n\r\nHello\r\n`, flags));
+    for (const n of ["one", "two", "one-more"]) await put(n);
+    // Marked as deleted by another program, and not to be erased by us.
+    await put("marked", ["\\Deleted"]);
+    const change = (x: object, ...ns: string[]) => transport.change(config, { password }, [{ ids: ns.map(id), ...x }]);
+    expect(await transport.change(config, { password }, [])).toEqual([]);
+    const flags = async (folder: string, n: string) => (await find(folder, id(n))).map((m) => [...(m as { flags?: Set<string> }).flags!].filter((f) => f === "\\Seen" || f === "\\Flagged").sort());
+
+    expect(await change({ seen: true, flagged: true }, "one", "two")).toEqual([null]);
+    expect([await flags("INBOX", "one"), await flags("INBOX", "two")]).toEqual([[["\\Seen"]], [["\\Flagged", "\\Seen"]]]);
+    expect(await change({ seen: false, flagged: false }, "one", "two")).toEqual([null]);
+    expect([await flags("INBOX", "one"), await flags("INBOX", "two")]).toEqual([[["\\Seen"]], [[]]]);
+
+    expect(await change({ place: "archive" }, "one", "two")).toEqual([null]);
+    // Again, as after a lost answer.
+    expect(await change({ place: "archive" }, "one", "two")).toEqual([null]);
+    const folders = await look((c) => c.list());
+    const trash = async () => (await look((c) => c.list())).find((f) => f.specialUse === "\\Trash" || f.path === "Trash")!.path;
+    const archive = (folders.find((f) => f.specialUse === "\\All") ?? folders.find((f) => f.specialUse === "\\Archive") ?? folders.find((f) => /archive/i.test(f.path)))!.path;
+    const where = async (n: string) => ({ inbox: (await find("INBOX", id(n))).length, archive: (await find(archive, id(n))).length, trash: (await find(await trash().catch(() => "INBOX"), id(n))).length });
+    expect(await flags("INBOX", "one")).toEqual([]);
+    expect(await flags(archive, "one")).toHaveLength(1);
+    expect(await change({ place: "trash" }, "one", "two", "never-there")).toEqual([null]);
+    expect(await where("two")).toEqual({ inbox: 0, archive: 0, trash: 1 });
+    // Filing it otherwise leaves the trash alone, unless it was restored.
+    expect(await change({ place: "inbox" }, "one", "two")).toEqual([null]);
+    expect(await where("two")).toMatchObject({ inbox: 0, trash: 1 });
+    expect(await change({ place: "inbox", restored: true }, "one", "two")).toEqual([null]);
+    expect(await where("two")).toMatchObject({ inbox: 1, trash: 0 });
+    // One whose ID only starts the same, and one marked as deleted, are where they were.
+    expect(await where("one-more")).toMatchObject({ inbox: 1, trash: 0 });
+    expect(await where("marked")).toMatchObject({ inbox: 1 });
+  });
+
   it("says so when the password is wrong", async () => {
     await expect(transport.verify(config, { password: "not-the-password" })).rejects.toMatchObject({ permanent: true, refused: true });
   });

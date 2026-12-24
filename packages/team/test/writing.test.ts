@@ -8,6 +8,7 @@ import { setup, type Setup } from "./helpers";
 const inbox: string[] = [];
 const sent: { envelope: { from: string; to: string[] }; raw: Buffer }[] = [];
 const transport: MailTransport = {
+  change: async (_c, _a, changes) => changes.map(() => null),
   verify: async () => {},
   async receive(_c, _a, cursor, each) {
     for (const [i, raw] of inbox.entries()) if (i + 1 > cursor.lastUid) await each({ uid: i + 1, source: raw === "huge" ? null : Buffer.from(raw), envelope: { from: "big@x.org", subject: "Huge", messageId: "", date: new Date() } }, "1");

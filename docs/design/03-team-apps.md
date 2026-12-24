@@ -87,7 +87,8 @@ stopping sharing ends that at once. Each page says who can see it.
 - Passwords and sign-in tokens are encrypted with `MAIL_SECRET` (AES-256-GCM, tied to the mailbox).
   Unencrypted connections and invalid certificates are refused.
 - Messages are shown as text only, so remote images and tracking pixels never load.
-- Reading and archiving here change nothing in the mail account.
+- Reading, flagging, archiving and deleting here change the mail account only for mailboxes
+  set to do that. It's off until someone turns it on. Nothing is ever deleted for good.
 - Files are attached by choosing or dropping them, up to 25 MB in a message. Until
   the message is sent off, only the person who added a file can open it, and files never sent
   off are removed after a day. If sending fails, they stay with the message for trying again.

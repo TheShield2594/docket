@@ -16,7 +16,7 @@ import { timeZone } from "@/lib/time";
 import { addSender } from "../../contacts/actions";
 import { saveAttachment } from "../../files/actions";
 import { makeTaskFrom } from "../../tasks/actions";
-import { archiveAndLeave, assignThread, forward, markUnread, openThread, retry, setArchived } from "../actions";
+import { archiveAndLeave, assignThread, forward, markUnread, openThread, retry, setArchived, setFlagged, setTrashed, trashAndLeave } from "../actions";
 import { Reply } from "./reply";
 
 type Props = { params: Promise<{ threadId: string }> };
@@ -52,7 +52,7 @@ export default async function ThreadPage({ params }: Props) {
         <Link href="/mail" data-hotkey="u">
           Mail
         </Link>{" "}
-        / {mailbox.name} <SeenByBadge seen={seen} />
+        / {mailbox.name} {thread.trashedAt && <span className="kind">in the trash</span>} <SeenByBadge seen={seen} />
       </p>
       <header className="bar">
         <h1>{thread.subject}</h1>
@@ -60,9 +60,21 @@ export default async function ThreadPage({ params }: Props) {
           <div className="push inline">
             {canAct && (
               <>
-                <ActionButton action={thread.archivedAt ? setArchived.bind(null, id, false) : archiveAndLeave.bind(null, id)} hotkey="e">
-                  {thread.archivedAt ? "Move to inbox" : "Archive"}
+                <ActionButton action={setFlagged.bind(null, id, !thread.flagged)} hotkey="s">
+                  {thread.flagged ? "Remove flag" : "Flag"}
                 </ActionButton>
+                {thread.trashedAt ? (
+                  <ActionButton action={setTrashed.bind(null, id, false)}>Restore</ActionButton>
+                ) : (
+                  <>
+                    <ActionButton action={thread.archivedAt ? setArchived.bind(null, id, false) : archiveAndLeave.bind(null, id)} hotkey="e">
+                      {thread.archivedAt ? "Move to inbox" : "Archive"}
+                    </ActionButton>
+                    <ActionButton action={trashAndLeave.bind(null, id)} hotkey="#">
+                      Delete
+                    </ActionButton>
+                  </>
+                )}
                 <ActionButton action={markUnread.bind(null, id)}>Mark unread</ActionButton>
               </>
             )}

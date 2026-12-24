@@ -5,6 +5,7 @@ import { setup, type Setup } from "./helpers";
 
 const inboxes: Record<string, Buffer[]> = {};
 const transport: MailTransport = {
+  change: async (_c, _a, changes) => changes.map(() => null),
   verify: async () => {},
   async receive(c, _auth, cursor, each) {
     for (const [i, source] of (inboxes[c.user] ?? []).entries()) if (i + 1 > cursor.lastUid) await each({ uid: i + 1, source, envelope: { from: "", subject: "", messageId: "", date: new Date() } }, "1");

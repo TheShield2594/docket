@@ -4,7 +4,8 @@
  * never loads anything from its sender. Outgoing mail goes through an outbox
  * and is tried again if the server can't be reached.
  *
- * Archiving, assigning and reading here don't change the mail account itself.
+ * Reading, flagging, archiving and deleting change the mail account itself only
+ * where a mailbox is set to. Those changes are kept until they're made there.
  */
 import type { Session } from "@platform/auth";
 import { newId } from "@platform/core";
@@ -16,24 +17,26 @@ import MailComposer from "nodemailer/lib/mail-composer";
 import { LIMITS, type EntityRef } from "../../model";
 import { EMAIL } from "../contacts";
 import { containing, like, optional, required, TeamError, type Core, type Tx } from "../core";
-import { channelMembers, mailAttachments, mailboxes, mailDrafts, mailMessages, mailThreads, peopleText, senderText, type MailAddress, type MailAttachmentRow, type MailboxConfig, type MailboxRow, type MailDraftRow, type MailMessageRow, type MailThreadRow, type OAuthProviderId, shares } from "../db/schema";
+import { type AccountChangeKind, channelMembers, mailAttachments, mailboxes, mailDrafts, mailMessages, mailThreads, peopleText, senderText, type MailAddress, type MailAttachmentRow, type MailboxConfig, type MailboxRow, type MailDraftRow, type MailMessageRow, type MailThreadRow, type OAuthProviderId, shares } from "../db/schema";
 import { createOAuth, SignedOut, type OAuthOptions, type Tokens } from "./oauth";
 import type { SecretBox } from "./secret";
-import { MailProblem, type FetchedMail, type MailAuth, type MailTransport } from "./transport";
+import { MailProblem, type AccountChange, type FetchedMail, type MailAuth, type MailTransport } from "./transport";
 
 export { oauthFromEnv, type OAuthOptions } from "./oauth";
 export { createSecretBox, type SecretBox } from "./secret";
-export { createMailTransport, MailProblem, type MailAuth, type MailTransport } from "./transport";
+export { createMailTransport, MailProblem, type AccountChange, type MailAuth, type MailTransport } from "./transport";
 
 /** A mailbox without its password or server details. */
-export type MailboxView = Pick<MailboxRow, "id" | "name" | "address" | "ownerId" | "transport" | "lastSyncAt" | "lastError"> & {
+export type MailboxView = Pick<MailboxRow, "id" | "name" | "address" | "ownerId" | "transport" | "lastSyncAt" | "lastError" | "writesBack"> & {
   unread: number;
   /** Where it's signed in, if not with a password. */
   provider: OAuthProviderId | null;
   /** The provider has withdrawn access, so it has to be connected again. */
   signedOut: boolean;
+  /** Changes that couldn't be made in the account, and why the last one couldn't. */
+  stuck: { count: number; error: string } | null;
 };
-export type MailView = "inbox" | "mine" | "sent" | "archive";
+export type MailView = "inbox" | "mine" | "flagged" | "sent" | "archive" | "trash";
 
 export interface ThreadListItem extends MailThreadRow {
   /** From a personal mailbox, and shared in a conversation. */
@@ -125,6 +128,10 @@ export type AnswerHandler = (tx: Tx, box: MailboxRow, from: string, file: string
 
 const PORTS = { imap: [143, 993], smtp: [25, 465, 587, 2525] };
 const MAX_ATTEMPTS = 6;
+/** About a day of trying, as the waits grow to an hour. */
+const MAX_CHANGE_TRIES = 30;
+/** Conversations changed over one connection. */
+const CHANGES_AT_ONCE = 20;
 /** Conversations listed at once. */
 const THREADS = 200;
 const MAX_MATCHES = 500;
@@ -272,7 +279,7 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
       // Looked up first: asking about each conversation in turn would keep the search from using its indexes.
       const shared = await db.selectDistinct({ id: shares.entityId }).from(shares).innerJoin(channelMembers, eq(channelMembers.channelId, shares.channelId)).where(and(eq(shares.workspaceId, s.workspaceId), eq(shares.kind, "thread"), eq(channelMembers.userId, s.user.id)));
       const where = shared.length ? or(canSeeBox(s), and(eq(mailboxes.workspaceId, s.workspaceId), inArray(mailThreads.id, shared.map((r) => r.id)))) : canSeeBox(s);
-      return (await searchThreads(where, q, limit)).map(ref);
+      return (await searchThreads(and(where, isNull(mailThreads.trashedAt)), q, limit)).map(ref);
     },
     async owner(tx, s, id) {
       const [r] = await find(tx).where(and(canRead(s), eq(mailThreads.id, id)));
@@ -392,7 +399,7 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
       if (parent) {
         const [t] = await tx
           .update(mailThreads)
-          .set({ snippet, unread: true, archivedAt: null, lastAt: sql`greatest(${mailThreads.lastAt}, ${m.sentAt.toISOString()}::timestamptz)` })
+          .set({ snippet, unread: true, archivedAt: null, trashedAt: null, lastAt: sql`greatest(${mailThreads.lastAt}, ${m.sentAt.toISOString()}::timestamptz)` })
           .where(eq(mailThreads.id, threadId))
           .returning();
         thread = t!;
@@ -536,6 +543,57 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
     await core.emit(db, box, "mail", undefined, audience(box));
   }
 
+  /** Notes what's to be changed in the account too, if this mailbox does that. */
+  async function alsoThere(tx: Tx, box: MailboxRow, threadId: string, kinds: AccountChangeKind[]): Promise<void> {
+    if (!box.writesBack || !kinds.length) return;
+    const added = sql.join(kinds.map((k) => sql`${k}`), sql`, `);
+    await tx
+      .update(mailThreads)
+      .set({ changes: sql`ARRAY(SELECT DISTINCT unnest(${mailThreads.changes} || ARRAY[${added}]::text[]))`, changesRev: sql`${mailThreads.changesRev} + 1`, changesAt: new Date(), changesTries: 0, changesError: null })
+      .where(eq(mailThreads.id, threadId));
+  }
+
+  /** Changes a thread this person may file, here and, where that's wanted, in the account. */
+  async function file(session: Session | null, id: string, how: (t: MailThreadRow) => { set: Partial<MailThreadRow>; there: AccountChangeKind[] } | null): Promise<boolean> {
+    const s = core.allow(session, "editor");
+    return db.transaction(async (tx) => {
+      const { b } = await mustSeeThread(tx, s, id);
+      // Held, so that two people filing it at once both count.
+      const [t] = await tx.select().from(mailThreads).where(eq(mailThreads.id, id)).for("update");
+      const what = t && how(t);
+      if (!what) return false;
+      await tx.update(mailThreads).set(what.set).where(eq(mailThreads.id, id));
+      await alsoThere(tx, b, id, what.there);
+      await core.emit(tx, s, "mail", id, await readers(tx, b, id));
+      return true;
+    });
+  }
+
+  /** Takes some of one mailbox's changes that are due, so nobody else makes them meanwhile. */
+  const takeChanges = () =>
+    db.transaction(async (tx) => {
+      const due = and(lte(mailThreads.changesAt, new Date()), eq(mailboxes.writesBack, true), isNull(mailboxes.signedOutAt));
+      const pick = (more: SQL | undefined, n: number) => find(tx).where(and(due, more)).orderBy(asc(mailThreads.changesAt)).limit(n).for("update", { of: mailThreads, skipLocked: true });
+      const [first] = await pick(undefined, 1);
+      if (!first) return null;
+      const rows = await pick(eq(mailThreads.mailboxId, first.b.id), CHANGES_AT_ONCE);
+      const threads = await tx.update(mailThreads).set({ changesAt: new Date(Date.now() + 10 * 60_000), changesTries: sql`${mailThreads.changesTries} + 1` }).where(inArray(mailThreads.id, rows.map((r) => r.t.id))).returning();
+      return { box: first.b, threads };
+    });
+
+  /** What a thread's changes come to in the account, now. Null if nothing in it can be found there. */
+  function changeOf(t: MailThreadRow, messageIds: string[]): AccountChange | null {
+    const ids = messageIds.filter((id) => !id.endsWith("@unknown>"));
+    if (!ids.length) return null;
+    const has = (k: AccountChangeKind) => t.changes.includes(k);
+    return {
+      ids,
+      ...(has("seen") ? { seen: !t.unread } : {}),
+      ...(has("flagged") ? { flagged: t.flagged } : {}),
+      ...(has("place") ? { place: t.trashedAt ? "trash" : t.archivedAt ? "archive" : "inbox", restored: has("restored") } : {}),
+    };
+  }
+
   async function sendOne(m: MailMessageRow): Promise<void> {
     const [box] = await db.select().from(mailboxes).where(eq(mailboxes.id, m.mailboxId));
     const recipients = [...new Set([...m.to, ...m.cc, ...m.bcc].map((a) => a.address))];
@@ -612,11 +670,18 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
       const rows = await db
         .select({ b: mailboxes, unread: count(mailThreads.id) })
         .from(mailboxes)
-        .leftJoin(mailThreads, and(eq(mailThreads.mailboxId, mailboxes.id), eq(mailThreads.unread, true), isNull(mailThreads.archivedAt)))
+        .leftJoin(mailThreads, and(eq(mailThreads.mailboxId, mailboxes.id), eq(mailThreads.unread, true), isNull(mailThreads.archivedAt), isNull(mailThreads.trashedAt)))
         .where(canSeeBox(s))
         .groupBy(mailboxes.id)
         .orderBy(sql`${mailboxes.ownerId} IS NULL`, asc(mailboxes.name));
-      return rows.map(({ b, unread }) => ({ id: b.id, name: b.name, address: b.address, ownerId: b.ownerId, transport: b.transport, lastSyncAt: b.lastSyncAt, lastError: b.lastError, unread, provider: b.config?.oauth ?? null, signedOut: b.signedOutAt !== null }));
+      const stuck = rows.length
+        ? await db.select({ id: mailThreads.mailboxId, count: count(), error: sql<string>`max(${mailThreads.changesError})` }).from(mailThreads).where(and(isNotNull(mailThreads.changesError), inArray(mailThreads.mailboxId, rows.map((r) => r.b.id)))).groupBy(mailThreads.mailboxId)
+        : [];
+      const stuckIn = (id: string) => {
+        const found = stuck.find((x) => x.id === id);
+        return found ? { count: found.count, error: found.error } : null;
+      };
+      return rows.map(({ b, unread }) => ({ writesBack: b.writesBack, stuck: stuckIn(b.id), id: b.id, name: b.name, address: b.address, ownerId: b.ownerId, transport: b.transport, lastSyncAt: b.lastSyncAt, lastError: b.lastError, unread, provider: b.config?.oauth ?? null, signedOut: b.signedOutAt !== null }));
     },
 
     /** Editors connect their own mail; admins set up shared mailboxes. */
@@ -743,6 +808,73 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
       for (const f of files) await storage.deleteObject(f.key);
     },
 
+    /**
+     * Whether what's done here with a mailbox's mail is done in its account too. From now on
+     * only: what was done before isn't.
+     */
+    async setWritesBack(session: Session | null, id: string, on: boolean): Promise<void> {
+      const s = core.allow(session, "editor");
+      const box = await mustSeeBox(db, s, id);
+      if (!box.ownerId) core.allow(s, "admin");
+      if (box.transport !== "imap") throw new TeamError("invalid", "This mailbox has no account outside this platform.");
+      if (on) {
+        try {
+          await signedIn(box, (auth) => transport.change(box.config!, auth, []));
+        } catch (e) {
+          if (e instanceof MailProblem) throw new TeamError("invalid", e.message);
+          throw e;
+        }
+      }
+      await db.transaction(async (tx) => {
+        await tx.update(mailboxes).set({ writesBack: on }).where(eq(mailboxes.id, id));
+        if (!on) await tx.update(mailThreads).set({ changes: [], changesAt: null, changesError: null, changesTries: 0, changesRev: sql`${mailThreads.changesRev} + 1` }).where(and(eq(mailThreads.mailboxId, id), or(isNotNull(mailThreads.changesAt), isNotNull(mailThreads.changesError))));
+        await core.emit(tx, s, "mail", undefined, audience(box));
+      });
+    },
+
+    /** Changes that couldn't be made in the account: tries them again, or lets them be. */
+    async settleChanges(session: Session | null, mailboxId: string, again: boolean): Promise<void> {
+      const s = core.allow(session, "editor");
+      const box = await mustSeeBox(db, s, mailboxId);
+      await db.update(mailThreads).set({ changesError: null, changesTries: 0, ...(again ? { changesAt: new Date() } : { changes: [], changesAt: null }) }).where(and(eq(mailThreads.mailboxId, box.id), isNotNull(mailThreads.changesError)));
+      await core.emit(db, s, "mail", undefined, audience(box));
+    },
+
+    /** Makes changes that are due in the accounts they're for. Returns how many conversations that was. */
+    async pushChanges(): Promise<number> {
+      let made = 0;
+      for (;;) {
+        const taken = await takeChanges();
+        if (!taken) return made;
+        const { box, threads } = taken;
+        const received = await db.select({ threadId: mailMessages.threadId, id: mailMessages.messageId }).from(mailMessages).where(and(inArray(mailMessages.threadId, threads.map((t) => t.id)), eq(mailMessages.state, "received"))).orderBy(asc(mailMessages.sentAt), asc(mailMessages.id));
+        const all = threads.map((t) => ({ t, change: changeOf(t, received.filter((m) => m.threadId === t.id).map((m) => m.id)), problem: null as MailProblem | null }));
+        const real = all.filter((x) => x.change);
+        try {
+          if (real.length) (await signedIn(box, (auth) => transport.change(box.config!, auth, real.map((x) => x.change!)))).forEach((p, i) => (real[i]!.problem = p));
+        } catch (e) {
+          if (!(e instanceof MailProblem)) console.error(`Changing mail in the account of ${box.id} failed:`, e);
+          for (const x of real) x.problem = e instanceof MailProblem ? e : new MailProblem("Something went wrong while changing mail in the account.", false);
+        }
+        let gaveUp = false;
+        for (const { t, problem } of all) {
+          // Changed again meanwhile: that's due already, with all of this in it.
+          const same = and(eq(mailThreads.id, t.id), eq(mailThreads.changesRev, t.changesRev));
+          if (!problem) {
+            made++;
+            await db.update(mailThreads).set({ changes: [], changesAt: null, changesTries: 0, changesError: null }).where(same);
+          } else if ((problem.permanent && !(problem.refused && box.config!.oauth)) || t.changesTries >= MAX_CHANGE_TRIES) {
+            gaveUp = true;
+            await db.update(mailThreads).set({ changesAt: null, changesError: problem.message }).where(same);
+          } else {
+            // With the sign-in withdrawn, it waits until the account is connected again.
+            await db.update(mailThreads).set({ changesAt: new Date(Date.now() + Math.min(60_000 * 2 ** (t.changesTries - 1), MAX_WAIT)) }).where(same);
+          }
+        }
+        if (gaveUp) await core.emit(db, box, "mail", undefined, audience(box));
+      }
+    },
+
     async threads(session: Session | null, query: { mailboxId?: string | undefined; view?: MailView | undefined; q?: string | undefined } = {}): Promise<ThreadListItem[]> {
       const s = core.allow(session, "viewer");
       const view = query.view ?? "inbox";
@@ -750,7 +882,8 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
       const where = and(
         canSeeBox(s),
         query.mailboxId ? eq(mailboxes.id, query.mailboxId) : undefined,
-        view === "archive" ? isNotNull(mailThreads.archivedAt) : view === "sent" ? has("out") : and(isNull(mailThreads.archivedAt), view === "mine" ? eq(mailThreads.assigneeId, s.user.id) : has("in")),
+        view === "trash" ? isNotNull(mailThreads.trashedAt) : isNull(mailThreads.trashedAt),
+        view === "trash" ? undefined : view === "flagged" ? eq(mailThreads.flagged, true) : view === "archive" ? isNotNull(mailThreads.archivedAt) : view === "sent" ? has("out") : and(isNull(mailThreads.archivedAt), view === "mine" ? eq(mailThreads.assigneeId, s.user.id) : has("in")),
       );
       const rows = await (query.q?.trim() ? searchThreads(where, query.q, THREADS) : find(db).where(where).orderBy(desc(mailThreads.lastAt)).limit(THREADS));
       if (!rows.length) return [];
@@ -786,7 +919,7 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
       if (who.domain) about.push(ilike(people, containing(`@${who.domain}"`)));
       if (!about.length) return [];
       const theirs = db.select({ id: mailMessages.threadId }).from(mailMessages).where(or(...about));
-      const rows = await find(db).where(and(canRead(s), inArray(mailThreads.id, theirs))).orderBy(desc(mailThreads.lastAt)).limit(limit);
+      const rows = await find(db).where(and(canRead(s), isNull(mailThreads.trashedAt), inArray(mailThreads.id, theirs))).orderBy(desc(mailThreads.lastAt)).limit(limit);
       return rows.map((r) => r.t);
     },
 
@@ -806,21 +939,21 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
     },
 
     /** Reading in a shared mailbox marks it read for everyone, like a shared desk. Viewers don't count. */
-    async setUnread(session: Session | null, id: string, unread: boolean): Promise<boolean> {
-      const s = core.allow(session, "editor");
-      const { t, b } = await mustSeeThread(db, s, id);
-      if (t.unread === unread) return false;
-      await db.update(mailThreads).set({ unread }).where(eq(mailThreads.id, id));
-      await core.emit(db, s, "mail", id, await readers(db, b, id));
-      return true;
-    },
+    setUnread: (session: Session | null, id: string, unread: boolean): Promise<boolean> => file(session, id, (t) => (t.unread === unread ? null : { set: { unread }, there: ["seen"] })),
 
-    async setArchived(session: Session | null, id: string, archived: boolean): Promise<void> {
-      const s = core.allow(session, "editor");
-      const { b } = await mustSeeThread(db, s, id);
-      await db.update(mailThreads).set({ archivedAt: archived ? new Date() : null, ...(archived ? { unread: false } : {}) }).where(eq(mailThreads.id, id));
-      await core.emit(db, s, "mail", id, await readers(db, b, id));
-    },
+    setFlagged: (session: Session | null, id: string, flagged: boolean): Promise<boolean> => file(session, id, (t) => (t.flagged === flagged ? null : { set: { flagged }, there: ["flagged"] })),
+
+    setArchived: (session: Session | null, id: string, archived: boolean): Promise<boolean> =>
+      file(session, id, (t) => ({
+        set: { archivedAt: archived ? new Date() : null, trashedAt: null, ...(archived ? { unread: false } : {}) },
+        there: ["place", ...(archived && t.unread ? (["seen"] as const) : []), ...(t.trashedAt ? (["restored"] as const) : [])],
+      })),
+
+    /** Puts a thread in the trash, or back where it was. Nothing is deleted for good. */
+    setTrashed: (session: Session | null, id: string, trashed: boolean): Promise<boolean> =>
+      file(session, id, (t) =>
+        (t.trashedAt !== null) === trashed ? null : { set: { trashedAt: trashed ? new Date() : null, ...(trashed ? { unread: false } : {}) }, there: ["place", ...(trashed ? (t.unread ? (["seen"] as const) : []) : (["restored"] as const))] },
+      ),
 
     /** Gives a thread in a shared mailbox to someone, or to nobody. */
     async assign(session: Session | null, id: string, userId: string | null): Promise<void> {

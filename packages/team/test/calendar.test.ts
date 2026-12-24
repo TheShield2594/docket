@@ -117,6 +117,7 @@ describe("invitations as files", () => {
 /** An outside guest: gets mail, keeps a calendar, and answers from it. */
 const post = { out: [] as { to: string[]; raw: Buffer }[], inbox: [] as string[] };
 const transport: MailTransport = {
+  change: async (_c, _a, changes) => changes.map(() => null),
   verify: async () => {},
   async receive(_c, _a, cursor, each) {
     for (const [i, raw] of post.inbox.entries()) if (i + 1 > cursor.lastUid) await each({ uid: i + 1, source: Buffer.from(raw), envelope: { from: "", subject: "", messageId: "", date: new Date() } }, "1");

@@ -162,6 +162,13 @@
       "when": 1798081582079,
       "tag": "0022_mail_drafts",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1798082212743,
+      "tag": "0023_mail_changes",
+      "breakpoints": true
     }
   ]
 }

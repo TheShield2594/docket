@@ -23,6 +23,7 @@ const check = (auth: object) => {
   if (account.refuse || !("accessToken" in auth) || auth.accessToken !== site.access) throw new MailProblem("Refused.", true, true);
 };
 const transport: MailTransport = {
+  change: async (_c, _a, changes) => changes.map(() => null),
   verify: async (_c, auth) => check(auth),
   async receive(_c, auth, cursor, each) {
     check(auth);

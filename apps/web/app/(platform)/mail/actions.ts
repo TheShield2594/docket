@@ -39,8 +39,36 @@ export async function retry(messageId: string) {
   if (!result.error) sendSoon();
   return result;
 }
+/** Makes changes in the mail account once the page has been answered. The worker sees to any that fail. */
+const changeSoon = () => after(() => team().mail.pushChanges().then(() => {}));
+
 export async function setArchived(id: string, archived: boolean) {
-  return attempt((s) => team().mail.setArchived(s, id, archived));
+  const result = await attempt((s) => team().mail.setArchived(s, id, archived));
+  if (!result.error) changeSoon();
+  return result;
+}
+export async function setFlagged(id: string, flagged: boolean) {
+  const result = await attempt((s) => team().mail.setFlagged(s, id, flagged));
+  if (!result.error) changeSoon();
+  return result;
+}
+export async function setTrashed(id: string, trashed: boolean) {
+  const result = await attempt((s) => team().mail.setTrashed(s, id, trashed));
+  if (!result.error) changeSoon();
+  return result;
+}
+export async function trashAndLeave(id: string) {
+  const result = await setTrashed(id, true);
+  if (result.error) return result;
+  redirect("/mail");
+}
+export async function setWritesBack(mailboxId: string, on: boolean) {
+  return attempt((s) => team().mail.setWritesBack(s, mailboxId, on));
+}
+export async function settleChanges(mailboxId: string, again: boolean) {
+  const result = await attempt((s) => team().mail.settleChanges(s, mailboxId, again));
+  if (!result.error && again) changeSoon();
+  return result;
 }
 export async function archiveAndLeave(id: string) {
   const result = await setArchived(id, true);
@@ -50,12 +78,13 @@ export async function archiveAndLeave(id: string) {
 export async function markUnread(id: string) {
   const result = await attempt((s) => team().mail.setUnread(s, id, true));
   if (result.error) return result;
+  changeSoon();
   redirect("/mail");
 }
 /** Called when a thread is opened. Viewers can look without marking it read for the team. */
 export async function openThread(id: string, canEdit: boolean) {
   const s = await requireSession();
-  if (canEdit) await team().mail.setUnread(s, id, false);
+  if (canEdit && (await team().mail.setUnread(s, id, false))) changeSoon();
   await team().inbox.markSeen(s, [{ kind: "thread", id }]);
 }
 export async function assignThread(id: string, data: FormData) {

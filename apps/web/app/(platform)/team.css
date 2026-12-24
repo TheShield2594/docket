@@ -301,6 +301,7 @@ details[open] > summary > .mails__peek { visibility: hidden; }
 .mails time { margin-left: auto; font-family: var(--mono); font-size: 12px; color: var(--muted); }
 .mails__to { margin: 0 0 16px; font-size: 13px; color: var(--faint); overflow-wrap: anywhere; }
 .mails__body { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 72ch; margin-bottom: 20px; }
+.mails__find input { width: 190px; }
 .mails__act { margin: 0 0 16px; }
 .mails__quote { color: var(--muted); font-size: 14px; margin-bottom: 16px; }
 .mails__quote summary { cursor: pointer; margin-bottom: 8px; }

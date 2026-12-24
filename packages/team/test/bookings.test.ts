@@ -51,7 +51,7 @@ describe("open times", () => {
 });
 
 const sent: Parameters<MailTransport["send"]>[] = [];
-const h = (await setup({ verify: async () => {}, receive: async () => {}, send: async (...a) => void sent.push(a) })) as Setup;
+const h = (await setup({ verify: async () => {}, receive: async () => {}, change: async () => [], send: async (...a) => void sent.push(a) })) as Setup;
 
 describe.skipIf(!h)("booking pages", () => {
   afterAll(() => h?.drop());
