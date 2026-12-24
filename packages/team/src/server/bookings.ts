@@ -14,7 +14,7 @@ import { BOOKING_LIMITS, BOOKING_MODES, clampDays, isFree, OFFICE_HOURS, openSta
 import { LIMITS } from "../model";
 import { addDays, DAY, dayOf, fromLocal, validZone } from "../time";
 import { optional, required, TeamError, type Core, type Tx } from "./core";
-import { availability, bookingPages, bookings, calendarPrefs, eventGuests, events, type AvailabilityRow, type BookingPageRow, type BookingRow, type EventRow } from "./db/schema";
+import { availability, bookingPages, bookings, calendarPrefs, eventGuests, events, type AvailabilityRow, type BookingPageRow, type BookingRow, type EventRow, mailboxes } from "./db/schema";
 import type { BookingDesk, ForGuest } from "./events";
 import { parseAddresses } from "./mail/index";
 
@@ -102,6 +102,8 @@ export interface BookingInput {
   note?: string | undefined;
   /** To each of the page's questions, in order. */
   answers?: string[] | undefined;
+  /** The questions as the guest saw them. */
+  asked?: string[] | undefined;
 }
 
 const TAKEN = "That time has just been taken. Choose another.";
@@ -189,6 +191,15 @@ export function createBookings(core: Core, desk: BookingDesk) {
   /** Bookings for the same person wait for each other, whatever page they're on. In one order, so two can't wait both ways. */
   async function hold(tx: Tx, hosts: string[]) {
     for (const h of [...hosts].sort()) await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`booking ${h}`}, 0))`);
+  }
+
+  /** Bookings from one page wait for each other too, as it can have a limit for each day. Always before `hold`. */
+  const holdPage = (tx: Tx, id: string) => tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`booking page ${id}`}, 0))`);
+  /** Moving, cancelling and editing an event wait for each other. What's read after this is what they left. */
+  async function holdEvent(tx: Tx, e: EventRow) {
+    // Its mailbox first, as arriving mail does.
+    if (e.mailboxId) await tx.select({ id: mailboxes.id }).from(mailboxes).where(eq(mailboxes.id, e.mailboxId)).for("key share");
+    await tx.select({ id: events.id }).from(events).where(eq(events.id, e.id)).for("update");
   }
 
   /** A guest's own booking, by the secret in their link. */
@@ -356,7 +367,8 @@ export function createBookings(core: Core, desk: BookingDesk) {
     /** When these people are taken, and when they're all free. Only ever times, never what they're for. */
     async teamTimes(session: Session | null, o: { people: string[]; minutes: number; from: string; days: number; tz: string; except?: string | undefined }, now = new Date()): Promise<TeamTimes> {
       const s = core.allow(session, "viewer");
-      const people = [...new Set(o.people)].slice(0, BOOKING_LIMITS.hosts);
+      const people = [...new Set(o.people)];
+      if (people.length > BOOKING_LIMITS.hosts) throw new TeamError("invalid", `Free times can be found for ${BOOKING_LIMITS.hosts} people at most.`);
       for (const id of people) core.mustBeMember(s, id);
       const minutes = whole(o.minutes, 1, 1440, "The length, in minutes,");
       const tz = validZone(o.tz);
@@ -404,10 +416,13 @@ export function createBookings(core: Core, desk: BookingDesk) {
       if (Number.isNaN(start)) throw new TeamError("invalid", "Choose a time.");
       const { page: found } = await openPage(db, slug);
       return db.transaction(async (tx) => {
+        await holdPage(tx, found.id);
         await hold(tx, found.hosts);
         const { page: p, owner } = await openPage(tx, slug);
         // Someone was added while we waited: their bookings aren't held, so start again.
         if (p.hosts.some((h) => !found.hosts.includes(h))) throw new TeamError("conflict", TAKEN);
+        // Answers come in order, so they'd end up under the wrong questions.
+        if (input.asked && JSON.stringify(input.asked) !== JSON.stringify(p.questions.map((q) => q.question))) throw new TeamError("invalid", "The questions on this page have just changed. Copy what you've written, then reload the page to see them.");
         const answers = p.questions.map((q, i) => ({ question: q.question, answer: optional(plain(input.answers?.[i] ?? ""), "Each answer", BOOKING_LIMITS.answer) }));
         const unanswered = p.questions.find((q, i) => q.needed && !answers[i]!.answer);
         if (unanswered) throw new TeamError("invalid", `Answer “${unanswered.question}”.`);
@@ -466,7 +481,9 @@ export function createBookings(core: Core, desk: BookingDesk) {
       if (Number.isNaN(startsAt.getTime())) throw new TeamError("invalid", "Choose a time.");
       const found = await byToken(db, token);
       await db.transaction(async (tx) => {
+        if (found.b.pageId) await holdPage(tx, found.b.pageId);
         await hold(tx, found.e.attendees);
+        await holdEvent(tx, found.e);
         const { b, e, p, owner } = await byToken(tx, token);
         stillOn(b, e, now);
         if (!canMove(p, e)) throw closed();
@@ -480,7 +497,9 @@ export function createBookings(core: Core, desk: BookingDesk) {
     },
 
     async guestCancel(token: string, now = new Date()): Promise<void> {
+      const found = await byToken(db, token);
       await db.transaction(async (tx) => {
+        await holdEvent(tx, found.e);
         const { b, e, p, owner } = await byToken(tx, token);
         stillOn(b, e, now);
         const done = await tx.update(bookings).set({ cancelledAt: now }).where(and(eq(bookings.eventId, e.id), isNull(bookings.cancelledAt))).returning({ id: bookings.eventId });

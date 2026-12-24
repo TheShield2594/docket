@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { readHours, readSpecial, showSpecial } from "../src/booking";
+import { byDay, readHours, readSpecial, showSpecial, stretches } from "../src/booking";
 import type { MailTransport } from "../src/server";
 import type { PageInput } from "../src/server/bookings";
 import { setup, type Setup } from "./helpers";
@@ -13,6 +13,11 @@ it("reads and writes days with hours of their own", () => {
   expect(readSpecial("2027-05-04 10:00-12:00\n\n2027-05-05 off\n2027-05-06")).toEqual({ "2027-05-04": [[600, 720]], "2027-05-05": [], "2027-05-06": [] });
   expect(showSpecial({ "2027-05-05": [], "2027-05-04": [[600, 720]] })).toBe("2027-05-04 10:00-12:00\n2027-05-05 off");
   for (const bad of ["tomorrow off", "2027-02-30 off", "2027-05-04 10-12", "2027-05-04 off\n2027-05-04 off"]) expect(readSpecial(bad), bad).toBeNull();
+});
+
+it("cuts free time at each midnight", () => {
+  const free = Array.from({ length: 96 }, (_, i) => new Date(Date.parse("2027-01-04T12:00Z") + i * 1_800_000));
+  expect([...byDay(stretches(free, 30), "UTC")]).toEqual([["2027-01-04", [["12:00", "24:00"]]], ["2027-01-05", [["00:00", "24:00"]]], ["2027-01-06", [["00:00", "12:00"]]]]);
 });
 
 describe.skipIf(!h)("events with colleagues", () => {
@@ -35,6 +40,7 @@ describe.skipIf(!h)("events with colleagues", () => {
     expect((await team.inbox.list(maria)).filter((n) => n.type === "answered").map((n) => n.excerpt)).toContain("Lena Park might come: Plan");
     await expect(team.events.answer(other, e.id, "accepted")).rejects.toThrow("doesn't exist");
     await expect(team.events.answer(james, e.id, "perhaps")).rejects.toThrow("yes, no or maybe");
+    await expect(team.events.answer(james, e.id, "toString")).rejects.toThrow("yes, no or maybe");
     await expect(team.events.answer(james, e.id, "accepted", { at: at("2027-02-09T10:00") })).rejects.toThrow("any more");
 
     // One time moves: only that one is asked about again.
@@ -43,6 +49,10 @@ describe.skipIf(!h)("events with colleagues", () => {
     expect(await people(e.id, "2027-02-22T10:00")).toMatchObject({ [james.user.id]: "accepted" });
     await team.events.answer(james, one.id, "accepted");
     expect(await people(one.id)).toMatchObject({ [james.user.id]: "accepted" });
+    // Whoever made it and said no to a time is coming again once they move it.
+    await team.events.answer(maria, e.id, "declined", { at: at("2027-02-08T10:00") });
+    const back = await team.events.move(maria, e.id, { startsAt: at("2027-02-08T14:00"), endsAt: at("2027-02-08T15:00") }, { scope: "this", at: at("2027-02-08T10:00") });
+    expect(await people(back.id)).toMatchObject({ [maria.user.id]: "accepted" });
     // A new title doesn't ask again. A new time for all of them does.
     const { event } = await team.events.get(maria, e.id, at("2027-02-22T10:00"));
     await team.events.update(maria, e.id, { title: "Plan B", startsAt: event.startsAt, endsAt: event.endsAt, attendees: event.attendees }, { at: event.at! });
@@ -57,6 +67,18 @@ describe.skipIf(!h)("events with colleagues", () => {
     await team.events.move(james, e.id, { startsAt: at("2027-02-04T09:00"), endsAt: at("2027-02-04T10:30") });
     expect((await team.events.get(maria, e.id)).event).toMatchObject({ title: "Keep", body: "Agenda", location: "Room 1", attendees: [james.user.id], startsAt: at("2027-02-04T09:00"), endsAt: at("2027-02-04T10:30") });
     await expect(team.events.move(lena, e.id, { startsAt: at("2027-02-04T09:00"), endsAt: at("2027-02-04T10:00") })).rejects.toThrow();
+  });
+
+  it("keep what someone else saves while they're being moved", async () => {
+    for (let i = 0; i < 5; i++) {
+      const e = await make(maria, "Both", "2027-02-05T10:00", "2027-02-05T11:00", { body: "Old" });
+      await Promise.all([
+        team.events.move(maria, e.id, { startsAt: at("2027-02-05T14:00"), endsAt: at("2027-02-05T15:00") }),
+        team.events.revise(james, e.id, (now) => ({ title: now.title, body: "New", startsAt: now.startsAt, endsAt: now.endsAt, attendees: now.attendees })),
+      ]);
+      expect((await team.events.get(maria, e.id)).event).toMatchObject({ body: "New", startsAt: at("2027-02-05T14:00") });
+      await team.events.remove(maria, e.id);
+    }
   });
 
   it("turn the days they repeat on with them, and can last all day", async () => {
@@ -102,6 +124,11 @@ describe.skipIf(!h)("events with colleagues", () => {
     expect(await reminders(maria)).toHaveLength(2);
     await team.events.setReminder(maria, e.id, undefined);
     expect((await team.events.get(maria, e.id)).reminder).toBeNull();
+    // One time that gets its own title is still the same time.
+    const r = await make(maria, "Daily", "2027-03-03T10:00", "2027-03-03T11:00", { repeat: { freq: "daily", every: 1, count: 2 } });
+    expect(await team.events.remind(at("2027-03-03T09:55"))).toBe(1);
+    await team.events.update(maria, r.id, { title: "Daily, renamed", startsAt: at("2027-03-03T10:00"), endsAt: at("2027-03-03T11:00") }, { scope: "this", at: at("2027-03-03T10:00") });
+    expect(await team.events.remind(at("2027-03-03T09:56"))).toBe(0);
     // Long after, nobody hears about what they missed.
     await make(maria, "Missed", "2027-03-02T10:00", "2027-03-02T11:00");
     expect(await team.events.remind(at("2027-03-02T10:20"))).toBe(0);
@@ -121,6 +148,7 @@ describe.skipIf(!h)("events with colleagues", () => {
     expect(await free()).toEqual(["15:00", "15:30", "16:00"]);
     expect(JSON.stringify(await ask())).not.toMatch(/thing|evt_/);
     await expect(team.bookings.teamTimes(maria, { people: [other.user.id], minutes: 60, from: "2027-04-05", days: 1, tz: "UTC" })).rejects.toThrow();
+    await expect(team.bookings.teamTimes(maria, { people: Array.from({ length: 21 }, (_, i) => `u${i}`), minutes: 60, from: "2027-04-05", days: 1, tz: "UTC" })).rejects.toThrow("20 people at most");
   });
 
   describe("bookings", () => {
@@ -148,7 +176,8 @@ describe.skipIf(!h)("events with colleagues", () => {
       expect(await open("limits", "2027-05-11")).toEqual(["10:00"]);
       expect((await team.bookings.publicPage("limits")).questions).toHaveLength(2);
       await expect(book("limits", "2027-05-12T09:00")).rejects.toThrow("What about?");
-      await book("limits", "2027-05-12T09:00", { answers: ["Work", ""] });
+      await expect(book("limits", "2027-05-12T09:00", { answers: ["Acme", "123"], asked: ["Company", "Phone"] })).rejects.toThrow("have just changed");
+      await book("limits", "2027-05-12T09:00", { answers: ["Work", ""], asked: ["What about?", "Phone"] });
       expect(await open("limits", "2027-05-12")).toEqual([]);
       await expect(book("limits", "2027-05-12T11:00", { answers: ["Work"] })).rejects.toMatchObject({ code: "conflict" });
       const [b] = await team.bookings.booked(maria, false, now);
@@ -205,6 +234,35 @@ describe.skipIf(!h)("events with colleagues", () => {
       await team.mail.deliver();
       expect(sent.length).toBe(mails);
       await expect(team.bookings.guestBooking(token, now)).rejects.toMatchObject({ code: "not_found" });
+    });
+
+    it("keep to the daily limit when two guests with different hosts book at once", async () => {
+      await team.bookings.setAvailability(james, { tz: "UTC", hours: week, bufferBefore: 0, bufferAfter: 0, noticeHours: 0 });
+      await page("one-a-day", { perDay: 1, mode: "any", hosts: [maria.user.id, james.user.id] });
+      for (const [i, day] of ["2027-06-21", "2027-06-22", "2027-06-23"].entries()) {
+        const got = await Promise.allSettled(["09:00", "11:00"].map((t, j) => book("one-a-day", `${day}T${t}`, { email: `r${i}${j}@out.test` })));
+        expect(got.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+      }
+      // Two bookings on different days, both moved to the same empty one.
+      const tokens = [(await link("r00@out.test")) ?? (await link("r01@out.test")), (await link("r10@out.test")) ?? (await link("r11@out.test"))].map((t) => t!);
+      const moves = await Promise.allSettled(tokens.map((t, j) => team.bookings.guestMove(t, at(`2027-06-24T${j ? "11:00" : "09:00"}`), now)));
+      expect(moves.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    });
+
+    it("stay cancelled when they're moved at the same moment, and nobody is reminded of them", async () => {
+      await page("both");
+      for (let i = 0; i < 4; i++) {
+        const day = `2027-06-2${5 + i}`;
+        await book("both", `${day}T09:00`, { email: `both${i}@out.test` });
+        const token = (await link(`both${i}@out.test`))!;
+        const [cancelled] = await Promise.allSettled([team.bookings.guestCancel(token, now), team.bookings.guestMove(token, at(`${day}T11:00`), now)]);
+        expect(cancelled.status).toBe("fulfilled");
+        expect((await team.bookings.guestBooking(token, now)).state).toBe("cancelled");
+        const [e] = (await team.events.between(maria, at(`${day}T00:00`), at(`${day}T23:00`))).filter((x) => x.title.includes("Ada"));
+        expect(e).toMatchObject({ title: "Cancelled: Call: Ada Guest", answer: "declined" });
+        await team.events.update(maria, e!.id, { title: e!.title, startsAt: e!.startsAt, endsAt: e!.endsAt, attendees: [] });
+        expect(await team.events.remind(e!.startsAt)).toBe(0);
+      }
     });
 
     it("can't be changed by their guest once they've started", async () => {

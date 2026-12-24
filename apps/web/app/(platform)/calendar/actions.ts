@@ -1,7 +1,7 @@
 "use server";
 
 import type { Answer } from "@platform/team/calendar";
-import { clock, stretches } from "@platform/team/booking";
+import { byDay, stretches } from "@platform/team/booking";
 import { mentionToken } from "@platform/team/text";
 import { MAX_TIMES, type Frequency, type Repeat } from "@platform/team/repeat";
 import type { Session } from "@platform/auth";
@@ -140,6 +140,8 @@ export interface Found {
   people: { id: string; name: string; busy: boolean; partly: boolean }[];
   /** Starts, as typed into a form, when everyone's free. */
   free: string[];
+  /** Longer than a day, so no free times were looked for. */
+  tooLong: boolean;
 }
 /** Who's taken at a time, and when everyone's free in the two weeks from that day. */
 export async function findTime(o: { people: string[]; starts: string; ends: string; tz: string; except?: string | undefined }): Promise<Found | { error: string }> {
@@ -148,11 +150,12 @@ export async function findTime(o: { people: string[]; starts: string; ends: stri
   const [a, b] = [fromLocal(o.starts, tz), fromLocal(o.ends, tz)];
   if (!(b > a)) return { error: "Choose when it starts and ends first." };
   try {
-    const minutes = Math.min(1440, Math.round((b.getTime() - a.getTime()) / 60_000));
+    const long = Math.round((b.getTime() - a.getTime()) / 60_000);
+    const [tooLong, minutes] = [long > 1440, Math.min(1440, long)];
     const from = dayOf(a, tz) < dayOf(new Date(), tz) ? dayOf(new Date(), tz) : dayOf(a, tz);
     // The day it's on is looked at apart when it's in the past.
     const [at, found] = await Promise.all([team().bookings.teamTimes(s, { people: o.people, minutes, from: dayOf(a, tz), days: 14, tz, except: o.except }), team().bookings.teamTimes(s, { people: o.people, minutes, from, days: 14, tz, except: o.except })]);
-    return { people: at.people.map((p) => ({ id: p.id, name: p.name, partly: p.partly, busy: p.busy.some((x) => x.start < b.getTime() && x.end > a.getTime()) })), free: found.free.map((d) => localInput(d, tz)) };
+    return { people: at.people.map((p) => ({ id: p.id, name: p.name, partly: p.partly, busy: p.busy.some((x) => x.start < b.getTime() && x.end > a.getTime()) })), free: tooLong ? [] : found.free.map((d) => localInput(d, tz)), tooLong };
   } catch (e) {
     return { error: messageOf(e) };
   }
@@ -164,14 +167,8 @@ export async function myFreeTimes(): Promise<{ text: string } | { error: string 
   try {
     const { free } = await team().bookings.teamTimes(s, { people: [s.user.id], minutes: 30, from: dayOf(new Date(), tz), days: 7, tz });
     if (!free.length) return { error: "You aren't free in the next 7 days, in the hours you've set." };
-    const days = new Map<string, string[]>();
-    for (const { start, end } of stretches(free, 30)) {
-      const day = dayOf(start, tz);
-      const at = (d: Date) => localInput(d, tz).slice(11);
-      days.set(day, [...(days.get(day) ?? []), `${at(start)} to ${dayOf(end, tz) === day ? at(end) : clock(1440)}`]);
-    }
     const name = (day: string) => new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" }).format(new Date(`${day}T12:00:00Z`));
-    return { text: [`I'm free at these times (${tz.replaceAll("_", " ")} time):`, ...[...days].map(([d, its]) => `${name(d)}: ${its.join(", ")}`)].join("\n") };
+    return { text: [`I'm free at these times (${tz.replaceAll("_", " ")} time):`, ...[...byDay(stretches(free, 30), tz)].map(([d, its]) => `${name(d)}: ${its.map(([a, b]) => `${a} to ${b}`).join(", ")}`)].join("\n") };
   } catch (e) {
     return { error: messageOf(e) };
   }

@@ -39,6 +39,15 @@ describe("the calendar's grid", () => {
     expect(moment("2027-03-15", 570, NY).toISOString()).toBe("2027-03-15T13:30:00.000Z");
   });
 
+  it("keeps late starts, and the second of an hour that happens twice", () => {
+    expect(moved({ starts: "2027-03-01T23:50:00.000Z", ends: "2027-03-02T00:20:00.000Z" }, 1, 0, "UTC").starts).toBe("2027-03-02T23:50:00.000Z");
+    // New York goes back on 7 November 2027: 01:10 to 01:40 the second time.
+    const ev = { starts: "2027-11-07T06:10:00.000Z", ends: "2027-11-07T06:40:00.000Z" };
+    expect(moved(ev, 0, 0, NY)).toEqual(ev);
+    expect(stretched(ev, 15, NY).ends).toBe("2027-11-07T06:55:00.000Z");
+    expect(moved(ev, 1, 0, NY).starts).toBe("2027-11-08T06:10:00.000Z");
+  });
+
   it("makes an hour of a click, and what was drawn of a drag", () => {
     expect(drawn(610, 612)).toEqual([600, 660]);
     expect(drawn(610, 700)).toEqual([600, 705]);

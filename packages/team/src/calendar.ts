@@ -11,4 +11,4 @@ export const remindText = (minutes: number | null): string =>
 
 export type Answer = "accepted" | "tentative" | "declined";
 export const ANSWER_LABEL: Record<Answer, string> = { accepted: "Yes", tentative: "Maybe", declined: "No" };
-export const isAnswer = (x: string): x is Answer => x in ANSWER_LABEL;
+export const isAnswer = (x: string): x is Answer => Object.hasOwn(ANSWER_LABEL, x);

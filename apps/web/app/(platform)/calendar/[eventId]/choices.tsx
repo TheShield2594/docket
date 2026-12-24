@@ -39,10 +39,20 @@ export function AnswerChoice({ now, repeating, answer }: { now: Answer | null; r
 export function ReminderChoice({ id, now, choices }: { id: string; now: string; choices: { value: string; text: string }[] }) {
   const [pending, start] = useTransition();
   const [error, setError] = useState<string>();
+  /** Shown while it's saved. If that fails, what's saved is shown again, so the same one can be chosen once more. */
+  const [picked, setPicked] = useState<{ value: string; was: string }>();
+  const choose = (value: string) => {
+    setPicked({ value, was: now });
+    start(async () => {
+      const failed = (await reach(() => remindMe(id, value)))?.error;
+      setError(failed);
+      if (failed) setPicked(undefined);
+    });
+  };
   return (
     <div className="block">
       <h2 id="remind-l">Remind me</h2>
-      <select aria-labelledby="remind-l" key={now} defaultValue={now} disabled={pending} onChange={(e) => start(async () => setError((await reach(() => remindMe(id, e.target.value)))?.error))}>
+      <select aria-labelledby="remind-l" value={picked?.was === now ? picked.value : now} disabled={pending} onChange={(e) => choose(e.target.value)}>
         {choices.map((c) => (
           <option key={c.value} value={c.value}>
             {c.text}

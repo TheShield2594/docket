@@ -256,9 +256,12 @@ export function createCalendars(core: Core, { secrets, oauth: options }: { secre
     const had = new Map((await db.select().from(eventCopies).where(eq(eventCopies.calendarId, c.id))).map((x) => [x.eventId, x]));
     if (!c.takesBookings && !had.size) return;
     const booked = c.takesBookings
-      ? (await db.select({ e: events }).from(bookings).innerJoin(events, eq(events.id, bookings.eventId)).where(and(eq(events.workspaceId, c.workspaceId), isNull(events.calendarId), isNull(events.rule), isNull(bookings.cancelledAt), gt(events.endsAt, now), sql`${events.attendees} @> ${JSON.stringify([c.ownerId])}::jsonb`)).orderBy(asc(events.startsAt)).limit(500)).map((x) => x.e)
+      ? (await db.select({ e: events }).from(bookings).innerJoin(events, eq(events.id, bookings.eventId)).where(and(eq(events.workspaceId, c.workspaceId), isNull(events.calendarId), isNull(events.rule), isNull(bookings.cancelledAt), gt(events.endsAt, now), sql`${events.attendees} @> ${JSON.stringify([c.ownerId])}::jsonb`)).orderBy(asc(events.startsAt))).map((x) => x.e)
       : [];
     const mineOnly = (eventId: string) => and(eq(eventCopies.eventId, eventId), eq(eventCopies.calendarId, c.id));
+    // The same names every time, so connecting this calendar again finds the copy that's there.
+    // Google doesn't let a name be used again once what had it is deleted, so then there's a next one.
+    const names = (eventId: string) => Array.from({ length: 20 }, (_, i) => `copy ${eventId} ${c.ownerId}${i ? ` ${i}` : ""}`);
     const refused = (x: unknown) => x instanceof CalendarProblem && ["missing", "denied", "invalid"].includes(x.kind);
     for (const e of booked) {
       const copy = had.get(e.id);
@@ -271,9 +274,12 @@ export function createCalendars(core: Core, { secrets, oauth: options }: { secre
           await guarded(c, (tx) => tx.update(eventCopies).set({ fields }).where(mineOnly(e.id)));
         } else {
           if (!copy) await guarded(c, (tx) => tx.insert(eventCopies).values({ eventId: e.id, calendarId: c.id, fields }));
-          // The same name every time, so connecting this calendar again finds the copy that's there.
-          const item = await ask(c, (t) => api.create(t, `copy ${e.id} ${c.ownerId}`, copy?.fields ?? fields));
-          await guarded(c, (tx) => tx.update(eventCopies).set({ externalId: item.id, gone: item.event === null }).where(mineOnly(e.id)));
+          let item: RemoteItem | undefined;
+          for (const name of names(e.id)) {
+            item = await ask(c, (t) => api.create(t, name, copy?.fields ?? fields));
+            if (item.event) break;
+          }
+          await guarded(c, (tx) => tx.update(eventCopies).set({ externalId: item!.id, gone: item!.event === null }).where(mineOnly(e.id)));
         }
       } catch (x) {
         if (!refused(x)) throw x;
@@ -284,12 +290,23 @@ export function createCalendars(core: Core, { secrets, oauth: options }: { secre
     for (const copy of had.values()) {
       const over = Date.parse(copy.fields.endsAt) <= now.getTime();
       if (over && Date.parse(copy.fields.endsAt) > now.getTime() - 2 * BEHIND) continue;
+      // Still known as a copy while it may be there, or it would come back as an event of its own.
+      if (!over && copy.gone && copy.externalId) continue;
       if (!over && !copy.gone) {
+        let id = copy.externalId;
         try {
-          const id = copy.externalId ?? (await ask(c, (t) => api.find(t, `copy ${copy.eventId} ${c.ownerId}`)))?.id;
-          if (id) await ask(c, (t) => api.remove(t, id));
+          for (const name of id ? [] : names(copy.eventId)) {
+            const there = await ask(c, (t) => api.find(t, name));
+            if (there?.event) id = there.id;
+            if (id || !there) break;
+          }
+          if (id) await ask(c, (t) => api.remove(t, id!));
         } catch (x) {
           if (!refused(x)) throw x;
+          if (id && (x as CalendarProblem).kind !== "missing") {
+            await guarded(c, (tx) => tx.update(eventCopies).set({ externalId: id, gone: true }).where(mineOnly(copy.eventId)));
+            continue;
+          }
         }
       }
       await guarded(c, (tx) => tx.delete(eventCopies).where(mineOnly(copy.eventId)));
@@ -506,7 +523,8 @@ export function createCalendars(core: Core, { secrets, oauth: options }: { secre
       if (!isColour(input.colour)) throw new TeamError("invalid", "Choose one of the colours.");
       const colour: CalendarColour = input.colour;
       await db.transaction(async (tx) => {
-        const [c] = await tx.select().from(calendars).where(and(eq(calendars.id, id), mine(s))).for("update");
+        // All of theirs, so choosing two at once can't leave both chosen.
+        const c = (await tx.select().from(calendars).where(mine(s)).orderBy(asc(calendars.id)).for("update")).find((x) => x.id === id);
         if (!c) throw notFound();
         if (input.takesBookings && c.readOnly) throw new TeamError("invalid", "Bookings can't be copied to a calendar you can't change.");
         // One is enough: the same booking twice would look like two.

@@ -28,7 +28,7 @@ export function OtherCalendars({ id }: { id: string }) {
               <ActionButton
                 action={async () => {
                   const r = await addCalendar(id, c.id);
-                  if (!r.error) setFound({ list: found.list.filter((x) => x.id !== c.id) });
+                  if (!r.error) setFound((f) => (f && "list" in f ? { list: f.list.filter((x) => x.id !== c.id) } : f));
                   return r;
                 }}
                 className="quiet"

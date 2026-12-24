@@ -3,7 +3,7 @@
  * what's in their calendars. Pure, so the server decides the same way when
  * it offers a time and when it's taken.
  */
-import { addDays, dayOf, DAY, fromWallClock, wallClock } from "./time";
+import { addDays, dayOf, DAY, fromLocal, fromWallClock, localInput, wallClock } from "./time";
 
 const MINUTE = 60_000;
 export const BOOKING_LIMITS = { durations: 5, minMinutes: 5, maxMinutes: 480, ranges: 6, buffer: 240, noticeHours: 24 * 30, daysAhead: 180, hosts: 20, span: 42, name: 80, note: 1000, intro: 2000, special: 60, questions: 8, question: 200, answer: 1000, perDay: 50 } as const;
@@ -110,6 +110,19 @@ export function stretches(starts: Date[], minutes: number): { start: Date; end: 
     if (last && s <= last.end) last.end = end;
     else out.push({ start: s, end });
   }
+  return out;
+}
+
+/** The same stretches cut at each midnight in `tz`. A part that goes on to the end of its day has 24:00 as its end. */
+export function byDay(all: { start: Date; end: Date }[], tz: string): Map<string, [string, string][]> {
+  const out = new Map<string, [string, string][]>();
+  for (const { start, end } of all)
+    for (let from = start; from < end; ) {
+      const day = dayOf(from, tz);
+      const midnight = fromLocal(`${addDays(day, 1)}T00:00`, tz);
+      out.set(day, [...(out.get(day) ?? []), [localInput(from, tz).slice(11), end < midnight ? localInput(end, tz).slice(11) : "24:00"]]);
+      from = end < midnight ? end : midnight;
+    }
   return out;
 }
 

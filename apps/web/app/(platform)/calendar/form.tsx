@@ -4,6 +4,7 @@ import type { Member } from "@platform/auth";
 import { useState } from "react";
 import { ActionForm } from "@/components/forms";
 import { MentionInput } from "@/components/mention-input";
+import { fromLocal, localInput } from "@/lib/dates";
 import { saveEvent } from "./actions";
 import { People } from "./people";
 import { Series, type SeriesValue } from "./series";
@@ -55,6 +56,11 @@ export function EventForm({ id, at = null, value, allDay: wasAllDay = false, can
     const at = (x: string) => Date.parse(x.length > 10 ? `${x}Z` : x);
     const by = at(starts) - at(when.starts);
     setWhen({ starts, ends: Number.isNaN(by) || Number.isNaN(at(when.ends)) ? when.ends : new Date(at(when.ends) + by).toISOString().slice(0, when.ends.length) });
+  };
+  /** A free time that was found was looked at for as long as the event really lasts, which isn't what the clock says when it changes in between. */
+  const pick = (starts: string) => {
+    const at = (x: string) => fromLocal(x, tz).getTime();
+    setWhen({ starts, ends: localInput(new Date(at(starts) + at(when.ends) - at(when.starts)), tz) });
   };
   const switchDays = (on: boolean) => {
     setAllDay(on);
@@ -145,7 +151,7 @@ export function EventForm({ id, at = null, value, allDay: wasAllDay = false, can
         </fieldset>
       )}
       {!hidden && (
-        <People members={members.map((m) => ({ id: m.user.id, name: m.user.name }))} chosen={value.attendees} when={allDay || still ? null : when} tz={tz} except={id ?? undefined} onPick={begin} />
+        <People members={members.map((m) => ({ id: m.user.id, name: m.user.name }))} chosen={value.attendees} when={allDay || still ? null : when} tz={tz} except={id ?? undefined} onPick={pick} />
       )}
       {fixed ? <input type="hidden" name="body" value={value.body} /> : <MentionInput name="body" label="Details" showLabel defaultValue={value.body} rows={4} placeholder="Agenda, links. @ links a note or task." attach="staged" />}
       <button className="button--primary">{id ? "Save" : "Create event"}</button>

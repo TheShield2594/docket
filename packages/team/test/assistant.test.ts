@@ -216,6 +216,8 @@ describe.skipIf(!h)("the assistant", () => {
     );
     expect(results(heard.at(-1)!).map((r) => !!r.failed)).toEqual([false, false, false, true, true, true, true]);
     expect(run.drafts.map((d) => [d.what, d.seenBy])).toEqual([["Add an event", "Everyone in the workspace"], ["Change one time of an event", "Everyone in the workspace"], ["Answer about one time of an event", "Everyone in the workspace"]]);
+    expect(run.drafts[1]!.lines[0]).toMatchObject({ label: "Which time", text: expect.stringContaining("11 Mar 2030, 09:00") });
+    expect(run.drafts[2]!.lines[0]).toMatchObject({ label: "Which time", text: expect.stringContaining("18 Mar 2030, 09:00") });
     expect(run.drafts[0]!.lines.map((l) => l.text)).toEqual(expect.arrayContaining(["Lunch Maria"]));
     expect(await team.events.between(maria, at("2030-03-05T00:00"), at("2030-03-06T00:00"))).toEqual([]);
     const made = [];

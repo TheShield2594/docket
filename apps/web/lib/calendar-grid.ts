@@ -89,17 +89,25 @@ export const snap = (minutes: number): number => Math.round(minutes / SNAP) * SN
 /** The moment a clock shows so many minutes after midnight on that day. */
 export const moment = (day: string, minutes: number, tz: string): Date => new Date(fromWallClock(Date.parse(`${day}T00:00:00Z`) + minutes * MINUTE, tz));
 
+/** The moment a clock shows `wall`. When clocks go back a time happens twice, and this is the second one if `was` is too. */
+function near(wall: number, tz: string, was: number): number {
+  const first = fromWallClock(wall, tz);
+  const second = first + was - fromWallClock(wallClock(was, tz), tz);
+  return wallClock(second, tz) === wall ? second : first;
+}
+
 /** The new times of an event dragged some days and minutes away. It stays as long as it was, and doesn't start on another day than it was dropped on. */
 export function moved(e: Pick<GridEvent, "starts" | "ends">, days: number, minutes: number, tz: string): { starts: string; ends: string } {
   const wall = wallClock(Date.parse(e.starts), tz);
   const midnight = Math.floor(wall / DAY) * DAY;
-  const at = Math.max(0, Math.min(1440 - SNAP, (wall - midnight) / MINUTE + minutes));
-  const start = fromWallClock(midnight + days * DAY + at * MINUTE, tz);
+  const was = (wall - midnight) / MINUTE;
+  const at = minutes ? Math.max(0, Math.min(1440 - SNAP, was + minutes)) : was;
+  const start = near(midnight + days * DAY + at * MINUTE, tz, Date.parse(e.starts));
   return { starts: new Date(start).toISOString(), ends: new Date(start + Date.parse(e.ends) - Date.parse(e.starts)).toISOString() };
 }
 /** The new end of an event dragged by its lower edge. */
 export function stretched(e: Pick<GridEvent, "starts" | "ends">, minutes: number, tz: string): { starts: string; ends: string } {
-  const end = fromWallClock(wallClock(Date.parse(e.ends), tz) + minutes * MINUTE, tz);
+  const end = near(wallClock(Date.parse(e.ends), tz) + minutes * MINUTE, tz, Date.parse(e.ends));
   return { starts: e.starts, ends: new Date(Math.max(end, Date.parse(e.starts) + SNAP * MINUTE)).toISOString() };
 }
 /** What was drawn between two points of a day. Just a click is an hour. */

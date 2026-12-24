@@ -1,5 +1,6 @@
 "use client";
 
+import { wallClock } from "@platform/team/time";
 import { useRouter } from "next/navigation";
 import { useEffect, useLayoutEffect, useOptimistic, useRef, useState, useTransition, type FormEvent, type PointerEvent as Press } from "react";
 import { reach } from "@/components/forms";
@@ -34,7 +35,7 @@ const SCOPES: Record<Scope, string> = { this: "This time only", following: "This
 export function Grid({ days, events, tasks, plan, tz, today, canEdit }: Props) {
   const router = useRouter();
   const [shown, shift] = useOptimistic(events, (all: GridEvent[], c: Change) => all.map((e) => (e.href === c.event.href ? { ...e, starts: c.starts, ends: c.ends } : e)));
-  const [, start] = useTransition();
+  const [pending, start] = useTransition();
   const [error, setError] = useState<string>();
   const [draft, setDraft] = useState<Drawn | null>(null);
   const [adding, setAdding] = useState(false);
@@ -48,6 +49,8 @@ export function Grid({ days, events, tasks, plan, tz, today, canEdit }: Props) {
   const stop = useRef<(() => void) | null>(null);
   /** A drag ends in a click, which mustn't open what was dragged. */
   const dragged = useRef(false);
+  /** So pressing Enter twice doesn't add two. */
+  const sending = useRef(false);
 
   useEffect(() => {
     setNow(new Date());
@@ -173,10 +176,12 @@ export function Grid({ days, events, tasks, plan, tz, today, canEdit }: Props) {
   const add = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const title = String(new FormData(e.currentTarget).get("title") ?? "");
-    if (!draft) return;
+    if (!draft || sending.current) return;
+    sending.current = true;
     const [a, b] = [moment(draft.day, draft.from, tz).toISOString(), moment(draft.day, draft.to, tz).toISOString()];
     start(async () => {
       const failed = (await reach(() => addQuickly(title, a, b, tz)))?.error;
+      sending.current = false;
       setError(failed);
       if (failed) return;
       setAdding(false);
@@ -210,7 +215,7 @@ export function Grid({ days, events, tasks, plan, tz, today, canEdit }: Props) {
           {error}
         </p>
       )}
-      <div className="grid" ref={scroller} tabIndex={0} role="region" aria-label="Hours of the day" style={{ "--days": days.length } as React.CSSProperties}>
+      <div className="grid grid--hours" ref={scroller} tabIndex={0} role="region" aria-label="Hours of the day" style={{ "--days": days.length } as React.CSSProperties}>
         <div className="grid__head">
           <div className="grid__days" style={template}>
             {days.map((d) => (
@@ -322,14 +327,16 @@ export function Grid({ days, events, tasks, plan, tz, today, canEdit }: Props) {
                     </label>
                     <p className="note">Everyone in the workspace can see it.</p>
                     <div className="inline">
-                      <button className="button--primary">Add</button>
+                      <button className="button--primary" disabled={pending}>
+                        Add
+                      </button>
                       <button type="button" className="quiet" onClick={(e) => more(e.currentTarget.form!)}>
                         More options
                       </button>
                     </div>
                   </form>
                 )}
-                {now && nowDay === d && <div className="grid__now" style={{ top: px((now.getTime() - moment(d, 0, tz).getTime()) / 60_000) }} aria-hidden="true" />}
+                {now && nowDay === d && <div className="grid__now" style={{ top: px((wallClock(now.getTime(), tz) - Date.parse(`${d}T00:00:00Z`)) / 60_000) }} aria-hidden="true" />}
               </div>
             ))}
           </div>

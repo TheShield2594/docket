@@ -263,13 +263,13 @@ dialog::backdrop { background: rgb(0 0 0 / 0.6); }
 .is-coral { --tint: #e59a8c; }
 .is-violet { --tint: #b9b4f0; }
 .is-teal { --tint: #8ccfd1; }
-.dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--tint); }
+.dot--tint { display: inline-block; width: 10px; height: 10px; background: var(--tint); }
 .cal__event:is(.is-grey, .is-blue, .is-green, .is-pink, .is-coral, .is-violet, .is-teal) { border-left-color: var(--tint); background: color-mix(in srgb, var(--tint) 12%, var(--bg)); }
 .cal__event.is-declined { background: none; color: var(--muted); text-decoration: line-through !important; }
 .cal__event.is-unanswered { outline: 1px dashed var(--line); outline-offset: -1px; }
 
 /* Days with hours down the side */
-.grid { position: relative; height: calc(100dvh - 200px); min-height: 420px; overflow: auto; border: 1px solid var(--hair); }
+.grid--hours { position: relative; height: calc(100dvh - 200px); min-height: 420px; overflow: auto; border: 1px solid var(--hair); }
 .grid__head, .grid__body { min-width: calc(52px + var(--days) * 92px); padding-left: 52px; }
 .grid__head { position: sticky; top: 0; z-index: 4; background: var(--bg); border-bottom: 1px solid var(--hair); }
 .grid__days { display: grid; }
@@ -509,7 +509,7 @@ details[open] > summary > .mails__peek { visibility: hidden; }
   .is-today .cal__long { color: var(--text); font-weight: 600; }
   .cal:not(.grid__long) li a { white-space: normal; padding: 6px 8px; }
   .grid__long.cal { display: grid; }
-  .grid { height: calc(100dvh - 160px); }
+  .grid--hours { height: calc(100dvh - 160px); }
   .agenda section { grid-template-columns: minmax(0, 1fr); }
   .agenda li a.cal__event { grid-template-columns: 104px minmax(0, 1fr); }
 }

@@ -124,14 +124,15 @@ stopping sharing ends that at once. Each page says who can see it.
 - A task dragged to a time makes an hour-long event for it that only that person sees.
 - A repeating event is one event with a rule: daily, weekly on any days, monthly by date or by
   weekday, or yearly. It ends after at most 730 times or 50 years, or goes on, which is worked out
-  10 years ahead. Changing or deleting can be for one time, that and later ones, or all.
+  for 10 years from its first time. After that it needs a new event. Changing or deleting can be for one time, that and later ones, or all.
 - An all-day event is a day on the calendar, the same one whatever the time zone. It can't have
-  guests, and a repeating event can't be changed to all day or back.
+  guests, except in a connected calendar, which sends its own invitations, and a repeating event can't be changed to all day or back.
 - People in the workspace who are asked say yes, maybe or no, to one time or to all. Someone who
   said no isn't busy then. Moving an event clears its answers.
 - **Reminders** come 10 minutes before unless someone chooses otherwise, for everything or for one
   event, in the inbox and as a notification. The worker gives them, once each. There are none for
-  all-day events, events people said no to, or ones a connected calendar shows as free.
+  all-day events, events people said no to, or cancelled bookings. What a connected calendar shows as
+  free has none either, unless someone chose one for that event.
 - **Finding a time** looks at two weeks, in the hours people have set for bookings or else office
   hours. It says who's busy, never with what, and who might have private events it doesn't count.
 - Times are always shown where someone is. When that changes, their booking hours and reminders stay
@@ -167,8 +168,8 @@ or with all of them at once.
   shown with the event but not mailed on, so a page can't be used to send people messages.
 - One visitor can make five bookings an hour, and one address three.
 - **Changing it:** the invitation has a link of the guest's own, `/book/change/<token>`, to choose
-  another time or cancel, until it starts. One visitor can make ten changes an hour, and one booking
-  can be changed five times an hour. It can't be moved once the page is closed or deleted, only
+  another time or cancel, until it starts. One visitor can try ten changes an hour, and one booking
+  five, whether they work or not. It can't be moved once the page is closed or deleted, only
   cancelled. A cancelled booking stays in the calendar, marked as such, and leaves the time open.
 - Pages can ask up to 8 questions of their own and limit bookings in a day. People can give single
   days other hours, or none.

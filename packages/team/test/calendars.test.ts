@@ -352,11 +352,31 @@ describe.skipIf(!h).each(["google", "microsoft"] as const)("a connected %s calen
     await sync();
     expect(copies().map((c) => new Date(c.start).toISOString())).toEqual([soon(30, 11)]);
     expect((await team.events.get(maria, second!.id)).event.title).toBe("Chat: Ada");
-    await team.events.remove(maria, first!.id);
+    // Turned off and on again, they go and come back, though Google won't have the same name twice.
+    const setUp = (takesBookings: boolean) => team.calendars.setUp(maria, id, { colour: "grey", shown: true, busy: true, takesBookings });
+    await setUp(false);
     await sync();
     expect(copies()).toEqual([]);
+    await setUp(true);
+    await sync();
+    expect(copies().map((c) => new Date(c.start).toISOString())).toContain(soon(30, 11));
+    for (const c of copies()) if (new Date(c.start).toISOString() !== soon(30, 11)) touch(c, { deleted: true });
+    await sync();
+    // Refused, a copy that stays there doesn't come back as an event of its own.
+    site.next.push({ method: "DELETE", answer: fail(403) });
+    await team.events.remove(maria, first!.id);
+    await sync();
+    await sync();
+    expect(copies()).toHaveLength(1);
+    expect(await named("Chat: Ada")).toBeUndefined();
+    touch(copies()[0]!, { deleted: true });
+    await sync();
     await team.events.remove(maria, second!.id);
     await team.calendars.setUp(maria, id, { colour: "grey", shown: true, busy: true, takesBookings: false });
+    await sync();
+    // Remembered only as gone, until they'd have been over, so they can't come back as events.
+    expect((await pool.query("select distinct gone from team_event_copies")).rows).toEqual([{ gone: true }]);
+    await pool.query("update team_event_copies set fields = jsonb_set(fields, '{endsAt}', '\"2020-01-01T00:00:00.000Z\"')");
     await sync();
     expect((await pool.query("select * from team_event_copies")).rows).toEqual([]);
     expect(await status()).toMatchObject({ lastError: null });

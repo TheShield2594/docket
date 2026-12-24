@@ -10,19 +10,22 @@ export function People({ members, chosen, when, tz, except, onPick }: { members:
   const [who, setWho] = useState(chosen);
   const [found, setFound] = useState<Found | { error: string }>();
   const [finding, setFinding] = useState(false);
+  const [again, setAgain] = useState(0);
   const turn = useRef(0);
   const [starts, ends, people] = [when?.starts, when?.ends, who.join()];
   useEffect(() => {
     const mine = ++turn.current;
-    if (!starts || !ends || !people) return setFound(undefined);
+    // What was found was for another time or other people.
+    setFound(undefined);
+    if (!starts || !ends || !people) return;
     const t = setTimeout(() => {
       findTime({ people: people.split(","), starts, ends, tz, except }).then(
         (f) => mine === turn.current && setFound(f),
-        () => mine === turn.current && setFound(undefined),
+        () => mine === turn.current && setFound({ error: "Couldn't reach the server. Check your connection and try again." }),
       );
     }, 300);
     return () => clearTimeout(t);
-  }, [starts, ends, people, tz, except]);
+  }, [starts, ends, people, tz, except, again]);
   const ok = found && "people" in found ? found : undefined;
   const days = new Map<string, string[]>();
   for (const f of ok?.free ?? []) days.set(f.slice(0, 10), [...(days.get(f.slice(0, 10)) ?? []), f]);
@@ -48,8 +51,16 @@ export function People({ members, chosen, when, tz, except, onPick }: { members:
           {finding && (
             <div className="free" aria-live="polite">
               {!found && <p className="note">Looking…</p>}
-              {found && "error" in found && <p className="form-error">{found.error}</p>}
-              {ok && !days.size && <p className="note">There&apos;s no time in these two weeks that suits everyone, in the hours they&apos;ve set or office hours.</p>}
+              {found && "error" in found && (
+                <p className="form-error">
+                  {found.error}{" "}
+                  <button type="button" className="quiet" onClick={() => setAgain(again + 1)}>
+                    Try again
+                  </button>
+                </p>
+              )}
+              {ok?.tooLong && <p className="note">Free times can only be found for events of a day or less.</p>}
+              {ok && !ok.tooLong && !days.size && <p className="note">There&apos;s no time in these two weeks that suits everyone, in the hours they&apos;ve set or office hours.</p>}
               {[...days].slice(0, 5).map(([day, its]) => (
                 <div key={day} className="free__day">
                   <span>{say(its[0]!, { weekday: "short", day: "numeric", month: "short" })}</span>

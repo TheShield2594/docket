@@ -66,7 +66,7 @@ export default async function CalendarSettings({ searchParams }: { searchParams:
               <li key={c.id} className="row">
                 <span className="row__main">
                   <span className="row__line">
-                    <span className={`dot is-${c.colour}`} aria-hidden="true" /> <strong>{c.title || `${c.name} Calendar`}</strong> · {c.address}
+                    <span className={`dot dot--tint is-${c.colour}`} aria-hidden="true" /> <strong>{c.title || `${c.name} Calendar`}</strong> · {c.address}
                   </span>
                   <span className="row__sub">{c.lastSyncAt ? `Last synced ${fullDate(c.lastSyncAt, tz)}` : "Not synced yet"}</span>
                   {c.lastError && <span className="form-error">{c.lastError}</span>}
@@ -77,7 +77,7 @@ export default async function CalendarSettings({ searchParams }: { searchParams:
                         <legend>Colour</legend>
                         {CALENDAR_COLOURS.map((x) => (
                           <label key={x} className="check">
-                            <input type="radio" name="colour" value={x} defaultChecked={x === c.colour} /> <span className={`dot is-${x}`} aria-hidden="true" /> {x[0]!.toUpperCase() + x.slice(1)}
+                            <input type="radio" name="colour" value={x} defaultChecked={x === c.colour} /> <span className={`dot dot--tint is-${x}`} aria-hidden="true" /> {x[0]!.toUpperCase() + x.slice(1)}
                           </label>
                         ))}
                       </fieldset>

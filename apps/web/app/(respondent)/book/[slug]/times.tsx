@@ -11,14 +11,14 @@ export const time = { hour: "2-digit", minute: "2-digit" } as const;
 export const LOST = "Couldn't reach the server. Check your connection and try again.";
 
 /** Free times, two weeks at a time. What `load` asks for is fixed while this is shown: give it another `key` to start again. */
-export function TimePicker({ pageTz, tz, lastDay, load, onPick }: { pageTz: string; tz: string; lastDay: string; load(o: { from: string; days: number }): Promise<Times>; onPick: (iso: string) => void }) {
+export function TimePicker({ pageTz, tz, lastDay, start, load, onPick }: { pageTz: string; tz: string; lastDay: string; /** The day it was at before, to go on from. */ start?: string | undefined; load(o: { from: string; days: number }): Promise<Times>; onPick: (iso: string, from: string) => void }) {
   const [first] = useState(() => dayOf(new Date(), pageTz));
-  const [from, setFrom] = useState(first);
+  const [from, setFrom] = useState(start ?? first);
   const [times, setTimes] = useState<string[]>();
   const [error, setError] = useState<string>();
   const loader = useRef(load);
   /** While nothing has been looked at yet, goes on to the first two weeks that have something. */
-  const seeking = useRef(true);
+  const seeking = useRef(!start);
 
   useEffect(() => {
     let stale = false;
@@ -73,7 +73,7 @@ export function TimePicker({ pageTz, tz, lastDay, load, onPick }: { pageTz: stri
             <ul>
               {its.map((t) => (
                 <li key={t}>
-                  <button type="button" className="bk-pick" onClick={() => onPick(t)}>
+                  <button type="button" className="bk-pick" onClick={() => onPick(t, from)}>
                     {say(t, tz, time)}
                   </button>
                 </li>

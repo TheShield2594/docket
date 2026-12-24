@@ -206,7 +206,7 @@ export async function useTool(core: Core, team: Services, s: Session, settings: 
       const now = calendar?.answer ?? answer;
       if (!now) throw bad("The person isn't asked to that event.");
       if (now === input.answer) throw bad("That's what they've answered already.");
-      return drafted({ action: name, args: { id: e.id, at: e.rule ? e.at!.toISOString() : null, answer: input.answer, was: now, outside: !!calendar?.answer } });
+      return drafted({ action: name, args: { id: e.id, at: e.rule ? e.at!.toISOString() : null, tz, answer: input.answer, was: now, outside: !!calendar?.answer } });
     }
   }
   throw new ModelProblem("There's no such tool.");
