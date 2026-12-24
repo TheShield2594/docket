@@ -102,7 +102,7 @@ export function Booking({ page, stamp, trap, load, book }: Props) {
       }
     };
     return (
-      <form onSubmit={send}>
+      <form method="post" onSubmit={send}>
         <h2 className="dk-page__title" tabIndex={-1} ref={heading}>
           {say(chosen, tz, longDay)}, {say(chosen, tz, time)}
         </h2>

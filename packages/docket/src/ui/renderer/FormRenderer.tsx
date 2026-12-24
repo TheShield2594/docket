@@ -356,6 +356,8 @@ export function FormRenderer(props: FormRendererProps) {
   return (
     <form
       className="dk-form"
+      // Sent before the script has loaded, answers mustn't end up in the address.
+      method="post"
       noValidate
       onSubmit={(e) => {
         e.preventDefault();

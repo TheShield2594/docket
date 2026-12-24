@@ -97,6 +97,11 @@ describe("renderer helpers", () => {
 });
 
 describe("FormRenderer: steps", () => {
+  it("keeps answers out of the address if it's sent before the script has loaded", () => {
+    setup();
+    expect(document.querySelector("form")!.method).toBe("post");
+  });
+
   it("shows the first step with labelled fields and optional markers", () => {
     setup();
     expect(screen.getByText("Step 1 of 3")).toBeTruthy();
