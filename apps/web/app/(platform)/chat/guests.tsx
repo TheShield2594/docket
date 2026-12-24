@@ -63,7 +63,7 @@ export function Guests({ channelId, title, guests, canEdit, tz }: { channelId: s
         </p>
       )}
       {canEdit && (
-        <form onSubmit={invite} className="fields" aria-busy={pending}>
+        <form method="post" onSubmit={invite} className="fields" aria-busy={pending}>
           <label>
             Their name
             <input name="name" required maxLength={60} autoComplete="off" />

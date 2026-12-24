@@ -13,9 +13,9 @@ describe("respondent privacy headers", () => {
     }
   });
 
-  it("send no referrer and turn off tracking APIs everywhere", async () => {
+  it("send other sites no referrer and turn off tracking APIs everywhere", async () => {
     const all = (await config.headers!()).find((r) => r.source === "/:path*")!.headers;
-    expect(all).toContainEqual({ key: "Referrer-Policy", value: "no-referrer" });
+    expect(all).toContainEqual({ key: "Referrer-Policy", value: "same-origin" });
     expect(all.find((h) => h.key === "Permissions-Policy")!.value).toContain("browsing-topics=()");
   });
 

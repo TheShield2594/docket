@@ -36,6 +36,8 @@ export function ActionForm({ action, auto = false, reset = false, onDone, childr
     <form
       {...rest}
       ref={ref}
+      // For when it's sent before the page's script has loaded. Without this the browser would put what was typed, passwords too, in the address.
+      action={action as (data: FormData) => Promise<void>}
       aria-busy={pending}
       onChange={auto ? () => ref.current!.requestSubmit() : undefined}
       onSubmit={(e) => {

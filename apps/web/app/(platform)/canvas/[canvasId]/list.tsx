@@ -106,6 +106,7 @@ export function ItemList({ doc, items, refs, canEdit }: { doc: Y.Doc; items: Can
       {canEdit && (
         <div className="items__add">
           <form
+            method="post"
             aria-label="Add something"
             onSubmit={(e) => {
               e.preventDefault();

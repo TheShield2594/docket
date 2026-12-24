@@ -171,7 +171,8 @@ Each step is a separate commit you can review.
 - Respondent pages (`/f/…`) are a separate root layout with no platform
   navigation or owner styles, and a Content-Security-Policy that allows nothing
   but this server, so "no third-party scripts, fonts or trackers" is enforced
-  by the browser. `Referrer-Policy: no-referrer` everywhere.
+  by the browser. No other site is ever sent a referrer
+  (`Referrer-Policy: same-origin`, and `no-referrer` on forms and booking pages).
 - Unknown, unpublished and malformed form links all give the same 404.
 - The development sign-in refuses to run in production. `PLATFORM_DEV_AUTH=allow`
   overrides that for a local trial of a production build only.
