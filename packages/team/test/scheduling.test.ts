@@ -239,13 +239,15 @@ describe.skipIf(!h)("events with colleagues", () => {
     it("keep to the daily limit when two guests with different hosts book at once", async () => {
       await team.bookings.setAvailability(james, { tz: "UTC", hours: week, bufferBefore: 0, bufferAfter: 0, noticeHours: 0 });
       await page("one-a-day", { perDay: 1, mode: "any", hosts: [maria.user.id, james.user.id] });
+      const tokens: string[] = [];
       for (const [i, day] of ["2027-06-21", "2027-06-22", "2027-06-23"].entries()) {
         const got = await Promise.allSettled(["09:00", "11:00"].map((t, j) => book("one-a-day", `${day}T${t}`, { email: `r${i}${j}@out.test` })));
         expect(got.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+        // Either of them can be first.
+        tokens.push((await link(`r${i}${got.findIndex((r) => r.status === "fulfilled")}@out.test`))!);
       }
       // Two bookings on different days, both moved to the same empty one.
-      const tokens = [(await link("r00@out.test")) ?? (await link("r01@out.test")), (await link("r10@out.test")) ?? (await link("r11@out.test"))].map((t) => t!);
-      const moves = await Promise.allSettled(tokens.map((t, j) => team.bookings.guestMove(t, at(`2027-06-24T${j ? "11:00" : "09:00"}`), now)));
+      const moves = await Promise.allSettled(tokens.slice(0, 2).map((t, j) => team.bookings.guestMove(t, at(`2027-06-24T${j ? "11:00" : "09:00"}`), now)));
       expect(moves.filter((r) => r.status === "fulfilled")).toHaveLength(1);
     });
 
