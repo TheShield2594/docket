@@ -1,64 +1,46 @@
 import type { Metadata } from "next";
+import { redirect } from "next/navigation";
 import Link from "@/components/link";
-import { ActionForm } from "@/components/forms";
 import { orNotFound, requireSession } from "@/lib/guard";
 import { team } from "@/lib/platform";
-import { compose } from "../actions";
-import { Attach } from "../attach";
+import { Write } from "../write";
 
 export const metadata: Metadata = { title: "New mail" };
 
 export default async function NewMail({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const session = await requireSession();
   const p = await searchParams;
-  const [boxes, contacts] = await Promise.all([orNotFound(team().mail.mailboxes(session)), team().contacts.list(session)]);
+  const [boxes, contacts, draft] = await Promise.all([orNotFound(team().mail.mailboxes(session)), team().contacts.list(session), p.draft ? team().mail.draft(session, { id: p.draft }) : null]);
+  if (draft?.threadId) redirect(`/mail/${draft.threadId}`);
   return (
     <div className="page page--narrow">
-      <h1>New mail</h1>
+      <p className="crumb">
+        <Link href={p.draft ? "/mail?view=drafts" : "/mail"} data-hotkey="u">
+          {p.draft ? "Drafts" : "Mail"}
+        </Link>
+      </p>
+      <h1>{draft?.forwardOf ? "Forward" : "New mail"}</h1>
       {boxes.length === 0 ? (
         <div className="empty">
           <p>
             You need a mailbox to write from. <Link href="/mail/settings">Set one up</Link>.
           </p>
         </div>
+      ) : p.draft && !draft ? (
+        <div className="empty">
+          <p>
+            That draft has been sent or thrown away. <Link href="/mail/new">Write a new mail</Link>.
+          </p>
+        </div>
       ) : (
-        <ActionForm action={compose.bind(null, undefined)} className="fields">
-          <label>
-            From
-            <select name="mailbox" defaultValue={p.box ?? boxes[0]!.id}>
-              {boxes.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name} ({b.address})
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            To
-            <input name="to" required defaultValue={p.to} list="addresses" autoFocus={!p.to} autoComplete="off" placeholder="Separate several with commas" />
-          </label>
-          <datalist id="addresses">
-            {contacts.filter((c) => c.email).map((c) => (
-              <option key={c.id} value={c.email!}>
-                {c.name}
-              </option>
-            ))}
-          </datalist>
-          <label>
-            Cc
-            <input name="cc" autoComplete="off" />
-          </label>
-          <label>
-            Subject
-            <input name="subject" maxLength={500} autoComplete="off" autoFocus={!!p.to} />
-          </label>
-          <label>
-            Message
-            <textarea name="text" rows={12} required />
-          </label>
-          <Attach />
-          <button className="button--primary">Send</button>
-        </ActionForm>
+        <Write
+          key={draft?.id ?? "new"}
+          boxes={boxes.map((b) => ({ id: b.id, label: `${b.name} (${b.address})` }))}
+          mailboxId={boxes.find((b) => b.id === p.box)?.id ?? boxes[0]!.id}
+          contacts={contacts.flatMap((c) => (c.email ? [{ id: c.id, name: c.name, email: c.email }] : []))}
+          to={p.to}
+          draft={draft ?? undefined}
+        />
       )}
     </div>
   );

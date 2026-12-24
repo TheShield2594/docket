@@ -134,7 +134,7 @@ export function Live() {
 
 const GO: Record<string, [string, string]> = { i: ["/inbox", "Inbox"], m: ["/mail", "Mail"], t: ["/tasks", "Tasks"], n: ["/notes", "Notes"], f: ["/files", "Files"], c: ["/chat", "Chat"], a: ["/calendar", "Calendar"], p: ["/contacts", "Contacts"], b: ["/databases", "Databases"], d: ["/docket/responses", "Docket"] };
 const CREATE: Record<string, [string, string]> = { t: ["/tasks/new", "New task"], n: ["/notes?new=1", "New note"], m: ["/mail/new", "New mail"], e: ["/calendar/new", "New event"], p: ["/contacts?new=1", "New contact"] };
-const LIST: [string, string][] = [["j", "Next row"], ["k", "Previous row"], ["o", "Open"], ["e", "Done, or archive"], ["r", "Reply"], ["u", "Back to the list"]];
+const LIST: [string, string][] = [["j", "Next row"], ["k", "Previous row"], ["o", "Open"], ["e", "Done, or archive"], ["r", "Reply"], ["f", "Forward"], ["u", "Back to the list"]];
 
 type Item = { key: string; title: string; detail?: string | undefined; kind: string; href: string; done?: boolean | undefined };
 

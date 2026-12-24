@@ -24,7 +24,7 @@ export async function answer(run: () => Promise<unknown>): Promise<Response> {
     return json(await run());
   } catch (e) {
     if (e instanceof AccessDenied) return json({ error: e.message }, 403);
-    if (e instanceof TeamError) return json({ error: e.message }, e.code === "not_found" ? 404 : 400);
+    if (e instanceof TeamError) return json({ error: e.message }, e.code === "not_found" ? 404 : e.code === "conflict" ? 409 : 400);
     throw e;
   }
 }

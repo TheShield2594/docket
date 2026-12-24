@@ -7,7 +7,7 @@
  */
 import { PROVIDERS, type Provider } from "@platform/llm/model";
 import { sql, type SQL } from "drizzle-orm";
-import { boolean, check, customType, date, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, type AnyPgColumn } from "drizzle-orm/pg-core";
+import { bigint, boolean, check, customType, date, foreignKey, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, type AnyPgColumn } from "drizzle-orm/pg-core";
 import type { PullChecks, PullState } from "../../model";
 import type { BookingMode, WeekHours } from "../../booking";
 import { CONTACT_STAGES, TASK_STATUSES } from "../../model";
@@ -390,6 +390,10 @@ export const mailboxes = pgTable(
     lastUid: integer("last_uid").notNull().default(0),
     lastSyncAt: at("last_sync_at"),
     lastError: text("last_error"),
+    /** Whether this is kept in step with the account: reading, flagging, archiving and deleting, both ways. */
+    writesBack: boolean("writes_back").notNull().default(false),
+    /** Whether we know how things were in the account, and so can tell what changes there. */
+    settled: boolean("settled").notNull().default(false),
     /** Failed checks in a row. The worker waits longer after each, so it doesn't get the account locked. */
     failures: integer("failures").notNull().default(0),
     nextSyncAt: at("next_sync_at"),
@@ -405,6 +409,9 @@ export const mailboxes = pgTable(
   ],
 );
 
+/** `restored`: it was taken out of the trash. */
+export type AccountChangeKind = "seen" | "flagged" | "place" | "restored";
+
 export const mailThreads = pgTable(
   "team_mail_threads",
   {
@@ -416,9 +423,31 @@ export const mailThreads = pgTable(
     lastAt: at("last_at").notNull(),
     unread: boolean("unread").notNull().default(true),
     archivedAt: at("archived_at"),
+    flagged: boolean("flagged").notNull().default(false),
+    trashedAt: at("trashed_at"),
+    /** Out of the inbox until then, unless an answer comes sooner. */
+    snoozedUntil: at("snoozed_until"),
+    snoozedBy: text("snoozed_by"),
+    /** When it last came back from that, which puts it at the top of the inbox. */
+    wokeAt: at("woke_at"),
     assigneeId: text("assignee_id"),
+    /** What has changed here and still has to in the account. It's made as the thread is by then. */
+    changes: text("changes").array().$type<AccountChangeKind[]>().notNull().default(sql`'{}'::text[]`),
+    /** Goes up with each change, so one made during an update isn't taken for done. */
+    changesRev: integer("changes_rev").notNull().default(0),
+    /** When to try them next. Null when there are none, or it was given up. */
+    changesAt: at("changes_at"),
+    changesTries: integer("changes_tries").notNull().default(0),
+    changesError: text("changes_error"),
+    /** When the last ones were made there. */
+    changesDoneAt: at("changes_done_at"),
   },
-  (t) => [index("team_mail_threads_list_idx").on(t.mailboxId, t.lastAt), index("team_mail_threads_assignee_idx").on(t.workspaceId, t.assigneeId), index("team_mail_threads_recent_idx").on(t.workspaceId, t.lastAt), searchable("team_mail_threads_search", t.subject)],
+  (t) => [
+    index("team_mail_threads_changes_idx").on(t.changesAt).where(sql`${t.changesAt} IS NOT NULL`),
+    index("team_mail_threads_snoozed_idx").on(t.snoozedUntil).where(sql`${t.snoozedUntil} IS NOT NULL`),
+    index("team_mail_threads_stuck_idx").on(t.mailboxId).where(sql`${t.changesError} IS NOT NULL`),
+    index("team_mail_threads_list_idx").on(t.mailboxId, t.lastAt), index("team_mail_threads_assignee_idx").on(t.workspaceId, t.assigneeId), index("team_mail_threads_recent_idx").on(t.workspaceId, t.lastAt), searchable("team_mail_threads_search", t.subject),
+  ],
 );
 
 export const MAIL_STATES = ["received", "queued", "sending", "sent", "failed"] as const;
@@ -444,6 +473,10 @@ export const mailMessages = pgTable(
     from: jsonb("sender").$type<MailAddress>().notNull(),
     to: jsonb("recipients").$type<MailAddress[]>().notNull().default([]),
     cc: jsonb("cc").$type<MailAddress[]>().notNull().default([]),
+    /** Only on mail sent from here, and only for people who work from the mailbox. It never goes out in a header. */
+    bcc: jsonb("bcc").$type<MailAddress[]>().notNull().default([]),
+    /** Where the sender asked for answers to go. Empty when that's the sender. */
+    replyTo: jsonb("reply_to").$type<MailAddress[]>().notNull().default([]),
     subject: text("subject").notNull().default(""),
     /** Always plain text: HTML mail is converted, so no remote images or trackers ever load. */
     text: text("text").notNull().default(""),
@@ -456,6 +489,10 @@ export const mailMessages = pgTable(
     authorId: text("author_id"),
     /** An invitation sent along with it. */
     calendar: jsonb("calendar").$type<{ method: "REQUEST" | "CANCEL"; ics: string }>(),
+    /** Where it was in the account when that last counted here, and how. Null until it's been seen there. */
+    therePlace: text("there_place", { enum: ["inbox", "archive", "trash", "away"] }),
+    thereSeen: boolean("there_seen"),
+    thereFlagged: boolean("there_flagged"),
   },
   (t) => [
     uniqueIndex("team_mail_messages_id_key").on(t.mailboxId, t.messageId),
@@ -469,22 +506,121 @@ export const mailMessages = pgTable(
   ],
 );
 
+/** Received mail as its sender laid it out, exactly as it came. Never shown without `cleanHtml`. */
+export const mailOriginals = pgTable("team_mail_originals", {
+  messageId: text("message_id").primaryKey().references(() => mailMessages.id, { onDelete: "cascade" }),
+  html: text("html").notNull(),
+  rich: boolean("rich").notNull(),
+  remote: boolean("remote").notNull(),
+});
+
+/** Labels for conversations. A person's own are for their own mailboxes, the workspace's for shared ones. */
+export const mailLabels = pgTable(
+  "team_mail_labels",
+  { id: text("id").primaryKey(), workspaceId: workspace(), ownerId: text("owner_id"), name: text("name").notNull(), createdBy: text("created_by").notNull(), createdAt: created() },
+  (t) => [
+    uniqueIndex("team_mail_labels_own_key").on(t.workspaceId, t.ownerId, sql`lower(${t.name})`).where(sql`${t.ownerId} IS NOT NULL`),
+    uniqueIndex("team_mail_labels_shared_key").on(t.workspaceId, sql`lower(${t.name})`).where(sql`${t.ownerId} IS NULL`),
+  ],
+);
+
+export const mailThreadLabels = pgTable(
+  "team_mail_thread_labels",
+  {
+    threadId: text("thread_id").notNull().references(() => mailThreads.id, { onDelete: "cascade" }),
+    labelId: text("label_id").notNull().references(() => mailLabels.id, { onDelete: "cascade" }),
+  },
+  (t) => [primaryKey({ columns: [t.threadId, t.labelId] }), index("team_mail_thread_labels_label_idx").on(t.labelId)],
+);
+
+export const MAIL_PLACES = ["inbox", "archive", "trash", "sent"] as const;
+
+/** The folders of accounts we keep in step with, as they were when last looked at. */
+export const mailFolders = pgTable(
+  "team_mail_folders",
+  {
+    mailboxId: text("mailbox_id").notNull().references(() => mailboxes.id, { onDelete: "cascade" }),
+    place: text("place", { enum: MAIL_PLACES }).notNull(),
+    path: text("path").notNull(),
+    uidValidity: text("uid_validity").notNull(),
+    firstUid: bigint("first_uid", { mode: "number" }).notNull(),
+    key: text("key"),
+    modseq: text("modseq"),
+  },
+  (t) => [primaryKey({ columns: [t.mailboxId, t.place] })],
+);
+
+/** The messages in those folders. */
+export const mailCopies = pgTable(
+  "team_mail_copies",
+  {
+    mailboxId: text("mailbox_id").notNull(),
+    place: text("place", { enum: MAIL_PLACES }).notNull(),
+    uid: bigint("uid", { mode: "number" }).notNull(),
+    messageId: text("message_id"),
+    seen: boolean("seen").notNull(),
+    flagged: boolean("flagged").notNull(),
+    arrivedAt: at("arrived_at").notNull(),
+    /** Not to be brought in here: it was, or it's a draft. */
+    passed: boolean("passed").notNull().default(false),
+  },
+  (t) => [
+    primaryKey({ columns: [t.mailboxId, t.place, t.uid] }),
+    foreignKey({ columns: [t.mailboxId, t.place], foreignColumns: [mailFolders.mailboxId, mailFolders.place], name: "team_mail_copies_folder_fk" }).onDelete("cascade"),
+    index("team_mail_copies_message_idx").on(t.mailboxId, t.messageId),
+  ],
+);
+
+/** Mail someone has started writing. Only they see it, in a shared mailbox too. */
+export const mailDrafts = pgTable(
+  "team_mail_drafts",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: workspace(),
+    mailboxId: text("mailbox_id").notNull().references(() => mailboxes.id, { onDelete: "cascade" }),
+    authorId: text("author_id").notNull(),
+    /** Answering this thread. */
+    threadId: text("thread_id").references(() => mailThreads.id, { onDelete: "cascade" }),
+    /** Forwarding this message. */
+    forwardOf: text("forward_of").references(() => mailMessages.id, { onDelete: "set null" }),
+    /** As typed so far, so they needn't be addresses yet. */
+    to: text("recipients").notNull().default(""),
+    cc: text("cc").notNull().default(""),
+    bcc: text("bcc").notNull().default(""),
+    subject: text("subject").notNull().default(""),
+    text: text("text").notNull().default(""),
+    /** Which open form saved it last, so an older one can't overwrite what a newer one wrote. */
+    rev: text("rev").notNull(),
+    updatedAt: at("updated_at").notNull(),
+  },
+  (t) => [
+    index("team_mail_drafts_list_idx").on(t.workspaceId, t.authorId, t.updatedAt),
+    uniqueIndex("team_mail_drafts_reply_key").on(t.threadId, t.authorId).where(sql`${t.threadId} IS NOT NULL`),
+    uniqueIndex("team_mail_drafts_forward_key").on(t.forwardOf, t.authorId).where(sql`${t.forwardOf} IS NOT NULL`),
+  ],
+);
+
 export const mailAttachments = pgTable(
   "team_mail_attachments",
   {
     id: text("id").primaryKey(),
     /** Null while someone is still writing the message it's for. */
     messageId: text("message_id").references(() => mailMessages.id, { onDelete: "cascade" }),
+    /** The draft it's on. Files on no message and no draft are cleared up after a while. */
+    draftId: text("draft_id").references(() => mailDrafts.id, { onDelete: "set null" }),
     /** Who added it to a message they're writing. Null for files that arrived. */
     uploadedBy: text("uploaded_by"),
     name: text("name").notNull(),
     mimeType: text("mime_type").notNull(),
     size: integer("size").notNull(),
     storageKey: text("storage_key").notNull(),
+    /** What the message calls it, when it's an image shown inside it. */
+    contentId: text("content_id"),
     createdAt: created(),
   },
   (t) => [
     index("team_mail_attachments_message_idx").on(t.messageId),
+    index("team_mail_attachments_draft_idx").on(t.draftId).where(sql`${t.draftId} IS NOT NULL`),
     index("team_mail_attachments_unsent_idx").on(t.createdAt).where(sql`${t.messageId} IS NULL`),
     check("team_mail_attachments_owner", sql`${t.messageId} IS NOT NULL OR ${t.uploadedBy} IS NOT NULL`),
   ],
@@ -1007,8 +1143,10 @@ export type FileVersionRow = typeof fileVersions.$inferSelect;
 export type ChannelRow = typeof channels.$inferSelect;
 export type MessageRow = typeof messages.$inferSelect;
 export type MailboxRow = typeof mailboxes.$inferSelect;
+export type MailLabelRow = typeof mailLabels.$inferSelect;
 export type MailThreadRow = typeof mailThreads.$inferSelect;
 export type MailMessageRow = typeof mailMessages.$inferSelect;
+export type MailDraftRow = typeof mailDrafts.$inferSelect;
 export type MailAttachmentRow = typeof mailAttachments.$inferSelect;
 export type ContactRow = typeof contacts.$inferSelect;
 export type CompanyRow = typeof companies.$inferSelect;

@@ -62,6 +62,8 @@ export async function setup(transport: MailTransport = noTransport, oauth?: OAut
 export type Setup = NonNullable<Awaited<ReturnType<typeof setup>>>;
 
 const noTransport: MailTransport = {
+  look: async () => {},
+  change: async (_c, _a, changes) => changes.map(() => null),
   verify: async () => {},
   receive: async () => {},
   send: async () => {},

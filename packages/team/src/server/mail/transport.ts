@@ -15,6 +15,62 @@ export interface Cursor {
   lastUid: number;
 }
 
+/** Where mail someone received belongs, in the account. */
+export type Place = "inbox" | "archive" | "trash";
+/** What to make so in the account for one conversation. Anything left out stays as it is. */
+export interface AccountChange {
+  /** The Message-IDs of what was received in it, oldest first. */
+  ids: string[];
+  /** Unread only means the newest. */
+  seen?: boolean | undefined;
+  /** On goes on the newest; off comes off all of them. */
+  flagged?: boolean | undefined;
+  place?: Place | undefined;
+  /** It was in the trash here, so take it out of there. Otherwise what's in the trash is left alone. */
+  restored?: boolean | undefined;
+}
+
+/** A folder that's kept in step, as it was when last looked at. */
+export interface FolderState {
+  place: Place | "sent";
+  path: string;
+  uidValidity: string;
+  /** Messages before this one are older than what's kept in step. */
+  firstUid: number;
+  /** Same as last time: nothing in the folder has changed. Null when the server can't tell. */
+  key: string | null;
+  modseq: string | null;
+}
+/** One message in one folder. */
+export interface FolderCopy {
+  uid: number;
+  /** Null when it has none, and so can't be recognised. */
+  messageId: string | null;
+  seen: boolean;
+  flagged: boolean;
+  draft: boolean;
+  arrivedAt: Date;
+}
+export interface FolderNews {
+  state: FolderState;
+  /** Everything known about the folder before is void: it's another one, or its messages were renumbered. */
+  fresh: boolean;
+  added: FolderCopy[];
+  changed: Pick<FolderCopy, "uid" | "seen" | "flagged">[];
+  gone: number[];
+}
+export interface FolderWatcher {
+  /** Only mail that arrived since then is looked at the first time. */
+  since: Date;
+  folders: FolderState[];
+  known(place: FolderState["place"]): Promise<number[]>;
+  /** What's new in a folder, or null if the account has no such folder. */
+  found(place: FolderState["place"], news: FolderNews | null): Promise<void>;
+  /** Asked once every folder has been looked at: messages to fetch whole. */
+  wanted(): Promise<{ place: FolderState["place"]; uids: number[] }[]>;
+  each(place: FolderState["place"], m: FetchedMail): Promise<void>;
+}
+
 /** How to sign in: a password, or an access token from the account's provider. */
 export type MailAuth = { password: string } | { accessToken: string };
 
@@ -23,6 +79,14 @@ export interface MailTransport {
   verify(config: MailboxConfig, auth: MailAuth): Promise<void>;
   /** Calls `each` for every new inbox message, oldest first. Never changes anything on the server. */
   receive(config: MailboxConfig, auth: MailAuth, cursor: Cursor, each: (m: FetchedMail, uidValidity: string) => Promise<void>): Promise<void>;
+  /** Looks for what has changed in the account's inbox, archive, trash and sent folders. Changes nothing there. */
+  look(config: MailboxConfig, auth: MailAuth, watcher: FolderWatcher): Promise<void>;
+  /**
+   * Makes changes in the account, and returns what went wrong with each, or null. Mail that
+   * has been moved elsewhere or deleted there is left be. Nothing is ever deleted for good.
+   * With no changes it only checks that they could be made. Safe to repeat.
+   */
+  change(config: MailboxConfig, auth: MailAuth, changes: AccountChange[]): Promise<(MailProblem | null)[]>;
   send(config: MailboxConfig, auth: MailAuth, envelope: { from: string; to: string[] }, raw: Buffer): Promise<void>;
 }
 
@@ -45,6 +109,8 @@ const FIRST_SYNC_MAX = 5000;
 const BATCH = 200;
 /** Messages asked about at once. */
 const PAGE = 100;
+/** The most messages in one folder that are kept in step, newest first. */
+const FOLLOWED_MAX = 10_000;
 /** 25 MB of files, a third bigger once encoded for mail, and some room. */
 const MAX_SOURCE = 36_000_000;
 const TIMEOUT = 20_000;
@@ -109,6 +175,94 @@ export function createMailTransport({ insecure = false }: TransportOptions = {})
     }
   }
 
+  const bare = (id = "") => id.trim().replace(/^<|>$/g, "");
+
+  /** The messages with this ID in the open folder. Servers may match part of an ID, so each is checked. */
+  async function uidsOf(c: ImapFlow, id: string): Promise<number[]> {
+    if (c.mailbox && !c.mailbox.exists) return [];
+    const uids = await c.search({ header: { "message-id": id } }, { uid: true });
+    // Refused, which isn't the same as nothing found.
+    if (!uids) throw new MailProblem("The mail server refused to look for a message.", false);
+    if (!uids.length) return [];
+    return (await c.fetchAll(uids, { envelope: true }, { uid: true })).filter((m) => bare(m.envelope?.messageId) === bare(id)).map((m) => m.uid);
+  }
+
+  /** Fetches messages in the open folder whole, one at a time. */
+  async function whole(c: ImapFlow, uids: number[], each: (m: FetchedMail) => Promise<void>): Promise<void> {
+    let infos = new Map<number, FetchMessageObject>();
+    for (const [i, uid] of uids.entries()) {
+      if (i % PAGE === 0) infos = new Map((await c.fetchAll(uids.slice(i, i + PAGE), { size: true, envelope: true, internalDate: true }, { uid: true })).map((m) => [m.uid, m]));
+      const info = infos.get(uid);
+      // Moved or deleted since.
+      if (!info) continue;
+      const small = (info.size ?? 0) <= MAX_SOURCE;
+      const full = small ? await c.fetchOne(String(uid), { source: true }, { uid: true }) : null;
+      const env = info.envelope;
+      await each({
+        uid,
+        source: full ? (full.source ?? null) : null,
+        envelope: { from: env?.from?.[0]?.address ?? "", subject: env?.subject ?? "", messageId: env?.messageId ?? "", date: new Date(info.internalDate ?? env?.date ?? Date.now()) },
+      });
+    }
+  }
+
+  /** What has changed in the open folder since `before`. Null if nothing has. */
+  async function newsOf(c: ImapFlow, place: FolderState["place"], before: FolderState | undefined, w: FolderWatcher, cut: { now: boolean }): Promise<FolderNews | null> {
+    const box = c.mailbox;
+    if (!box) throw new MailProblem("The mail server didn't open a folder.", false);
+    const uidValidity = String(box.uidValidity);
+    const modseq = box.highestModseq && !box.noModseq ? String(box.highestModseq) : null;
+    const key = modseq && `${box.uidNext}:${box.exists}:${modseq}`;
+    const fresh = !before || before.path !== box.path || before.uidValidity !== uidValidity;
+    if (!fresh && key && key === before.key) return null;
+    const search = async (query: object): Promise<number[]> => {
+      if (!box.exists) return [];
+      const unclear = () => new MailProblem("The mail server didn't say everything that's in a folder.", false);
+      // A search that failed, or that only gave part of its answer, mustn't look like mail that was taken out.
+      const found = await c.search(query, { uid: true, strict: !fresh }).catch((e: { code?: string }) => {
+        throw e.code === "InvalidSearchResponse" ? unclear() : e;
+      });
+      if (!found || (cut.now && !fresh)) throw unclear();
+      return found.sort((a, b) => a - b);
+    };
+    const uids = fresh ? (await search({ since: w.since })).slice(-FOLLOWED_MAX) : (await search({ uid: `${before.firstUid}:*` })).filter((u) => u >= before.firstUid);
+    const firstUid = fresh ? (uids[0] ?? box.uidNext) : before.firstUid;
+    const known = new Set(fresh ? [] : await w.known(place));
+    const flagsOf = (m: FetchMessageObject) => ({ uid: m.uid, seen: m.flags?.has("\\Seen") ?? false, flagged: m.flags?.has("\\Flagged") ?? false });
+    const added: FolderCopy[] = [];
+    const unknown = uids.filter((u) => !known.has(u));
+    for (let i = 0; i < unknown.length; i += PAGE)
+      for (const m of await c.fetchAll(unknown.slice(i, i + PAGE), { envelope: true, flags: true, internalDate: true }, { uid: true })) {
+        const id = bare(m.envelope?.messageId);
+        added.push({ ...flagsOf(m), messageId: id ? `<${id}>` : null, draft: m.flags?.has("\\Draft") ?? false, arrivedAt: new Date(m.internalDate ?? Date.now()) });
+      }
+    const there = new Set(uids);
+    // With a modseq the server only sends the flags that changed. Without one, all of them.
+    const changed = known.size && uids.length ? (await c.fetchAll(`${firstUid}:*`, { flags: true }, { uid: true, ...(modseq && before?.modseq ? { changedSince: BigInt(before.modseq) } : {}) })).filter((m) => known.has(m.uid)).map(flagsOf) : [];
+    return { state: { place, path: box.path, uidValidity, firstUid, key, modseq }, fresh, added, changed, gone: [...known].filter((u) => !there.has(u)) };
+  }
+
+  /** The account's folders. One that isn't there is made when something first has to go in it. */
+  async function foldersOf(c: ImapFlow) {
+    const list = await c.list();
+    const use = (flag: string) => list.find((f) => f.specialUse === flag && !f.flags.has("\\Noselect"))?.path;
+    // Gmail has no archive folder: out of the inbox, mail is only in All Mail. Moving it there does that.
+    const all = c.capabilities.has("X-GM-EXT-1") ? use("\\All") : undefined;
+    const paths: Record<Place, string | undefined> = { inbox: "INBOX", archive: all ?? use("\\Archive") ?? list.find((f) => /^(?:INBOX[./])?archives?$/i.test(f.path))?.path, trash: use("\\Trash") ?? list.find((f) => /^(?:INBOX[./])?(?:trash|deleted (?:items|messages))$/i.test(f.path))?.path };
+    return {
+      paths,
+      all,
+      sent: use("\\Sent"),
+      async make(place: Place): Promise<string> {
+        const path = paths[place];
+        if (path) return path;
+        const made = await c.mailboxCreate(place === "archive" ? "Archive" : "Trash");
+        await c.mailboxSubscribe(made.path).catch(() => {});
+        return (paths[place] = made.path);
+      },
+    };
+  }
+
   const smtp = (config: MailboxConfig, auth: MailAuth) =>
     nodemailer.createTransport({
       host: config.smtp.host,
@@ -161,27 +315,110 @@ export function createMailTransport({ insecure = false }: TransportOptions = {})
           // "n:*" always matches the newest message, even when it isn't new.
           const uids = found.filter((u) => u > last).sort((a, b) => a - b);
           const wanted = last ? uids.slice(0, BATCH) : uids.slice(-FIRST_SYNC_MAX);
-          let infos = new Map<number, FetchMessageObject>();
-          for (const [i, uid] of wanted.entries()) {
-            if (i % PAGE === 0) infos = new Map((await c.fetchAll(wanted.slice(i, i + PAGE), { size: true, envelope: true, internalDate: true }, { uid: true })).map((m) => [m.uid, m]));
-            const info = infos.get(uid);
-            // Moved or deleted since.
-            if (!info) continue;
-            const small = (info.size ?? 0) <= MAX_SOURCE;
-            const full = small ? await c.fetchOne(String(uid), { source: true }, { uid: true }) : null;
-            const env = info.envelope;
-            await each(
-              {
-                uid,
-                source: full ? (full.source ?? null) : null,
-                envelope: { from: env?.from?.[0]?.address ?? "", subject: env?.subject ?? "", messageId: env?.messageId ?? "", date: new Date(info.internalDate ?? env?.date ?? Date.now()) },
-              },
-              validity,
-            );
-          }
+          await whole(c, wanted, (m) => each(m, validity));
         } finally {
           lock.release();
         }
+      }),
+
+    look: (config, auth, w) =>
+      imap(config, auth, async (c) => {
+        // Some servers only do so many messages at a time, and leave out the rest.
+        const cut = { now: false };
+        c.on("messageLimit", () => void (cut.now = true));
+        const { paths, sent } = await foldersOf(c);
+        // The inbox last, so that mail arriving meanwhile isn't taken for mail that was filed straight away.
+        const places: [FolderState["place"], string | undefined][] = [["sent", sent], ["archive", paths.archive], ["trash", paths.trash], ["inbox", paths.inbox]];
+        const open = async <R>(path: string, run: () => Promise<R>): Promise<R> => {
+          const lock = await c.getMailboxLock(path, { readOnly: true });
+          try {
+            return await run();
+          } finally {
+            lock.release();
+          }
+        };
+        for (const [place, path] of places) {
+          cut.now = false;
+          const before = w.folders.find((f) => f.place === place);
+          if (!path) {
+            if (before) await w.found(place, null);
+            continue;
+          }
+          const news = await open(path, () => newsOf(c, place, before, w, cut));
+          if (news) await w.found(place, news);
+        }
+        for (const { place, uids } of await w.wanted()) {
+          const path = places.find(([p]) => p === place)?.[1];
+          if (path && uids.length) await open(path, () => whole(c, uids, (m) => w.each(place, m)));
+        }
+      }),
+
+    change: (config, auth, changes) =>
+      imap(config, auth, async (c) => {
+        // Without either, taking a message out of a folder would also erase whatever else is marked as deleted there.
+        if (!c.capabilities.has("MOVE") && !c.capabilities.has("UIDPLUS")) throw new MailProblem("This account's mail server can't move single messages safely, so changes can't be made there.", true);
+        const { paths, all, make } = await foldersOf(c);
+        const problems: (MailProblem | null)[] = changes.map(() => null);
+        const refused = () => new MailProblem("The mail server refused the change.", false);
+        /** Runs `run` for each change that concerns a folder, with it open. */
+        const inFolder = async (path: string | undefined, which: (x: AccountChange) => boolean, run: (x: AccountChange) => Promise<unknown>) => {
+          if (!path || !changes.some((x, i) => !problems[i] && which(x))) return;
+          const lock = await c.getMailboxLock(path);
+          try {
+            for (const [i, x] of changes.entries()) {
+              if (problems[i] || !which(x)) continue;
+              try {
+                if ((await run(x)) === false) problems[i] = refused();
+              } catch (e) {
+                // Without a connection the rest can't be done either.
+                if (!c.usable) throw e;
+                problems[i] = refused();
+              }
+            }
+          } finally {
+            lock.release();
+          }
+        };
+        try {
+          // Flags first, while everything is where it was.
+          for (const path of new Set([paths.inbox, paths.archive, paths.trash]))
+            await inFolder(
+              path,
+              (x) => x.seen !== undefined || x.flagged !== undefined,
+              async (x) => {
+                for (const [i, id] of x.ids.entries()) {
+                  const newest = i === x.ids.length - 1;
+                  const add = [...(x.seen ? ["\\Seen"] : []), ...(x.flagged && newest ? ["\\Flagged"] : [])];
+                  const remove = [...(x.seen === false && newest ? ["\\Seen"] : []), ...(x.flagged === false ? ["\\Flagged"] : [])];
+                  if (!add.length && !remove.length) continue;
+                  const uids = await uidsOf(c, id);
+                  if (!uids.length) continue;
+                  if (add.length && !(await c.messageFlagsAdd(uids, add, { uid: true }))) return false;
+                  if (remove.length && !(await c.messageFlagsRemove(uids, remove, { uid: true }))) return false;
+                }
+              },
+            );
+          const moves: [from: Place, to: Place, restored: boolean][] = [["inbox", "archive", false], ["archive", "inbox", false], ["inbox", "trash", false], ["archive", "trash", false], ["trash", "inbox", true], ["trash", "archive", true]];
+          for (const [from, to, restored] of moves)
+            await inFolder(
+              paths[from],
+              (x) => x.place === to && (!restored || x.restored === true),
+              async (x) => {
+                for (const id of x.ids) {
+                  const uids = await uidsOf(c, id);
+                  if (!uids.length) continue;
+                  const target = await make(to);
+                  // Gmail's All Mail has everything in it: a copy puts mail in the other place, and nothing is to be taken out.
+                  const done = paths[from] === all ? await c.messageCopy(uids, target, { uid: true }) : await c.messageMove(uids, target, { uid: true });
+                  if (!done) return false;
+                }
+              },
+            );
+        } catch (e) {
+          if (e instanceof MailProblem) throw e;
+          throw new MailProblem("The connection to the mail server was lost while making changes.", false);
+        }
+        return problems;
       }),
 
     async send(config, auth, envelope, raw) {

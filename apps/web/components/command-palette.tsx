@@ -27,8 +27,11 @@ const KEY_ROWS: readonly [string, string][] = [
   ["⇧ O", "Open it beside this page"],
   ["e", "Done, archive or close"],
   ["r", "Reply"],
+  ["f", "Forward"],
+  ["s", "Flag mail, or remove the flag"],
+  ["#", "Delete mail"],
   ["u", "Back to the list"],
-  ["x", "Select in Docket responses"],
+  ["x", "Choose mail, or a Docket response"],
   ["a", "Assign to me in Docket responses"],
 ];
 
@@ -199,7 +202,7 @@ export function Commands() {
       }
       if (modalOpen || typing || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || !keysOn) return;
 
-      if (!/^[a-z]$/i.test(e.key)) return;
+      if (!/^[a-z#]$/i.test(e.key)) return;
       const key = e.key.toLowerCase();
       const rows = [...document.querySelectorAll<HTMLElement>("main [data-row]")];
       const linkIn = (row: HTMLElement) => (row.matches("a") ? row : row.querySelector<HTMLElement>("a[href]"));
@@ -227,7 +230,7 @@ export function Commands() {
       e.preventDefault();
       const neighbour = here >= 0 ? (rows[here + 1] ?? rows[here - 1]) : undefined;
       button.click();
-      if (neighbour && key === "e") linkIn(neighbour)?.focus();
+      if (neighbour && (key === "e" || key === "#")) linkIn(neighbour)?.focus();
     };
     document.addEventListener("keydown", onKey);
     return () => {

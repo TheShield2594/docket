@@ -1,13 +1,16 @@
 "use server";
 
-import { SIGN_IN_MINUTES, type SignInInput } from "@platform/team/server";
+import { type Filing, FILINGS, type Several, SIGN_IN_MINUTES, type SignInInput } from "@platform/team/server";
 import { cookies } from "next/headers";
 import { after } from "next/server";
 import { redirect } from "next/navigation";
 import { attempt, maybe, text } from "@/lib/actions";
+import { fromLocal } from "@/lib/dates";
 import { requireSession } from "@/lib/guard";
 import { SIGN_IN_COOKIE } from "@/lib/mail";
 import { team } from "@/lib/platform";
+import { snoozeUntil } from "@/lib/snooze";
+import { timeZone } from "@/lib/time";
 
 /** Sends the outbox once the page has been answered, so nobody waits for a mail server. */
 const sendSoon = () => after(() => team().mail.deliver().then(() => {}));
@@ -15,20 +18,108 @@ const sendSoon = () => after(() => team().mail.deliver().then(() => {}));
 export async function compose(threadId: string | undefined, data: FormData) {
   let id = "";
   const result = await attempt(async (s) => {
-    id = (await team().mail.compose(s, { mailboxId: text(data, "mailbox"), to: text(data, "to"), cc: maybe(data, "cc"), subject: text(data, "subject"), text: text(data, "text"), threadId, attachments: data.getAll("attachment").map(String) })).threadId;
+    id = (await team().mail.compose(s, { mailboxId: text(data, "mailbox"), to: text(data, "to"), cc: maybe(data, "cc"), bcc: maybe(data, "bcc"), subject: text(data, "subject"), text: text(data, "text"), threadId, attachments: data.getAll("attachment").map(String), draft: data.has("draft") ? { id: text(data, "draft"), rev: text(data, "rev"), seen: maybe(data, "seen") } : undefined })).threadId;
   });
   if (result.error) return result;
   sendSoon();
   if (!threadId) redirect(`/mail/${id}`);
   return {};
 }
+/** Opens a draft with the message quoted and its files on it. */
+export async function forward(messageId: string) {
+  let id = "";
+  const result = await attempt(async (s) => {
+    id = await team().mail.forward(s, messageId);
+  });
+  if (result.error) return result;
+  redirect(`/mail/new?draft=${id}`);
+}
+export async function discardDraft(id: string, rev: string) {
+  return attempt((s) => team().mail.discardDraft(s, { id, rev }));
+}
 export async function retry(messageId: string) {
   const result = await attempt((s) => team().mail.retry(s, messageId));
   if (!result.error) sendSoon();
   return result;
 }
+/** Makes changes in the mail account once the page has been answered. The worker sees to any that fail. */
+const changeSoon = () => after(() => team().mail.pushChanges().then(() => {}));
+
 export async function setArchived(id: string, archived: boolean) {
-  return attempt((s) => team().mail.setArchived(s, id, archived));
+  const result = await attempt((s) => team().mail.setArchived(s, id, archived));
+  if (!result.error) changeSoon();
+  return result;
+}
+export async function setFlagged(id: string, flagged: boolean) {
+  const result = await attempt((s) => team().mail.setFlagged(s, id, flagged));
+  if (!result.error) changeSoon();
+  return result;
+}
+export async function setTrashed(id: string, trashed: boolean) {
+  const result = await attempt((s) => team().mail.setTrashed(s, id, trashed));
+  if (!result.error) changeSoon();
+  return result;
+}
+export async function trashAndLeave(id: string) {
+  const result = await setTrashed(id, true);
+  if (result.error) return result;
+  redirect("/mail");
+}
+/** Does one thing to several conversations: a filing, or `snooze:`, `label:` or `unlabel:` and which. */
+export async function fileSeveral(ids: string[], what: string): Promise<{ error?: string; left?: string[] }> {
+  const [verb, which = ""] = what.split(":") as [string, string?];
+  const list = Array.isArray(ids) ? ids.map(String) : [];
+  const tz = await timeZone();
+  let came: Several | undefined;
+  const result = await attempt(async (s) => {
+    const { mail } = team();
+    if (verb === "label" || verb === "unlabel") return void (came = await mail.setLabel(s, list, which, verb === "label"));
+    if (verb === "snooze") {
+      const until = snoozeUntil(which, tz);
+      return void (came = await mail.fileAll(s, list, until ? { until } : "inbox"));
+    }
+    const filing = FILINGS.find((f): f is Filing => f === verb);
+    if (filing) came = await mail.fileAll(s, list, filing);
+  });
+  if (result.error) return result;
+  changeSoon();
+  if (!came?.left.length) return {};
+  return { left: came.left, error: `${came.left.length === 1 ? "One conversation was" : `${came.left.length} conversations were`} left as before. ${came.why}` };
+}
+export async function snooze(id: string, data: FormData) {
+  const tz = await timeZone();
+  const at = text(data, "at");
+  const result = await attempt((s) => team().mail.snooze(s, id, snoozeUntil(text(data, "until"), tz) ?? fromLocal(at, tz)));
+  if (result.error) return result;
+  changeSoon();
+  redirect("/mail");
+}
+export async function unsnooze(id: string) {
+  return attempt((s) => team().mail.snooze(s, id, null));
+}
+export async function setLabel(threadId: string, labelId: string, on: boolean) {
+  return attempt((s) => team().mail.setLabel(s, [threadId], labelId, on));
+}
+/** Makes a label, and puts it on a conversation if one is given. */
+export async function addLabel(threadId: string | undefined, shared: boolean | undefined, data: FormData) {
+  return attempt(async (s) => {
+    const id = await team().mail.addLabel(s, { name: text(data, "name"), shared: shared ?? data.get("shared") === "on" });
+    if (threadId) await team().mail.setLabel(s, [threadId], id, true);
+  });
+}
+export async function renameLabel(id: string, data: FormData) {
+  return attempt((s) => team().mail.renameLabel(s, id, text(data, "name")));
+}
+export async function removeLabel(id: string) {
+  return attempt((s) => team().mail.removeLabel(s, id));
+}
+export async function setWritesBack(mailboxId: string, on: boolean) {
+  return attempt((s) => team().mail.setWritesBack(s, mailboxId, on));
+}
+export async function settleChanges(mailboxId: string, again: boolean) {
+  const result = await attempt((s) => team().mail.settleChanges(s, mailboxId, again));
+  if (!result.error && again) changeSoon();
+  return result;
 }
 export async function archiveAndLeave(id: string) {
   const result = await setArchived(id, true);
@@ -38,12 +129,13 @@ export async function archiveAndLeave(id: string) {
 export async function markUnread(id: string) {
   const result = await attempt((s) => team().mail.setUnread(s, id, true));
   if (result.error) return result;
+  changeSoon();
   redirect("/mail");
 }
 /** Called when a thread is opened. Viewers can look without marking it read for the team. */
 export async function openThread(id: string, canEdit: boolean) {
   const s = await requireSession();
-  if (canEdit) await team().mail.setUnread(s, id, false);
+  if (canEdit && (await team().mail.setUnread(s, id, false))) changeSoon();
   await team().inbox.markSeen(s, [{ kind: "thread", id }]);
 }
 export async function assignThread(id: string, data: FormData) {

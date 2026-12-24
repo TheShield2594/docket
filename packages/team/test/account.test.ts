@@ -7,7 +7,7 @@ import { randomBytes } from "node:crypto";
 import { ImapFlow } from "imapflow";
 import { simpleParser } from "mailparser";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createMailTransport } from "../src/server";
+import { createMailTransport, type FolderCopy, type FolderState } from "../src/server";
 import { setup, type Setup } from "./helpers";
 
 const env = process.env;
@@ -103,6 +103,102 @@ describe.skipIf(!given)("a real mail account", { timeout: 180_000 }, () => {
     await arrived(id("reply"));
     await h.team.mail.check(h.maria);
     expect((await h.team.mail.thread(h.maria, m.threadId)).messages.map((x) => x.text.trim())).toEqual(["Grüße ✓", "Answering"]);
+  });
+
+  it("flags, archives, deletes and restores single messages, and touches nothing else", async () => {
+    const put = (n: string, flags: string[] = []) => look((c) => c.append("INBOX", `From: x@example.org\r\nTo: ${address}\r\nSubject: ${tag} ${n}\r\nMessage-ID: ${id(n)}\r\n\r\nHello\r\n`, flags));
+    for (const n of ["one", "two", "one-more"]) await put(n);
+    // Marked as deleted by another program, and not to be erased by us.
+    await put("marked", ["\\Deleted"]);
+    const change = (x: object, ...ns: string[]) => transport.change(config, { password }, [{ ids: ns.map(id), ...x }]);
+    expect(await transport.change(config, { password }, [])).toEqual([]);
+    const flags = async (folder: string, n: string) => (await find(folder, id(n))).map((m) => [...(m as { flags?: Set<string> }).flags!].filter((f) => f === "\\Seen" || f === "\\Flagged").sort());
+
+    expect(await change({ seen: true, flagged: true }, "one", "two")).toEqual([null]);
+    expect([await flags("INBOX", "one"), await flags("INBOX", "two")]).toEqual([[["\\Seen"]], [["\\Flagged", "\\Seen"]]]);
+    expect(await change({ seen: false, flagged: false }, "one", "two")).toEqual([null]);
+    expect([await flags("INBOX", "one"), await flags("INBOX", "two")]).toEqual([[["\\Seen"]], [[]]]);
+
+    expect(await change({ place: "archive" }, "one", "two")).toEqual([null]);
+    // Again, as after a lost answer.
+    expect(await change({ place: "archive" }, "one", "two")).toEqual([null]);
+    const folders = await look((c) => c.list());
+    const trash = async () => (await look((c) => c.list())).find((f) => f.specialUse === "\\Trash" || f.path === "Trash")!.path;
+    const archive = (folders.find((f) => f.specialUse === "\\All") ?? folders.find((f) => f.specialUse === "\\Archive") ?? folders.find((f) => /archive/i.test(f.path)))!.path;
+    const where = async (n: string) => ({ inbox: (await find("INBOX", id(n))).length, archive: (await find(archive, id(n))).length, trash: (await find(await trash().catch(() => "INBOX"), id(n))).length });
+    expect(await flags("INBOX", "one")).toEqual([]);
+    expect(await flags(archive, "one")).toHaveLength(1);
+    expect(await change({ place: "trash" }, "one", "two", "never-there")).toEqual([null]);
+    expect(await where("two")).toEqual({ inbox: 0, archive: 0, trash: 1 });
+    // Filing it otherwise leaves the trash alone, unless it was restored.
+    expect(await change({ place: "inbox" }, "one", "two")).toEqual([null]);
+    expect(await where("two")).toMatchObject({ inbox: 0, trash: 1 });
+    expect(await change({ place: "inbox", restored: true }, "one", "two")).toEqual([null]);
+    expect(await where("two")).toMatchObject({ inbox: 1, trash: 0 });
+    // One whose ID only starts the same, and one marked as deleted, are where they were.
+    expect(await where("one-more")).toMatchObject({ inbox: 1, trash: 0 });
+    expect(await where("marked")).toMatchObject({ inbox: 1 });
+  });
+
+  it("notices what changes in every folder, and only that", async () => {
+    const folders = new Map<string, FolderState>();
+    const copies = new Map<string, Map<number, FolderCopy>>();
+    let news = 0;
+    const whole: string[] = [];
+    let want: string | null = null;
+    const watch = async () => {
+      news = 0;
+      await transport.look(config, { password }, {
+        since: new Date(Date.now() - 2 * 86_400_000),
+        folders: [...folders.values()],
+        known: async (place) => [...copies.get(place)!.keys()],
+        async found(place, n) {
+          if (!n) return void (folders.delete(place), copies.delete(place));
+          news++;
+          folders.set(place, n.state);
+          const c = n.fresh ? new Map<number, FolderCopy>() : copies.get(place)!;
+          copies.set(place, c);
+          for (const uid of n.gone) c.delete(uid);
+          for (const x of n.added) c.set(x.uid, x);
+          for (const x of n.changed) Object.assign(c.get(x.uid)!, x);
+        },
+        wanted: async () => [...copies].map(([place, c]) => ({ place: place as FolderState["place"], uids: [...c.values()].filter((x) => x.messageId === want).map((x) => x.uid) })),
+        each: async (_p, m) => void whole.push(m.source!.toString()),
+      });
+    };
+    // Gmail's archive is All Mail, which has what's in the inbox too.
+    const everything = await look(async (c) => c.capabilities.has("X-GM-EXT-1"));
+    const twice = (place: string, n: string) => everything && place === "archive" && [...(copies.get("inbox")?.values() ?? [])].some((x) => x.messageId === id(n));
+    const seenAs = (n: string) => [...copies].filter(([place]) => !twice(place, n)).flatMap(([place, c]) => [...c.values()].filter((x) => x.messageId === id(n)).map((x) => `${place}${x.seen ? " seen" : ""}${x.flagged ? " flagged" : ""}`)).sort();
+    const put = (n: string) => look((c) => c.append("INBOX", `From: x@example.org\r\nSubject: ${n}\r\nMessage-ID: ${id(n)}\r\n\r\nHello\r\n`));
+    const change = (x: object, n: string) => transport.change(config, { password }, [{ ids: [id(n)], ...x }]);
+    await put("w1");
+    await put("w2");
+    await watch();
+    expect([seenAs("w1"), seenAs("w2")]).toEqual([["inbox"], ["inbox"]]);
+    await watch();
+    await put("w3");
+    await change({ seen: true, flagged: true }, "w1");
+    want = id("w3");
+    await watch();
+    expect([seenAs("w1"), seenAs("w2"), seenAs("w3")]).toEqual([["inbox seen flagged"], ["inbox"], ["inbox"]]);
+    expect(whole).toEqual([expect.stringContaining("Subject: w3")]);
+    want = null;
+    await change({ place: "archive" }, "w1");
+    await change({ place: "trash" }, "w2");
+    await watch();
+    expect([seenAs("w1"), seenAs("w2"), seenAs("w3")]).toEqual([["archive seen flagged"], ["trash"], ["inbox"]]);
+    await change({ place: "inbox", restored: true }, "w2");
+    await watch();
+    expect(seenAs("w2")).toEqual(["inbox"]);
+    // Every message out of a folder.
+    for (const n of ["w1", "w2", "w3"]) await change({ place: "trash" }, n);
+    await watch();
+    expect([seenAs("w1"), seenAs("w2"), seenAs("w3")]).toEqual([["trash seen flagged"], ["trash"], ["trash"]]);
+    if ([...folders.values()].every((f) => f.key)) {
+      await watch();
+      expect(news, "nothing new in a folder where nothing happened").toBe(0);
+    }
   });
 
   it("says so when the password is wrong", async () => {

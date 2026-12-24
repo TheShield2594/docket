@@ -155,6 +155,34 @@
       "when": 1798079481500,
       "tag": "0021_assistant_own",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1798081582079,
+      "tag": "0022_mail_drafts",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1798082212743,
+      "tag": "0023_mail_changes",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1798083316553,
+      "tag": "0024_mail_in_step",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1798083998949,
+      "tag": "0025_mail_labels_snooze",
+      "breakpoints": true
     }
   ]
 }

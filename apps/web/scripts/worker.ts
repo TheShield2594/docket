@@ -1,5 +1,7 @@
 /**
  * Keeps mail moving: checks connected mailboxes and sends what's in the outbox.
+ * Puts snoozed mail back in the inbox when it's due.
+ * Files mail in people's accounts as they did here, for mailboxes set to do that.
  * Puts people out of calls they may no longer be in, and notices when a call is over.
  * Keeps events in step with people's connected calendars.
  * Sends receipts and news about form responses, if the platform sends mail.
@@ -82,6 +84,9 @@ await Promise.all([
     nextCheck = Date.now() + 60_000;
     await team.mail.receiveAll();
   }),
+  keep("Snoozed mail", () => team.mail.wake()),
+  // Apart from checking and sending, so a slow account holds up neither.
+  keep("Changes to mail accounts", () => team.mail.pushChanges()),
   ...(docketMail ? [keep("Docket mail", () => docketMail.deliver()), keep("Docket summaries", () => docketMail.summarise(), 60_000), keep("Tidying Docket mail", () => docketMail.tidy(), 3_600_000)] : []),
   ...(team.notices.offered.push ? [keep("Notifications", () => team.notices.push(), 2_000)] : []),
   ...(team.notices.offered.digest ? [keep("Daily emails", () => team.notices.sendDigests(), 60_000)] : []),

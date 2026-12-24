@@ -29,7 +29,7 @@ const common = [
 
 const config: NextConfig = {
   transpilePackages: ["@platform/docket", "@platform/core", "@platform/auth", "@platform/billing", "@platform/storage", "@platform/db", "@platform/mail", "@platform/team"],
-  serverExternalPackages: ["pg", "imapflow", "nodemailer", "mailparser", "html-to-text", "yjs", "web-push"],
+  serverExternalPackages: ["pg", "imapflow", "nodemailer", "mailparser", "html-to-text", "sanitize-html", "yjs", "web-push"],
   poweredByHeader: false,
   async headers() {
     return [

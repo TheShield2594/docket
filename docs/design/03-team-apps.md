@@ -2,9 +2,7 @@
 
 Inbox, mail, tasks, notes, canvases, files, databases, chat, calls, calendar, contacts and an
 optional assistant, in one package
-(`@platform/team`) beside Docket. The idea of one linked workspace comes from
-[Macro](https://github.com/macro-inc/macro). Macro is AGPL-3.0, so only ideas were
-taken: no code, text or assets.
+(`@platform/team`) beside Docket.
 
 ## How it fits together
 
@@ -86,8 +84,15 @@ stopping sharing ends that at once. Each page says who can see it.
   server has [registered an app](../mail-sign-in.md). Others use a password.
 - Passwords and sign-in tokens are encrypted with `MAIL_SECRET` (AES-256-GCM, tied to the mailbox).
   Unencrypted connections and invalid certificates are refused.
-- Messages are shown as text only, so remote images and tracking pixels never load.
-- Reading and archiving here change nothing in the mail account.
+- Messages show as their sender laid them out, or as text. The layout is cleaned, and shown in
+  a frame where nothing can run. Images from elsewhere, tracking pixels included, only load
+  when someone asks for them.
+- Labels belong to a person, for their own mailboxes, or to the workspace, for shared ones.
+  Snoozed mail leaves the inbox and comes back unread, or as soon as someone answers. Both
+  stay here: the mail account doesn't get them.
+- A mailbox can be kept in step with its account: reading, flagging, archiving and deleting,
+  both ways, and mail sent or filed elsewhere. It's off until someone turns it on. Nothing is
+  ever deleted for good from here, though the provider empties its trash when it likes.
 - Files are attached by choosing or dropping them, up to 25 MB in a message. Until
   the message is sent off, only the person who added a file can open it, and files never sent
   off are removed after a day. If sending fails, they stay with the message for trying again.

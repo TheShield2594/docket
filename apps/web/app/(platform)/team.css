@@ -66,8 +66,10 @@ a.row__main:focus-visible::after { outline: 2px solid var(--text); outline-offse
 .row__line strong { font-weight: 500; }
 .row--unread .row__line, .row--unread .row__from, .row--unread .row__line strong { font-weight: 600; }
 .row__sub, .row__snip { color: var(--faint); font-size: 14px; font-weight: 400; }
-.row__main--mail { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 16px; align-items: baseline; }
+.row__main--mail { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 0 16px; align-items: baseline; }
 .row__from { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row__tags { grid-column: -2 / -1; display: flex; flex-wrap: wrap; gap: 0 12px; margin-top: 2px; }
+.row__tags > .kind { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .row time, .row__due { font-family: var(--mono); font-size: 12px; white-space: nowrap; }
 .row__who { width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dot { width: 8px; height: 8px; flex: none; border-radius: 50%; }
@@ -301,6 +303,17 @@ details[open] > summary > .mails__peek { visibility: hidden; }
 .mails time { margin-left: auto; font-family: var(--mono); font-size: 12px; color: var(--muted); }
 .mails__to { margin: 0 0 16px; font-size: 13px; color: var(--faint); overflow-wrap: anywhere; }
 .mails__body { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 72ch; margin-bottom: 20px; }
+.mails__find input { width: 220px; }
+.mails__frame { display: block; width: 100%; margin: 0 0 12px; border: 0; border-radius: 2px; background: #fff; }
+.page--narrow > section + section { margin-top: 40px; }
+.several { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; min-height: 52px; padding: 4px 10px; border-bottom: 1px solid var(--hair); }
+.several__all, .row__pick { display: inline-flex; align-items: center; gap: 10px; min-height: 40px; color: var(--muted); font-size: 14px; cursor: pointer; }
+.several__acts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.several__acts select { width: auto; min-height: 36px; padding: 0 8px; font-size: 14px; }
+.row > .row__pick { position: relative; z-index: 1; }
+.block > .inline + .quick { margin-top: 12px; }
+.tick[aria-pressed="true"] { border-color: var(--text); background: var(--text); color: var(--bg); }
+.mails__act { margin: 0 0 16px; }
 .mails__quote { color: var(--muted); font-size: 14px; margin-bottom: 16px; }
 .mails__quote summary { cursor: pointer; margin-bottom: 8px; }
 .files { list-style: none; margin: 0 0 16px; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
