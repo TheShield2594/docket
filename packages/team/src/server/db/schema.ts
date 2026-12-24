@@ -682,6 +682,8 @@ export interface RemoteEvent extends EventFields {
   locked: boolean;
   /** Changing the details from here would lose something, such as the link to join. */
   keepBody: boolean;
+  /** It doesn't take its owner's time: it's shown as free there, or they've declined it. */
+  free?: boolean | undefined;
   /** Its page in that calendar. */
   url: string | null;
   /** Google's name for this version, so a change made there meanwhile isn't overwritten. */

@@ -565,8 +565,11 @@ export function createEvents(core: Core, mail: Invitations) {
         const theirs = tx.select({ id: calendars.id }).from(calendars).where(eq(calendars.ownerId, who));
         const which = and(eq(events.workspaceId, workspaceId), or(eq(events.ownerId, who), sql`${events.attendees} @> ${JSON.stringify([who])}::jsonb`, inArray(events.calendarId, theirs)));
         // A repeating event someone was added to, or taken off, for one time: that time has its own row, and `spread` leaves it out of the rest.
-        for (const e of await spread(tx, which, new Date(from.getTime() - DAY), new Date(to.getTime() + DAY)))
+        for (const e of await spread(tx, which, new Date(from.getTime() - DAY), new Date(to.getTime() + DAY))) {
+          // What their own calendar says is free, or was declined there. Others in it may still be going.
+          if (e.remote?.free && e.createdBy === who) continue;
           out.get(who)!.push(e.allDay ? { start: fromWallClock(e.startsAt.getTime(), zoneOf(who)), end: fromWallClock(e.endsAt.getTime(), zoneOf(who)) } : { start: e.startsAt.getTime(), end: e.endsAt.getTime() });
+        }
       }
       return out;
     },

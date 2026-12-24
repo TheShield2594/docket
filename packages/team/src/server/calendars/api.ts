@@ -72,7 +72,7 @@ const fromHtml = (s: string) => convert(s.slice(0, 500_000), { wordwrap: false, 
 const webUrl = (s: string) => (/^https:\/\//.test(s) ? s : null);
 
 /** Null for an event with no usable time. */
-function shape(e: { title: string; body: string; location: string; start: number; end: number; allDay: boolean; locked: boolean; keepBody: boolean; url: string; etag?: string }): RemoteEvent | null {
+function shape(e: { title: string; body: string; location: string; start: number; end: number; allDay: boolean; locked: boolean; keepBody: boolean; free: boolean; url: string; etag?: string }): RemoteEvent | null {
   if (!Number.isFinite(e.start) || !Number.isFinite(e.end)) return null;
   const body = clean(e.body);
   const day = (n: number) => Math.round(n / DAY) * DAY;
@@ -88,6 +88,7 @@ function shape(e: { title: string; body: string; location: string; start: number
     allDay: e.allDay,
     locked: e.locked,
     keepBody: e.keepBody || body.length > LIMITS.body,
+    free: e.free,
     url: webUrl(e.url),
     ...(e.etag ? { etag: e.etag } : {}),
   };
@@ -160,6 +161,7 @@ function google(send: typeof fetch): CalendarApi {
         allDay,
         locked: e.locked === true || ["focusTime", "outOfOffice", "fromGmail"].includes(str(e.eventType)) || (e.organizer !== undefined && organiser.self !== true && e.guestsCanModify !== true),
         keepBody: false,
+        free: e.transparency === "transparent" || list(e.attendees).some((a) => a.self === true && a.responseStatus === "declined"),
         url: str(e.htmlLink),
         etag: str(e.etag),
       }),
@@ -242,6 +244,7 @@ function microsoft(send: typeof fetch): CalendarApi {
         locked: e.isOrganizer === false,
         // The link to join lives in the details, and goes if they're replaced.
         keepBody: e.isOnlineMeeting === true,
+        free: ["free", "workingElsewhere"].includes(str(e.showAs)) || obj(e.responseStatus).response === "declined",
         url: str(e.webLink),
       }),
     };
@@ -283,8 +286,8 @@ function microsoft(send: typeof fetch): CalendarApi {
         const id = str(e.seriesMasterId);
         if (e.subject !== undefined || e["@removed"] || !id) return e;
         if (!series.has(id)) series.set(id, await call(token, "GET", at(id)).catch((x: unknown) => (gone(x) ? {} : Promise.reject(x))));
-        const { subject, body, location, isAllDay, isOrganizer, isOnlineMeeting, webLink, isCancelled } = series.get(id)!;
-        return { subject, body, location, isAllDay, isOrganizer, isOnlineMeeting, webLink, isCancelled, ...e };
+        const { subject, body, location, isAllDay, isOrganizer, isOnlineMeeting, webLink, isCancelled, showAs, responseStatus } = series.get(id)!;
+        return { subject, body, location, isAllDay, isOrganizer, isOnlineMeeting, webLink, isCancelled, showAs, responseStatus, ...e };
       };
       for (;;) {
         const got = await call(token, "GET", url, undefined, { Prefer: `${PREFER}, odata.maxpagesize=100` });

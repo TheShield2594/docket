@@ -192,6 +192,26 @@ describe.skipIf(!h).each(["google", "microsoft"] as const)("a connected %s calen
     expect((await status()).lastSyncAt).not.toBeNull();
   });
 
+  it("leaves time open for what's shown as free, or declined", async () => {
+    const [free, declined, going] =
+      provider === "google"
+        ? [{ transparency: "transparent" }, { attendees: [{ self: true, responseStatus: "declined" }] }, { attendees: [{ self: true, responseStatus: "accepted" }, { responseStatus: "declined" }] }]
+        : [{ showAs: "free" }, { showAs: "tentative", responseStatus: { response: "declined" } }, { showAs: "busy", responseStatus: { response: "accepted" } }];
+    const all = [put({ title: "Reminder", start: soon(20, 9), extra: free }), put({ title: "Not for me", start: soon(20, 10), extra: declined }), put({ title: "Going", start: soon(20, 11), extra: going })];
+    await sync();
+    const box = await team.mail.addMailbox(maria, { name: "Work", address: `${provider}@firm.test`, shared: false, server: { user: "u", password: "p", imap: { host: "mail.firm.test", port: 993, secure: true }, smtp: { host: "mail.firm.test", port: 465, secure: true } } });
+    await team.bookings.setAvailability(maria, { tz: "UTC", hours: Array.from({ length: 7 }, () => [[540, 780]] as [number, number][]), bufferBefore: 0, bufferAfter: 0, noticeHours: 0 });
+    const page = await team.bookings.savePage(maria, null, { title: "Call", slug: `free-${provider}`, mode: "one", durations: [60], daysAhead: 60, tz: "UTC", mailboxId: box });
+    const open = async () => (await team.bookings.openTimes(page.slug, { minutes: 60, from: soon(20).slice(0, 10), days: 1 })).map((d) => d.toISOString().slice(11, 16));
+    expect(await open()).toEqual(["09:00", "09:30", "10:00", "12:00"]);
+    touch(all[0]!, { extra: {} });
+    await sync();
+    expect(await open()).toEqual(["10:00", "12:00"]);
+    for (const e of all) touch(e, { deleted: true });
+    await team.bookings.removePage(maria, page.id);
+    await sync();
+  });
+
   it("shows a change made on either side on the other", async () => {
     const theirs = remote("Dentist")[0]!;
     touch(theirs, { title: "Dentist (moved)", start: soon(3), end: soon(3, 11) });

@@ -183,6 +183,13 @@
       "when": 1798083998949,
       "tag": "0025_mail_labels_snooze",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1798128037108,
+      "tag": "0026_calendar_free",
+      "breakpoints": true
     }
   ]
 }

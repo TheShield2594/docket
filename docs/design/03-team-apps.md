@@ -137,7 +137,8 @@ is with one person, with whoever of several is free (who has had the fewest late
 or with all of them at once.
 
 - **What's busy:** events they're in, events only they can see, and everything from their
-  connected calendars, as of the last sync. An all-day event takes the whole day.
+  connected calendars, as of the last sync. An all-day event takes the whole day. What Google or
+  Outlook shows as free, and meetings declined there, leave the time open.
 - **What the page says:** which times are open, its own title, introduction and place, and who
   it's with unless people take turns. Never what makes a time unavailable, or that anything does.
 - A time is checked again when it's booked, and bookings for one person wait for each other, so
