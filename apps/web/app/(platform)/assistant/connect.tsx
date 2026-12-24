@@ -18,7 +18,7 @@ export function Connect({ email }: { email: string | undefined }) {
   return (
     <section className="connect" aria-labelledby="connect-h">
       <h2 id="connect-h">Connect your ChatGPT account</h2>
-      <p>The assistant here uses each person&apos;s own ChatGPT plan. Yours is only used for your questions, and nobody else here can use it. Your ChatGPT conversations aren&apos;t shared.</p>
+      <p>You chose to use your own ChatGPT plan. It&apos;s only used for your questions, and nobody else here can use it. Your ChatGPT conversations aren&apos;t shared.</p>
       {url ? (
         <ActionForm action={finishConnect} className="fields">
           <ol>

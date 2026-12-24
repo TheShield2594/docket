@@ -20,14 +20,17 @@ export default async function AssistantPage({ searchParams }: { searchParams: Pr
     <div className="page page--narrow">
       <header className="bar">
         <h1>Assistant</h1>
-        {isAdmin && (
-          <Link href="/assistant/settings" className="push">
-            Settings
-          </Link>
-        )}
+        <nav className="push inline" aria-label="Assistant">
+          {status.enabled && status.perPerson && <Link href="/assistant/own">Your provider</Link>}
+          {isAdmin && <Link href="/assistant/settings">Settings</Link>}
+        </nav>
       </header>
       <Flash error={(await searchParams).untold && "Disconnected here, but OpenAI couldn't be told. Disconnect Docket in ChatGPT's settings too."} />
-      {status.enabled && status.personal && !status.account?.connected ? (
+      {status.enabled && !status.chosen ? (
+        <p>
+          Everyone here uses the assistant with their own key or plan. <Link href="/assistant/own">Choose your provider</Link> to start.
+        </p>
+      ) : status.enabled && status.connect ? (
         <Connect email={status.account?.email} />
       ) : status.enabled ? (
         <>

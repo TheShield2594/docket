@@ -148,6 +148,13 @@
       "when": 1798079473240,
       "tag": "0020_assistant_accounts",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1798079481500,
+      "tag": "0021_assistant_own",
+      "breakpoints": true
     }
   ]
 }

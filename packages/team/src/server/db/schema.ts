@@ -5,7 +5,7 @@
  * After changing this file: `pnpm --filter @platform/team db:generate`, and
  * commit the SQL. Never edit a migration that has been released.
  */
-import { PROVIDERS } from "@platform/llm/model";
+import { PROVIDERS, type Provider } from "@platform/llm/model";
 import { sql, type SQL } from "drizzle-orm";
 import { boolean, check, customType, date, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, type AnyPgColumn } from "drizzle-orm/pg-core";
 import type { PullChecks, PullState } from "../../model";
@@ -892,9 +892,12 @@ export const mutes = pgTable(
 export const assistantSettings = pgTable("team_assistant", {
   workspaceId: workspace().primaryKey(),
   enabled: boolean("enabled").notNull().default(false),
-  provider: text("provider", { enum: PROVIDERS }).notNull(),
+  /** The one for everyone. Null when each person uses their own. */
+  provider: text("provider", { enum: PROVIDERS }),
   baseUrl: text("base_url"),
   model: text("model").notNull(),
+  /** The providers people may use, when each uses their own key or plan. */
+  people: jsonb("people").$type<Provider[]>().notNull().default([]),
   /** The provider's key, sealed. */
   secret: text("secret"),
   excludeMail: boolean("exclude_mail").notNull().default(true),
@@ -904,8 +907,23 @@ export const assistantSettings = pgTable("team_assistant", {
   updatedAt: at("updated_at").notNull().defaultNow(),
 });
 
+/** The provider a person uses for their own questions, when each person uses their own. */
+export const assistantOwn = pgTable(
+  "team_assistant_own",
+  {
+    workspaceId: workspace(),
+    userId: text("user_id").notNull(),
+    provider: text("provider", { enum: PROVIDERS }).notNull(),
+    model: text("model").notNull(),
+    /** Their key, sealed. Null for ChatGPT, whose sign-in is kept with the account. */
+    secret: text("secret"),
+    updatedAt: at("updated_at").notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.workspaceId, t.userId] })],
+);
+
 /**
- * A person's own ChatGPT account, for when the assistant uses people's own plans.
+ * A person's own ChatGPT account, for when they use its plan for their questions.
  * Kept without its sign-in after disconnecting, as OpenAI wants the same registration used again.
  */
 export const assistantAccounts = pgTable(

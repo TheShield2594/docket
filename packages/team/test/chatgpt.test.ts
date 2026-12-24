@@ -18,7 +18,7 @@ const h = (await setup(undefined, undefined, undefined, undefined, (c) => (made.
 describe.skipIf(!h)("people's own ChatGPT plans", () => {
   afterAll(() => h?.drop());
   const { team, db, maria, james } = h ?? ({} as Setup);
-  const settings = { enabled: true, provider: "chatgpt" as const, baseUrl: "", model: "gpt", excludeMail: true, excludePrivate: true, excludeResponses: true };
+  const settings = { enabled: true, provider: null, baseUrl: "", model: "", people: ["chatgpt" as const], excludeMail: true, excludePrivate: true, excludeResponses: true };
   const PLAN = "openid email offline_access chatgpt.tokens.use.direct";
   beforeEach(async () => {
     asked = [];
@@ -26,6 +26,7 @@ describe.skipIf(!h)("people's own ChatGPT plans", () => {
     made = [];
     await db.delete(tables.assistantAccounts);
     await team.assistant.save(maria, settings);
+    for (const s of [maria, james]) await team.assistant.saveOwn(s, { provider: "chatgpt", model: "gpt" });
   });
 
   const token = (p: URLSearchParams, over: object = {}, claims: object = {}, n = 1) => {
@@ -53,8 +54,8 @@ describe.skipIf(!h)("people's own ChatGPT plans", () => {
     expect(asked[0]!.fields).toMatchObject({ grant_type: "authorization_code", client_id: "oaiapp_1", redirect_uri: p.get("redirect_uri") });
     expect(await ask()).toMatchObject({ status: "done", sentTo: "gpt, from OpenAI, using your own ChatGPT plan" });
     expect(made[0]).toMatchObject({ provider: "chatgpt", apiKey: "access1" });
-    expect(await team.assistant.status(maria)).toMatchObject({ personal: true, account: { email: "maria@chat.test", connected: true } });
-    expect(await team.assistant.status(james)).toMatchObject({ personal: true, account: null });
+    expect(await team.assistant.status(maria)).toMatchObject({ perPerson: true, connect: false, account: { email: "maria@chat.test", connected: true } });
+    expect(await team.assistant.status(james)).toMatchObject({ perPerson: true, connect: true, account: null });
     await expect(team.assistant.ask(james, "Hello")).rejects.toThrow("Connect your ChatGPT account");
     expect(JSON.stringify(await db.select().from(tables.assistantAccounts))).not.toMatch(/access1|refresh1/);
   });

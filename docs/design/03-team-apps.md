@@ -197,15 +197,25 @@ without one. Why LiveKit, how to run it, and which ports and how much bandwidth 
 ## The assistant
 
 It answers questions from what's in the workspace, and drafts tasks, notes, chat messages
-and replies to mail. It's off until an admin turns it on and chooses a provider:
+and replies to mail. It's off until an admin turns it on and chooses one of:
+
+- **One for everyone:** one provider, with one key or subscription that everyone shares.
+- **Each person uses their own:** each person chooses from the providers an admin allows, and
+  adds their own key or plan. It's used only for their questions, and nobody else, admins
+  included, can see it. An admin decides which are allowed because what's looked up for a
+  question goes there. What's never sent applies here too. Nobody can use an address of their
+  own choosing, as the server would send to it from inside its network.
+
+There's no mixing: with one for everyone, people's own keys aren't used, and without a key of
+their own nobody falls back on someone else's.
 
 | Provider | Paid for by |
 |---|---|
-| Anthropic, OpenAI, OpenRouter, OpenCode Zen, Google, Mistral, Groq, DeepSeek, xAI, Moonshot, Z.ai, Vercel AI Gateway | The workspace's API key |
+| Anthropic, OpenAI, OpenRouter, OpenCode Zen, Google, Mistral, Groq, DeepSeek, xAI, Moonshot, Z.ai, Vercel AI Gateway | An API key |
 | OpenCode Go | The Go subscription of the OpenCode workspace the key is from |
 | Ollama Cloud, MiniMax | A subscription or pay as you go, whichever the key is for |
-| ChatGPT | Each person's own ChatGPT plan |
-| Any server with the OpenAI chat API, including ones you run yourself | Up to you |
+| ChatGPT | Each person's own ChatGPT plan. Can't be shared |
+| Any server with the OpenAI chat API, including ones you run yourself | Up to you. Only as the one for everyone |
 
 The list is `PROVIDER` in `packages/llm/src/model.ts`. The model has to be able to use tools.
 
@@ -218,7 +228,8 @@ The list is `PROVIDER` in `packages/llm/src/model.ts`. The model has to be able 
   and doesn't say where a server shared by a team falls.
 - **OpenCode Go** is meant for coding agents and similar traffic, which OpenCode watches for.
   Zen has no such condition.
-- **Ollama's** Pro and Max plans are for one person. Its Team plan is for sharing.
+- **Ollama's** Pro and Max plans are for one person. Its Team plan is for
+  sharing. The others suit people using their own.
 - **Z.ai's GLM Coding Plan can't be used**: Z.ai
   [limits it](https://docs.z.ai/devpack/faq) to tools it has approved. **Kimi Code** is
   offered for development tools, which this isn't. Both need a standard API key here.

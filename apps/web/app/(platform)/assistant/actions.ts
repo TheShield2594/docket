@@ -73,15 +73,26 @@ export async function disconnect() {
   redirect("/assistant?untold=1");
 }
 
+export async function saveOwn(data: FormData) {
+  const result = await attempt((s) => team().assistant.saveOwn(s, { provider: text(data, "provider") as Provider, model: text(data, "model"), key: text(data, "key") }));
+  if (result.error) return result;
+  redirect("/assistant");
+}
+
+export async function forgetOwn() {
+  return attempt((s) => team().assistant.saveOwn(s, { provider: null, model: "" }));
+}
+
 export async function saveSettings(data: FormData) {
   const on = (key: string) => data.get(key) === "on";
   const result = await attempt((s) =>
     team().assistant.save(s, {
       enabled: on("enabled"),
-      provider: text(data, "provider") as Provider,
+      provider: data.get("who") === "each" ? null : (text(data, "provider") as Provider),
       baseUrl: text(data, "baseUrl"),
       model: text(data, "model"),
       key: text(data, "key"),
+      people: data.getAll("people") as Provider[],
       excludeMail: on("excludeMail"),
       excludePrivate: on("excludePrivate"),
       excludeResponses: on("excludeResponses"),

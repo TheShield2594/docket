@@ -38,6 +38,10 @@ export const PROVIDER: Record<Provider, ProviderInfo> = {
   vercel: { name: "Vercel AI Gateway", api: "chat", url: "https://ai-gateway.vercel.sh/v1", key: "required", model: "anthropic/claude-sonnet-5.6", keys: "https://vercel.com/docs/ai-gateway" },
   compatible: { name: "Your own server", api: "chat", key: "optional", model: "" },
 };
+/** What a workspace can share: anything that isn't one person's own plan. */
+export const SHAREABLE = PROVIDERS.filter((p) => PROVIDER[p].key !== "personal");
+/** What a person can bring. Not an address of their choosing: the server would send whatever they can see to it, from inside its own network. */
+export const OWNABLE = PROVIDERS.filter((p) => PROVIDER[p].url !== undefined);
 
 export interface ModelConfig {
   provider: Provider;
