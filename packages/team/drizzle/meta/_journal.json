@@ -141,6 +141,13 @@
       "when": 1798077846841,
       "tag": "0019_companies_notices",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1798079473240,
+      "tag": "0020_assistant_accounts",
+      "breakpoints": true
     }
   ]
 }

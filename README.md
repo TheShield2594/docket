@@ -99,7 +99,7 @@ pnpm --filter web worker
 ```
 
 Set `MAIL_SECRET` before connecting a mailbox, and keep it: saved mail passwords
-can't be read without it, and neither can the assistant's API key or the GitHub token. To let people connect Google and Microsoft mailboxes by
+can't be read without it, and neither can the assistant's API key, people's ChatGPT sign-ins or the GitHub token. To let people connect Google and Microsoft mailboxes by
 signing in there, see [docs/mail-sign-in.md](docs/mail-sign-in.md). Settings and limits for each
 mail provider are in [docs/mail-providers.md](docs/mail-providers.md). For receipts and other mail
 about forms, see [docs/platform-mail.md](docs/platform-mail.md). For notifications while

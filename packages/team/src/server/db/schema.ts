@@ -904,6 +904,28 @@ export const assistantSettings = pgTable("team_assistant", {
   updatedAt: at("updated_at").notNull().defaultNow(),
 });
 
+/**
+ * A person's own ChatGPT account, for when the assistant uses people's own plans.
+ * Kept without its sign-in after disconnecting, as OpenAI wants the same registration used again.
+ */
+export const assistantAccounts = pgTable(
+  "team_assistant_accounts",
+  {
+    workspaceId: workspace(),
+    userId: text("user_id").notNull(),
+    /** What OpenAI calls this platform for this account. */
+    clientId: text("client_id").notNull(),
+    /** What OpenAI calls this server. The same for everyone on it. */
+    hostId: text("host_id").notNull(),
+    subject: text("subject").notNull(),
+    email: text("email").notNull(),
+    /** Its tokens, sealed. Null when signed out. */
+    secret: text("secret"),
+    expiresAt: at("expires_at"),
+  },
+  (t) => [primaryKey({ columns: [t.workspaceId, t.userId] })],
+);
+
 /** A question to the assistant. Only the person who asked sees it. Deleted after a while. */
 export const assistantRuns = pgTable(
   "team_assistant_runs",

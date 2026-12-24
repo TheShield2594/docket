@@ -1,13 +1,32 @@
 "use client";
 
+import { PROVIDER, PROVIDERS } from "@platform/llm/model";
 import type { AssistantSettings } from "@platform/team/server";
 import { useState } from "react";
 import { ActionForm } from "@/components/forms";
 import { saveSettings } from "../actions";
 
+type Notes = Partial<Record<AssistantSettings["provider"], string>>;
+const LABEL: Notes = {
+  anthropic: "Anthropic (Claude)",
+  openai: "OpenAI (API key)",
+  chatgpt: "ChatGPT (each person's own plan)",
+  "opencode-go": "OpenCode Go (subscription)",
+  google: "Google (Gemini)",
+  xai: "xAI (Grok)",
+  compatible: "Your own server, or another with the OpenAI chat API",
+};
+const NOTE: Notes = {
+  chatgpt: "Each person connects their own ChatGPT account on the Assistant page, and their questions use their own plan. OpenAI offers this for open-source apps and ones you run yourself. For a paid or hosted service, it asks you to apply first.",
+  openrouter: "OpenRouter passes what's sent on to whoever runs the model you choose.",
+  opencode: "Paid for as it's used. OpenCode passes what's sent on to whoever runs the model you choose. Its free models can't be used here.",
+  "opencode-go": "Uses your OpenCode workspace's Go subscription. OpenCode means Go for coding agents and similar traffic, and watches for other use, so check that yours fits. If in doubt, use Zen.",
+};
+
 export function Settings({ settings: s }: { settings: AssistantSettings }) {
   const [provider, setProvider] = useState(s.provider);
-  const hosted = provider === "anthropic";
+  const { key, keys, model, url } = PROVIDER[provider];
+  const saved = s.hasKey && provider === s.provider;
   return (
     <ActionForm action={saveSettings} className="fields">
       <label className="check">
@@ -17,11 +36,15 @@ export function Settings({ settings: s }: { settings: AssistantSettings }) {
       <label>
         Provider
         <select name="provider" value={provider} onChange={(e) => setProvider(e.target.value as AssistantSettings["provider"])}>
-          <option value="anthropic">Anthropic (Claude)</option>
-          <option value="compatible">Your own server, or another with the OpenAI chat API</option>
+          {PROVIDERS.map((p) => (
+            <option key={p} value={p}>
+              {LABEL[p] ?? PROVIDER[p].name}
+            </option>
+          ))}
         </select>
       </label>
-      {!hosted && (
+      {NOTE[provider] && <p className="note">{NOTE[provider]}</p>}
+      {!url && (
         <label>
           Address
           <input name="baseUrl" type="url" defaultValue={s.baseUrl} required placeholder="http://localhost:11434/v1" autoComplete="off" />
@@ -29,14 +52,28 @@ export function Settings({ settings: s }: { settings: AssistantSettings }) {
       )}
       <label>
         Model
-        <input name="model" key={provider} defaultValue={provider === s.provider ? s.model : hosted ? "claude-opus-5-6" : ""} required autoComplete="off" spellCheck={false} />
+        <input name="model" key={provider} defaultValue={provider === s.provider ? s.model : model} required autoComplete="off" spellCheck={false} />
       </label>
-      {hosted && <p className="note">Claude Opus 5.6 needs an Anthropic account that keeps data for 30 days. If a Claude model declines a question, Anthropic may answer it with another of its models.</p>}
-      <label>
-        API key
-        <input name="key" type="password" autoComplete="off" required={hosted && !(s.hasKey && s.provider === "anthropic")} placeholder={s.hasKey && provider === s.provider ? "Saved. Leave empty to keep it." : ""} />
-      </label>
-      <p className="note">Kept encrypted. It&apos;s forgotten if you change the provider or address.{!hosted && " Leave it empty if your server doesn't use one."}</p>
+      {provider === "anthropic" && <p className="note">Claude Opus 5.6 needs an Anthropic account that keeps data for 30 days. If a Claude model declines a question, Anthropic may answer it with another of its models.</p>}
+      {key !== "personal" && (
+        <>
+          <label>
+            API key
+            <input name="key" type="password" autoComplete="off" required={key === "required" && !saved} placeholder={saved ? "Saved. Leave empty to keep it." : ""} />
+          </label>
+          <p className="note">
+            {keys && (
+              <>
+                <a href={keys} target="_blank" rel="noopener noreferrer">
+                  Get a key from {PROVIDER[provider].name}
+                </a>
+                .{" "}
+              </>
+            )}
+            Kept encrypted. It&apos;s forgotten if you change the provider or address.{key === "optional" && " Leave it empty if your server doesn't use one."}
+          </p>
+        </>
+      )}
       <fieldset>
         <legend>Never send the provider</legend>
         <label className="check">

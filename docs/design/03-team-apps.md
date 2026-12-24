@@ -197,8 +197,29 @@ without one. Why LiveKit, how to run it, and which ports and how much bandwidth 
 ## The assistant
 
 It answers questions from what's in the workspace, and drafts tasks, notes, chat messages
-and replies to mail. It's off until an admin turns it on and chooses a provider: Anthropic,
-or any server with the OpenAI chat API, which includes ones you run yourself.
+and replies to mail. It's off until an admin turns it on and chooses a provider:
+
+| Provider | Paid for by |
+|---|---|
+| Anthropic, OpenAI, OpenRouter, OpenCode Zen, Google, Mistral, Groq, DeepSeek, xAI | The workspace's API key |
+| OpenCode Go | The Go subscription of the OpenCode workspace the key is from |
+| ChatGPT | Each person's own ChatGPT plan |
+| Any server with the OpenAI chat API, including ones you run yourself | Up to you |
+
+The list is `PROVIDER` in `packages/llm/src/model.ts`. The model has to be able to use tools.
+
+- **ChatGPT plans** use OpenAI's
+  [sign-in for apps people run themselves](https://developers.openai.com/siwc/token-sharing-open-source).
+  Each person connects their own account on the Assistant page, and it only answers their
+  questions. OpenAI sends people back to `127.0.0.1`, which this server isn't, so they paste
+  the address they end up at. Tokens are encrypted with `MAIL_SECRET`. OpenAI offers this for
+  open-source and locally hosted apps. It asks paid and remotely hosted ones to apply first,
+  and doesn't say where a server shared by a team falls.
+- **OpenCode Go** is meant for coding agents and similar traffic, which OpenCode watches for.
+  Zen has no such condition.
+- **Claude plans (Pro, Max) can't be used.** Anthropic
+  [doesn't permit](https://code.claude.com/docs/en/legal-and-compliance) other apps to
+  offer Claude sign-in or use those plans for people. Claude needs an API key.
 
 - **Off means off.** One function talks to the provider. It reads the settings each time, so
   turning the assistant off also stops questions already being answered.
@@ -219,7 +240,7 @@ or any server with the OpenAI chat API, which includes ones you run yourself.
 - **What it made says so**, with who approved it and when, to everyone who can see it. That's kept.
 - Each question stands alone: there are no follow-up questions yet.
 
-This was tested with a pretend provider, not yet with a real one.
+This was tested with pretend providers, not yet with real ones.
 
 ## Databases
 
