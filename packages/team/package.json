@@ -14,6 +14,7 @@
     "./diff": "./src/diff.ts",
     "./pulls": "./src/pulls.ts",
     "./booking": "./src/booking.ts",
+    "./calendar": "./src/calendar.ts",
     "./table": "./src/table.ts",
     "./time": "./src/time.ts",
     "./repeat": "./src/repeat.ts",

@@ -99,7 +99,7 @@ describe.skipIf(!h)("booking pages", () => {
     expect(await times("busy", "2027-01-07")).toEqual([]);
     const said = JSON.stringify([await team.bookings.publicPage("busy"), await team.bookings.openTimes("busy", { minutes: 30, from: "2027-01-04", days: 10 }, now)]);
     expect(said).not.toMatch(/merger|lunch|Standing|Holiday|evt_|usr_|example\.test|firm\.test/);
-    expect(Object.keys(await team.bookings.publicPage("busy")).sort()).toEqual(["durations", "intro", "lastDay", "location", "title", "tz", "with"]);
+    expect(Object.keys(await team.bookings.publicPage("busy")).sort()).toEqual(["durations", "intro", "lastDay", "location", "questions", "title", "tz", "with"]);
     await expect(book(p.slug, "2027-01-05T09:00")).rejects.toMatchObject({ code: "conflict", message: "That time has just been taken. Choose another." });
   });
 
@@ -119,7 +119,7 @@ describe.skipIf(!h)("booking pages", () => {
     const [e] = (await team.events.between(maria, at("2027-01-11T00:00"), at("2027-01-12T00:00"))).filter((x) => x.title.startsWith("Intro call"));
     expect(e).toMatchObject({ title: "Intro call: Ada Guest", attendees: [maria.user.id] });
     expect((await team.events.get(maria, e!.id)).guests).toMatchObject([{ email: "ada@out.test", name: "Ada Guest", status: "asked" }]);
-    expect(await team.bookings.of(lena, e!.id)).toEqual({ page: "Intro call", note: `Hi @ [x](user:${james.user.id})` });
+    expect(await team.bookings.of(lena, e!.id)).toEqual({ page: "Intro call", note: `Hi @ [x](user:${james.user.id})`, answers: [], missed: false, cancelled: false });
     await expect(team.bookings.of(other, e!.id)).rejects.toThrow();
     expect((await team.inbox.list(maria)).filter((x) => x.type === "booked")).toMatchObject([{ excerpt: "Ada Guest booked Intro call" }]);
     expect((await team.inbox.list(james)).some((x) => x.entityId === e!.id)).toBe(false);

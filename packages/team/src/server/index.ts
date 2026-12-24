@@ -50,7 +50,7 @@ export function createTeam({ db, auth, mail, calendars, calls: callServer, model
   const { service: mailService, invitations } = createMail(core, mail);
   const chat = createChat(core);
   const calls = createCalls(core, chat, callServer);
-  const { service: events, desk } = createEvents(core, invitations);
+  const { service: events, desk } = createEvents(core, invitations, notices?.baseUrl);
   const databases = createDatabases(core, comments);
   const team = {
     tasks: createTasks(core, comments),
@@ -93,9 +93,10 @@ export { callServerFromEnv, type CallServer } from "./calls";
 export { createLiveBus, type LiveBus } from "./live";
 export { answerTo, createMailTransport, createSecretBox, MailProblem, oauthFromEnv, SIGN_IN_MINUTES, type MailboxView, type OAuthOptions, type SignInInput, type AccountChange, type FolderCopy, type FolderNews, type FolderState, type FolderWatcher, type MailTransport, type MailView, type MailLabel, type Filing, type Several, FILINGS, originalCsp, type DraftKey, type DraftListItem, type DraftView as MailDraftView, type ThreadListItem, type ThreadMessage } from "./mail/index";
 export type { DatabaseItem, RowView } from "./databases";
-export type { BookingInput, BookingPageView, PublicPage } from "./bookings";
+export type { BookedView, BookingInput, BookingPageView, PublicBooking, PublicPage, TeamTimes } from "./bookings";
 export type { CalendarView } from "./calendars/index";
-export type { EventItem, EventScope, GuestView } from "./events";
+export type { CalendarSettings, EventItem, EventScope, GuestView, PersonView } from "./events";
+export type { OtherCalendar } from "./calendars/api";
 export type { FileItem, FileSpace, Upload } from "./files";
 export { NOTE_FIELD } from "./notes";
 export { newPushKeys, pushFromEnv, type NoticeDeps, type NoticeSettings } from "./notices";

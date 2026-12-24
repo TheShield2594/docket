@@ -11,17 +11,20 @@
 import type { Session } from "@platform/auth";
 import { newId } from "@platform/core";
 import { and, asc, eq, exists, gt, inArray, isNotNull, isNull, lt, lte, ne, notInArray, or, sql } from "drizzle-orm";
+import { isColour, type Answer, type CalendarColour } from "../../calendar";
+import { LIMITS } from "../../model";
 import { outsideText } from "../../text/index";
-import { DAY } from "../../time";
+import { DAY, validZone, wallClock } from "../../time";
 import { TeamError, type Core, type Tx } from "../core";
-import { calendarDeletions, calendars, events, type CalendarRow, type EventFields, type EventRow, type SentEvent, type OAuthProviderId } from "../db/schema";
+import { bookings, calendarDeletions, calendars, eventAnswers, eventCopies, events, type CalendarRow, type EventFields, type EventRow, type SentEvent, type OAuthProviderId } from "../db/schema";
 import { createOAuth, SignedOut, type OAuthOptions, type Tokens } from "../mail/oauth";
 import type { SecretBox } from "../mail/secret";
 import { MailProblem } from "../mail/transport";
-import { calendarApi, CalendarProblem, type CalendarApi, type RemoteItem } from "./api";
+import { parseAddresses } from "../mail/index";
+import { calendarApi, CalendarProblem, type CalendarApi, type OtherCalendar, type RemoteItem, type SeriesChange } from "./api";
 
 /** A connected calendar, without its tokens. */
-export type CalendarView = Pick<CalendarRow, "id" | "provider" | "address" | "lastSyncAt" | "lastError"> & { name: string; signedOut: boolean };
+export type CalendarView = Pick<CalendarRow, "id" | "provider" | "address" | "lastSyncAt" | "lastError" | "accountId" | "title" | "readOnly" | "colour" | "shown" | "busy" | "takesBookings"> & { name: string; signedOut: boolean };
 interface Ticket {
   provider: OAuthProviderId;
   state: string;
@@ -68,7 +71,9 @@ export function createCalendars(core: Core, { secrets, oauth: options }: { secre
   const sealed = (id: string, t: Tokens) => ({ ...(t.refreshToken ? { secret: secrets.seal(t.refreshToken, id) } : {}), accessSecret: secrets.seal(t.accessToken, `${id}/access`), accessExpiresAt: t.expiresAt });
 
   /** An access token, renewed when it's about to run out or `not` is the current one. Null once signed out. */
-  async function accessToken(id: string, not?: string): Promise<string | null> {
+  async function accessToken(c: Pick<CalendarRow, "id" | "accountId">, not?: string): Promise<string | null> {
+    // Every calendar in an account shares its sign-in.
+    const id = c.accountId ?? c.id;
     // The row is held while renewing: two renewals at once could each cancel the other's token.
     return db.transaction(async (tx) => {
       const [c] = await tx.select().from(calendars).where(eq(calendars.id, id)).for("no key update");
@@ -106,17 +111,20 @@ export function createCalendars(core: Core, { secrets, oauth: options }: { secre
     c.heldUntil = heldUntil;
   }
 
-  /** Runs one request, with a new token if the one we have is refused. */
+  /** Runs one request of a sync, with a new token if the one we have is refused. */
   async function ask<T>(c: CalendarRow, run: (token: string) => Promise<T>): Promise<T> {
     await renew(c);
-    const first = await accessToken(c.id);
+    return withToken(c, run);
+  }
+  async function withToken<T>(c: Pick<CalendarRow, "id" | "accountId">, run: (token: string) => Promise<T>): Promise<T> {
+    const first = await accessToken(c);
     if (!first) throw new Stopped();
     try {
       return await run(first);
     } catch (e) {
       if (!(e instanceof CalendarProblem) || e.kind !== "refused") throw e;
     }
-    const second = await accessToken(c.id, first);
+    const second = await accessToken(c, first);
     if (!second) throw new Stopped();
     return run(second);
   }
@@ -150,7 +158,11 @@ export function createCalendars(core: Core, { secrets, oauth: options }: { secre
   async function apply(c: CalendarRow, s: Session, item: RemoteItem, sent?: SentEvent): Promise<void> {
     await guarded(c, async (tx) => {
       const [e] = await tx.select().from(events).where(and(inCalendar(c), eq(events.externalId, item.id))).for("update");
-      const theirs = item.event;
+      // A copy of something booked here. The booking is what counts, so only its going is noticed.
+      const copy = and(eq(eventCopies.calendarId, c.id), eq(eventCopies.externalId, item.id));
+      const [copied] = await tx.select({ id: eventCopies.eventId }).from(eventCopies).where(copy);
+      if (copied) return void (item.event ? null : await tx.update(eventCopies).set({ gone: true }).where(copy));
+      const theirs = item.event && { ...item.event, locked: item.event.locked || c.readOnly };
       if (!theirs) return void (e && (await drop(tx, c, e)));
       if (!e) {
         // Deleted here a moment ago, or outside the time we look at.
@@ -183,6 +195,8 @@ export function createCalendars(core: Core, { secrets, oauth: options }: { secre
         .where(eq(events.id, e.id))
         .returning();
       if (set.body !== undefined) await core.recordText(tx, s, { kind: "event", id: e.id }, set.body, undefined, true);
+      // Colleagues said yes to another time.
+      if (moved) await tx.delete(eventAnswers).where(eq(eventAnswers.eventId, e.id));
       if (moved) for (const who of now!.attendees) await core.notify(tx, s, who, "invited", { kind: "event", id: e.id }, `${now!.title} (new time)`);
       await emit(tx, c, now!);
     });
@@ -231,6 +245,55 @@ export function createCalendars(core: Core, { secrets, oauth: options }: { secre
       }
     }
     return made;
+  }
+
+  /**
+   * Copies what's booked with this calendar's owner to it, and keeps the copies right. A copy
+   * its owner deletes there stays deleted. Before reading, so a copy isn't taken for something new.
+   */
+  async function sendCopies(c: CalendarRow, api: CalendarApi): Promise<void> {
+    const now = new Date();
+    const had = new Map((await db.select().from(eventCopies).where(eq(eventCopies.calendarId, c.id))).map((x) => [x.eventId, x]));
+    if (!c.takesBookings && !had.size) return;
+    const booked = c.takesBookings
+      ? (await db.select({ e: events }).from(bookings).innerJoin(events, eq(events.id, bookings.eventId)).where(and(eq(events.workspaceId, c.workspaceId), isNull(events.calendarId), isNull(events.rule), isNull(bookings.cancelledAt), gt(events.endsAt, now), sql`${events.attendees} @> ${JSON.stringify([c.ownerId])}::jsonb`)).orderBy(asc(events.startsAt)).limit(500)).map((x) => x.e)
+      : [];
+    const mineOnly = (eventId: string) => and(eq(eventCopies.eventId, eventId), eq(eventCopies.calendarId, c.id));
+    const refused = (x: unknown) => x instanceof CalendarProblem && ["missing", "denied", "invalid"].includes(x.kind);
+    for (const e of booked) {
+      const copy = had.get(e.id);
+      had.delete(e.id);
+      const fields = outside(e);
+      if (copy?.gone || (copy?.externalId && !Object.keys(difference(fields, copy.fields)).length)) continue;
+      try {
+        if (copy?.externalId) {
+          await ask(c, (t) => api.update(t, copy.externalId!, difference(fields, copy.fields)));
+          await guarded(c, (tx) => tx.update(eventCopies).set({ fields }).where(mineOnly(e.id)));
+        } else {
+          if (!copy) await guarded(c, (tx) => tx.insert(eventCopies).values({ eventId: e.id, calendarId: c.id, fields }));
+          // The same name every time, so connecting this calendar again finds the copy that's there.
+          const item = await ask(c, (t) => api.create(t, `copy ${e.id} ${c.ownerId}`, copy?.fields ?? fields));
+          await guarded(c, (tx) => tx.update(eventCopies).set({ externalId: item.id, gone: item.event === null }).where(mineOnly(e.id)));
+        }
+      } catch (x) {
+        if (!refused(x)) throw x;
+        await guarded(c, (tx) => tx.update(eventCopies).set({ gone: true }).where(mineOnly(e.id)));
+      }
+    }
+    // What's left was cancelled, isn't theirs any more, or is over. Copies of what's over stay there.
+    for (const copy of had.values()) {
+      const over = Date.parse(copy.fields.endsAt) <= now.getTime();
+      if (over && Date.parse(copy.fields.endsAt) > now.getTime() - 2 * BEHIND) continue;
+      if (!over && !copy.gone) {
+        try {
+          const id = copy.externalId ?? (await ask(c, (t) => api.find(t, `copy ${copy.eventId} ${c.ownerId}`)))?.id;
+          if (id) await ask(c, (t) => api.remove(t, id));
+        } catch (x) {
+          if (!refused(x)) throw x;
+        }
+      }
+      await guarded(c, (tx) => tx.delete(eventCopies).where(mineOnly(copy.eventId)));
+    }
   }
 
   async function sendDeletions(c: CalendarRow, api: CalendarApi): Promise<void> {
@@ -333,6 +396,28 @@ export function createCalendars(core: Core, { secrets, oauth: options }: { secre
     return m ? { user: m.user, workspaceId: c.workspaceId } : null;
   }
 
+  const apiOf = (c: Pick<CalendarRow, "provider" | "remoteId">) => calendarApi(c.provider, options?.fetch, c.remoteId);
+
+  /** Runs one request someone is waiting for, and puts what goes wrong in words for them. */
+  async function direct<T>(c: CalendarRow, run: (api: CalendarApi, token: string) => Promise<T>): Promise<T> {
+    const name = PROVIDER_NAME[c.provider];
+    try {
+      return await withToken(c, (t) => run(apiOf(c), t));
+    } catch (e) {
+      if (e instanceof Stopped) throw new TeamError("invalid", `${name} no longer allows access to this calendar. Connect it again first.`);
+      if (e instanceof MailProblem) throw new TeamError("invalid", e.message);
+      if (e instanceof CalendarProblem) throw new TeamError("invalid", e.kind === "away" ? `Couldn't reach ${name}. Try again in a moment.` : e.kind === "changed" ? `This changed at ${name} meanwhile. Try again.` : e.message);
+      throw e;
+    }
+  }
+  /** One of this person's own events, with the connected calendar it's in. */
+  async function theirEvent(s: Session, id: string): Promise<{ c: CalendarRow; e: EventRow & { externalId: string } }> {
+    const [row] = await db.select({ c: calendars, e: events }).from(events).innerJoin(calendars, eq(calendars.id, events.calendarId)).where(and(eq(events.id, id), mine(s)));
+    if (!row) throw new TeamError("not_found", "That event isn't in one of your connected calendars.");
+    if (!row.e.externalId || !row.e.remote) throw new TeamError("invalid", `This event hasn't reached ${PROVIDER_NAME[row.c.provider]} yet. Try again in a moment.`);
+    return { c: row.c, e: { ...row.e, externalId: row.e.externalId } };
+  }
+
   async function sync(id: string, now = false): Promise<void> {
     const time = new Date();
     const [c] = await db
@@ -347,9 +432,10 @@ export function createCalendars(core: Core, { secrets, oauth: options }: { secre
     try {
       const s = who(c);
       if (s) {
-        const api = calendarApi(c.provider, options?.fetch);
+        const api = apiOf(c);
         // Before reading, so what we add isn't taken for something new.
         const made = await sendNew(c, api);
+        await sendCopies(c, api);
         await sendDeletions(c, api);
         // Before sending changes, so theirs win.
         await receive(c, s, api, made);
@@ -381,7 +467,107 @@ export function createCalendars(core: Core, { secrets, oauth: options }: { secre
     async list(session: Session | null): Promise<CalendarView[]> {
       const s = core.allow(session, "viewer");
       const rows = await db.select().from(calendars).where(mine(s)).orderBy(asc(calendars.createdAt));
-      return rows.map((c) => ({ id: c.id, provider: c.provider, name: PROVIDER_NAME[c.provider], address: c.address, lastSyncAt: c.lastSyncAt, lastError: c.lastError, signedOut: c.signedOutAt !== null }));
+      return rows.map((c) => ({ id: c.id, provider: c.provider, name: PROVIDER_NAME[c.provider], address: c.address, lastSyncAt: c.lastSyncAt, lastError: c.lastError, signedOut: rows.some((r) => r.id === (c.accountId ?? c.id) && r.signedOutAt !== null), accountId: c.accountId, title: c.title, readOnly: c.readOnly, colour: c.colour, shown: c.shown, busy: c.busy, takesBookings: c.takesBookings }));
+    },
+
+    /** The other calendars in a connected account that aren't here yet. */
+    async others(session: Session | null, id: string): Promise<OtherCalendar[]> {
+      const s = core.allow(session, "editor");
+      const [c] = await db.select().from(calendars).where(and(eq(calendars.id, id), mine(s), isNull(calendars.accountId)));
+      if (!c) throw notFound();
+      const here = new Set((await db.select({ id: calendars.remoteId }).from(calendars).where(eq(calendars.accountId, id))).map((x) => x.id));
+      const all = await direct(c, (api, t) =>
+        api.others(t).catch((e: unknown) => {
+          // Signed in before this was asked for, or it was left unticked.
+          if (e instanceof CalendarProblem && e.kind === "denied") throw new TeamError("invalid", `${PROVIDER_NAME[c.provider]} hasn't been asked to show your other calendars. Use “Connect again”, and accept everything it asks for.`);
+          throw e;
+        }),
+      );
+      return all.filter((o) => !here.has(o.id));
+    },
+
+    /** Brings in another calendar from a connected account. */
+    async add(session: Session | null, id: string, remoteId: string): Promise<string> {
+      const s = core.allow(session, "editor");
+      const found = (await this.others(s, id)).find((o) => o.id === remoteId);
+      if (!found) throw new TeamError("invalid", "That calendar isn't in this account, or it's here already.");
+      const [main] = await db.select().from(calendars).where(and(eq(calendars.id, id), mine(s)));
+      if (!main) throw notFound();
+      const made = newId("cal");
+      // Birthdays, holidays and other people's calendars don't take this person's time unless they say so.
+      const rows = await db.insert(calendars).values({ id: made, workspaceId: s.workspaceId, ownerId: s.user.id, provider: main.provider, address: main.address, accountId: id, remoteId, title: found.title, readOnly: found.readOnly, busy: !found.readOnly, secret: "" }).onConflictDoNothing().returning({ id: calendars.id });
+      if (!rows.length) throw new TeamError("conflict", "That calendar is here already.");
+      return made;
+    },
+
+    /** How this person sees one of their calendars, and whether it takes their time. */
+    async setUp(session: Session | null, id: string, input: { colour: string; shown: boolean; busy: boolean; takesBookings: boolean }): Promise<void> {
+      const s = core.allow(session, "viewer");
+      if (!isColour(input.colour)) throw new TeamError("invalid", "Choose one of the colours.");
+      const colour: CalendarColour = input.colour;
+      await db.transaction(async (tx) => {
+        const [c] = await tx.select().from(calendars).where(and(eq(calendars.id, id), mine(s))).for("update");
+        if (!c) throw notFound();
+        if (input.takesBookings && c.readOnly) throw new TeamError("invalid", "Bookings can't be copied to a calendar you can't change.");
+        // One is enough: the same booking twice would look like two.
+        if (input.takesBookings) await tx.update(calendars).set({ takesBookings: false, nextSyncAt: null }).where(and(mine(s), eq(calendars.takesBookings, true), ne(calendars.id, id)));
+        await tx.update(calendars).set({ colour, shown: input.shown, busy: input.busy, takesBookings: input.takesBookings, ...(input.takesBookings === c.takesBookings ? {} : { nextSyncAt: null }) }).where(eq(calendars.id, id));
+        await core.emit(tx, s, "events", undefined, [s.user.id]);
+      });
+    },
+
+    /** Answers someone else's invitation, at the provider, which tells them. */
+    async answer(session: Session | null, eventId: string, status: Answer): Promise<void> {
+      const s = core.allow(session, "viewer");
+      const { c, e } = await theirEvent(s, eventId);
+      if (!e.remote!.answer) throw new TeamError("invalid", "Nobody else invited you to this event, so there's nothing to answer.");
+      await direct(c, (api, t) => api.answer(t, e.externalId, status));
+      // Shown right away. Reading the calendar again puts it right if it's not so.
+      await db.update(events).set({ remote: { ...e.remote!, answer: status, free: status === "declined" } }).where(eq(events.id, e.id));
+      await sync(c.id, true);
+    },
+
+    /** Says who's invited to an event in a connected calendar. The provider sends the invitations. */
+    async invite(session: Session | null, eventId: string, guests: string): Promise<void> {
+      const s = core.allow(session, "editor");
+      const { c, e } = await theirEvent(s, eventId);
+      if (e.remote!.locked) throw new TeamError("invalid", "Only whoever made this event can invite people to it.");
+      const wanted = [...new Set(guests.trim() ? parseAddresses(guests.replace(/[\r\n]+/g, ","), "The guests").map((a) => a.address) : [])].filter((a) => a !== c.address);
+      if (wanted.length > 100) throw new TeamError("invalid", "Invite 100 guests at most.");
+      await direct(c, (api, t) => api.invite(t, e.externalId, wanted));
+      await sync(c.id, true);
+    },
+
+    /** Changes every time of an event that repeats in a connected calendar. `startsAt` and `endsAt` are the new ones of the time it's asked from. */
+    async changeSeries(session: Session | null, eventId: string, input: { title: string; body: string; location: string; startsAt: Date; endsAt: Date; tz: string }): Promise<void> {
+      const s = core.allow(session, "editor");
+      const { c, e } = await theirEvent(s, eventId);
+      if (!e.remote!.series) throw new TeamError("invalid", "This event doesn't repeat.");
+      if (e.remote!.locked) throw new TeamError("invalid", "This event can only be changed in the calendar it came from.");
+      if (!input.title.trim() || input.title.length > LIMITS.title || input.location.length > LIMITS.title || input.body.length > LIMITS.body) throw new TeamError("invalid", "Give the event a title, and keep it and the details shorter.");
+      if (!(input.endsAt > input.startsAt)) throw new TeamError("invalid", "The event has to end after it starts.");
+      const zone = e.allDay ? "UTC" : validZone(input.tz);
+      const by = (a: Date, b: Date) => wallClock(a.getTime(), zone) - wallClock(b.getTime(), zone);
+      const [start, end] = [by(input.startsAt, e.startsAt), by(input.endsAt, e.endsAt)];
+      const day = (d: Date) => Math.floor(wallClock(d.getTime(), zone) / DAY);
+      if (day(input.startsAt) !== day(e.startsAt) || (e.allDay && end)) throw new TeamError("invalid", `Every time can be moved to another hour from here, but not to another day. Do that in ${PROVIDER_NAME[c.provider]}.`);
+      const text = outside({ ...e, title: input.title.trim(), body: input.body.trim(), location: input.location.trim() });
+      const before = outside(e);
+      if (e.remote!.keepBody && squash(text.body) !== squash(before.body)) throw new TeamError("invalid", "The details of this event can only be changed in the calendar it came from. The rest can be changed here.");
+      const change: SeriesChange = { ...(text.title === before.title ? {} : { title: text.title }), ...(text.body === before.body ? {} : { body: text.body }), ...(text.location === before.location ? {} : { location: text.location }), ...(start ? { start } : {}), ...(end ? { end } : {}) };
+      if (!Object.keys(change).length) return;
+      await direct(c, (api, t) => api.changeSeries(t, e.remote!.series!, change));
+      await sync(c.id, true);
+    },
+
+    /** Deletes every time of an event that repeats in a connected calendar. */
+    async removeSeries(session: Session | null, eventId: string): Promise<void> {
+      const s = core.allow(session, "editor");
+      const { c, e } = await theirEvent(s, eventId);
+      if (!e.remote!.series) throw new TeamError("invalid", "This event doesn't repeat.");
+      if (e.remote!.locked) throw new TeamError("invalid", "This event can only be deleted in the calendar it came from.");
+      await direct(c, (api, t) => api.remove(t, e.remote!.series!));
+      await sync(c.id, true);
     },
 
     /** Starts connecting a calendar at its provider. Send the person to `url`, keep `ticket` in their browser, and give it back to `finishSignIn`. */
@@ -390,7 +576,7 @@ export function createCalendars(core: Core, { secrets, oauth: options }: { secre
       let known: Pick<Ticket, "provider" | "calendarId">;
       let hint: string | undefined;
       if ("calendarId" in input) {
-        const [c] = await db.select().from(calendars).where(and(eq(calendars.id, input.calendarId), mine(s)));
+        const [c] = await db.select().from(calendars).where(and(eq(calendars.id, input.calendarId), mine(s), isNull(calendars.accountId)));
         if (!c) throw notFound();
         known = { provider: c.provider, calendarId: c.id };
         hint = c.address;
@@ -444,10 +630,13 @@ export function createCalendars(core: Core, { secrets, oauth: options }: { secre
       await db.transaction(async (tx) => {
         const [c] = await tx.select().from(calendars).where(and(eq(calendars.id, id), mine(s))).for("update");
         if (!c) throw notFound();
-        const copies = await tx.select({ id: events.id }).from(events).where(and(inCalendar(c), isNotNull(events.ownerId), isNotNull(events.remote)));
-        await core.forget(tx, "event", copies.map((e) => e.id));
-        await tx.delete(events).where(and(inCalendar(c), isNotNull(events.ownerId), isNotNull(events.remote)));
-        await tx.update(events).set({ calendarId: null, externalId: null, remote: null, syncError: null, syncedRev: events.rev }).where(inCalendar(c));
+        // An account's other calendars go with it.
+        for (const one of [c, ...(await tx.select().from(calendars).where(eq(calendars.accountId, id)).for("update"))]) {
+          const copies = await tx.select({ id: events.id }).from(events).where(and(inCalendar(one), isNotNull(events.ownerId), isNotNull(events.remote)));
+          await core.forget(tx, "event", copies.map((e) => e.id));
+          await tx.delete(events).where(and(inCalendar(one), isNotNull(events.ownerId), isNotNull(events.remote)));
+          await tx.update(events).set({ calendarId: null, externalId: null, remote: null, syncError: null, syncedRev: events.rev }).where(inCalendar(one));
+        }
         await tx.delete(calendars).where(eq(calendars.id, id));
         await core.emit(tx, s, "events");
       });

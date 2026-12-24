@@ -1,7 +1,7 @@
 /** Notifications in words, and when someone wants them outside the app. Shared by server and browser. */
 import { addDays, fromLocal } from "./time";
 
-export const NOTIFICATION_TYPES = ["mention", "assigned", "comment", "reply", "dm", "mail", "invited", "answered", "booked"] as const;
+export const NOTIFICATION_TYPES = ["mention", "assigned", "comment", "reply", "dm", "mail", "invited", "answered", "booked", "reminder"] as const;
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
 
 /** What people choose between, and which notifications each covers. */
@@ -10,7 +10,7 @@ export const NOTICE_KINDS = {
   assigned: ["assigned"],
   replies: ["comment", "reply"],
   direct: ["dm"],
-  events: ["invited", "answered", "booked"],
+  events: ["invited", "answered", "booked", "reminder"],
   mail: ["mail"],
 } as const satisfies Record<string, readonly NotificationType[]>;
 export type NoticeKind = keyof typeof NOTICE_KINDS;
@@ -19,7 +19,7 @@ export const NOTICE_KIND_LABEL: Record<NoticeKind, string> = {
   assigned: "Things given to you",
   replies: "Comments and replies",
   direct: "Direct messages",
-  events: "Invitations, answers and bookings",
+  events: "Reminders, invitations, answers and bookings",
   mail: "New mail",
 };
 /** Chosen to start with, once someone turns anything on. Mail can be a lot. */
@@ -35,8 +35,9 @@ export const HAPPENED: Record<NotificationType, string> = {
   dm: "sent you a message",
   mail: "New mail in",
   invited: "added you to",
-  booked: "Someone booked",
-  answered: "A guest answered about",
+  booked: "A booking:",
+  answered: "An answer about",
+  reminder: "Starting soon:",
 };
 /** The same without saying who or what. This is what goes through other companies' servers. */
 export const GENERIC: Record<NotificationType, string> = {
@@ -47,8 +48,9 @@ export const GENERIC: Record<NotificationType, string> = {
   dm: "You have a new direct message.",
   mail: "You have new mail.",
   invited: "You were added to something.",
-  booked: "Someone booked a time with you.",
-  answered: "A guest answered an invitation.",
+  booked: "A booking with you was made or changed.",
+  answered: "Someone answered an invitation.",
+  reminder: "Something in your calendar starts soon.",
 };
 export const sentence = (n: { type: NotificationType; actorName: string | null; title: string }): string => `${n.actorName ? `${n.actorName} ` : ""}${HAPPENED[n.type]}${n.type === "dm" ? "" : ` ${n.title}`}`;
 export const waiting = (n: number): string => (n === 1 ? "1 thing is waiting for you" : `${n} things are waiting for you`);
