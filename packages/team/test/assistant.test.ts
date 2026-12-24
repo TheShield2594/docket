@@ -200,6 +200,40 @@ describe.skipIf(!h)("the assistant", () => {
     expect((await ask(lena, use("create_task", { title: "No" }))).drafts).toEqual([]);
   });
 
+  it("drafts events, changes to them and answers", async () => {
+    const at = (x: string) => new Date(`${x}Z`);
+    const e = await team.events.create(maria, { title: "Sync up", startsAt: at("2030-03-04T09:00"), endsAt: at("2030-03-04T09:30"), tz: "UTC", attendees: [maria.user.id, james.user.id], repeat: { freq: "weekly", every: 1, count: 3 } });
+    const second = "2030-03-11T09:00:00.000Z";
+    const run = await ask(
+      james,
+      use("create_event", { title: "Lunch @[Maria](user:usr_dev_maria)", starts: "2030-03-05T12:00", ends: "2030-03-05T13:00", attendee_ids: [maria.user.id], private: false }),
+      use("update_event", { id: e.id, at: second, starts: "2030-03-11T14:00" }),
+      use("answer_event", { id: e.id, at: "2030-03-18T09:00:00.000Z", answer: "declined" }),
+      use("update_event", { id: e.id, starts: "2030-03-11T14:00" }),
+      use("create_event", { title: "Backwards", starts: "2030-03-05T12:00", ends: "2030-03-05T11:00", private: true }),
+      use("create_event", { title: "Private", starts: "2030-03-05T12:00", ends: "2030-03-05T13:00", attendee_ids: [maria.user.id], private: true }),
+      use("answer_event", { id: e.id, at: second, answer: "perhaps" }),
+    );
+    expect(results(heard.at(-1)!).map((r) => !!r.failed)).toEqual([false, false, false, true, true, true, true]);
+    expect(run.drafts.map((d) => [d.what, d.seenBy])).toEqual([["Add an event", "Everyone in the workspace"], ["Change one time of an event", "Everyone in the workspace"], ["Answer about one time of an event", "Everyone in the workspace"]]);
+    expect(run.drafts[0]!.lines.map((l) => l.text)).toEqual(expect.arrayContaining(["Lunch Maria"]));
+    expect(await team.events.between(maria, at("2030-03-05T00:00"), at("2030-03-06T00:00"))).toEqual([]);
+    const made = [];
+    for (const d of run.drafts) made.push(await team.assistant.approve(james, d.id));
+    expect((await team.events.get(maria, made[0]!.id)).event).toMatchObject({ title: "Lunch Maria", createdBy: james.user.id, attendees: expect.arrayContaining([maria.user.id, james.user.id]) });
+    const all = (await team.events.between(maria, at("2030-03-01T00:00"), at("2030-04-01T00:00"))).filter((x) => x.title === "Sync up");
+    expect(all).toHaveLength(3);
+    expect(all.filter((x) => x.startsAt.getTime() === Date.parse(second))).toEqual([]);
+    expect(Object.fromEntries((await team.events.get(maria, e.id, at("2030-03-18T09:00"))).people.map((p) => [p.id, p.status]))[james.user.id]).toBe("declined");
+    // Changed since: asked again rather than overwritten.
+    const { drafts } = await ask(james, use("update_event", { id: made[0]!.id, title: "Brunch" }));
+    await team.events.move(maria, made[0]!.id, { startsAt: at("2030-03-05T11:00"), endsAt: at("2030-03-05T12:00") });
+    await team.assistant.approve(james, drafts[0]!.id);
+    const again = await ask(james, use("update_event", { id: made[0]!.id, title: "Supper" }));
+    await team.events.update(maria, made[0]!.id, { title: "Dinner", startsAt: at("2030-03-05T18:00"), endsAt: at("2030-03-05T19:00"), attendees: [james.user.id] });
+    await expect(team.assistant.approve(james, again.drafts[0]!.id)).rejects.toMatchObject({ code: "conflict" });
+  });
+
   it("keeps the key secret, and drops it when it would go somewhere else", async () => {
     await team.assistant.save(maria, { ...open, key: "sk-secret" });
     const [row] = await db.select().from(tables.assistantSettings);

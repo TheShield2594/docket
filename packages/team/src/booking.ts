@@ -102,6 +102,17 @@ export function openStarts(o: { hosts: HostHours[]; mode: BookingMode; minutes: 
   return [...seen].sort((a, b) => a - b).map((t) => new Date(t));
 }
 
+/** Times that follow on from each other, joined into stretches: half-hour starts from 09:00 to 11:30 are 09:00 to 12:00. */
+export function stretches(starts: Date[], minutes: number): { start: Date; end: Date }[] {
+  const out: { start: Date; end: Date }[] = [];
+  for (const s of starts) {
+    const [last, end] = [out.at(-1), new Date(s.getTime() + minutes * MINUTE)];
+    if (last && s <= last.end) last.end = end;
+    else out.push({ start: s, end });
+  }
+  return out;
+}
+
 /** A day that's in range to be asked for, from today to as far ahead as the page goes. */
 export function clampDays(from: string, days: number, o: { tz: string; now: Date; daysAhead: number }): { from: string; days: number } {
   const first = dayOf(o.now, o.tz);
