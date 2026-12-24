@@ -18,6 +18,9 @@ const params = (t: Turn): object[] => {
   }
 };
 
+/** Some models put their reasoning first, in with the answer. It still goes back to them, but isn't part of what they said. */
+const spoken = (text: string): string => text.replace(/^\s*<think>[\s\S]*?<\/think>\s*/, "");
+
 /** Any provider with the widely copied "chat completions" API, including servers of your own such as Ollama, vLLM or llama.cpp. */
 export function compatible(config: ModelConfig, fetch: typeof globalThis.fetch = globalThis.fetch): Model {
   checkKey(config);
@@ -48,7 +51,7 @@ export function compatible(config: ModelConfig, fetch: typeof globalThis.fetch =
       const cut = why === "length";
       const asked = message.tool_calls ?? [];
       return {
-        text: message.content ?? "",
+        text: spoken(message.content ?? ""),
         calls: cut || why === "content_filter" ? [] : asked.map((c): Call => ({ id: c.id, name: c.function.name, input: parsed(c.function.arguments || "{}") })),
         // Some servers say "stop" even when they want a tool used.
         end: cut ? "cut" : why === "content_filter" ? "refused" : asked.length ? "tools" : "done",

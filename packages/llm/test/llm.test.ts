@@ -61,6 +61,13 @@ describe("a self-hosted model", () => {
     expect((sent[1]!.body.messages as { role: string }[]).map((m) => m.role)).toEqual(["system", "user", "assistant", "tool", "tool"]);
   });
 
+  it("leaves reasoning out of the answer, but gives it back to the model", async () => {
+    const content = "<think>\nHmm.\n</think>\n\nDone.";
+    const reply = await createModel(config, server(choice("stop", { content })).fetch).next(ask);
+    expect(reply).toMatchObject({ text: "Done.", raw: { content } });
+    expect(await createModel(config, server(choice("stop", { content: "Write <think>x</think>" })).fetch).next(ask)).toMatchObject({ text: "Write <think>x</think>" });
+  });
+
   it("runs nothing from a reply that stopped early, and reports problems plainly", async () => {
     expect(await createModel(config, server(choice("length", { tool_calls: calls })).fetch).next(ask)).toMatchObject({ end: "cut", calls: [] });
     await expect(createModel(config, server(500).fetch).next(ask)).rejects.toThrow("The provider reported a problem (500).");

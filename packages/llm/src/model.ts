@@ -1,6 +1,6 @@
 /** What the platform needs from a language model, whoever provides it. No provider's code is loaded from here. */
 
-export const PROVIDERS = ["anthropic", "openai", "chatgpt", "openrouter", "opencode", "opencode-go", "google", "mistral", "groq", "deepseek", "xai", "compatible"] as const;
+export const PROVIDERS = ["anthropic", "openai", "chatgpt", "openrouter", "opencode", "opencode-go", "google", "mistral", "groq", "deepseek", "xai", "ollama", "minimax", "moonshot", "zai", "vercel", "compatible"] as const;
 export type Provider = (typeof PROVIDERS)[number];
 
 export interface ProviderInfo {
@@ -30,6 +30,12 @@ export const PROVIDER: Record<Provider, ProviderInfo> = {
   groq: { name: "Groq", api: "chat", url: "https://api.groq.com/openai/v1", key: "required", model: "openai/gpt-oss-120b", keys: "https://console.groq.com/keys" },
   deepseek: { name: "DeepSeek", api: "chat", url: "https://api.deepseek.com", key: "required", model: "deepseek-v4-pro", keys: "https://platform.deepseek.com/api_keys" },
   xai: { name: "xAI", api: "responses", url: "https://api.grok.com/v1", key: "required", model: "grok-4.7", keys: "https://console.x.ai" },
+  ollama: { name: "Ollama Cloud", api: "chat", url: "https://ollama.com/v1", key: "required", model: "glm-5.4", keys: "https://ollama.com/settings/keys" },
+  // Takes both kinds of key: from its M Plan subscription, and pay-as-you-go.
+  minimax: { name: "MiniMax", api: "chat", url: "https://api.minimax.io/v1", key: "required", model: "MiniMax-M4", keys: "https://platform.minimax.io/console/plan" },
+  moonshot: { name: "Moonshot", api: "chat", url: "https://api.moonshot.ai/v1", key: "required", model: "kimi-k3.1-pro", keys: "https://platform.kimi.ai/console/api-keys" },
+  zai: { name: "Z.ai", api: "chat", url: "https://api.z.ai/api/paas/v4", key: "required", model: "glm-5.4", keys: "https://z.ai/manage-apikey/apikey-list" },
+  vercel: { name: "Vercel AI Gateway", api: "chat", url: "https://ai-gateway.vercel.sh/v1", key: "required", model: "anthropic/claude-sonnet-5.6", keys: "https://vercel.com/docs/ai-gateway" },
   compatible: { name: "Your own server", api: "chat", key: "optional", model: "" },
 };
 

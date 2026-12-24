@@ -14,6 +14,10 @@ const LABEL: Notes = {
   "opencode-go": "OpenCode Go (subscription)",
   google: "Google (Gemini)",
   xai: "xAI (Grok)",
+  ollama: "Ollama Cloud (subscription or pay as you go)",
+  minimax: "MiniMax (subscription or pay as you go)",
+  moonshot: "Moonshot (Kimi)",
+  zai: "Z.ai (GLM)",
   compatible: "Your own server, or another with the OpenAI chat API",
 };
 const NOTE: Notes = {
@@ -21,6 +25,10 @@ const NOTE: Notes = {
   openrouter: "OpenRouter passes what's sent on to whoever runs the model you choose.",
   opencode: "Paid for as it's used. OpenCode passes what's sent on to whoever runs the model you choose. Its free models can't be used here.",
   "opencode-go": "Uses your OpenCode workspace's Go subscription. OpenCode means Go for coding agents and similar traffic, and watches for other use, so check that yours fits. If in doubt, use Zen.",
+  ollama: "Runs open models on Ollama's servers. Pro and Max are for one person. If several people will ask questions, Ollama has a Team plan. For Ollama on your own computer, choose “Your own server”.",
+  minimax: "Use the key from your M Plan to use that subscription, or a standard key to pay as you go.",
+  zai: "Needs a standard API key. Z.ai doesn't allow its GLM Coding Plan to be used here.",
+  vercel: "Vercel passes what's sent on to whoever runs the model you choose.",
 };
 
 export function Settings({ settings: s }: { settings: AssistantSettings }) {
