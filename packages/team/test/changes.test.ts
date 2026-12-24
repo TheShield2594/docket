@@ -12,6 +12,7 @@ const transport: MailTransport = {
   async receive(_c, _a, cursor, each) {
     for (const [i, raw] of inbox.entries()) if (i + 1 > cursor.lastUid) await each({ uid: i + 1, source: Buffer.from(raw), envelope: { from: "a@x.org", subject: "", messageId: "", date: new Date() } }, "1");
   },
+  look: async () => {},
   async change(_c, _a, changes) {
     asked.push(changes);
     return answer(changes);

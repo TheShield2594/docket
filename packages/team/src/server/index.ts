@@ -91,7 +91,7 @@ export type * from "./db/schema";
 export { TeamError, type EntityProvider, type Pointer } from "./core";
 export { callServerFromEnv, type CallServer } from "./calls";
 export { createLiveBus, type LiveBus } from "./live";
-export { answerTo, createMailTransport, createSecretBox, MailProblem, oauthFromEnv, SIGN_IN_MINUTES, type MailboxView, type OAuthOptions, type SignInInput, type AccountChange, type MailTransport, type MailView, type DraftKey, type DraftListItem, type DraftView as MailDraftView, type ThreadListItem, type ThreadMessage } from "./mail/index";
+export { answerTo, createMailTransport, createSecretBox, MailProblem, oauthFromEnv, SIGN_IN_MINUTES, type MailboxView, type OAuthOptions, type SignInInput, type AccountChange, type FolderCopy, type FolderNews, type FolderState, type FolderWatcher, type MailTransport, type MailView, type DraftKey, type DraftListItem, type DraftView as MailDraftView, type ThreadListItem, type ThreadMessage } from "./mail/index";
 export type { DatabaseItem, RowView } from "./databases";
 export type { BookingInput, BookingPageView, PublicPage } from "./bookings";
 export type { CalendarView } from "./calendars/index";

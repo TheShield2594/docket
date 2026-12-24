@@ -8,6 +8,7 @@ import { setup, type Setup } from "./helpers";
 const inbox: string[] = [];
 const sent: { envelope: { from: string; to: string[] }; raw: Buffer }[] = [];
 const transport: MailTransport = {
+  look: async () => {},
   change: async (_c, _a, changes) => changes.map(() => null),
   verify: async () => {},
   async receive(_c, _a, cursor, each) {

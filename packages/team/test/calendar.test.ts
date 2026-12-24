@@ -117,6 +117,7 @@ describe("invitations as files", () => {
 /** An outside guest: gets mail, keeps a calendar, and answers from it. */
 const post = { out: [] as { to: string[]; raw: Buffer }[], inbox: [] as string[] };
 const transport: MailTransport = {
+  look: async () => {},
   change: async (_c, _a, changes) => changes.map(() => null),
   verify: async () => {},
   async receive(_c, _a, cursor, each) {

@@ -36,7 +36,7 @@ export default async function MailSettings({ searchParams }: { searchParams: Pro
                 <span className="row__sub">
                   {b.ownerId ? "Only you" : "Shared with everyone"} · {b.transport === "local" ? "internal only" : b.lastError ?? (b.lastSyncAt ? `checked ${fullDate(b.lastSyncAt, tz)}` : "not checked yet")}
                 </span>
-                {b.transport === "imap" && <span className="row__sub">{b.writesBack ? "Changes made here are made in the mail account too" : "Changes made here stay here"}</span>}
+                {b.transport === "imap" && <span className="row__sub">{b.writesBack ? "Kept in step with the mail account" : "Changes made here stay here"}</span>}
                 {b.stuck && (
                   <span className="form-error" role="status">
                     Changes to {b.stuck.count} {b.stuck.count === 1 ? "conversation" : "conversations"} couldn&apos;t be made in the account. {b.stuck.error}
@@ -57,10 +57,10 @@ export default async function MailSettings({ searchParams }: { searchParams: Pro
                 <ActionButton
                   action={setWritesBack.bind(null, b.id, !b.writesBack)}
                   className="quiet"
-                  aria-label={`${b.writesBack ? "Stop changing the account" : "Change the account too"}: ${b.address}`}
-                  {...(b.writesBack ? {} : { confirm: `From now on, reading, flagging, archiving and deleting mail here will do the same in ${b.address}. Deleting moves mail to that account's trash, which many providers empty after about 30 days. Turn this on?` })}
+                  aria-label={`${b.writesBack ? "Stop keeping in step" : "Keep in step with the account"}: ${b.address}`}
+                  {...(b.writesBack ? {} : { confirm: `From now on, reading, flagging, archiving and deleting mail here will do the same in ${b.address}, and what you do there will show here. Deleting moves mail to that account's trash, which many providers empty after about 30 days. Turn this on?` })}
                 >
-                  {b.writesBack ? "Stop changing the account" : "Change the account too"}
+                  {b.writesBack ? "Stop keeping in step" : "Keep in step with the account"}
                 </ActionButton>
               )}
               {b.provider && (b.ownerId || role === "admin") && role !== "viewer" && (
@@ -87,7 +87,7 @@ export default async function MailSettings({ searchParams }: { searchParams: Pro
         <h2 id="how-h">How mail works here</h2>
         <ul className="plain">
           <li>Messages are shown as text. Remote images and tracking pixels never load.</li>
-          <li>Reading, flagging, archiving and deleting here stay here, unless a mailbox is set to change its mail account too. Then they&apos;re made there within a minute or so.</li>
+          <li>Reading, flagging, archiving and deleting here stay here, unless a mailbox is kept in step with its account. Then they&apos;re made there too, and what&apos;s done there shows here within a minute or so.</li>
           <li>Deleting moves mail to Trash. Nothing is deleted for good from here.</li>
           <li>Drafts are kept here, not in the mail account, and only you see yours, in shared mailboxes too.</li>
           <li>New mail is fetched by the mail worker about once a minute.</li>

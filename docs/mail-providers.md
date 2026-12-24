@@ -62,7 +62,7 @@ haven't checked against a real account may behave differently from how they're d
 - **First check:** mail from the last 30 days, up to the newest 5,000 messages. If it's
   interrupted, it carries on from where it stopped. Older mail stays in the account only.
 - **After that:** new mail in the inbox, up to 200 messages a check, about once a minute.
-  Other folders aren't read, so mail filed by a rule before it's checked doesn't show here.
+  Other folders are only read for mailboxes [kept in step](#keeping-in-step-with-the-account).
 - **Checking changes nothing in the account:** the inbox is opened read-only, so messages stay unread.
 - **When a check fails,** the worker waits a minute, then two, then four, up to an hour, so
   it doesn't get an account locked. *Check mail* tries straight away.
@@ -71,10 +71,10 @@ haven't checked against a real account may behave differently from how they're d
 - A message that can't be read shows as a note to open it in the account. It doesn't hold
   up the ones after it.
 
-## Changing the account too
+## Keeping in step with the account
 
-Off for every mailbox until someone turns it on under **Mail → Mailboxes → Change the account
-too**. For a shared mailbox, that takes an admin. From then on:
+Off for every mailbox until someone turns it on under **Mail → Mailboxes → Keep in step with
+the account**. For a shared mailbox, that takes an admin. From then on:
 
 | Here | In the account |
 |---|---|
@@ -83,17 +83,32 @@ too**. For a shared mailbox, that takes an admin. From then on:
 | Archive it, or move it to the inbox | It moves to the archive folder, or back. In Gmail it leaves the inbox and stays in All Mail |
 | Delete it, or restore it | It moves to the trash folder, or back |
 
+| In the account | Here |
+|---|---|
+| Its newest message is read, or any is marked unread | The conversation is read, or unread |
+| A message is flagged, or the last flag comes off | It's flagged, or not |
+| Nothing of it is left in the inbox | It's archived, or in the trash if that's where all of it went |
+| A message moves to the inbox | It's in the inbox |
+| Mail is sent from another program | It shows in its conversation and under Sent |
+| Mail is filed in the archive before it gets here | It shows under Archive |
+
 - **Nothing is deleted for good** from here. Many providers empty their trash after about 30 days,
   though, and then it's gone from the account. It stays under Trash here.
-- **Only received mail** in the inbox, archive and trash is touched. Copies in Sent stay as they are,
-  and so does mail someone has since filed in another folder or deleted.
-- **It's one way.** What's done in another mail program doesn't show here yet.
-- **Nothing done before it's turned on** is made in the account. Turning it off drops changes still waiting.
-- An account with no archive or trash folder gets one, called `Archive` or `Trash`.
-- **When a change fails,** it's tried again for about a day. After that Mail says so, and you can
-  try again or leave the account as it is.
+- **Only what changes counts.** Turning it on changes nothing on either side: what differed
+  before stays different until someone changes it. Turning it off drops changes still waiting.
+- **When both change at once,** what was done here wins.
+- **Mail moved to any other folder,** spam included, is archived here. Labels and other folders don't show.
+- **Mail from Sent and the archive** is brought in from a month before the mailbox was added, 300
+  messages a check. Drafts and mail already in the trash aren't. Up to the newest 10,000 messages
+  in a folder are kept in step.
+- **What's done here** is made in the account straight away, and tried again for about a day if that
+  fails. After that Mail says so, and you can try again or leave the account as it is. What's done
+  in the account shows here at the next check, about once a minute.
+- Only received mail is changed in the account. Copies in Sent stay as they are.
+- An account with no archive or trash folder gets one, called `Archive` or `Trash`, when it's needed.
 - A mail server has to support `MOVE` or `UIDPLUS`; nearly all do. Without them, moving one message
   could erase others, so it can't be turned on.
+- If a server only says part of what's in a folder, nothing is changed here because of it, and Mail says so.
 - Checked against Dovecot 2.3, with `MOVE` and without. **Not yet checked** with Gmail, Fastmail or Microsoft.
 
 ## Writing and answering
@@ -112,7 +127,7 @@ too**. For a shared mailbox, that takes an admin. From then on:
 
 This sends a few messages from a test account to itself and checks unusual encodings, that
 mail stays unread, attachments, the single copy in Sent, and that a reply lands in the right
-thread. It also flags, archives, deletes and restores messages of its own. It needs PostgreSQL, as the other tests do. **Use a test account:** the messages stay in it.
+thread. It also flags, archives, deletes and restores messages of its own, and follows them doing so. It needs PostgreSQL, as the other tests do. **Use a test account:** the messages stay in it.
 
 ```bash
 MAIL_CHECK_USER=you@example.org MAIL_CHECK_PASSWORD='app password' MAIL_CHECK_IMAP=imap.fastmail.com:993 MAIL_CHECK_SMTP=smtp.fastmail.com:465 pnpm --filter @platform/team exec vitest run test/account.test.ts

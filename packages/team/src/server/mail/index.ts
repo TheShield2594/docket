@@ -4,27 +4,28 @@
  * never loads anything from its sender. Outgoing mail goes through an outbox
  * and is tried again if the server can't be reached.
  *
- * Reading, flagging, archiving and deleting change the mail account itself only
- * where a mailbox is set to. Those changes are kept until they're made there.
+ * A mailbox can be kept in step with its account. Reading, flagging, archiving and
+ * deleting here is then kept until it's done there, and what's done there is done here.
+ * Only what changes counts, on either side: things that differed before stay different.
  */
 import type { Session } from "@platform/auth";
 import { newId } from "@platform/core";
 import { cleanFileName, sniffType, type Storage } from "@platform/storage";
-import { and, asc, count, desc, eq, exists, gte, ilike, inArray, isNotNull, isNull, lte, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, exists, gte, ilike, inArray, isNotNull, isNull, lte, ne, or, sql, type SQL } from "drizzle-orm";
 import { convert } from "html-to-text";
 import { simpleParser, type AddressObject, type ParsedMail } from "mailparser";
 import MailComposer from "nodemailer/lib/mail-composer";
 import { LIMITS, type EntityRef } from "../../model";
 import { EMAIL } from "../contacts";
 import { containing, like, optional, required, TeamError, type Core, type Tx } from "../core";
-import { type AccountChangeKind, channelMembers, mailAttachments, mailboxes, mailDrafts, mailMessages, mailThreads, peopleText, senderText, type MailAddress, type MailAttachmentRow, type MailboxConfig, type MailboxRow, type MailDraftRow, type MailMessageRow, type MailThreadRow, type OAuthProviderId, shares } from "../db/schema";
+import { type AccountChangeKind, channelMembers, mailAttachments, mailboxes, mailCopies, mailDrafts, mailFolders, mailMessages, mailThreads, notifications, peopleText, senderText, type MailAddress, type MailAttachmentRow, type MailboxConfig, type MailboxRow, type MailDraftRow, type MailMessageRow, type MailThreadRow, type OAuthProviderId, shares } from "../db/schema";
 import { createOAuth, SignedOut, type OAuthOptions, type Tokens } from "./oauth";
 import type { SecretBox } from "./secret";
-import { MailProblem, type AccountChange, type FetchedMail, type MailAuth, type MailTransport } from "./transport";
+import { MailProblem, type AccountChange, type FetchedMail, type FolderNews, type FolderState, type FolderWatcher, type Place, type MailAuth, type MailTransport } from "./transport";
 
 export { oauthFromEnv, type OAuthOptions } from "./oauth";
 export { createSecretBox, type SecretBox } from "./secret";
-export { createMailTransport, MailProblem, type AccountChange, type MailAuth, type MailTransport } from "./transport";
+export { createMailTransport, MailProblem, type AccountChange, type FolderCopy, type FolderNews, type FolderState, type FolderWatcher, type MailAuth, type MailTransport } from "./transport";
 
 /** A mailbox without its password or server details. */
 export type MailboxView = Pick<MailboxRow, "id" | "name" | "address" | "ownerId" | "transport" | "lastSyncAt" | "lastError" | "writesBack"> & {
@@ -104,6 +105,8 @@ interface Incoming {
   from: MailAddress;
   to: MailAddress[];
   cc: MailAddress[];
+  /** Only in someone's own copy of what they sent. */
+  bcc?: MailAddress[];
   replyTo: MailAddress[];
   subject: string;
   text: string;
@@ -123,6 +126,12 @@ interface Outgoing {
   /** Uploads of this person's to send with it. */
   attachments?: string[] | undefined;
 }
+/** How a message that didn't come from the inbox is in the account. */
+interface Found {
+  sent: boolean;
+  seen: boolean;
+  flagged: boolean;
+}
 /** Told about calendar files that arrive. True if it was an answer to an invitation, and is dealt with. */
 export type AnswerHandler = (tx: Tx, box: MailboxRow, from: string, file: string, sentAt: Date) => Promise<boolean>;
 
@@ -132,6 +141,12 @@ const MAX_ATTEMPTS = 6;
 const MAX_CHANGE_TRIES = 30;
 /** Conversations changed over one connection. */
 const CHANGES_AT_ONCE = 20;
+/** How far back mail from other folders is brought in, before the mailbox was added. A day more than the inbox's. */
+const FOLLOWED_MS = 31 * 86_400_000;
+/** Messages from other folders brought in with one check. */
+const FOLLOWED_AT_ONCE = 300;
+/** Two servers' clocks can differ this much. */
+const CLOCKS_MS = 2_000;
 /** Conversations listed at once. */
 const THREADS = 200;
 const MAX_MATCHES = 500;
@@ -205,6 +220,7 @@ function fromParsed(p: ParsedMail, m: FetchedMail): Incoming {
     from: flat(p.from)[0] ?? { name: "", address: m.envelope.from || "unknown" },
     to: flat(p.to),
     cc: flat(p.cc),
+    bcc: flat(p.bcc),
     replyTo: flat(p.replyTo).slice(0, 20),
     subject: noNul(p.subject ?? ""),
     text: noNul(textOf(p)).slice(0, LIMITS.note),
@@ -212,6 +228,37 @@ function fromParsed(p: ParsedMail, m: FetchedMail): Incoming {
     sentAt: p.date && p.date < m.envelope.date ? p.date : m.envelope.date,
     attachments: p.attachments.map((a) => ({ name: noNul(a.filename ?? "attachment").slice(0, 200), mimeType: noNul(a.contentType), content: a.content })),
   };
+}
+
+interface There {
+  place: MailMessageRow["therePlace"];
+  seen: boolean | null;
+  flagged: boolean | null;
+}
+/**
+ * What to change about a conversation here, given how its received messages, oldest first,
+ * were in the account and how they are now. Null now means it isn't in any folder we look at.
+ */
+export function stepsOf(t: Pick<MailThreadRow, "unread" | "flagged" | "archivedAt" | "trashedAt">, messages: { before: There; now: { place: Place; seen: boolean; flagged: boolean } | null }[]): Partial<MailThreadRow> {
+  const set: Partial<MailThreadRow> = {};
+  const each = messages.map(({ before: b, now }) => {
+    // Never seen there before: it came in here as new mail in the inbox does.
+    const before = b.place ? b : { place: "inbox" as const, seen: false, flagged: false };
+    return { before, now, moved: now ? now.place !== before.place : b.place === "inbox" };
+  });
+  const newest = each.at(-1);
+  if (each.some((m) => m.before.seen === true && m.now?.seen === false)) set.unread = true;
+  else if (newest?.before.seen === false && newest.now?.seen) set.unread = false;
+  if (each.some((m) => m.before.flagged === false && m.now?.flagged)) set.flagged = true;
+  else if (each.some((m) => m.before.flagged === true && m.now?.flagged === false) && !each.some((m) => m.now?.flagged)) set.flagged = false;
+  // Leaving the archive or trash for nowhere is what emptying them does. Nothing happens here then.
+  const moved = each.filter((m) => m.moved);
+  if (moved.some((m) => m.now?.place === "inbox")) Object.assign(set, { archivedAt: null, trashedAt: null });
+  else if (moved.length && !each.some((m) => m.now?.place === "inbox")) {
+    const trashed = moved.every((m) => m.now) && each.every((m) => !m.now || m.now.place === "trash");
+    Object.assign(set, trashed ? { trashedAt: t.trashedAt ?? new Date() } : { archivedAt: t.archivedAt ?? new Date(), trashedAt: null });
+  }
+  return Object.fromEntries(Object.entries(set).filter(([k, v]) => t[k as keyof typeof t] !== v));
 }
 
 export interface MailDeps {
@@ -375,8 +422,23 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
   /** The mailbox, while a check holds it: `holds` has every time that check has held it until. */
   const heldBy = (id: string, holds: Date[]) => and(eq(mailboxes.id, id), inArray(mailboxes.heldUntil, holds));
 
-  /** Stores a message that arrived. False if it was already here. Stops if the check that brought it no longer holds the mailbox. */
-  async function ingest(box: MailboxRow, m: Incoming, quiet: boolean, cursor?: { uid: number; uidValidity: string; holds: Date[] }): Promise<boolean> {
+  /** Stops a check that has lost its hold on the mailbox, or whose mailbox isn't kept in step any more. */
+  async function mustHold(tx: Tx, id: string, holds: Date[]): Promise<MailboxRow> {
+    const [box] = await tx.select().from(mailboxes).where(and(heldBy(id, holds), eq(mailboxes.writesBack, true))).for("update");
+    if (!box) throw new Stopped();
+    return box;
+  }
+
+  /** Whether this copy of a sent message is of one sent from here. Some providers give those another Message-ID. */
+  async function sentFromHere(tx: Tx, box: MailboxRow, m: Incoming): Promise<boolean> {
+    const near = (ms: number) => new Date(m.sentAt.getTime() + ms);
+    const people = (to: MailAddress[]) => [...new Set(to.map((a) => a.address))].sort().join();
+    const rows = await tx.select({ to: mailMessages.to, cc: mailMessages.cc }).from(mailMessages).where(and(eq(mailMessages.mailboxId, box.id), isNotNull(mailMessages.authorId), eq(mailMessages.subject, m.subject), gte(mailMessages.sentAt, near(-10 * 60_000)), lte(mailMessages.sentAt, near(10 * 60_000))));
+    return rows.some((r) => people([...r.to, ...r.cc]) === people([...m.to, ...m.cc]));
+  }
+
+  /** Stores a message that arrived, or with `found` one from another folder. False if it was already here. Stops if the check that brought it no longer holds the mailbox. */
+  async function ingest(box: MailboxRow, m: Incoming, quiet: boolean, cursor?: { uid: number; uidValidity: string; holds: Date[] }, found?: Found & { holds: Date[] }): Promise<boolean> {
     const id = newId("mms");
     // Files first: if saving the message then fails, an unused file is left behind at worst, never a missing one.
     const known = await db.select({ id: mailMessages.id }).from(mailMessages).where(and(eq(mailMessages.mailboxId, box.id), eq(mailMessages.messageId, m.messageId)));
@@ -388,15 +450,27 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
         const kept = await tx.update(mailboxes).set({ uidValidity: cursor.uidValidity, lastUid: cursor.uid }).where(heldBy(box.id, cursor.holds)).returning({ id: mailboxes.id });
         if (!kept.length) throw new Stopped();
       }
+      if (found) await mustHold(tx, box.id, found.holds);
       const [dup] = await tx.select({ id: mailMessages.id }).from(mailMessages).where(and(eq(mailMessages.mailboxId, box.id), eq(mailMessages.messageId, m.messageId)));
-      if (dup) return false;
+      if (dup || (found?.sent && (await sentFromHere(tx, box, m)))) return false;
 
-      const [parent] = m.references.length ? await tx.select({ threadId: mailMessages.threadId, unread: mailThreads.unread }).from(mailMessages).innerJoin(mailThreads, eq(mailThreads.id, mailMessages.threadId)).where(and(eq(mailMessages.mailboxId, box.id), inArray(mailMessages.messageId, m.references))).limit(1) : [];
+      let [parent] = m.references.length ? await tx.select({ threadId: mailMessages.threadId, unread: mailThreads.unread }).from(mailMessages).innerJoin(mailThreads, eq(mailThreads.id, mailMessages.threadId)).where(and(eq(mailMessages.mailboxId, box.id), inArray(mailMessages.messageId, m.references))).limit(1) : [];
+      // The answer to it may have come in first.
+      if (!parent && found) [parent] = await tx.select({ threadId: mailMessages.threadId, unread: mailThreads.unread }).from(mailMessages).innerJoin(mailThreads, eq(mailThreads.id, mailMessages.threadId)).where(and(eq(mailMessages.mailboxId, box.id), sql`${mailMessages.references} @> ${JSON.stringify([m.messageId])}::jsonb`)).limit(1);
       const snippet = m.text.replace(/\s+/g, " ").trim().slice(0, 200);
       const threadId = parent?.threadId ?? newId("thr");
       const wasUnread = parent?.unread ?? false;
       let thread: MailThreadRow;
-      if (parent) {
+      if (parent && found) {
+        // Filed or sent elsewhere already, so the conversation stays where it is.
+        const newer = sql`${mailThreads.lastAt} <= ${m.sentAt.toISOString()}::timestamptz`;
+        const [t] = await tx
+          .update(mailThreads)
+          .set({ snippet: sql`case when ${newer} then ${snippet} else ${mailThreads.snippet} end`, lastAt: sql`greatest(${mailThreads.lastAt}, ${m.sentAt.toISOString()}::timestamptz)`, ...(found.flagged && !found.sent ? { flagged: true } : {}) })
+          .where(eq(mailThreads.id, threadId))
+          .returning();
+        thread = t!;
+      } else if (parent) {
         const [t] = await tx
           .update(mailThreads)
           .set({ snippet, unread: true, archivedAt: null, trashedAt: null, lastAt: sql`greatest(${mailThreads.lastAt}, ${m.sentAt.toISOString()}::timestamptz)` })
@@ -404,10 +478,10 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
           .returning();
         thread = t!;
       } else {
-        const [t] = await tx.insert(mailThreads).values({ id: threadId, workspaceId: box.workspaceId, mailboxId: box.id, subject: m.subject.trim().slice(0, 500) || "(no subject)", snippet, lastAt: m.sentAt }).returning();
+        const [t] = await tx.insert(mailThreads).values({ id: threadId, workspaceId: box.workspaceId, mailboxId: box.id, subject: m.subject.trim().slice(0, 500) || "(no subject)", snippet, lastAt: m.sentAt, ...(found ? { unread: !found.sent && !found.seen, flagged: !found.sent && found.flagged, archivedAt: found.sent ? null : new Date() } : {}) }).returning();
         thread = t!;
       }
-      await tx.insert(mailMessages).values({ id, threadId, mailboxId: box.id, messageId: m.messageId, references: m.references, from: m.from, to: m.to, cc: m.cc, replyTo: m.replyTo, subject: m.subject, text: m.text, sentAt: m.sentAt, state: "received" });
+      await tx.insert(mailMessages).values({ id, threadId, mailboxId: box.id, messageId: m.messageId, references: m.references, from: m.from, to: m.to, cc: m.cc, replyTo: m.replyTo, subject: m.subject, text: m.text, sentAt: m.sentAt, state: found?.sent ? "sent" : "received", ...(found?.sent ? { bcc: m.bcc ?? [] } : {}), ...(found && !found.sent ? { therePlace: "archive" as const, thereSeen: found.seen, thereFlagged: found.flagged } : {}) });
       if (files.length) await tx.insert(mailAttachments).values(files);
       let answered = false;
       if (onAnswer) for (const a of m.attachments) if (isCalendar(a) && !answered) answered = await onAnswer(tx, box, m.from.address.toLowerCase(), noNul(Buffer.from(a.content).toString("utf8")), m.sentAt);
@@ -502,17 +576,17 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
       db.update(mailboxes).set({ heldUntil }).where(heldBy(box.id, holds)).catch((e) => console.error(`Couldn't keep hold of ${box.id}:`, e));
     }, HOLD_MS / 5);
     let problem: string | null = null;
+    let behind: string | null = null;
     try {
       // The first time brings in a month of old mail: don't notify anyone about it.
       const first = box.lastSyncAt === null;
-      const each = async (m: FetchedMail, uidValidity: string) => {
-        const cursor = { uid: m.uid, uidValidity, holds };
+      const store = async (m: FetchedMail, uidValidity: string, ingest: (m: Incoming) => Promise<boolean>) => {
         const instead = (text: string): Incoming => ({ messageId: usableId(m.envelope.messageId) || `<uid-${m.uid}-${uidValidity}@unknown>`, references: [], from: { name: "", address: noNul(m.envelope.from).slice(0, 320) || "unknown" }, to: [], cc: [], replyTo: [], subject: noNul(m.envelope.subject), text, sentAt: m.envelope.date, attachments: [] });
-        if (!m.source) return void (await ingest(box, instead(TOO_LARGE), first, cursor));
+        if (!m.source) return void (await ingest(instead(TOO_LARGE)));
         // One message that can't be read mustn't keep every later one from arriving.
         const unreadable = (e: unknown) => {
           console.error(`A message in ${box.id} (UID ${m.uid}) couldn't be read:`, e);
-          return ingest(box, instead(UNREADABLE), first, cursor);
+          return ingest(instead(UNREADABLE));
         };
         let incoming: Incoming;
         try {
@@ -521,13 +595,23 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
           return void (await unreadable(e));
         }
         try {
-          await ingest(box, incoming, first, cursor);
+          await ingest(incoming);
         } catch (e) {
           if (!unstorable(e)) throw e;
           await unreadable(e);
         }
       };
-      await signedIn(box, (auth) => transport.receive(box.config!, auth, box, each));
+      await signedIn(box, (auth) => transport.receive(box.config!, auth, box, (m, uidValidity) => store(m, uidValidity, (x) => ingest(box, x, first, { uid: m.uid, uidValidity, holds }))));
+      if (box.writesBack) {
+        try {
+          await follow(box, holds, store);
+        } catch (e) {
+          if (e instanceof Stopped || (e instanceof MailProblem && e.permanent)) throw e;
+          // New mail did come in, so this is no reason to check less often.
+          if (!(e instanceof MailProblem)) console.error(`Keeping ${box.id} in step failed:`, e);
+          behind = `New mail is coming in, but changes in the account couldn't be brought in. ${e instanceof MailProblem ? e.message : "It will be tried again."}`;
+        }
+      }
     } catch (e) {
       if (e instanceof Stopped) return;
       problem = e instanceof MailProblem ? e.message : "Something went wrong while checking this mailbox. It will be tried again.";
@@ -538,9 +622,133 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
     const failures = problem ? box.failures + 1 : 0;
     await db
       .update(mailboxes)
-      .set({ lastError: problem, failures, heldUntil: null, nextSyncAt: problem ? new Date(Date.now() + Math.min(60_000 * 2 ** (failures - 1), MAX_WAIT)) : null, ...(problem ? {} : { lastSyncAt: new Date() }) })
+      .set({ lastError: problem ?? behind, failures, heldUntil: null, nextSyncAt: problem ? new Date(Date.now() + Math.min(60_000 * 2 ** (failures - 1), MAX_WAIT)) : null, ...(problem ? {} : { lastSyncAt: new Date() }) })
       .where(heldBy(box.id, holds));
     await core.emit(db, box, "mail", undefined, audience(box));
+  }
+
+  /** Brings in what has changed in the account: mail in its other folders, and what was read, flagged, moved or deleted there. */
+  async function follow(box: MailboxRow, holds: Date[], store: (m: FetchedMail, uidValidity: string, ingest: (m: Incoming) => Promise<boolean>) => Promise<void>): Promise<void> {
+    const start = new Date(Date.now() - CLOCKS_MS);
+    const since = new Date(box.createdAt.getTime() - FOLLOWED_MS);
+    const folders: FolderState[] = await db.select().from(mailFolders).where(eq(mailFolders.mailboxId, box.id));
+    const copiesIn = (place: FolderState["place"]) => and(eq(mailCopies.mailboxId, box.id), eq(mailCopies.place, place));
+    const watcher: FolderWatcher = {
+      since,
+      folders,
+      known: async (place) => (await db.select({ uid: mailCopies.uid }).from(mailCopies).where(copiesIn(place))).map((c) => c.uid),
+      found: (place, news) =>
+        db.transaction(async (tx) => {
+          await mustHold(tx, box.id, holds);
+          await saveNews(tx, box.id, place, news, folders.some((f) => f.place === place));
+        }),
+      async wanted() {
+        const other = (places: FolderState["place"][]) => sql`EXISTS (SELECT 1 FROM ${mailCopies} c WHERE c.mailbox_id = ${box.id} AND c.message_id = ${mailCopies.messageId} AND c.place IN (${sql.join(places.map((p) => sql`${p}`), sql`, `)}))`;
+        const rows = await db
+          .select({ place: mailCopies.place, uid: mailCopies.uid })
+          .from(mailCopies)
+          .where(
+            and(
+              eq(mailCopies.mailboxId, box.id),
+              eq(mailCopies.passed, false),
+              isNotNull(mailCopies.messageId),
+              gte(mailCopies.arrivedAt, since),
+              // What's in the inbox comes in as new mail, and what was thrown away there needn't.
+              or(eq(mailCopies.place, "sent"), and(eq(mailCopies.place, "archive"), sql`NOT ${other(["inbox", "trash", "sent"])}`)),
+              sql`NOT EXISTS (SELECT 1 FROM ${mailMessages} m WHERE m.mailbox_id = ${box.id} AND m.message_id = ${mailCopies.messageId})`,
+            ),
+          )
+          .orderBy(asc(mailCopies.arrivedAt))
+          .limit(FOLLOWED_AT_ONCE);
+        return (["archive", "sent"] as const).map((place) => ({ place, uids: rows.filter((r) => r.place === place).map((r) => r.uid) }));
+      },
+      async each(place, m) {
+        const [copy] = await db.select().from(mailCopies).where(and(copiesIn(place), eq(mailCopies.uid, m.uid)));
+        if (!copy) return;
+        await store(m, "", (x) => ingest(box, { ...x, messageId: copy.messageId ?? x.messageId }, true, undefined, { sent: place === "sent" || x.from.address === box.address, seen: copy.seen, flagged: copy.flagged, holds }));
+        await db.update(mailCopies).set({ passed: true }).where(and(eq(mailCopies.mailboxId, box.id), eq(mailCopies.messageId, copy.messageId!)));
+      },
+    };
+    await signedIn(box, (auth) => transport.look(box.config!, auth, watcher));
+    await catchUp(box, holds, start);
+  }
+
+  async function saveNews(tx: Tx, mailboxId: string, place: FolderState["place"], news: FolderNews | null, had: boolean): Promise<void> {
+    const folder = and(eq(mailFolders.mailboxId, mailboxId), eq(mailFolders.place, place));
+    const copies = and(eq(mailCopies.mailboxId, mailboxId), eq(mailCopies.place, place));
+    if (!news || news.fresh) await tx.delete(mailFolders).where(folder);
+    if (!news) return;
+    const { state } = news;
+    if (news.fresh) await tx.insert(mailFolders).values({ mailboxId, ...state });
+    else await tx.update(mailFolders).set(state).where(folder);
+    // With another folder in its place we can't tell what changed, so how things are now is where we start from.
+    if (news.fresh && had) await tx.update(mailboxes).set({ settled: false }).where(eq(mailboxes.id, mailboxId));
+    for (let i = 0; i < news.gone.length; i += 1000) await tx.delete(mailCopies).where(and(copies, inArray(mailCopies.uid, news.gone.slice(i, i + 1000))));
+    for (let i = 0; i < news.added.length; i += 1000)
+      await tx
+        .insert(mailCopies)
+        .values(news.added.slice(i, i + 1000).map(({ draft, messageId, ...c }) => ({ mailboxId, place, ...c, messageId: usableId(messageId ?? undefined) || null, passed: draft })))
+        .onConflictDoNothing();
+    for (const seen of [true, false])
+      for (const flagged of [true, false]) {
+        const uids = news.changed.filter((c) => c.seen === seen && c.flagged === flagged).map((c) => c.uid);
+        for (let i = 0; i < uids.length; i += 1000) await tx.update(mailCopies).set({ seen, flagged }).where(and(copies, inArray(mailCopies.uid, uids.slice(i, i + 1000)), or(ne(mailCopies.seen, seen), ne(mailCopies.flagged, flagged))));
+      }
+  }
+
+  /** How each message is in the account now, as one: Gmail has the same one in several folders. */
+  const nowThere = (tx: Tx, mailboxId: string, threadId?: string) =>
+    tx
+      .select({
+        messageId: mailCopies.messageId,
+        place: sql<Place>`CASE WHEN bool_or(${mailCopies.place} = 'inbox') THEN 'inbox' WHEN bool_or(${mailCopies.place} = 'archive') THEN 'archive' ELSE 'trash' END`.as("now_place"),
+        seen: sql<boolean>`bool_or(${mailCopies.seen})`.as("now_seen"),
+        flagged: sql<boolean>`bool_or(${mailCopies.flagged})`.as("now_flagged"),
+      })
+      .from(mailCopies)
+      .where(and(eq(mailCopies.mailboxId, mailboxId), ne(mailCopies.place, "sent"), isNotNull(mailCopies.messageId), threadId ? inArray(mailCopies.messageId, tx.select({ id: mailMessages.messageId }).from(mailMessages).where(eq(mailMessages.threadId, threadId))) : undefined))
+      .groupBy(mailCopies.messageId)
+      .as("now_there");
+
+  /** Does here what was done in the account since we last looked. */
+  async function catchUp(box: MailboxRow, holds: Date[], start: Date): Promise<void> {
+    const received = and(eq(mailMessages.mailboxId, box.id), eq(mailMessages.state, "received"));
+    const settled = await db.transaction(async (tx) => {
+      if ((await mustHold(tx, box.id, holds)).settled) return true;
+      // The first time there's nothing to compare with: only remember how things are.
+      const now = nowThere(tx, box.id);
+      await tx.update(mailMessages).set({ therePlace: "away", thereSeen: null, thereFlagged: null }).where(received);
+      await tx.update(mailMessages).set({ therePlace: sql`${now.place}`, thereSeen: sql`${now.seen}`, thereFlagged: sql`${now.flagged}` }).from(now).where(and(received, eq(now.messageId, mailMessages.messageId)));
+      await tx.update(mailboxes).set({ settled: true }).where(eq(mailboxes.id, box.id));
+      return false;
+    });
+    if (!settled) return;
+    const now = nowThere(db, box.id);
+    const differs = or(
+      and(isNotNull(now.messageId), sql`(${mailMessages.therePlace}, ${mailMessages.thereSeen}, ${mailMessages.thereFlagged}) IS DISTINCT FROM (${now.place}, ${now.seen}, ${now.flagged})`),
+      and(isNull(now.messageId), ne(mailMessages.therePlace, "away")),
+    );
+    const threads = await db.selectDistinct({ id: mailMessages.threadId }).from(mailMessages).leftJoin(now, eq(now.messageId, mailMessages.messageId)).where(and(received, differs));
+    for (const { id } of threads)
+      await db.transaction(async (tx) => {
+        await mustHold(tx, box.id, holds);
+        const [t] = await tx.select().from(mailThreads).where(eq(mailThreads.id, id)).for("update");
+        // What was done here comes first. Once it's done there too, we look again.
+        if (!t || t.changes.length || (t.changesDoneAt && t.changesDoneAt >= start)) return;
+        const there = nowThere(tx, box.id, id);
+        const rows = await tx.select({ m: mailMessages, place: there.place, seen: there.seen, flagged: there.flagged }).from(mailMessages).leftJoin(there, eq(there.messageId, mailMessages.messageId)).where(and(received, eq(mailMessages.threadId, id))).orderBy(asc(mailMessages.sentAt), asc(mailMessages.id));
+        const set = stepsOf(t, rows.map(({ m, place, seen, flagged }) => ({ before: { place: m.therePlace, seen: m.thereSeen, flagged: m.thereFlagged }, now: place && { place, seen: seen!, flagged: flagged! } })));
+        for (const { m, place, seen, flagged } of rows)
+          if (place) await tx.update(mailMessages).set({ therePlace: place, thereSeen: seen, thereFlagged: flagged }).where(eq(mailMessages.id, m.id));
+          else if (m.therePlace) await tx.update(mailMessages).set({ therePlace: "away" }).where(eq(mailMessages.id, m.id));
+        if (!Object.keys(set).length) return;
+        await tx.update(mailThreads).set(set).where(eq(mailThreads.id, id));
+        if (set.unread === false && box.ownerId) {
+          const read = await tx.update(notifications).set({ readAt: new Date() }).where(and(eq(notifications.workspaceId, box.workspaceId), eq(notifications.userId, box.ownerId), eq(notifications.kind, "thread"), eq(notifications.entityId, id), isNull(notifications.readAt))).returning({ id: notifications.id });
+          if (read.length) await core.emit(tx, box, "inbox", undefined, [box.ownerId]);
+        }
+        await core.emit(tx, box, "mail", id, await readers(tx, box, id));
+      });
   }
 
   /** Notes what's to be changed in the account too, if this mailbox does that. */
@@ -809,8 +1017,8 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
     },
 
     /**
-     * Whether what's done here with a mailbox's mail is done in its account too. From now on
-     * only: what was done before isn't.
+     * Whether a mailbox is kept in step with its account, both ways. From now on only:
+     * what was done before, on either side, isn't made the same.
      */
     async setWritesBack(session: Session | null, id: string, on: boolean): Promise<void> {
       const s = core.allow(session, "editor");
@@ -826,7 +1034,10 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
         }
       }
       await db.transaction(async (tx) => {
-        await tx.update(mailboxes).set({ writesBack: on }).where(eq(mailboxes.id, id));
+        await tx.update(mailboxes).set({ writesBack: on, ...(on === box.writesBack ? {} : { settled: false }) }).where(eq(mailboxes.id, id));
+        if (on === box.writesBack) return;
+        await tx.delete(mailFolders).where(eq(mailFolders.mailboxId, id));
+        await tx.update(mailMessages).set({ therePlace: null, thereSeen: null, thereFlagged: null }).where(and(eq(mailMessages.mailboxId, id), isNotNull(mailMessages.therePlace)));
         if (!on) await tx.update(mailThreads).set({ changes: [], changesAt: null, changesError: null, changesTries: 0, changesRev: sql`${mailThreads.changesRev} + 1` }).where(and(eq(mailThreads.mailboxId, id), or(isNotNull(mailThreads.changesAt), isNotNull(mailThreads.changesError))));
         await core.emit(tx, s, "mail", undefined, audience(box));
       });
@@ -836,7 +1047,7 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
     async settleChanges(session: Session | null, mailboxId: string, again: boolean): Promise<void> {
       const s = core.allow(session, "editor");
       const box = await mustSeeBox(db, s, mailboxId);
-      await db.update(mailThreads).set({ changesError: null, changesTries: 0, ...(again ? { changesAt: new Date() } : { changes: [], changesAt: null }) }).where(and(eq(mailThreads.mailboxId, box.id), isNotNull(mailThreads.changesError)));
+      await db.update(mailThreads).set({ changesError: null, changesTries: 0, ...(again ? { changesAt: new Date() } : { changes: [], changesAt: null, changesDoneAt: new Date() }) }).where(and(eq(mailThreads.mailboxId, box.id), isNotNull(mailThreads.changesError)));
       await core.emit(db, s, "mail", undefined, audience(box));
     },
 
@@ -862,7 +1073,7 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
           const same = and(eq(mailThreads.id, t.id), eq(mailThreads.changesRev, t.changesRev));
           if (!problem) {
             made++;
-            await db.update(mailThreads).set({ changes: [], changesAt: null, changesTries: 0, changesError: null }).where(same);
+            await db.update(mailThreads).set({ changes: [], changesAt: null, changesTries: 0, changesError: null, changesDoneAt: new Date() }).where(same);
           } else if ((problem.permanent && !(problem.refused && box.config!.oauth)) || t.changesTries >= MAX_CHANGE_TRIES) {
             gaveUp = true;
             await db.update(mailThreads).set({ changesAt: null, changesError: problem.message }).where(same);

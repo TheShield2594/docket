@@ -7,7 +7,7 @@
  */
 import { PROVIDERS, type Provider } from "@platform/llm/model";
 import { sql, type SQL } from "drizzle-orm";
-import { boolean, check, customType, date, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, type AnyPgColumn } from "drizzle-orm/pg-core";
+import { bigint, boolean, check, customType, date, foreignKey, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, type AnyPgColumn } from "drizzle-orm/pg-core";
 import type { PullChecks, PullState } from "../../model";
 import type { BookingMode, WeekHours } from "../../booking";
 import { CONTACT_STAGES, TASK_STATUSES } from "../../model";
@@ -390,8 +390,10 @@ export const mailboxes = pgTable(
     lastUid: integer("last_uid").notNull().default(0),
     lastSyncAt: at("last_sync_at"),
     lastError: text("last_error"),
-    /** Whether reading, flagging, archiving and deleting here is done in the account too. */
+    /** Whether this is kept in step with the account: reading, flagging, archiving and deleting, both ways. */
     writesBack: boolean("writes_back").notNull().default(false),
+    /** Whether we know how things were in the account, and so can tell what changes there. */
+    settled: boolean("settled").notNull().default(false),
     /** Failed checks in a row. The worker waits longer after each, so it doesn't get the account locked. */
     failures: integer("failures").notNull().default(0),
     nextSyncAt: at("next_sync_at"),
@@ -432,6 +434,8 @@ export const mailThreads = pgTable(
     changesAt: at("changes_at"),
     changesTries: integer("changes_tries").notNull().default(0),
     changesError: text("changes_error"),
+    /** When the last ones were made there. */
+    changesDoneAt: at("changes_done_at"),
   },
   (t) => [
     index("team_mail_threads_changes_idx").on(t.changesAt).where(sql`${t.changesAt} IS NOT NULL`),
@@ -479,6 +483,10 @@ export const mailMessages = pgTable(
     authorId: text("author_id"),
     /** An invitation sent along with it. */
     calendar: jsonb("calendar").$type<{ method: "REQUEST" | "CANCEL"; ics: string }>(),
+    /** Where it was in the account when that last counted here, and how. Null until it's been seen there. */
+    therePlace: text("there_place", { enum: ["inbox", "archive", "trash", "away"] }),
+    thereSeen: boolean("there_seen"),
+    thereFlagged: boolean("there_flagged"),
   },
   (t) => [
     uniqueIndex("team_mail_messages_id_key").on(t.mailboxId, t.messageId),
@@ -489,6 +497,44 @@ export const mailMessages = pgTable(
     searchable("team_mail_messages_sender_search", senderText(t.from)),
     searchable("team_mail_messages_people_search", peopleText(t)),
     index("team_mail_messages_outbox_idx").on(t.nextAttemptAt).where(sql`${t.state} IN ('queued', 'sending')`),
+  ],
+);
+
+export const MAIL_PLACES = ["inbox", "archive", "trash", "sent"] as const;
+
+/** The folders of accounts we keep in step with, as they were when last looked at. */
+export const mailFolders = pgTable(
+  "team_mail_folders",
+  {
+    mailboxId: text("mailbox_id").notNull().references(() => mailboxes.id, { onDelete: "cascade" }),
+    place: text("place", { enum: MAIL_PLACES }).notNull(),
+    path: text("path").notNull(),
+    uidValidity: text("uid_validity").notNull(),
+    firstUid: bigint("first_uid", { mode: "number" }).notNull(),
+    key: text("key"),
+    modseq: text("modseq"),
+  },
+  (t) => [primaryKey({ columns: [t.mailboxId, t.place] })],
+);
+
+/** The messages in those folders. */
+export const mailCopies = pgTable(
+  "team_mail_copies",
+  {
+    mailboxId: text("mailbox_id").notNull(),
+    place: text("place", { enum: MAIL_PLACES }).notNull(),
+    uid: bigint("uid", { mode: "number" }).notNull(),
+    messageId: text("message_id"),
+    seen: boolean("seen").notNull(),
+    flagged: boolean("flagged").notNull(),
+    arrivedAt: at("arrived_at").notNull(),
+    /** Not to be brought in here: it was, or it's a draft. */
+    passed: boolean("passed").notNull().default(false),
+  },
+  (t) => [
+    primaryKey({ columns: [t.mailboxId, t.place, t.uid] }),
+    foreignKey({ columns: [t.mailboxId, t.place], foreignColumns: [mailFolders.mailboxId, mailFolders.place], name: "team_mail_copies_folder_fk" }).onDelete("cascade"),
+    index("team_mail_copies_message_idx").on(t.mailboxId, t.messageId),
   ],
 );
 

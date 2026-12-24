@@ -169,6 +169,13 @@
       "when": 1798082212743,
       "tag": "0023_mail_changes",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1798083316553,
+      "tag": "0024_mail_in_step",
+      "breakpoints": true
     }
   ]
 }

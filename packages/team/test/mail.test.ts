@@ -13,6 +13,7 @@ const server = { user: "desk", password: "hunter2-secret", imap: { host: "mail.t
 /** Stands in for a mail account. */
 const account = { inbox: [] as string[], validity: "1", sent: [] as { envelope: { from: string; to: string[] }; raw: Buffer }[], fail: null as MailProblem | null, away: null as MailProblem | null, checks: 0, during: null as (() => Promise<unknown>) | null };
 const transport: MailTransport = {
+  look: async () => {},
   change: async (_c, _a, changes) => changes.map(() => null),
   verify: async (_c, auth) => {
     if (!("password" in auth) || auth.password !== server.password) throw new MailProblem("Wrong password.", true);

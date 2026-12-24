@@ -5,6 +5,7 @@ import { setup, type Setup } from "./helpers";
 
 const inboxes: Record<string, Buffer[]> = {};
 const transport: MailTransport = {
+  look: async () => {},
   change: async (_c, _a, changes) => changes.map(() => null),
   verify: async () => {},
   async receive(c, _auth, cursor, each) {
