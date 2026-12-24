@@ -1,19 +1,23 @@
+import { CALENDAR_COLOURS, REMINDERS, remindText } from "@platform/team/calendar";
 import type { Metadata } from "next";
 import Link from "@/components/link";
-import { ActionButton } from "@/components/forms";
+import { ActionButton, ActionForm } from "@/components/forms";
 import { fullDate } from "@/lib/dates";
 import { orNotFound, requireSession } from "@/lib/guard";
 import { auth, team } from "@/lib/platform";
 import { timeZone } from "@/lib/time";
 import { Flash } from "../../flash";
-import { connectCalendar, disconnectCalendar, reconnectCalendar, syncCalendars } from "../actions";
+import { connectCalendar, disconnectCalendar, reconnectCalendar, saveSettings, setUpCalendar, syncCalendars } from "../actions";
+import { OtherCalendars } from "./others";
 
-export const metadata: Metadata = { title: "Connected calendars" };
+export const metadata: Metadata = { title: "Calendar settings" };
 
 export default async function CalendarSettings({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const session = await requireSession();
   const { connected, problem } = await searchParams;
-  const [calendars, tz] = await Promise.all([orNotFound(team().calendars.list(session)), timeZone()]);
+  const [calendars, tz, own] = await Promise.all([orNotFound(team().calendars.list(session)), timeZone(), team().events.settings(session)]);
+  // Each account, with its other calendars after it.
+  const listed = calendars.filter((c) => !c.accountId).flatMap((c) => [c, ...calendars.filter((o) => o.accountId === c.id)]);
   const canEdit = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role !== "viewer";
   const providers = team().calendars.providers();
   return (
@@ -23,32 +27,88 @@ export default async function CalendarSettings({ searchParams }: { searchParams:
           Calendar
         </Link>
       </p>
-      <h1>Connected calendars</h1>
+      <h1>Calendar settings</h1>
       <Flash notice={connected && "Connected. Your events arrive within a minute or so."} error={problem} />
+      <section aria-labelledby="own-h">
+        <h2 id="own-h">Reminders and privacy</h2>
+        <ActionForm action={saveSettings} className="fields" key={JSON.stringify(own)}>
+          <label>
+            Remind me of events
+            <select name="remind" defaultValue={own.remind ?? "none"}>
+              <option value="none">{remindText(null)}</option>
+              {REMINDERS.map((m) => (
+                <option key={m} value={m}>
+                  {remindText(m)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <p className="note">
+            Reminders show in your inbox, and on your devices if <Link href="/inbox/settings">notifications</Link> are on for events. You can choose another time on each event.
+          </p>
+          <label className="check">
+            <input type="checkbox" name="remindSynced" defaultChecked={own.remindSynced} /> Remind me of events from my connected calendars too
+          </label>
+          <label className="check">
+            <input type="checkbox" name="shareBusy" defaultChecked={own.shareBusy} /> Count my private events when colleagues look for a time
+          </label>
+          <p className="note">They only see that you&apos;re busy, never what with.</p>
+          <button>Save</button>
+        </ActionForm>
+      </section>
+      <section aria-labelledby="cal-h">
+      <h2 id="cal-h">Connected calendars</h2>
+      {calendars.length === 0 && <p>None yet.</p>}
       {calendars.length > 0 && (
         <>
           <ul className="rows">
-            {calendars.map((c) => (
+            {listed.map((c) => (
               <li key={c.id} className="row">
                 <span className="row__main">
                   <span className="row__line">
-                    <strong>{c.name} Calendar</strong> · {c.address}
+                    <span className={`dot is-${c.colour}`} aria-hidden="true" /> <strong>{c.title || `${c.name} Calendar`}</strong> · {c.address}
                   </span>
                   <span className="row__sub">{c.lastSyncAt ? `Last synced ${fullDate(c.lastSyncAt, tz)}` : "Not synced yet"}</span>
                   {c.lastError && <span className="form-error">{c.lastError}</span>}
+                  <details className="edit">
+                    <summary>How it shows</summary>
+                    <ActionForm action={setUpCalendar.bind(null, c.id)} className="fields" key={`${c.colour} ${c.shown} ${c.busy} ${c.takesBookings}`}>
+                      <fieldset className="options">
+                        <legend>Colour</legend>
+                        {CALENDAR_COLOURS.map((x) => (
+                          <label key={x} className="check">
+                            <input type="radio" name="colour" value={x} defaultChecked={x === c.colour} /> <span className={`dot is-${x}`} aria-hidden="true" /> {x[0]!.toUpperCase() + x.slice(1)}
+                          </label>
+                        ))}
+                      </fieldset>
+                      <label className="check">
+                        <input type="checkbox" name="shown" defaultChecked={c.shown} /> Show its events in my calendar here
+                      </label>
+                      <label className="check">
+                        <input type="checkbox" name="busy" defaultChecked={c.busy} /> Its events make me busy, so nobody can book me then
+                      </label>
+                      {!c.readOnly && (
+                        <label className="check">
+                          <input type="checkbox" name="takesBookings" defaultChecked={c.takesBookings} /> Copy my bookings to it
+                        </label>
+                      )}
+                      <button>Save</button>
+                    </ActionForm>
+                  </details>
+                  {canEdit && !c.accountId && !c.signedOut && <OtherCalendars id={c.id} />}
                 </span>
                 {canEdit && (
                   <>
-                    <ActionButton action={reconnectCalendar.bind(null, c.id)} className={c.signedOut ? undefined : "quiet"} aria-label={`Connect again: ${c.name}, ${c.address}`}>
+                    {!c.accountId && <ActionButton action={reconnectCalendar.bind(null, c.id)} className={c.signedOut ? undefined : "quiet"} aria-label={`Connect again: ${c.name}, ${c.address}`}>
                       Connect again
-                    </ActionButton>
+                    </ActionButton>}
                     <ActionButton
                       action={disconnectCalendar.bind(null, c.id)}
                       className="quiet danger"
-                      aria-label={`Disconnect ${c.name}, ${c.address}`}
-                      confirm={`Disconnect ${c.address}? Its sign-in is deleted from here. Events only you can see are removed from here. Events you shared, and any that never reached ${c.name}, stay as ordinary events. What's in ${c.name} Calendar stays there.`}
+                      aria-label={`${c.accountId ? "Remove" : "Disconnect"} ${c.title || c.name}, ${c.address}`}
+                      confirm={`${c.accountId ? `Remove ${c.title}?` : `Disconnect ${c.address}? Its sign-in is deleted from here, and its other calendars go too.`} Events only you can see are removed from here. Events you shared, and any that never reached ${c.name}, stay as ordinary events. What's in ${c.name} Calendar stays there.`}
                     >
-                      Disconnect
+                      {c.accountId ? "Remove" : "Disconnect"}
                     </ActionButton>
                   </>
                 )}
@@ -60,6 +120,7 @@ export default async function CalendarSettings({ searchParams }: { searchParams:
           </div>
         </>
       )}
+      </section>
       {canEdit && (
         <section aria-labelledby="add-h">
           <h2 id="add-h">Connect a calendar</h2>
@@ -81,8 +142,9 @@ export default async function CalendarSettings({ searchParams }: { searchParams:
         <ul className="plain">
           <li>Only you can see events from your calendar, until you share one.</li>
           <li>Changes go both ways, usually within a couple of minutes. If the same thing was changed in both places, your calendar&apos;s version is kept.</li>
-          <li>Your main calendar is synced, from 30 days ago to a year ahead. Other calendars in the account aren&apos;t.</li>
-          <li>Each time of a repeating event is its own event here. Changing one doesn&apos;t change the others.</li>
+          <li>Your main calendar is synced, from 30 days ago to a year ahead. You can add others from the same account.</li>
+          <li>Each time of a repeating event is its own event here. Changing one doesn&apos;t change the others, unless you choose “Change every time”.</li>
+          <li>Events marked as free there, and invitations you&apos;ve said no to, don&apos;t make you busy.</li>
           <li>If you change or delete an event that has guests, Google or Outlook may tell them.</li>
         </ul>
       </section>

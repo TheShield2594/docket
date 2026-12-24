@@ -5,6 +5,7 @@ import { useState } from "react";
 import { ActionForm } from "@/components/forms";
 import { MentionInput } from "@/components/mention-input";
 import { saveEvent } from "./actions";
+import { People } from "./people";
 import { Series, type SeriesValue } from "./series";
 
 interface Value {
@@ -22,6 +23,8 @@ interface Props {
   at?: string | null;
   value: Value;
   allDay?: boolean;
+  /** Whether it can be switched between all day and a time. */
+  canSwitch?: boolean;
   /** The start and end in full. The times above leave out seconds, and can mean two moments when the clocks go back. */
   exact?: [string, string] | undefined;
   /** Who can see it now. */
@@ -41,10 +44,23 @@ interface Props {
   fixed?: "all" | "body" | undefined;
 }
 
-export function EventForm({ id, at = null, value, allDay = false, exact, isPrivate = false, canHide = true, series = { repeat: null, guests: "", mailbox: null }, members, tz, boxes, calendars = [], fixed }: Props) {
+export function EventForm({ id, at = null, value, allDay: wasAllDay = false, canSwitch = false, exact, isPrivate = false, canHide = true, series = { repeat: null, guests: "", mailbox: null }, members, tz, boxes, calendars = [], fixed }: Props) {
   const [hidden, setHidden] = useState(isPrivate);
   const [calendar, setCalendar] = useState("");
   const still = fixed === "all";
+  const [allDay, setAllDay] = useState(wasAllDay);
+  const [when, setWhen] = useState({ starts: value.starts, ends: value.ends });
+  /** The end goes along, so it stays as long as it was. */
+  const begin = (starts: string) => {
+    const at = (x: string) => Date.parse(x.length > 10 ? `${x}Z` : x);
+    const by = at(starts) - at(when.starts);
+    setWhen({ starts, ends: Number.isNaN(by) || Number.isNaN(at(when.ends)) ? when.ends : new Date(at(when.ends) + by).toISOString().slice(0, when.ends.length) });
+  };
+  const switchDays = (on: boolean) => {
+    setAllDay(on);
+    const [a, b] = [when.starts.slice(0, 10), when.ends.slice(0, 10)];
+    setWhen(on ? { starts: a, ends: b } : { starts: `${a}T09:00`, ends: `${b}T10:00` });
+  };
   return (
     <ActionForm action={saveEvent.bind(null, id, at)} className="fields">
       <input type="hidden" name="tz" value={tz} />
@@ -67,14 +83,19 @@ export function EventForm({ id, at = null, value, allDay = false, exact, isPriva
             Title
             <input name="title" required maxLength={200} defaultValue={value.title} autoFocus={!id} autoComplete="off" />
           </label>
+          {canSwitch && (
+            <label className="check">
+              <input type="checkbox" checked={allDay} onChange={(e) => switchDays(e.target.checked)} /> All day
+            </label>
+          )}
           <div className="fields__row">
             <label>
               {allDay ? "First day" : "Starts"}
-              <input name="starts" type={allDay ? "date" : "datetime-local"} required defaultValue={value.starts} />
+              <input name="starts" type={allDay ? "date" : "datetime-local"} required value={when.starts} onChange={(e) => begin(e.target.value)} />
             </label>
             <label>
               {allDay ? "Last day" : "Ends"}
-              <input name={allDay ? "lastDay" : "ends"} type={allDay ? "date" : "datetime-local"} required defaultValue={value.ends} />
+              <input name={allDay ? "lastDay" : "ends"} type={allDay ? "date" : "datetime-local"} required value={when.ends} onChange={(e) => setWhen({ ...when, ends: e.target.value })} />
             </label>
             <label>
               Place
@@ -117,21 +138,14 @@ export function EventForm({ id, at = null, value, allDay = false, exact, isPriva
         </fieldset>
       )}
       {calendar && <p className="note">Repeating events and guests from outside have to be set up in that calendar.</p>}
-      {series && !allDay && (
+      {series && (
         // Kept while it's hidden, so looking at another choice doesn't lose what was typed. Disabled, none of it is sent.
         <fieldset disabled={!!calendar} style={{ display: calendar ? "none" : "contents" }}>
-          <Series value={series} repeating={at !== null} boxes={boxes} canInvite={!hidden} />
+          <Series value={series} starts={when.starts} repeating={at !== null} boxes={boxes} canInvite={!hidden && !allDay} />
         </fieldset>
       )}
       {!hidden && (
-        <fieldset>
-          <legend>Who&apos;s coming</legend>
-          {members.map((m) => (
-            <label key={m.user.id} className="check">
-              <input type="checkbox" name="attendee" value={m.user.id} defaultChecked={value.attendees.includes(m.user.id)} /> {m.user.name}
-            </label>
-          ))}
-        </fieldset>
+        <People members={members.map((m) => ({ id: m.user.id, name: m.user.name }))} chosen={value.attendees} when={allDay || still ? null : when} tz={tz} except={id ?? undefined} onPick={begin} />
       )}
       {fixed ? <input type="hidden" name="body" value={value.body} /> : <MentionInput name="body" label="Details" showLabel defaultValue={value.body} rows={4} placeholder="Agenda, links. @ links a note or task." attach="staged" />}
       <button className="button--primary">{id ? "Save" : "Create event"}</button>

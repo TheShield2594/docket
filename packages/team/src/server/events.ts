@@ -60,6 +60,8 @@ export interface EventItem extends EventRow {
   answer?: GuestStatus | null | undefined;
   /** Of this person's own connected calendar. */
   colour?: CalendarColour | undefined;
+  /** Whether people outside are invited, who'd be told of a change. */
+  outside?: boolean | undefined;
 }
 export interface PersonView {
   id: string;
@@ -71,6 +73,7 @@ export interface CalendarSettings {
   remind: number | null;
   remindSynced: boolean;
   shareBusy: boolean;
+  /** Empty until it's first saved. */
   tz: string;
 }
 /** A session that does what a booking's guest asked for, so mails say so. */
@@ -711,8 +714,9 @@ export function createEvents(core: Core, mail: Invitations, /** Where this platf
       const all = await spread(db, and(visible(s), hidden.length ? or(isNull(events.calendarId), notInArray(events.calendarId, hidden)) : undefined), from, to, 1000);
       const ids = [...new Set(all.map(mainOf))];
       const said = new Map((ids.length ? await db.select().from(eventAnswers).where(and(eq(eventAnswers.userId, s.user.id), inArray(eventAnswers.eventId, ids))) : []).map((a) => [a.eventId, a]));
+      const invited = new Set((ids.length ? await db.selectDistinct({ id: eventGuests.eventId }).from(eventGuests).where(inArray(eventGuests.eventId, ids)) : []).map((g) => g.id));
       return all
-        .map((e) => ({ ...redact(s, e), answer: e.createdBy === s.user.id && e.remote?.answer ? e.remote.answer : e.attendees.includes(s.user.id) ? answerOf(said.get(mainOf(e)), e, s.user.id) : null, colour: e.calendarId ? own.get(e.calendarId)?.colour : undefined }))
+        .map((e) => ({ ...redact(s, e), outside: invited.has(mainOf(e)) || (e.createdBy === s.user.id && !!e.remote?.guests?.length), answer: e.createdBy === s.user.id && e.remote?.answer ? e.remote.answer : e.attendees.includes(s.user.id) ? answerOf(said.get(mainOf(e)), e, s.user.id) : null, colour: e.calendarId ? own.get(e.calendarId)?.colour : undefined }))
         .sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime());
     },
 
@@ -813,7 +817,7 @@ export function createEvents(core: Core, mail: Invitations, /** Where this platf
     async settings(session: Session | null): Promise<CalendarSettings> {
       const s = core.allow(session, "viewer");
       const [p] = await db.select().from(calendarPrefs).where(and(eq(calendarPrefs.workspaceId, s.workspaceId), eq(calendarPrefs.userId, s.user.id)));
-      return p ? { remind: p.remind, remindSynced: p.remindSynced, shareBusy: p.shareBusy, tz: p.tz } : FIRST_SETTINGS;
+      return p ? { remind: p.remind, remindSynced: p.remindSynced, shareBusy: p.shareBusy, tz: p.tz } : { ...FIRST_SETTINGS, tz: "" };
     },
     async saveSettings(session: Session | null, input: CalendarSettings): Promise<void> {
       const s = core.allow(session, "viewer");

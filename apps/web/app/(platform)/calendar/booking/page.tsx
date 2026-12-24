@@ -1,19 +1,22 @@
-import { BOOKING_LIMITS, BOOKING_MODES, OFFICE_HOURS, showHours } from "@platform/team/booking";
+import { BOOKING_LIMITS, BOOKING_MODES, OFFICE_HOURS, showHours, showSpecial } from "@platform/team/booking";
 import type { Metadata } from "next";
 import { ActionButton, ActionForm } from "@/components/forms";
 import Link from "@/components/link";
 import { orNotFound, requireSession } from "@/lib/guard";
 import { auth, team } from "@/lib/platform";
 import { timeZone } from "@/lib/time";
-import { leavePage, removePage, saveHours, setPageOpen, stopHours } from "./actions";
+import { fullDate, timeOnly } from "@/lib/dates";
+import { leavePage, missedBooking, removePage, saveHours, setPageOpen, stopHours } from "./actions";
+import { CopyTimes } from "./copy-times";
 import { PageForm } from "./form";
 
 export const metadata: Metadata = { title: "Booking pages" };
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
-export default async function BookingSettings() {
+export default async function BookingSettings({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const session = await requireSession();
-  const [pages, mine, bookable, boxes, here] = await Promise.all([orNotFound(team().bookings.pages(session)), team().bookings.availability(session), team().bookings.bookable(session), team().mail.mailboxes(session), timeZone()]);
+  const past = (await searchParams).past !== undefined;
+  const [pages, mine, bookable, boxes, here, booked] = await Promise.all([orNotFound(team().bookings.pages(session)), team().bookings.availability(session), team().bookings.bookable(session), team().mail.mailboxes(session), timeZone(), team().bookings.booked(session, past)]);
   const role = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role;
   const canEdit = role !== "viewer";
   const sending = boxes.filter((b) => b.transport === "imap").map((b) => ({ id: b.id, address: b.address }));
@@ -69,8 +72,53 @@ export default async function BookingSettings() {
         </ul>
       )}
 
+      <section aria-labelledby="booked-h">
+        <h2 id="booked-h">Your bookings</h2>
+        <nav aria-label="Which bookings" className="tabs">
+          <Link href="/calendar/booking" aria-current={past ? undefined : "page"}>
+            Coming up
+          </Link>
+          <Link href="/calendar/booking?past" aria-current={past ? "page" : undefined}>
+            Past
+          </Link>
+        </nav>
+        {booked.length === 0 && <p className="note">{past ? "Nothing yet." : "Nobody has booked a time that's still to come."}</p>}
+        <ul className="rows">
+          {booked.map((b) => (
+            <li key={b.id} className="row booking" data-row>
+              <span className="row__main">
+                <span className="row__line">
+                  <Link href={`/calendar/${b.id}`}>
+                    <strong>{b.name || b.email}</strong>
+                  </Link>{" "}
+                  · {fullDate(b.startsAt, here)} to {timeOnly(b.endsAt, here)}
+                </span>
+                <span className="row__sub">
+                  {[b.cancelled && "Cancelled", b.missed && "Didn't come", b.page ?? "A page that's been deleted", b.name && b.email, b.with.length > 1 && `with ${b.with.join(", ")}`].filter(Boolean).join(" · ")}
+                </span>
+                {[...b.answers.filter((a) => a.answer).map((a) => `${a.question} ${a.answer}`), ...(b.note ? [b.note] : [])].map((x, i) => (
+                  <span key={i} className="booked">
+                    {x}
+                  </span>
+                ))}
+              </span>
+              {canEdit && !b.cancelled && b.startsAt.getTime() < Date.now() && (
+                <ActionButton action={missedBooking.bind(null, b.id, !b.missed)} className="quiet" aria-label={`${b.missed ? "They did come" : "They didn't come"}: ${b.name || b.email}`}>
+                  {b.missed ? "They did come" : "They didn't come"}
+                </ActionButton>
+              )}
+            </li>
+          ))}
+        </ul>
+      </section>
+
       {canEdit && (
         <>
+          <section aria-labelledby="copy-h">
+            <h2 id="copy-h">Say when you&apos;re free</h2>
+            <p className="note">Your free times in the next 7 days, as text for a message.</p>
+            <CopyTimes />
+          </section>
           <section aria-labelledby="hours-h">
             <h2 id="hours-h">Your hours</h2>
             <p className="note">
@@ -104,6 +152,13 @@ export default async function BookingSettings() {
                   <input name="notice" type="number" min={0} max={BOOKING_LIMITS.noticeHours} required defaultValue={mine?.noticeHours ?? 24} />
                 </label>
               </div>
+              <label>
+                Days that are different
+                <textarea name="special" rows={3} defaultValue={showSpecial(mine?.special ?? {})} placeholder={"2027-05-04 10:00-12:00\n2027-05-05 off"} aria-describedby="special-note" />
+              </label>
+              <p className="note" id="special-note">
+                One day a line, such as 2027-05-04 10:00-12:00, or 2027-05-05 off. They take the place of that weekday&apos;s hours.
+              </p>
               <button>Save your hours</button>
             </ActionForm>
             {mine && (
