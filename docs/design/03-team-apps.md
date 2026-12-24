@@ -2,9 +2,7 @@
 
 Inbox, mail, tasks, notes, canvases, files, databases, chat, calls, calendar, contacts and an
 optional assistant, in one package
-(`@platform/team`) beside Docket. The idea of one linked workspace comes from
-[Macro](https://github.com/macro-inc/macro). Macro is AGPL-3.0, so only ideas were
-taken: no code, text or assets.
+(`@platform/team`) beside Docket.
 
 ## How it fits together
 
