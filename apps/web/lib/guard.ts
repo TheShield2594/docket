@@ -8,7 +8,7 @@ import { currentSession } from "./platform";
 /** The signed-in session, or a redirect to sign in. */
 export async function requireSession(): Promise<Session> {
   const session = await currentSession();
-  if (!session) redirect("/dev/sign-in");
+  if (!session) redirect("/sign-in");
   return session;
 }
 
@@ -18,7 +18,7 @@ export async function orNotFound<T>(p: Promise<T>): Promise<T> {
     return await p;
   } catch (e) {
     if ((e instanceof FormError || e instanceof InboxError || e instanceof TeamError) && e.code === "not_found") notFound();
-    if (e instanceof AccessDenied) redirect("/dev/sign-in");
+    if (e instanceof AccessDenied) redirect("/sign-in");
     throw e;
   }
 }

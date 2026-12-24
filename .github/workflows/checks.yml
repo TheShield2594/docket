@@ -55,3 +55,18 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter web build
+
+  docker:
+    name: Docker
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker/setup.sh
+      - run: docker compose up -d --build --wait
+      - run: docker compose run --rm web people add Test test@example.test admin > /dev/null
+      - run: curl -fsS http://localhost:3000/api/health
+      - if: failure()
+        run: docker compose ps -a && docker compose logs

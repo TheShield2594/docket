@@ -8,7 +8,8 @@
  */
 import type { Session } from "@platform/auth";
 import { newId } from "@platform/core";
-import { and, asc, desc, eq, gt, ilike, inArray, isNotNull, isNull, lt, ne, notExists, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, ilike, inArray, isNotNull, isNull, lt, ne, notExists, or, sql, type SQL } from "drizzle-orm";
+import type { Busy } from "../booking";
 import { LIMITS, type EntityRef } from "../model";
 import { describeRule, fromRule, repeatProblem, times, toRule, wallTimes, type Repeat } from "../repeat";
 import { outsideText } from "../text/index";
@@ -520,23 +521,64 @@ export function createEvents(core: Core, mail: Invitations) {
     return known;
   });
 
-  return {
+  /** Everything that `which` picks out overlapping `[from, to)`, each time of a repeating event on its own. */
+  async function spread(tx: Tx, which: SQL | undefined, from: Date, to: Date, most?: number): Promise<EventItem[]> {
+    const plainOnes = tx.select().from(events).where(and(which, isNull(events.rule), lt(events.startsAt, to), gt(events.endsAt, from))).orderBy(asc(events.startsAt));
+    const plain = await (most ? plainOnes.limit(most) : plainOnes);
+    const repeatingOnes = tx.select().from(events).where(and(which, isNotNull(events.rule), lt(events.startsAt, to), gt(events.seriesEndsAt, from)));
+    const repeating = await (most ? repeatingOnes.limit(most) : repeatingOnes);
+    const ones = repeating.length ? await tx.select({ id: events.seriesId, slot: events.slot }).from(events).where(inArray(events.seriesId, repeating.map((e) => e.id))) : [];
+    const own = new Set(ones.map((o) => `${o.id} ${iso(o.slot!)}`));
+    const repeated = repeating.flatMap((e) =>
+      slots(e, new Date(from.getTime() - length(e) + 1), new Date(to.getTime() - 1))
+        .filter((d) => !own.has(`${e.id} ${iso(d)}`))
+        .map((d) => at(e, d)),
+    );
+    return [...plain.map(whole), ...repeated];
+  }
+
+  async function make(tx: Tx, s: Session, input: EventInput, /** Tells nobody here: whoever asks does that. */ quiet = false): Promise<EventRow> {
+    const set = clean(s, input);
+    const tz = validZone(input.tz);
+    const calendarId = input.calendarId ?? null;
+    mustFit({ calendarId, ownerId: set.ownerId, allDay: false }, input);
+    const id = newId("evt");
+    if (calendarId && (await holdCalendar(tx, calendarId, s))?.ownerId !== s.user.id) throw new TeamError("not_found", "That calendar isn't connected.");
+    const [row] = await tx.insert(events).values({ id, workspaceId: s.workspaceId, createdBy: s.user.id, tz, uid: `${id.toLowerCase()}@docket`, ...(calendarId ? { calendarId, rev: 1 } : {}), ...set, ...ruleFor(input.repeat ?? null, set.startsAt, set.endsAt, tz) }).returning();
+    const told = await core.recordText(tx, s, { kind: "event", id }, set.body);
+    await shareFiles(tx, s, row!, null, input.uploads);
+    if (!quiet) await notifyChange(tx, s, row!, null, true, told);
+    await invite(tx, s, row!, [], null, input, { changed: false, moved: false });
+    await core.emit(tx, s, "events", id, hears(row!));
+    return row!;
+  }
+
+  /** For the booking pages, which work for people without a session. Never hands out what an event is. */
+  const desk = {
+    /**
+     * When each of these people is taken: events they're in, events only they can see, and
+     * everything in their connected calendars. An all-day event takes the whole day by `zoneOf` their clock.
+     */
+    async busy(tx: Tx, workspaceId: string, people: string[], from: Date, to: Date, zoneOf: (id: string) => string): Promise<Map<string, Busy[]>> {
+      const out = new Map(people.map((p) => [p, [] as Busy[]]));
+      for (const who of people) {
+        const theirs = tx.select({ id: calendars.id }).from(calendars).where(eq(calendars.ownerId, who));
+        const which = and(eq(events.workspaceId, workspaceId), or(eq(events.ownerId, who), sql`${events.attendees} @> ${JSON.stringify([who])}::jsonb`, inArray(events.calendarId, theirs)));
+        // A repeating event someone was added to, or taken off, for one time: that time has its own row, and `spread` leaves it out of the rest.
+        for (const e of await spread(tx, which, new Date(from.getTime() - DAY), new Date(to.getTime() + DAY)))
+          out.get(who)!.push(e.allDay ? { start: fromWallClock(e.startsAt.getTime(), zoneOf(who)), end: fromWallClock(e.endsAt.getTime(), zoneOf(who)) } : { start: e.startsAt.getTime(), end: e.endsAt.getTime() });
+      }
+      return out;
+    },
+    make,
+    sendingBox,
+  };
+
+  const service = {
     /** Everything overlapping `[from, to)`, each time of a repeating event on its own. */
     async between(session: Session | null, from: Date, to: Date): Promise<EventItem[]> {
       const s = core.allow(session, "viewer");
-      const here = visible(s);
-      const [plain, repeating] = await Promise.all([
-        db.select().from(events).where(and(here, isNull(events.rule), lt(events.startsAt, to), gt(events.endsAt, from))).orderBy(asc(events.startsAt)).limit(1000),
-        db.select().from(events).where(and(here, isNotNull(events.rule), lt(events.startsAt, to), gt(events.seriesEndsAt, from))).limit(1000),
-      ]);
-      const ones = repeating.length ? await db.select({ id: events.seriesId, slot: events.slot }).from(events).where(inArray(events.seriesId, repeating.map((e) => e.id))) : [];
-      const own = new Set(ones.map((o) => `${o.id} ${iso(o.slot!)}`));
-      const repeated = repeating.flatMap((e) =>
-        slots(e, new Date(from.getTime() - length(e) + 1), new Date(to.getTime() - 1))
-          .filter((d) => !own.has(`${e.id} ${iso(d)}`))
-          .map((d) => at(e, d)),
-      );
-      return [...plain.map(whole), ...repeated].map((e) => redact(s, e)).sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime());
+      return (await spread(db, visible(s), from, to, 1000)).map((e) => redact(s, e)).sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime());
     },
 
     /** An event. For a repeating one, the time that starts at `when`, or the next one. */
@@ -580,21 +622,7 @@ export function createEvents(core: Core, mail: Invitations) {
 
     async create(session: Session | null, input: EventInput): Promise<EventRow> {
       const s = core.allow(session, "editor");
-      const set = clean(s, input);
-      const tz = validZone(input.tz);
-      const calendarId = input.calendarId ?? null;
-      mustFit({ calendarId, ownerId: set.ownerId, allDay: false }, input);
-      return db.transaction(async (tx) => {
-        const id = newId("evt");
-        if (calendarId && (await holdCalendar(tx, calendarId, s))?.ownerId !== s.user.id) throw new TeamError("not_found", "That calendar isn't connected.");
-        const [row] = await tx.insert(events).values({ id, workspaceId: s.workspaceId, createdBy: s.user.id, tz, uid: `${id.toLowerCase()}@docket`, ...(calendarId ? { calendarId, rev: 1 } : {}), ...set, ...ruleFor(input.repeat ?? null, set.startsAt, set.endsAt, tz) }).returning();
-        const told = await core.recordText(tx, s, { kind: "event", id }, set.body);
-        await shareFiles(tx, s, row!, null, input.uploads);
-        await notifyChange(tx, s, row!, null, true, told);
-        await invite(tx, s, row!, [], null, input, { changed: false, moved: false });
-        await core.emit(tx, s, "events", id, hears(row!));
-        return row!;
-      });
+      return db.transaction((tx) => make(tx, s, input));
     },
 
     /** Changes an event. Returns what to show next: for "following" that's a new event. */
@@ -675,4 +703,6 @@ export function createEvents(core: Core, mail: Invitations) {
       });
     },
   };
+  return { service, desk };
 }
+export type BookingDesk = ReturnType<typeof createEvents>["desk"];

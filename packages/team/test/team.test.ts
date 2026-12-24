@@ -138,10 +138,44 @@ describe.skipIf(!h)("team apps", () => {
       expect(late.getText(NOTE_FIELD).toString()).toBe(`${".".repeat(105)}v1`);
 
       const [version] = await team.notes.versions(maria, n.id);
-      expect(version!.text).toBe("v1");
+      expect((await team.notes.version(maria, n.id, version!.id)).text).toBe("v1");
       await team.notes.restore(james, n.id, version!.id);
       expect((await team.notes.get(maria, n.id)).note.text).toBe("v1");
-      expect((await team.notes.versions(maria, n.id)).map((v) => v.text)).toContain(`${".".repeat(105)}v1`);
+      const texts = await Promise.all((await team.notes.versions(maria, n.id)).map((v) => team.notes.version(maria, n.id, v.id)));
+      expect(texts.map((v) => v.text)).toContain(`${".".repeat(105)}v1`);
+    });
+
+    it("copies a note or an earlier version, without telling anyone again", async () => {
+      const n = await team.notes.create(maria, { title: "Plan", text: `Ask @[James](user:${james.user.id})` });
+      const [first] = await (async () => {
+        const doc = client((await team.notes.pull(maria, n.id, 0)).update);
+        doc.getText(NOTE_FIELD).insert(0, "Later. ");
+        await team.notes.push(maria, n.id, Y.encodeStateAsUpdate(doc));
+        return team.notes.versions(maria, n.id);
+      })();
+      const told = async () => (await team.inbox.list(james)).length;
+      const before = await told();
+      const old = await team.notes.duplicate(james, n.id, first!.id);
+      expect((await team.notes.get(maria, old.id)).note).toMatchObject({ title: "Plan (copy)", text: `Ask @[James](user:${james.user.id})`, createdBy: james.user.id });
+      const now = await team.notes.duplicate(maria, n.id);
+      expect((await team.notes.get(james, now.id)).note.text).toMatch(/^Later\. Ask/);
+      expect((await team.notes.get(maria, n.id)).note.text).toMatch(/^Later/);
+      expect(await told()).toBe(before);
+      await expect(team.notes.duplicate(lena, n.id)).rejects.toThrow(AccessDenied);
+      await expect(team.notes.duplicate(maria, now.id, first!.id)).rejects.toMatchObject({ code: "not_found" });
+    });
+
+    it("keeps a private note's versions and copies private", async () => {
+      const n = await team.notes.create(maria, { title: "Secret", text: "one", isPrivate: true });
+      const doc = client((await team.notes.pull(maria, n.id, 0)).update);
+      doc.getText(NOTE_FIELD).insert(0, "two ");
+      await team.notes.push(maria, n.id, Y.encodeStateAsUpdate(doc));
+      const [v] = await team.notes.versions(maria, n.id);
+      await expect(team.notes.version(james, n.id, v!.id)).rejects.toMatchObject({ code: "not_found" });
+      await expect(team.notes.duplicate(james, n.id)).rejects.toMatchObject({ code: "not_found" });
+      const copy = await team.notes.duplicate(maria, n.id, v!.id);
+      expect(copy.isPrivate).toBe(true);
+      await expect(team.notes.get(james, copy.id)).rejects.toMatchObject({ code: "not_found" });
     });
 
     it("refuses rubbish and viewers", async () => {

@@ -4,6 +4,8 @@ Self-hosted, privacy-first apps for teams: an inbox, mail, tasks, notes, canvase
 databases, chat, calls, a calendar and contacts, all linked to each other and to **Docket**, a form builder
 where every response becomes an item with a status, an owner and a history.
 
+To run it on your own server, see [docs/docker.md](docs/docker.md).
+
 ## Layout
 
 - `packages/docket`: `@platform/docket`
@@ -18,6 +20,9 @@ where every response becomes an item with a status, an owner and a history.
 - `packages/team`: `@platform/team`, the team apps
   - `src/server`: tables and one service per app; `core.ts` holds what they share
     (who may do what, links, mentions, notifications, search, live updates)
+  - `src/server/github.ts`, `src/server/guests.ts`: how linked pull requests are going, and people from
+    outside in one channel
+  - `src/booking.ts`, `src/server/bookings.ts`: public pages where people outside book a time
   - `src/server/calendars`: keeping events in step with Google and Outlook calendars
   - `src/server/calls.ts`: who may join a call, for a [LiveKit server](docs/calls.md) you run
   - `src/server/assistant`: the optional AI assistant, off until an admin turns it on
@@ -26,11 +31,11 @@ where every response becomes an item with a status, an owner and a history.
   - `src/text`: formatting and mentions, parsed to data and never to HTML
 - `packages/llm`: `@platform/llm`, talks to the assistant's AI provider. Nothing else does
 - `packages/platform-*`: **stand-ins** for shared platform services (`core`, `auth`,
-  `billing`, `storage`, `db`). Each is an interface plus a small development
+  `billing`, `storage`, `db`, `mail`). Each is an interface plus a small development
   version; the real platform replaces their insides without Docket changing.
 - `apps/web`: the Next.js host. Team apps at `/inbox`, `/mail`, `/tasks` and so on,
-  Docket under `/docket`, respondent forms under `/f/<slug>`, development sign-in
-  at `/dev/sign-in`. `scripts/worker.ts` is the worker for mail,
+  Docket under `/docket`, respondent forms under `/f/<slug>`, signing in at `/sign-in`:
+  as a seeded person in development, or with a password for people added with `scripts/people.ts`. `scripts/worker.ts` is the worker for mail,
   connected calendars, calls and clearing up.
 - `docs/design`: design proposals and decisions
 
@@ -94,9 +99,10 @@ pnpm --filter web worker
 ```
 
 Set `MAIL_SECRET` before connecting a mailbox, and keep it: saved mail passwords
-can't be read without it, and neither can the assistant's API key. To let people connect Google and Microsoft mailboxes by
+can't be read without it, and neither can the assistant's API key or the GitHub token. To let people connect Google and Microsoft mailboxes by
 signing in there, see [docs/mail-sign-in.md](docs/mail-sign-in.md). Settings and limits for each
-mail provider are in [docs/mail-providers.md](docs/mail-providers.md). To hold calls, see [docs/calls.md](docs/calls.md). How the team apps work, and what they don't do yet, is in
+mail provider are in [docs/mail-providers.md](docs/mail-providers.md). For receipts and other mail
+about forms, see [docs/platform-mail.md](docs/platform-mail.md). To hold calls, see [docs/calls.md](docs/calls.md). How the team apps work, and what they don't do yet, is in
 [docs/design/03-team-apps.md](docs/design/03-team-apps.md).
 
 After changing `packages/docket/src/server/db/schema.ts` (or the same file in

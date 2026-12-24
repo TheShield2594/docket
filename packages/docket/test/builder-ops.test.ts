@@ -160,7 +160,7 @@ describe("builder ops", () => {
     expect(d).not.toHaveProperty("description");
     expect(ops.updateForm(d, {}).title).toBe("New");
     d = ops.updateSettings(d, "receipt", { enabled: true });
-    expect(d.settings.receipt).toEqual({ enabled: true, includeAnswers: true });
+    expect(d.settings.receipt).toEqual({ enabled: true, includeAnswers: true, email: null });
     d = ops.setTimezone(d, "Europe/London");
     expect(d.settings.timezone).toBe("Europe/London");
     expect(ops.setTimezone(d, undefined).settings).not.toHaveProperty("timezone");

@@ -27,6 +27,8 @@ function what(n: InboxItem): string {
       return "New mail in";
     case "invited":
       return "added you to";
+    case "booked":
+      return "Someone booked";
     case "answered":
       return "A guest answered about";
   }

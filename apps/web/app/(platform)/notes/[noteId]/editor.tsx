@@ -4,23 +4,28 @@ import { autocompletion, type CompletionContext, type CompletionResult } from "@
 import { defaultKeymap, indentWithTab } from "@codemirror/commands";
 import { markdown, markdownKeymap } from "@codemirror/lang-markdown";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
-import { EditorState, Prec, StateEffect } from "@codemirror/state";
+import { EditorState, Prec, StateEffect, StateField, type Text } from "@codemirror/state";
 import { Decoration, EditorView, keymap, MatchDecorator, placeholder, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 import { kindLabel, TASK_STATUS_LABEL, type EntityRef } from "@platform/team/model";
-import { findMentions, mentionToken } from "@platform/team/text";
+import { embedToken, findMentions, mentionToken, readEmbed, type Embed } from "@platform/team/text";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { yCollab, yUndoManagerKeymap } from "y-codemirror.next";
 import * as Y from "yjs";
+import { DatabaseEmbed } from "@/components/database-embed";
 import { searchAll } from "@/components/mention-input";
 import { currentRefs, useRefs } from "@/components/refs";
 import { PickFiles } from "@/components/upload";
+import { findPulls, pullClass, readPull } from "@platform/team/pulls";
 import { colourOf } from "@/lib/colours";
 import { DocSync, STATE, type SyncState } from "@/lib/doc-sync";
+import { embedFrom } from "@/lib/embed";
 import { sendFile, uploadUrl } from "@/lib/send-file";
 import { Rich } from "@/components/rich";
 import { moveTask } from "../../tasks/actions";
 import { taskFromLine } from "../actions";
+import { chooseDatabases, PickDatabase } from "./pick-database";
 
 class Chip extends WidgetType {
   constructor(
@@ -69,8 +74,9 @@ class Chip extends WidgetType {
   }
 }
 const matcher = new MatchDecorator({
+  // A database shown in place is one chip, with the filters written after it. The rows themselves are drawn below the line.
   // With the box before it, if it's a checklist line that is a task: the task's own status takes the box's place.
-  regexp: /(?:[-*] \[[ xX]\] (?=@\[[^\]\n]{1,200}\]\(task:))?@\[([^\]\n]{1,200})\]\(([a-z]{2,16}):([A-Za-z0-9_]{1,64})\)/g,
+  regexp: /(?:[-*] \[[ xX]\] (?=@\[[^\]\n]{1,200}\]\(task:)|(?<!\S)!(?=@\[[^\]\n]{1,200}\]\(database:))?@\[([^\]\n]{1,200})\]\(([a-z]{2,16}):([A-Za-z0-9_]{1,64})\)(?:(?<=\(database:\w{1,64}\))\{[^{}\n]*\})?/g,
   decoration: (m, view) => Decoration.replace({ widget: new Chip(m[1]!, m[2]!, m[3]!, m[0].startsWith("@") ? undefined : (currentRefs().get(`task:${m[3]!}`) ?? undefined), !view.state.readOnly) }),
 });
 /** Says that what's known about the things mentioned has changed. */
@@ -89,6 +95,113 @@ const chips = ViewPlugin.fromClass(
   { decorations: (p) => p.set, provide: (p) => EditorView.atomicRanges.of((view) => view.plugin(p)?.set ?? Decoration.none) },
 );
 
+/** How a pull request is going, after its address. */
+class PullState extends WidgetType {
+  constructor(readonly it: EntityRef) {
+    super();
+  }
+  override eq(o: PullState) {
+    return o.it.detail === this.it.detail && o.it.title === this.it.title;
+  }
+  toDOM() {
+    const el = document.createElement("span");
+    el.className = pullClass(this.it.pull!);
+    el.textContent = this.it.detail ?? "";
+    el.title = this.it.title;
+    return el;
+  }
+}
+const addresses = new MatchDecorator({
+  regexp: /https:\/\/github\.com\/[^\s<>"')\]]*[^\s<>"')\].,;:!?]/g,
+  decorate: (add, _from, to, m) => {
+    const id = readPull(m[0]);
+    const it = id ? currentRefs().get(`pull:${id}`) : null;
+    if (it?.pull && it.pull.state !== "unknown") add(to, to, Decoration.widget({ widget: new PullState(it), side: 1 }));
+  },
+});
+const pullStates = ViewPlugin.fromClass(
+  class {
+    set: DecorationSet;
+    constructor(view: EditorView) {
+      this.set = addresses.createDeco(view);
+    }
+    update(u: ViewUpdate) {
+      this.set = u.transactions.some((t) => t.effects.some((e) => e.is(looked))) ? addresses.createDeco(u.view) : addresses.updateDeco(u, this.set);
+    }
+  },
+  { decorations: (p) => p.set },
+);
+
+/** Somewhere React can draw a database, inside the editor. */
+interface Place {
+  el: HTMLElement;
+  embed: Embed;
+}
+/** Draws every database shown in the note under its line. `onPlaces` is told when one comes or goes. */
+function databases(onPlaces: (change: (was: Place[]) => Place[]) => void) {
+  class Shown extends WidgetType {
+    constructor(readonly embed: Embed) {
+      super();
+    }
+    override eq(o: Shown) {
+      return o.embed.id === this.embed.id && o.embed.query === this.embed.query;
+    }
+    toDOM(view: EditorView) {
+      const el = document.createElement("div");
+      el.className = "editor__embed";
+      onPlaces((was) => [...was, { el, embed: this.embed }]);
+      // Rows arrive later and change its height, which the editor has to know for clicks to land right.
+      const size = new ResizeObserver(() => view.requestMeasure());
+      size.observe(el);
+      watching.set(el, size);
+      return el;
+    }
+    override destroy(el: HTMLElement) {
+      watching.get(el)?.disconnect();
+      onPlaces((was) => was.filter((p) => p.el !== el));
+    }
+    override ignoreEvent() {
+      return true;
+    }
+  }
+  const watching = new WeakMap<HTMLElement, ResizeObserver>();
+  const find = (doc: Text): DecorationSet => {
+    const found = [];
+    for (let n = 1; n <= doc.lines; n++) {
+      const line = doc.line(n);
+      const embed = line.text.includes("](database:") ? readEmbed(line.text) : null;
+      if (embed) found.push(Decoration.widget({ widget: new Shown(embed), block: true, side: 1 }).range(line.to));
+    }
+    return Decoration.set(found);
+  };
+  // Things that take up lines of their own have to come from the state, not from what's on screen.
+  return StateField.define<DecorationSet>({ create: (s) => find(s.doc), update: (set, tr) => (tr.docChanged ? find(tr.newDoc) : set), provide: (f) => EditorView.decorations.from(f) });
+}
+
+/** Puts a database on a line of its own where the cursor is. */
+function insertEmbed(v: EditorView, embed: Embed) {
+  const { main } = v.state.selection;
+  const line = v.state.doc.lineAt(main.from);
+  const before = v.state.sliceDoc(line.from, main.from).trim() ? "\n" : "";
+  const insert = `${before}${embedToken(embed)}\n`;
+  v.dispatch({ changes: { from: main.from, to: main.to, insert }, selection: { anchor: main.from + insert.length } });
+  v.focus();
+}
+/** Pasting the address of a database's page shows it, with whatever filters the address has. */
+const pasting = EditorView.domEventHandlers({
+  paste(e, v) {
+    const found = v.state.readOnly ? null : embedFrom(e.clipboardData?.getData("text/plain") ?? "", location.origin);
+    const line = v.state.doc.lineAt(v.state.selection.main.from);
+    // In the middle of a sentence it's a link.
+    if (!found || line.text.trim()) return false;
+    e.preventDefault();
+    void chooseDatabases()
+      .catch(() => [])
+      .then((all) => insertEmbed(v, { ...found, label: all.find((d) => d.id === found.id)?.name ?? "Database" }));
+    return true;
+  },
+});
+
 async function mentions(c: CompletionContext): Promise<CompletionResult | null> {
   const m = c.matchBefore(/@[^\s@[\]][^@\n[\]]{0,40}|@/);
   if (!m || (m.from > 0 && /[\p{L}\p{N}]/u.test(c.state.sliceDoc(m.from - 1, m.from)))) return null;
@@ -100,7 +213,9 @@ async function mentions(c: CompletionContext): Promise<CompletionResult | null> 
 const SLASH = /^(\s*)(?:[-*]\s+(?:\[[ xX]\]\s+)?)?\/task(?:\s+|$)/;
 function commands(c: CompletionContext): CompletionResult | null {
   const m = c.matchBefore(/^\s*(?:[-*]\s+(?:\[[ xX]\]\s+)?)?\/[a-z]*$/);
-  return m ? { from: m.to - (m.text.length - m.text.indexOf("/")), options: [{ label: "/task", detail: "write the task, then press Enter", apply: "/task " }] } : null;
+  if (!m) return null;
+  const database = { label: "/database", detail: "show its rows here", apply: (v: EditorView, _: unknown, from: number, to: number) => (v.dispatch({ changes: { from, to } }), v.dom.dispatchEvent(new Event("pick-database"))) };
+  return { from: m.to - (m.text.length - m.text.indexOf("/")), options: [{ label: "/task", detail: "write the task, then press Enter", apply: "/task " }, database] };
 }
 
 const look = syntaxHighlighting(
@@ -125,14 +240,16 @@ export function NoteEditor({ id, start, user, canEdit, isPrivate }: { id: string
   const [reading, setReading] = useState(!canEdit);
   const [text, setText] = useState("");
   const [error, setError] = useState<string>();
-  const taskKeys = useMemo(() => findMentions(text).flatMap((m) => (m.kind === "task" ? [`task:${m.id}`] : [])), [text]);
-  const refs = useRefs(taskKeys);
+  const [places, setPlaces] = useState<Place[]>([]);
+  const [picking, setPicking] = useState(false);
+  const keys = useMemo(() => [...findMentions(text).flatMap((m) => (m.kind === "task" ? [`task:${m.id}`] : [])), ...findPulls(text).map((id) => `pull:${id}`)], [text]);
+  const refs = useRefs(keys);
   useEffect(() => view.current?.dispatch({ effects: looked.of(null) }), [refs]);
   // The editor is made once, and calls whatever this is by then.
   const enter = useRef<(v: EditorView) => boolean>(() => false);
 
   useEffect(() => {
-    const sync = new DocSync("notes", id, first.current, (s, message) => setState({ s, message }));
+    const sync = new DocSync("notes", id, first.current, (s, message) => setState({ s, message }), canEdit ? user.id : null);
     const body = sync.doc.getText("body");
     const color = colourOf(user.id);
     if (canEdit) sync.awareness.setLocalStateField("user", { name: user.name, color, colorLight: `${color}33`, id: user.id });
@@ -148,12 +265,15 @@ export function NoteEditor({ id, start, user, canEdit, isPrivate }: { id: string
           markdown(),
           look,
           chips,
+          pullStates,
+          databases(setPlaces),
+          pasting,
           autocompletion({ override: [mentions, commands], icons: false }),
           EditorView.lineWrapping,
           EditorView.contentAttributes.of({ "aria-label": "Note", spellcheck: "true" }),
           EditorState.readOnly.of(!canEdit),
           EditorView.editable.of(canEdit),
-          placeholder("Write. Markdown works, @ links people, tasks, mail and more, and /task makes a task."),
+          placeholder("Write. Markdown works, @ links people, tasks, mail and more, /task makes a task and /database shows one."),
           yCollab(body, sync.awareness, { undoManager: undo }),
         ],
       }),
@@ -167,9 +287,11 @@ export function NoteEditor({ id, start, user, canEdit, isPrivate }: { id: string
     };
     sync.awareness.on("change", onPeople);
     const onLeave = (e: BeforeUnloadEvent) => {
-      if (sync.unsent) e.preventDefault();
+      if (sync.atRisk) e.preventDefault();
     };
     window.addEventListener("beforeunload", onLeave);
+    const onPick = () => setPicking(true);
+    view.current.dom.addEventListener("pick-database", onPick);
     sync.start();
     return () => {
       window.removeEventListener("beforeunload", onLeave);
@@ -245,6 +367,11 @@ export function NoteEditor({ id, start, user, canEdit, isPrivate }: { id: string
             Attach files
           </PickFiles>
         )}
+        {canEdit && !reading && (
+          <button type="button" className="quiet" aria-expanded={picking} onClick={() => setPicking(!picking)}>
+            Show a database
+          </button>
+        )}
         <span className="editor__who">
           {others.map((o) => (
             <span key={o.name} style={{ borderColor: o.color }}>
@@ -261,8 +388,18 @@ export function NoteEditor({ id, start, user, canEdit, isPrivate }: { id: string
           {error}
         </p>
       )}
+      {picking && !reading && (
+        <PickDatabase
+          onDone={(embed) => {
+            setPicking(false);
+            if (embed) insertEmbed(view.current!, embed);
+            else view.current!.focus();
+          }}
+        />
+      )}
       <div ref={host} hidden={reading} className="editor__write" />
-      {reading && (text.trim() ? <Rich text={text} base={1} refs={refs} /> : <p className="note">This note is empty.</p>)}
+      {!reading && places.map((p, i) => createPortal(<DatabaseEmbed {...p.embed} />, p.el, String(i)))}
+      {reading && (text.trim() ? <Rich text={text} base={1} refs={refs} embed={(e) => <DatabaseEmbed {...e} />} /> : <p className="note">This note is empty.</p>)}
     </div>
   );
 }

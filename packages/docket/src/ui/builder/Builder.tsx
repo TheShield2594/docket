@@ -25,6 +25,8 @@ export interface BuilderProps {
   /** Field IDs used by published versions: their IDs are locked. */
   publishedIds: readonly string[];
   onSave(definition: FormDefinition, draftUpdatedAt: string): Promise<SaveDraftResult>;
+  /** The platform can send mail, so options that need it are shown. */
+  canEmail?: boolean | undefined;
   /** After a successful save, e.g. to refresh the publish panel. */
   onSaved?: (() => void) | undefined;
 }
@@ -38,7 +40,7 @@ type ViewTab = "preview" | "tester";
  * Every edit is undoable. Nothing reaches respondents until it's saved and
  * published.
  */
-export function Builder({ initial, draftUpdatedAt: loadedAt, publishedIds, onSave, onSaved }: BuilderProps) {
+export function Builder({ initial, draftUpdatedAt: loadedAt, publishedIds, onSave, onSaved, canEmail }: BuilderProps) {
   const [history, setHistory] = useState<History<FormDefinition>>(() => startHistory(initial));
   const def = history.present;
   const [savedDef, setSavedDef] = useState<FormDefinition>(initial);
@@ -214,7 +216,7 @@ export function Builder({ initial, draftUpdatedAt: loadedAt, publishedIds, onSav
                 <Inspector def={def} selection={selection} issues={issueIndex} publishedIds={locked} apply={apply} create={create} select={setSelection} />
               </div>
             )}
-            {editTab === "settings" && <SettingsPanel def={def} issues={issueIndex} apply={apply} />}
+            {editTab === "settings" && <SettingsPanel def={def} issues={issueIndex} apply={apply} canEmail={canEmail} />}
             {editTab === "theme" && <ThemePanel def={def} apply={apply} />}
             {editTab === "json" && <JsonPanel def={def} apply={apply} />}
           </div>

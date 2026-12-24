@@ -31,7 +31,7 @@ export async function generateMetadata(props: Props): Promise<Metadata> {
 
 export default async function EventPage(props: Props) {
   const [{ session, event: e, series, guests, mailbox, locked, calendar, linked }, tz] = await Promise.all([load(props), timeZone()]);
-  const calling = await team().calls.underWay(session, e.id);
+  const [calling, booked] = await Promise.all([team().calls.underWay(session, e.id), team().bookings.of(session, series?.id ?? e.id)]);
   const members = auth().listWorkspaceMembers(session.workspaceId);
   const role = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role;
   const boxes = role === "viewer" ? [] : (await team().mail.mailboxes(session)).filter((b) => b.transport === "imap");
@@ -98,6 +98,15 @@ export default async function EventPage(props: Props) {
               <dt>Seen by</dt>
               <dd>{isPrivate ? "Only you" : "Everyone in the workspace"}</dd>
             </div>
+            {booked && (
+              <div>
+                <dt>Booked</dt>
+                <dd>
+                  {booked.page ? `On the page “${booked.page}”` : "On a page that's been deleted"}
+                  {booked.note && <span className="booked">{booked.note}</span>}
+                </dd>
+              </div>
+            )}
             {team().calls.offered && (
               <div>
                 <dt>Call</dt>

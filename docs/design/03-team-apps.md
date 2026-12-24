@@ -16,8 +16,7 @@ taken: no code, text or assets.
   search their things). Docket's responses do this in `apps/web/lib/platform.ts`.
 - **Live updates** use PostgreSQL `LISTEN/NOTIFY` and server-sent events, with no
   extra service. Events carry IDs only; each page re-reads what its viewer may see.
-- **Notes and canvases** are Yjs documents. Edits merge, including those made offline while the
-  page stays open. A version is kept at most every ten minutes.
+- **Notes and canvases** are Yjs documents. Edits merge, including those made offline.
 - **Text is never turned into HTML.** It's parsed to data and rendered as elements.
 
 ## Who sees what
@@ -26,11 +25,14 @@ taken: no code, text or assets.
 |---|---|
 | Tasks, contacts, events, databases, notes, public channels | Everyone in the workspace |
 | Events marked "Only me", and events from a connected calendar until they're shared | Only their owner. Not even an admin |
+| When someone can be booked | Anyone with a booking page's address: which times are open, and nothing else |
 | Files and folders in Shared | Everyone in the workspace |
 | Files and folders in Only me | Only the person who put them there |
 | Files attached to something private | Whoever can see that thing |
 | Private notes and canvases | The person who made them, and whoever they share them with |
 | Private channels and direct messages | Their members, admins included only if added |
+| A channel with guests | Its guests too, from when they were invited unless they're given all of it. Nothing else here |
+| Titles and states of linked GitHub pull requests | Everyone in the workspace, whatever the repository. Never guests |
 | Personal mailboxes | Their owner, and for single conversations, whoever they share them with |
 | Shared mailboxes | Everyone in the workspace |
 | Calls | Whoever can see the channel, direct message or event they're in |
@@ -45,6 +47,25 @@ is left out.
 people in a channel or direct message. They can read it, not change it. Who can see it
 follows who is in the conversation now, so leaving it, being taken out or the owner
 stopping sharing ends that at once. Each page says who can see it.
+
+## Notes
+
+- **Versions.** At most every ten minutes while a note is being changed, what it said before is
+  kept. A slider goes through them, showing what changed in each, how it differs from now, or
+  how it looked. Any can be put back, which is itself an edit that others' work merges with, or
+  copied into a new note. A copy of a private note is private.
+- **Offline.** What hasn't reached the server is also kept in the browser (IndexedDB), so closing
+  the page or a crash loses nothing. It's sent the next time the platform is opened here by the
+  same person, in whatever app, and deleted from the browser once the server has it. Only unsent
+  edits are kept, never whole notes, but they aren't encrypted: on a shared computer, go back
+  online before leaving it. Edits the server still refuses after 30 days are dropped.
+  Opening a page takes a connection: notes can't be opened while offline yet.
+- **Databases in a note.** `/database`, or pasting the address of a database's page on an empty
+  line, shows its rows there as a table or a board. It's written
+  `!@[Name](database:id){view=…}`, or with filters in the braces as they are in the address. Rows
+  are read as whoever is looking and again whenever something changes, up to 100 of them. A link
+  to something they may not see says so without naming it, and so does a database that's gone.
+  Rows are changed in the database itself.
 
 ## Getting around
 
@@ -100,6 +121,27 @@ stopping sharing ends that at once. Each page says who can see it.
 - Guests are invited to every time of a repeating event, not to single ones.
 - Only people who can use the mailbox can change an event with guests. An admin can
   still delete it, but then guests aren't told.
+
+### Booking pages
+
+People outside can book a time at `/book/<address>` without an account. Each person sets their
+own hours, room before and after, and notice, and nobody can be booked until they have. A page
+is with one person, with whoever of several is free (who has had the fewest lately goes first),
+or with all of them at once.
+
+- **What's busy:** events they're in, events only they can see, and everything from their
+  connected calendars, as of the last sync. An all-day event takes the whole day.
+- **What the page says:** which times are open, its own title, introduction and place, and who
+  it's with unless people take turns. Never what makes a time unavailable, or that anything does.
+- A time is checked again when it's booked, and bookings for one person wait for each other, so
+  two people can't have the same one.
+- A booking is an ordinary event, so everyone in the workspace sees it, with the guest's name and
+  address. It's made and sent as the page's owner, from a mail account they've connected. The
+  guest gets an invitation with a calendar file, and answers it like any other. What they wrote is
+  shown with the event but not mailed on, so a page can't be used to send people messages.
+- One visitor can make five bookings an hour, and one address three.
+- A booking isn't copied to a connected calendar, because guests can't be invited to those from
+  here. Guests move or cancel by declining and booking again: there's no link for it yet.
 
 ### Connected calendars
 
@@ -252,8 +294,41 @@ SEARCH_SPEED=1 pnpm --filter @platform/team exec vitest run test/search-speed.te
 - The worker and the app still use the development sign-in stand-in. Real sign-in
   has to be connected before this goes in front of anyone.
 
+## Guests in channels
+
+An editor can invite someone from outside into one channel, for up to 90 days. They get a link
+that works once; a new one replaces it. A guest isn't a member and never has a session, so nothing
+that asks for one can let them in. `server/guests.ts` is all they can reach, and each query there
+starts from the channel on their own row.
+
+- They read the channel and its threads, write, reply, and delete what they wrote. They can't
+  search, react, mention, link, attach, join calls, or open anything shared with the channel.
+- Mentions of people show as names. Anything else mentioned shows only as what kind of thing it
+  is, since its title could give something away.
+- What they write is plain text here: no mentions, no clickable links, and no pull requests looked up.
+- The channel says at the top who from outside can read it. Editors in it can end that at once.
+- Only hashes of links and cookies are kept. The cookie is only sent to that guest's own page.
+
+Bridges to WhatsApp and Matrix were looked at and not built: see `docs/messaging-bridges.md`.
+
+## GitHub pull requests
+
+Off until an admin turns it on under Tasks, GitHub. A pull request's address in a task, comment, note or
+message shows its title, whether it's open, a draft, merged or closed, and its checks. A task also lists
+those in its description and comments, and ones added by hand.
+
+- Only the worker asks GitHub, for what's linked to: every minute while checks run, every three while
+  it's open, daily once it's closed. Without a token that's every half hour, for public repositories only.
+  When GitHub says to wait, it waits. There are no webhooks, so nothing has to be reachable from GitHub.
+- If an admin chooses, a task is marked done when a pull request added to it or in its description is
+  seen being merged and none of its others is still open. Ones only mentioned in comments don't count.
+- The token is encrypted with `MAIL_SECRET`. Turning this off forgets it, and what was read with it.
+
 ## Not done yet
 
+- A link for guests to move a booking, and bookings copied to a connected calendar
+- Guests in more than one channel at once with one link, files from guests, and mail to invite them
+- Pull requests on GitHub Enterprise servers, or on other sites
 - Guests from outside, recording or transcripts in calls
 - Images and exports in canvases
 - Follow-up questions to the assistant, and changing a draft before approving it

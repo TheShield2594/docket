@@ -31,7 +31,7 @@ export interface Services {
   notes: ReturnType<typeof createNotes>;
   chat: ReturnType<typeof createChat>["service"];
   mail: ReturnType<typeof createMail>["service"];
-  events: ReturnType<typeof createEvents>;
+  events: ReturnType<typeof createEvents>["service"];
 }
 
 export interface AssistantSettings {

@@ -43,6 +43,8 @@ export function createChat(core: Core) {
     const others = c.dmKey!.split(",").filter((id) => id !== s.user.id);
     return others.length ? others.map((id) => core.nameOf(s, id)).join(", ") : `${s.user.name} (you)`;
   }
+  /** Guests aren't members, so their name is kept with what they say, and says what they are. */
+  const authorOf = (s: Session, m: MessageRow): string => (m.guestName ? `${m.guestName} (guest)` : core.nameOf(s, m.authorId)!);
   const hash = (s: Session, c: ChannelRow) => (c.type === "dm" ? label(s, c) : `#${c.name}`);
 
   core.register({
@@ -56,14 +58,14 @@ export function createChat(core: Core) {
       const [c] = await tx.select().from(channels).where(and(eq(channels.id, id), visible(s)));
       if (!c) return null;
       const said = await tx.select().from(messages).where(and(eq(messages.channelId, id), isNull(messages.deletedAt))).orderBy(desc(messages.createdAt), desc(messages.id)).limit(MESSAGE_PAGE);
-      return { text: [`The newest messages in ${hash(s, c)}, oldest first:`, ...said.reverse().map((m) => `[${m.createdAt.toISOString()}] ${core.nameOf(s, m.authorId)}: ${outsideText(m.body)}`)].join("\n") };
+      return { text: [`The newest messages in ${hash(s, c)}, oldest first:`, ...said.reverse().map((m) => `[${m.createdAt.toISOString()}] ${authorOf(s, m)}: ${outsideText(m.body)}`)].join("\n") };
     },
   });
   const messageRef = (s: Session) => (r: { m: MessageRow; c: ChannelRow }): EntityRef => ({
     kind: "message",
     id: r.m.id,
     title: plainText(r.m.body, 90),
-    detail: `${core.nameOf(s, r.m.authorId)} in ${hash(s, r.c)}`,
+    detail: `${authorOf(s, r.m)} in ${hash(s, r.c)}`,
     isPrivate: r.c.type !== "public",
     href: `/chat/${r.c.id}?thread=${r.m.parentId ?? r.m.id}`,
   });
@@ -75,7 +77,7 @@ export function createChat(core: Core) {
     async read(tx, s, id) {
       const [r] = await findMessages(tx).where(and(eq(messages.id, id), visible(s), isNull(messages.deletedAt)));
       if (!r) return null;
-      const by = `${core.nameOf(s, r.m.authorId)} in ${hash(s, r.c)}`;
+      const by = `${authorOf(s, r.m)} in ${hash(s, r.c)}`;
       return { text: `${by}: ${outsideText(r.m.body)}`, quote: { by, text: r.m.body } };
     },
   });
@@ -111,7 +113,7 @@ export function createChat(core: Core) {
       for (const r of all) if (r.messageId === m.id) by.set(r.emoji, [...(by.get(r.emoji) ?? []), r.userId]);
       return {
         ...m,
-        authorName: core.nameOf(s, m.authorId)!,
+        authorName: authorOf(s, m),
         mine: m.authorId === s.user.id,
         reactions: [...by].map(([emoji, ids]) => ({ emoji, count: ids.length, mine: ids.includes(s.user.id), names: ids.map((id) => core.nameOf(s, id)!) })),
         replyCount: 0,
@@ -319,5 +321,6 @@ export function createChat(core: Core) {
       return changed.length > 0;
     },
   };
-  return { service, postIn, mustSee, label: hash };
+  return { service, postIn, mustSee, label: hash, audience };
 }
+export type Chat = ReturnType<typeof createChat>;

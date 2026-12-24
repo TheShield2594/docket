@@ -8,6 +8,8 @@
 import { PROVIDERS } from "@platform/llm/model";
 import { sql, type SQL } from "drizzle-orm";
 import { boolean, check, customType, date, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, type AnyPgColumn } from "drizzle-orm/pg-core";
+import type { PullChecks, PullState } from "../../model";
+import type { BookingMode, WeekHours } from "../../booking";
 import { CONTACT_STAGES, TASK_STATUSES } from "../../model";
 import type { TaskView } from "../../tasks";
 import type { RowData, TableField, ViewConfig } from "../../table";
@@ -202,7 +204,9 @@ export const messages = pgTable(
     channelId: text("channel_id").notNull().references(() => channels.id, { onDelete: "cascade" }),
     /** Set on replies. Replies to replies join the same thread. */
     parentId: text("parent_id").references((): AnyPgColumn => messages.id, { onDelete: "cascade" }),
+    /** Someone in the workspace, or a guest, whose name is kept here too. */
     authorId: text("author_id").notNull(),
+    guestName: text("guest_name"),
     body: text("body").notNull(),
     createdAt: created(),
     editedAt: at("edited_at"),
@@ -216,6 +220,63 @@ export const reactions = pgTable(
   "team_reactions",
   { messageId: text("message_id").notNull().references(() => messages.id, { onDelete: "cascade" }), userId: text("user_id").notNull(), emoji: text("emoji").notNull(), createdAt: created() },
   (t) => [primaryKey({ columns: [t.messageId, t.userId, t.emoji] })],
+);
+
+/**
+ * People from outside who can read and write in one channel, and nothing else. They aren't
+ * members, and never have a session: see guests.ts.
+ */
+export const guests = pgTable(
+  "team_guests",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: workspace(),
+    channelId: text("channel_id").notNull().references(() => channels.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    /** SHA-256 of the link's token, until it's used, and of what's in their browser from then on. */
+    inviteHash: text("invite_hash"),
+    sessionHash: text("session_hash"),
+    /** They see what's been said since then. Null for all of it. */
+    since: at("since"),
+    invitedBy: text("invited_by").notNull(),
+    createdAt: created(),
+    joinedAt: at("joined_at"),
+    lastSeenAt: at("last_seen_at"),
+    expiresAt: at("expires_at").notNull(),
+  },
+  (t) => [index("team_guests_channel_idx").on(t.channelId), uniqueIndex("team_guests_invite_key").on(t.inviteHash)],
+);
+
+/* ---- GitHub ---- */
+
+export const github = pgTable("team_github", {
+  workspaceId: workspace().primaryKey(),
+  enabled: boolean("enabled").notNull(),
+  /** Sealed. Without one, only public repositories can be read, and not often. */
+  secret: text("secret"),
+  completeOnMerge: boolean("complete_on_merge").notNull().default(false),
+  /** What GitHub said when it last turned us away. */
+  lastError: text("last_error"),
+  /** GitHub asked us to wait until then. */
+  heldUntil: at("held_until"),
+  updatedAt: at("updated_at").notNull().defaultNow(),
+});
+
+/** Pull requests people here have linked to, as they last were. What links to them is in `links`. */
+export const pulls = pgTable(
+  "team_pulls",
+  {
+    workspaceId: workspace(),
+    /** `owner/repo/number`, in lower case. */
+    id: text("id").notNull(),
+    title: text("title"),
+    author: text("author"),
+    state: text("state").$type<PullState>().notNull().default("unknown"),
+    checks: text("checks").$type<PullChecks>().notNull().default("none"),
+    checkedAt: at("checked_at"),
+    nextAt: at("next_at").notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.workspaceId, t.id] }), index("team_pulls_next_idx").on(t.nextAt)],
 );
 
 /* ---- Files ---- */
@@ -580,6 +641,63 @@ export const GUEST_STATUSES = ["asked", "accepted", "tentative", "declined"] as 
 export type GuestStatus = (typeof GUEST_STATUSES)[number];
 
 /** People outside the workspace, invited by mail to an event and all its times. */
+/** When someone can be booked by people outside. Nobody can be until they've set this themselves. */
+export const availability = pgTable(
+  "team_availability",
+  {
+    workspaceId: workspace(),
+    userId: text("user_id").notNull(),
+    tz: text("tz").notNull(),
+    hours: jsonb("hours").$type<WeekHours>().notNull(),
+    bufferBefore: integer("buffer_before").notNull().default(0),
+    bufferAfter: integer("buffer_after").notNull().default(0),
+    noticeHours: integer("notice_hours").notNull().default(24),
+    updatedAt: at("updated_at").notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.workspaceId, t.userId] })],
+);
+
+/** A public page where people outside book a time. */
+export const bookingPages = pgTable(
+  "team_booking_pages",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: workspace(),
+    /** Its address, `/book/<slug>`. */
+    slug: text("slug").notNull(),
+    /** Whose page it is. Events are made and invitations sent as them. */
+    ownerId: text("owner_id").notNull(),
+    title: text("title").notNull(),
+    intro: text("intro").notNull().default(""),
+    location: text("location").notNull().default(""),
+    mode: text("mode").$type<BookingMode>().notNull(),
+    hosts: jsonb("hosts").$type<string[]>().notNull(),
+    /** Minutes, in the order they're offered. */
+    durations: jsonb("durations").$type<number[]>().notNull(),
+    daysAhead: integer("days_ahead").notNull(),
+    tz: text("tz").notNull(),
+    mailboxId: text("mailbox_id").references(() => mailboxes.id, { onDelete: "set null" }),
+    isOpen: boolean("is_open").notNull().default(true),
+    createdAt: created(),
+  },
+  (t) => [uniqueIndex("team_booking_pages_slug_key").on(t.slug), index("team_booking_pages_workspace_idx").on(t.workspaceId)],
+);
+
+/** What was booked. The guest's name and address are on the event, and go with it. */
+export const bookings = pgTable(
+  "team_bookings",
+  {
+    eventId: text("event_id").primaryKey().references(() => events.id, { onDelete: "cascade" }),
+    pageId: text("page_id").references(() => bookingPages.id, { onDelete: "set null" }),
+    /** Whose turn it was, on a page where people take turns. */
+    hostId: text("host_id"),
+    /** What the guest wrote. It isn't in the event's text, which is mailed out. */
+    note: text("note").notNull().default(""),
+    createdAt: created(),
+  },
+  (t) => [index("team_bookings_page_idx").on(t.pageId, t.createdAt)],
+);
+
 export const eventGuests = pgTable(
   "team_event_guests",
   {
@@ -658,14 +776,14 @@ export const links = pgTable(
     fromId: text("from_id").notNull(),
     toKind: text("to_kind").notNull(),
     toId: text("to_id").notNull(),
-    /** `mention` links follow the text they came from; `source` links record what something was made from. */
-    source: text("source", { enum: ["mention", "source"] }).notNull(),
+    /** `mention` links follow the text they came from; `source` links record what something was made from; `attached` ones were put there by hand. */
+    source: text("source", { enum: ["mention", "source", "attached"] }).notNull(),
     createdAt: created(),
   },
   (t) => [primaryKey({ columns: [t.fromKind, t.fromId, t.toKind, t.toId, t.source] }), index("team_links_to_idx").on(t.workspaceId, t.toKind, t.toId)],
 );
 
-export const NOTIFICATION_TYPES = ["mention", "assigned", "comment", "reply", "dm", "mail", "invited", "answered"] as const;
+export const NOTIFICATION_TYPES = ["mention", "assigned", "comment", "reply", "dm", "mail", "invited", "answered", "booked"] as const;
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
 
 export const notifications = pgTable(
@@ -776,6 +894,10 @@ export type MailAttachmentRow = typeof mailAttachments.$inferSelect;
 export type ContactRow = typeof contacts.$inferSelect;
 export type EventRow = typeof events.$inferSelect;
 export type CalendarRow = typeof calendars.$inferSelect;
+export type GuestRow = typeof guests.$inferSelect;
+export type PullRow = typeof pulls.$inferSelect;
+export type AvailabilityRow = typeof availability.$inferSelect;
+export type BookingPageRow = typeof bookingPages.$inferSelect;
 export type EventGuestRow = typeof eventGuests.$inferSelect;
 export type DatabaseRow = typeof databases.$inferSelect;
 export type TableRow = typeof tableRows.$inferSelect;

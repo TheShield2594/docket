@@ -1,0 +1,5 @@
+{$DOMAIN} {
+	# Live events are passed on as they come. X-Forwarded-For is set to the visitor's
+	# own address, whatever they sent themselves.
+	reverse_proxy web:3000
+}

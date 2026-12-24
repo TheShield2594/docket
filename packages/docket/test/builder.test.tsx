@@ -29,6 +29,19 @@ const outline = () => screen.getByRole("navigation", { name: "Form outline" });
 const preview = () => document.querySelector(".bd-preview") as HTMLElement;
 
 describe("Builder", () => {
+  it("offers to email a copy only when the platform sends mail", async () => {
+    const initial = form([{ id: "mail", type: "email", label: "Your email" }]);
+    const off = setup({ initial });
+    await off.user.click(screen.getByRole("tab", { name: "Settings" }));
+    expect(screen.queryByLabelText("Email a copy to")).toBe(null);
+    cleanup();
+    const { user, onSave } = setup({ initial, canEmail: true });
+    await user.click(screen.getByRole("tab", { name: "Settings" }));
+    await user.selectOptions(screen.getByLabelText("Email a copy to"), "mail");
+    await user.click(screen.getByRole("button", { name: "Save draft" }));
+    expect((onSave.mock.calls[0]![0] as typeof initial).settings.receipt.email).toEqual({ fieldId: "mail" });
+  });
+
   it("shows an outline, the form's details and a live preview", () => {
     setup();
     expect(within(outline()).getByRole("button", { name: /Your name/ })).toBeTruthy();

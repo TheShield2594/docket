@@ -12,6 +12,7 @@
     "test": "vitest run",
     "db:seed": "tsx --env-file-if-exists=.env.local scripts/seed-dev.ts",
     "db:cleanup": "tsx --env-file-if-exists=.env.local scripts/cleanup.ts",
+    "people": "tsx --env-file-if-exists=.env.local scripts/people.ts",
     "worker": "tsx --env-file-if-exists=.env.local scripts/worker.ts"
   },
   "dependencies": {
@@ -28,6 +29,7 @@
     "@platform/db": "workspace:*",
     "@platform/docket": "workspace:*",
     "@platform/llm": "workspace:*",
+    "@platform/mail": "workspace:*",
     "@platform/storage": "workspace:*",
     "@platform/team": "workspace:*",
     "drizzle-orm": "^0.45.4",
@@ -36,6 +38,7 @@
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "server-only": "^0.0.1",
+    "tsx": "^4.21.0",
     "y-codemirror.next": "^0.3.6",
     "y-protocols": "^1.0.7",
     "yjs": "^13.6.33"
@@ -44,7 +47,6 @@
     "@types/node": "^22.20.8",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.2.3",
-    "tsx": "^4.21.0",
     "typescript": "^5.9.3",
     "vitest": "^4.1.12"
   }

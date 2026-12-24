@@ -48,9 +48,9 @@ it("parses address lists", () => {
 
 it("seals passwords to one mailbox", () => {
   const box = createSecretBox("k".repeat(32));
-  const sealed = box.seal("pw", "mbx_1");
-  expect(sealed).not.toContain("pw");
-  expect(box.open(sealed, "mbx_1")).toBe("pw");
+  const sealed = box.seal("correct horse battery", "mbx_1");
+  expect(sealed).not.toContain("correct horse battery");
+  expect(box.open(sealed, "mbx_1")).toBe("correct horse battery");
   expect(() => box.open(sealed, "mbx_2")).toThrow();
   expect(() => createSecretBox("z".repeat(32)).open(sealed, "mbx_1")).toThrow();
 });

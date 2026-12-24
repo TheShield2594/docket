@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Flash } from "@/app/(platform)/flash";
 import { orNotFound, requireSession } from "@/lib/guard";
-import { formsService } from "@/lib/platform";
-import { createForm, importForm } from "./actions";
+import { auth, docketMail, formsService } from "@/lib/platform";
+import { createForm, importForm, setLimitMail } from "./actions";
 
 export const metadata: Metadata = { title: "Forms" };
 export const dynamic = "force-dynamic";
@@ -14,6 +14,8 @@ export default async function FormsPage({ searchParams }: { searchParams: Promis
   const session = await requireSession();
   const forms = await orNotFound(formsService().list(session));
   const { notice, error } = await searchParams;
+  const admin = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role === "admin";
+  const limitMail = admin ? await docketMail()?.limitMail(session) : undefined;
 
   return (
     <>
@@ -65,6 +67,12 @@ export default async function FormsPage({ searchParams }: { searchParams: Promis
           </tbody>
         </table>
         </div>
+      )}
+      {limitMail !== undefined && (
+        <form action={setLimitMail.bind(null, !limitMail)} className="inline">
+          <span className="note">{limitMail ? "You're emailed, once a day at most, if the workspace goes over its plan's limit." : "You aren't emailed if the workspace goes over its plan's limit."}</span>
+          <button type="submit">{limitMail ? "Stop these emails" : "Email me"}</button>
+        </form>
       )}
     </>
   );

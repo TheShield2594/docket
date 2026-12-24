@@ -36,6 +36,10 @@ export interface EntityProvider {
   search?(s: Session, q: string, limit: number): Promise<EntityRef[]>;
   /** What one says, as this person may read it. Leave out for kinds with nothing to read. */
   read?(tx: Tx, s: Session, id: string): Promise<Reading | null>;
+  /** The IDs of ones a text points at in some way of its own, such as by their address. */
+  find?(text: string): string[];
+  /** Told when a text first points at ones it found. */
+  found?(tx: Tx, s: Session, ids: string[]): Promise<void>;
   /** Whose it is, or null if everyone can see it. With this, its owner can share it with the people in a conversation. */
   owner?(tx: Tx, s: Session, id: string): Promise<string | null>;
 }
@@ -165,7 +169,8 @@ export function createCore({ db, auth }: { db: Database; auth: Auth }) {
     const mine = and(eq(links.fromKind, from.kind), eq(links.fromId, from.id), eq(links.source, "mention"));
     const before = await tx.select().from(links).where(mine);
     const had = new Set(before.map((l) => `${l.toKind}:${l.toId}`));
-    const now = findMentions(body).filter((m) => !(m.kind === from.kind && m.id === from.id) && (m.kind === "user" || providers.has(m.kind)));
+    const named = findMentions(body).filter((m) => !(m.kind === from.kind && m.id === from.id) && (m.kind === "user" || (providers.has(m.kind) && !providers.get(m.kind)!.find)));
+    const now = [...named, ...[...providers.values()].flatMap((p) => (p.find?.(body) ?? []).map((id) => ({ kind: p.kind, id })))];
     const has = new Set(now.map((m) => `${m.kind}:${m.id}`));
     const gone = before.filter((l) => !has.has(`${l.toKind}:${l.toId}`));
     if (gone.length) await tx.delete(links).where(and(mine, or(...gone.map((l) => and(eq(links.toKind, l.toKind), eq(links.toId, l.toId))))));
@@ -175,6 +180,10 @@ export function createCore({ db, auth }: { db: Database; auth: Auth }) {
         .insert(links)
         .values(added.map((m) => ({ workspaceId: s.workspaceId, fromKind: from.kind, fromId: from.id, toKind: m.kind, toId: m.id, source: "mention" as const })))
         .onConflictDoNothing();
+    for (const p of providers.values()) {
+      const ids = p.found ? added.filter((m) => m.kind === p.kind).map((m) => m.id) : [];
+      if (ids.length) await p.found!(tx, s, ids);
+    }
     const people = added.filter((m) => m.kind === "user").map((m) => m.id);
     if (!quiet) for (const id of people) await notify(tx, s, id, "mention", about, body);
     return people;

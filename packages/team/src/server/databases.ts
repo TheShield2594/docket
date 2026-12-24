@@ -209,6 +209,16 @@ export function createDatabases(core: Core, comments: Comments) {
       return rows.map((r) => ({ ...r.d, count: r.n }));
     },
 
+    /** Every database with its saved views, to choose from. */
+    async choices(session: Session | null): Promise<{ id: string; name: string; views: { id: string; name: string }[] }[]> {
+      const s = core.allow(session, "viewer");
+      const [all, views] = await Promise.all([
+        db.select({ id: databases.id, name: databases.name }).from(databases).where(eq(databases.workspaceId, s.workspaceId)).orderBy(asc(databases.name)),
+        db.select({ id: tableViews.id, name: tableViews.name, databaseId: tableViews.databaseId }).from(tableViews).innerJoin(databases, eq(databases.id, tableViews.databaseId)).where(eq(databases.workspaceId, s.workspaceId)).orderBy(asc(tableViews.createdAt), asc(tableViews.id)),
+      ]);
+      return all.map((d) => ({ ...d, views: views.filter((v) => v.databaseId === d.id).map(({ id, name }) => ({ id, name })) }));
+    },
+
     /**
      * A database seen through a saved view, or through `config` when someone is
      * trying out filters. `page` counts from 1; a board shows everything.

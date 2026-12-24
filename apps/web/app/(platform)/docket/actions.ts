@@ -5,7 +5,7 @@ import type { SaveDraftResult } from "@platform/docket/ui/builder";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { messageOf, requireSession } from "@/lib/guard";
-import { formsService } from "@/lib/platform";
+import { docketMail, formsService } from "@/lib/platform";
 
 const text = (data: FormData, key: string) => String(data.get(key) ?? "");
 const back = (formId: string, kind: "notice" | "error", message: string) => `/docket/forms/${formId}?${kind}=${encodeURIComponent(message)}`;
@@ -92,4 +92,24 @@ export async function deleteForm(formId: string, data: FormData) {
     redirect(back(formId, "error", messageOf(e)));
   }
   redirect(`/docket?notice=${encodeURIComponent("Form deleted.")}`);
+}
+
+export async function setWatchers(formId: string, data: FormData) {
+  const session = await requireSession();
+  try {
+    const mail = docketMail();
+    for (const w of (await mail?.watchers(session, formId)) ?? []) {
+      const mode = text(data, w.userId);
+      if (data.has(w.userId) && mode !== (w.mode ?? "")) await mail!.watch(session, formId, w.userId, mode === "each" || mode === "daily" ? mode : null);
+    }
+  } catch (e) {
+    redirect(back(formId, "error", messageOf(e)));
+  }
+  redirect(back(formId, "notice", "Saved who's emailed about new responses."));
+}
+
+/** For the admin who asks, and nobody else. */
+export async function setLimitMail(on: boolean) {
+  await docketMail()?.setLimitMail(await requireSession(), on);
+  revalidatePath("/docket");
 }

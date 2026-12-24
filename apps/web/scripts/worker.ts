@@ -2,15 +2,20 @@
  * Keeps mail moving: checks connected mailboxes and sends what's in the outbox.
  * Puts people out of calls they may no longer be in, and notices when a call is over.
  * Keeps events in step with people's connected calendars.
+ * Sends receipts and news about form responses, if the platform sends mail.
+ * Asks GitHub how linked pull requests are going, where an admin has turned that on.
+ * Forgets guests whose time is up.
  * Deletes old questions to the assistant. It never calls an AI provider.
  * Also finishes deleting files that storage couldn't delete at the time, and removes
  * files attached to mail that was never sent.
  * Run it beside the web app, as a service: `pnpm --filter web worker`.
  * Several can run at once; no message is sent twice, and no calendar is synced by two.
  */
-import { createDevAuth, devMembers } from "@platform/auth";
+import { authFromEnv } from "@platform/auth";
 import { createMemoryBilling } from "@platform/billing";
 import { connect } from "@platform/db";
+import { createOutbox } from "@platform/docket/server";
+import { mailFromEnv } from "@platform/mail";
 import { createLocalStorage } from "@platform/storage";
 import { callServerFromEnv, createMailTransport, createSecretBox, createTeam, oauthFromEnv } from "@platform/team/server";
 
@@ -22,10 +27,14 @@ const need = (name: string): string => {
 };
 
 const h = connect({ url: need("DATABASE_URL"), max: 5 });
+// Only used to look up who to notify.
+need("SESSION_SECRET");
+const auth = authFromEnv(process.env);
+const mail = mailFromEnv(process.env);
+const docketMail = mail && createOutbox({ db: h.db, auth, mail, baseUrl: need("APP_URL"), secret: need("MAIL_SECRET") });
 const team = createTeam({
   db: h.db,
-  // Only used to look up who to notify.
-  auth: createDevAuth({ secret: need("SESSION_SECRET"), members: devMembers, allowInProduction: process.env.PLATFORM_DEV_AUTH === "allow" }),
+  auth,
   billing: createMemoryBilling(),
   mail: {
     storage: createLocalStorage({ root: process.env.STORAGE_DIR ?? "./.data/files", secret: need("STORAGE_SECRET"), urlBase: "/api/files" }),
@@ -71,8 +80,11 @@ await Promise.all([
     nextCheck = Date.now() + 60_000;
     await team.mail.receiveAll();
   }),
+  ...(docketMail ? [keep("Docket mail", () => docketMail.deliver()), keep("Docket summaries", () => docketMail.summarise(), 60_000), keep("Tidying Docket mail", () => docketMail.tidy(), 3_600_000)] : []),
   keep("Call worker", () => team.calls.sweep(), 10_000),
   keep("Calendar worker", () => team.calendars.syncAll()),
+  keep("GitHub worker", () => team.github.refresh()),
+  keep("Tidying guests", () => team.guests.tidy(), 3_600_000),
   // Apart from the rest and from each other: a file that can't be deleted mustn't stop mail.
   keep("Tidying files", () => team.files.tidy(), 60_000),
   keep("Tidying the assistant", () => team.assistant.tidy(), 60_000),

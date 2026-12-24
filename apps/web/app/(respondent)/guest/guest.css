@@ -1,0 +1,20 @@
+.gs { height: 100dvh; min-height: 0; }
+.gs__log { flex: 1; min-height: 0; overflow-y: auto; }
+.gs__log, .gs__send { width: 100%; max-width: 760px; margin: 0 auto; padding: 16px 20px; }
+.gs__head { display: block; }
+.gs__head h1 { font-size: 20px; margin: 0; }
+.gs__head p { margin: 2px 0 0; font-size: 15px; }
+.gs__msg { padding: 8px 0; }
+.gs__by { margin: 0; font-size: 15px; }
+.gs__by time, .gs__by span { color: var(--dk-muted); }
+.gs__tools { display: flex; gap: 16px; font-size: 15px; }
+.gs__tools button, .gs__tools a { min-height: 32px; padding: 0; background: none; border: 0; font: inherit; color: var(--dk-primary); text-decoration: underline; cursor: pointer; }
+.gs__replies { margin: 4px 0 4px 8px; padding-left: 16px; border-left: 2px solid #d5d8d4; }
+.gs__send { flex: none; border-top: 1px solid #d5d8d4; }
+.gs__send textarea { min-height: 64px; margin-bottom: 8px; }
+.gs .rich { overflow-wrap: anywhere; }
+.gs .rich > * { margin: 4px 0; }
+.gs .rich :is(h4, h5, h6) { font-size: 17px; }
+.gs .rich pre { overflow-x: auto; padding: 8px; background: var(--dk-surface); }
+.gs .rich blockquote { padding-left: 12px; border-left: 3px solid #d5d8d4; }
+.gs a { color: var(--dk-primary); }

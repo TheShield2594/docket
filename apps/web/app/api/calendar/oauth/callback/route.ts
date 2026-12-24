@@ -12,7 +12,7 @@ export async function GET(request: Request) {
   const ticket = jar.get(CALENDAR_COOKIE)?.value;
   jar.delete({ name: CALENDAR_COOKIE, path: "/api/calendar/oauth" });
   const session = await currentSession();
-  if (!session) redirect("/dev/sign-in");
+  if (!session) redirect("/sign-in");
   let to = "/calendar/settings?connected=1";
   try {
     await team().calendars.finishSignIn(session, ticket, { state: q.get("state"), code: q.get("code"), error: q.get("error") });

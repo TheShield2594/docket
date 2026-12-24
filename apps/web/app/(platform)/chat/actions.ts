@@ -1,5 +1,6 @@
 "use server";
 
+import type { Session } from "@platform/auth";
 import { redirect } from "next/navigation";
 import { attempt, text } from "@/lib/actions";
 import { requireSession } from "@/lib/guard";
@@ -39,4 +40,20 @@ export async function readChannel(channelId: string, upTo: string | undefined, s
   const moved = upTo ? await team().chat.markRead(s, channelId, upTo) : false;
   await team().inbox.markSeen(s, [{ kind: "channel", id: channelId }, ...seen.slice(0, 200).map((id) => ({ kind: "message", id }))]);
   return moved;
+}
+
+export type GuestLink = { path: string } | { error: string };
+const guestLink = async (make: (s: Session) => Promise<string>): Promise<GuestLink> => {
+  let token = "";
+  const { error } = await attempt(async (s) => void (token = await make(s)));
+  return error ? { error } : { path: `/guest/join/${token}` };
+};
+export async function inviteGuest(channelId: string, data: FormData): Promise<GuestLink> {
+  return guestLink((s) => team().guests.invite(s, channelId, { name: text(data, "name"), days: Number(text(data, "days")), seesAll: data.get("all") === "on" }));
+}
+export async function newGuestLink(id: string): Promise<GuestLink> {
+  return guestLink((s) => team().guests.renew(s, id));
+}
+export async function removeGuest(id: string) {
+  return attempt((s) => team().guests.remove(s, id));
 }

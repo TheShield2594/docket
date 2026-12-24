@@ -1,0 +1,23 @@
+{
+  "name": "@platform/mail",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "nodemailer": "^11.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "@types/smtp-server": "^3.5.13",
+    "smtp-server": "^3.23.1",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.12"
+  }
+}

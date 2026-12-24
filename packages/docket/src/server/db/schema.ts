@@ -224,6 +224,65 @@ export const files = pgTable(
   ],
 );
 
+export const OUTBOX_KINDS = ["receipt", "new_response", "digest", "over_limit"] as const;
+export type OutboxKind = (typeof OUTBOX_KINDS)[number];
+
+/**
+ * Mail waiting to go out. It's written from the response when it's sent, and
+ * nothing it says is kept here, nor the address of a respondent. Deleting the
+ * response takes its mail with it.
+ */
+export const outbox = pgTable(
+  "docket_outbox",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id").notNull(),
+    kind: text("kind", { enum: OUTBOX_KINDS }).notNull(),
+    formId: text("form_id").references(() => forms.id, { onDelete: "cascade" }),
+    responseId: text("response_id").references(() => responses.id, { onDelete: "cascade" }),
+    /** The member it's for. Null for a respondent's receipt. */
+    userId: text("user_id"),
+    /** For a digest: how many responses, and since when. */
+    detail: jsonb("detail").$type<{ count?: number; since?: string }>().notNull().default({}),
+    /** One of each, however often it's asked for. */
+    dedupeKey: text("dedupe_key").notNull(),
+    state: text("state", { enum: ["queued", "sending", "sent", "failed", "dropped"] }).notNull().default("queued"),
+    attempts: integer("attempts").notNull().default(0),
+    /** While it's being sent, when to take it that the sender stopped. */
+    nextAttemptAt: at("next_attempt_at").notNull().defaultNow(),
+    error: text("error"),
+    createdAt: created(),
+  },
+  (t) => [
+    uniqueIndex("docket_outbox_dedupe_key").on(t.dedupeKey),
+    index("docket_outbox_due_idx").on(t.nextAttemptAt).where(sql`${t.state} IN ('queued', 'sending')`),
+    index("docket_outbox_response_idx").on(t.responseId),
+    index("docket_outbox_form_idx").on(t.formId),
+    check("docket_outbox_for", sql`(${t.kind} = 'receipt') = (${t.userId} IS NULL)`),
+  ],
+);
+
+/** Members who asked to be emailed about a form's responses. Not part of the form, so turning it off works at once. */
+export const formWatchers = pgTable(
+  "docket_form_watchers",
+  {
+    formId: text("form_id")
+      .notNull()
+      .references(() => forms.id, { onDelete: "cascade" }),
+    userId: text("user_id").notNull(),
+    mode: text("mode", { enum: ["each", "daily"] }).notNull(),
+    /** Up to when a daily summary has covered. */
+    summarisedAt: at("summarised_at").notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.formId, t.userId] })],
+);
+
+/** Admins who turned off emails about plan limits. */
+export const limitMailOff = pgTable("docket_limit_mail_off", { workspaceId: text("workspace_id").notNull(), userId: text("user_id").notNull(), createdAt: created() }, (t) => [
+  primaryKey({ columns: [t.workspaceId, t.userId] }),
+]);
+
+export type OutboxRow = typeof outbox.$inferSelect;
 export type FormRow = typeof forms.$inferSelect;
 export type NewFormRow = typeof forms.$inferInsert;
 export type FormVersionRow = typeof formVersions.$inferSelect;

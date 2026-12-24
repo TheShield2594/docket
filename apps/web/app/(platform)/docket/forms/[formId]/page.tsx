@@ -3,8 +3,8 @@ import Link from "next/link";
 import type { Change } from "@platform/docket/schema";
 import { Flash } from "@/app/(platform)/flash";
 import { orNotFound, requireSession } from "@/lib/guard";
-import { auth, formsService } from "@/lib/platform";
-import { changeSlug, deleteForm, publishForm, setClosed } from "../../actions";
+import { auth, docketMail, formsService } from "@/lib/platform";
+import { changeSlug, deleteForm, publishForm, setClosed, setWatchers } from "../../actions";
 import { BuilderHost } from "./builder-host";
 import "@platform/docket/ui/renderer.css";
 import "@platform/docket/ui/builder.css";
@@ -35,6 +35,7 @@ export default async function FormPage({ params, searchParams }: Props) {
   const canEdit = role !== "viewer";
   const preview = canEdit ? await svc.previewPublish(session, formId) : null;
   const publishedIds = canEdit ? await svc.publishedFieldIds(session, formId) : [];
+  const watchers = canEdit ? await docketMail()?.watchers(session, formId) : undefined;
   const versions = Array.from({ length: form.publishedVersion ?? 0 }, (_, i) => i + 1).reverse();
 
   return (
@@ -120,6 +121,28 @@ export default async function FormPage({ params, searchParams }: Props) {
             </section>
           )}
 
+          {watchers && (
+            <section className="panel" aria-labelledby="watch-h">
+              <h2 id="watch-h">Emails about new responses</h2>
+              <p className="note">They say there is one, and never what it says.</p>
+              <form action={setWatchers.bind(null, formId)}>
+                {watchers.map((w) => (
+                  <p key={w.userId}>
+                    <label>
+                      {w.name}{" "}
+                      <select name={w.userId} defaultValue={w.mode ?? ""}>
+                        <option value="">No emails</option>
+                        <option value="each">Each response</option>
+                        <option value="daily">Once a day</option>
+                      </select>
+                    </label>
+                  </p>
+                ))}
+                <button type="submit">Save</button>
+              </form>
+            </section>
+          )}
+
           <section className="panel" aria-labelledby="export-h">
             <h2 id="export-h">Export</h2>
             {canEdit && form.publishedVersion ? (
@@ -175,7 +198,7 @@ export default async function FormPage({ params, searchParams }: Props) {
           <h2 id="builder-h" className="builder-h">
             Draft
           </h2>
-          <BuilderHost formId={formId} initial={form.draft} draftUpdatedAt={form.draftUpdatedAt.toISOString()} publishedIds={publishedIds} />
+          <BuilderHost formId={formId} initial={form.draft} draftUpdatedAt={form.draftUpdatedAt.toISOString()} publishedIds={publishedIds} canEmail={docketMail() !== null} />
         </section>
       ) : (
         <p className="note">You can see this form&apos;s settings and exports. Editing needs the editor role.</p>

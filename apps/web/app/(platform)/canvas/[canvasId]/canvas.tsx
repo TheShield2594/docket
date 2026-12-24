@@ -34,7 +34,7 @@ export function Canvas({ id, title, start, user, canEdit }: { id: string; title:
   const layer = useRef<SVGGElement>(null);
 
   useEffect(() => {
-    const sync = new DocSync("canvas", id, first.current, (s, message) => setState({ s, message }));
+    const sync = new DocSync("canvas", id, first.current, (s, message) => setState({ s, message }), canEdit ? user.id : null);
     const undo = new Y.UndoManager(itemsOf(sync.doc), { trackedOrigins: new Set([LOCAL]) });
     // Things that haven't changed stay the same object, so only what did is drawn again.
     const onItems = () =>
@@ -53,7 +53,7 @@ export function Canvas({ id, title, start, user, canEdit }: { id: string; title:
     for (const e of ["stack-item-added", "stack-item-popped", "stack-cleared"] as const) undo.on(e, onStack);
     sync.awareness.on("change", onPeers);
     const onLeave = (e: BeforeUnloadEvent) => {
-      if (sync.unsent) e.preventDefault();
+      if (sync.atRisk) e.preventDefault();
     };
     window.addEventListener("beforeunload", onLeave);
     sync.start();

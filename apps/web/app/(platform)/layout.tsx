@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 import { Commands } from "@/components/command-palette";
+import { SendLeftovers } from "@/components/leftovers";
 import { Live, Nav, type NavEntry } from "@/components/shell";
 import { PANE_SCRIPT, Split, SplitButton } from "@/components/split";
 import { auth, currentSession, modules, team } from "@/lib/platform";
@@ -45,7 +46,7 @@ export default async function PlatformLayout({ children }: { children: ReactNode
             <nav aria-label="Apps">
               <Nav items={items} />
             </nav>
-            <span className="side__who">{session ? <a href="/dev/sign-in">{session.user.name}</a> : <a href="/dev/sign-in">Sign in</a>}</span>
+            <span className="side__who">{session ? <a href="/sign-in">{session.user.name}</a> : <a href="/sign-in">Sign in</a>}</span>
           </header>
           <main id="main" tabIndex={-1}>
             {children}
@@ -53,6 +54,7 @@ export default async function PlatformLayout({ children }: { children: ReactNode
           {session && <Split />}
         </div>
         {session && <Live />}
+        {session && <SendLeftovers user={session.user.id} />}
       </body>
     </html>
   );

@@ -64,6 +64,15 @@ export const settingsSchema = z.strictObject({
     .strictObject({
       enabled: z.boolean().default(false),
       includeAnswers: z.boolean().default(true),
+      /** Emails the receipt to the answer of an email question, so whoever leaves that blank isn't sent one. Null for off. */
+      email: z
+        .strictObject({
+          fieldId: idSchema,
+          subject: z.string().max(200).regex(/^[^\r\n]*$/, "A subject is one line.").optional(),
+          intro: z.string().max(2000).optional(),
+        })
+        .nullable()
+        .default(null),
     })
     .prefault({}),
   confirmation: z

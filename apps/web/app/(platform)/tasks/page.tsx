@@ -130,6 +130,11 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
               Archive this project
             </ActionButton>
           )}
+          {role === "admin" && (
+            <p className="under">
+              <Link href="/tasks/github">GitHub</Link>
+            </p>
+          )}
         </aside>
 
         <div>

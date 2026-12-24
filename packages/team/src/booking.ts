@@ -1,0 +1,91 @@
+/**
+ * Which times someone outside can book: hours people set for themselves, less
+ * what's in their calendars. Pure, so the server decides the same way when
+ * it offers a time and when it's taken.
+ */
+import { addDays, dayOf, DAY, fromWallClock, wallClock } from "./time";
+
+const MINUTE = 60_000;
+export const BOOKING_LIMITS = { durations: 5, minMinutes: 5, maxMinutes: 480, ranges: 6, buffer: 240, noticeHours: 24 * 30, daysAhead: 180, hosts: 20, span: 42, name: 80, note: 1000, intro: 2000 } as const;
+export const BOOKING_MODES = { one: "With me", any: "With whoever is free, in turn", all: "With all of us together" } as const;
+export type BookingMode = keyof typeof BOOKING_MODES;
+
+/** From and to, in minutes after midnight. */
+export type Range = [number, number];
+/** The hours of each weekday, Monday first. */
+export type WeekHours = Range[][];
+export const OFFICE_HOURS: WeekHours = [0, 1, 2, 3, 4, 5, 6].map((d) => (d < 5 ? [[9 * 60, 17 * 60]] : []));
+
+export interface Busy {
+  start: number;
+  end: number;
+}
+export interface HostHours {
+  id: string;
+  tz: string;
+  hours: WeekHours;
+  /** Minutes kept free before and after each booking. */
+  before: number;
+  after: number;
+  noticeHours: number;
+  busy: Busy[];
+}
+
+const at = (hhmm: string): number | null => {
+  const m = /^(\d{1,2})[:.](\d{2})$/.exec(hhmm.trim());
+  const n = m ? Number(m[1]) * 60 + Number(m[2]) : NaN;
+  return m && Number(m[2]) < 60 && n <= 1440 ? n : null;
+};
+export const clock = (minutes: number): string => `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
+/** Reads one day's hours, such as `09:00-12:30, 13:30-17:00`. Null when it makes no sense. */
+export function readHours(text: string): Range[] | null {
+  if (!text.trim()) return [];
+  const out: Range[] = [];
+  for (const part of text.split(",")) {
+    const [from, to, ...more] = part.split(/[-–]/).map(at);
+    if (from == null || to == null || more.length || from >= to) return null;
+    out.push([from, to]);
+  }
+  out.sort((a, b) => a[0] - b[0]);
+  return out.length <= BOOKING_LIMITS.ranges && out.every((r, i) => i === 0 || out[i - 1]![1] <= r[0]) ? out : null;
+}
+export const showHours = (ranges: Range[]): string => ranges.map(([a, b]) => `${clock(a)}-${clock(b)}`).join(", ");
+
+/** Whether a host could take this time: in their hours, far enough off, and clear of everything else with room around it. */
+export function isFree(h: HostHours, start: number, end: number, now: number): boolean {
+  if (start < now + h.noticeHours * 60 * MINUTE) return false;
+  const [a, b] = [wallClock(start, h.tz), wallClock(end, h.tz)];
+  const midnight = Math.floor(a / DAY) * DAY;
+  // 1 January 1970 was a Thursday.
+  const day = (Math.floor(a / DAY) + 3) % 7;
+  if (!h.hours[day]?.some(([from, to]) => a >= midnight + from * MINUTE && b <= midnight + to * MINUTE)) return false;
+  const [from, to] = [start - h.before * MINUTE, end + h.after * MINUTE];
+  return !h.busy.some((x) => x.start < to && x.end > from);
+}
+
+/** Every time to offer that starts on these days, by the page's clock. They start on the hour, half hour, or for short ones every quarter. */
+export function openStarts(o: { hosts: HostHours[]; mode: BookingMode; minutes: number; tz: string; from: string; days: number; now: number }): Date[] {
+  const step = o.minutes <= 15 ? 15 : 30;
+  const seen = new Set<number>();
+  if (!o.hosts.length) return [];
+  for (let d = 0; d < o.days; d++) {
+    const midnight = Date.parse(`${addDays(o.from, d)}T00:00:00Z`);
+    for (let m = 0; m < 1440; m += step) {
+      const start = fromWallClock(midnight + m * MINUTE, o.tz);
+      const end = start + o.minutes * MINUTE;
+      const free = (h: HostHours) => isFree(h, start, end, o.now);
+      if (o.mode === "all" ? o.hosts.every(free) : o.hosts.some(free)) seen.add(start);
+    }
+  }
+  return [...seen].sort((a, b) => a - b).map((t) => new Date(t));
+}
+
+/** A day that's in range to be asked for, from today to as far ahead as the page goes. */
+export function clampDays(from: string, days: number, o: { tz: string; now: Date; daysAhead: number }): { from: string; days: number } {
+  const first = dayOf(o.now, o.tz);
+  const last = addDays(first, o.daysAhead);
+  const start = from < first ? first : from;
+  if (start > last) return { from: start, days: 0 };
+  const left = Math.round((Date.parse(last) - Date.parse(start)) / DAY) + 1;
+  return { from: start, days: Math.max(0, Math.min(days, left, BOOKING_LIMITS.span)) };
+}

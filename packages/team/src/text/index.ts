@@ -6,6 +6,8 @@
  * `parse` returns plain data, never HTML, so nothing anyone types can become markup.
  */
 
+import { kindLabel } from "../model";
+
 export interface Mention {
   label: string;
   kind: string;
@@ -19,6 +21,28 @@ export function mentionToken(m: Mention): string {
   return `@[${label}](${m.kind}:${m.id})`;
 }
 
+/**
+ * A database shown inside a note: a line of its own, as `!@[Label](database:id)`,
+ * with `{…}` after it for one of its views or some filters, written as they are
+ * in the address of the database's page. It mentions the database like any other text.
+ */
+export interface Embed {
+  label: string;
+  id: string;
+  /** Address parameters: `view=…`, or `layout=…&f=…`. */
+  query: string;
+}
+const EMBED = /^[ \t]*!(@\[([^\]\n]{1,200})\]\(database:([A-Za-z0-9_]{1,64})\))(?:\{([^{}\n]{0,2000})\})?[ \t]*$/;
+
+export const embedToken = (e: Embed): string => `!${mentionToken({ label: e.label, kind: "database", id: e.id })}${e.query ? `{${e.query.replace(/[{}\n]/g, "")}}` : ""}`;
+
+export function readEmbed(line: string): Embed | null {
+  const m = EMBED.exec(line);
+  return m && { label: m[2]!, id: m[3]!, query: m[4] ?? "" };
+}
+/** The same text with a plain link where a database is shown. */
+const unembed = (text: string): string => text.replace(new RegExp(EMBED, "gm"), "$1");
+
 /** Every distinct thing a text mentions, in order. */
 export function findMentions(text: string): Mention[] {
   const seen = new Map<string, Mention>();
@@ -31,7 +55,7 @@ export function findMentions(text: string): Mention[] {
 
 /** The text as one plain line, for previews and notifications. */
 export function plainText(text: string, max = 160): string {
-  const flat = text
+  const flat = unembed(text)
     .replace(new RegExp(MENTION, "g"), (_, label: string, kind: string) => (kind === "user" ? `@${label}` : label))
     .replace(/^\s*(?:#{1,4}|>|[-*]|\d+\.)\s+(?:\[[ xX]\]\s+)?/gm, "")
     .replace(/[*`]+/g, "")
@@ -41,7 +65,13 @@ export function plainText(text: string, max = 160): string {
 }
 
 /** The text for people outside, who can't open what it links to: names in place of links, lines kept. */
-export const outsideText = (text: string): string => text.replace(new RegExp(MENTION, "g"), (_, label: string) => label).trim();
+export const outsideText = (text: string): string => unembed(text).replace(new RegExp(MENTION, "g"), (_, label: string) => label).trim();
+
+/** The text for a guest, who mustn't learn what things here are called: people by name, anything else only by what it is. */
+export const guestText = (text: string): string =>
+  unembed(text)
+    .replace(new RegExp(MENTION, "g"), (_, label: string, kind: string) => (kind === "user" ? `@${label}` : `(${kindLabel(kind)} only members can see)`))
+    .trim();
 
 export type Inline =
   | { type: "text"; text: string }
@@ -55,6 +85,7 @@ export type Block =
   | { type: "paragraph" | "quote"; children: Inline[] }
   | { type: "code"; text: string }
   | { type: "rule" }
+  | ({ type: "embed" } & Embed)
   | { type: "list"; ordered: boolean; items: { checked: boolean | null; depth: number; children: Inline[] }[] };
 
 const RULES: { re: RegExp; make: (m: RegExpExecArray) => Inline }[] = [
@@ -113,6 +144,12 @@ export function parse(source: string): Block[] {
     if (/^\s*(?:-{3,}|\*{3,})\s*$/.test(line)) {
       flush();
       blocks.push({ type: "rule" });
+      continue;
+    }
+    const embed = readEmbed(line);
+    if (embed) {
+      flush();
+      blocks.push({ type: "embed", ...embed });
       continue;
     }
     const quote = /^>\s?(.*)$/.exec(line);

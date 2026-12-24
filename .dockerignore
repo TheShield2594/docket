@@ -1,0 +1,12 @@
+**/node_modules
+**/.next
+**/.data
+**/.env*
+**/dist
+**/coverage
+**/*.tsbuildinfo
+.git
+.github
+docs
+Dockerfile
+compose.yaml

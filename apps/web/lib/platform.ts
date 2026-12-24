@@ -1,5 +1,5 @@
 import "server-only";
-import { createDevAuth, devMembers, SESSION_COOKIE, type Session } from "@platform/auth";
+import { authFromEnv, SESSION_COOKIE, type Session } from "@platform/auth";
 import { createMemoryBilling } from "@platform/billing";
 import { ModuleRegistry } from "@platform/core";
 import { connect, type DbHandle } from "@platform/db";
@@ -7,6 +7,7 @@ import { docketModule } from "@platform/docket/module";
 import {
   createFormService,
   createInboxService,
+  createOutbox,
   createResponseService,
   createUploadService,
   answerColumns,
@@ -15,10 +16,12 @@ import {
   summarise,
   type FormService,
   type InboxService,
+  type Outbox,
   type ResponseService,
   type UploadService,
 } from "@platform/docket/server";
 import { createModel } from "@platform/llm";
+import { mailFromEnv, type PlatformMail } from "@platform/mail";
 import { createLocalStorage, type Storage } from "@platform/storage";
 import { teamModules } from "@platform/team/modules";
 import { callServerFromEnv, createLiveBus, createMailTransport, createSecretBox, createTeam, oauthFromEnv, type LiveBus, type Team } from "@platform/team/server";
@@ -48,15 +51,8 @@ export const live = (): LiveBus => (g.__platformLive ??= createLiveBus(database(
 
 export const modules = [...teamModules, docketModule].reduce((r, m) => r.register(m), new ModuleRegistry());
 
-let authInstance: ReturnType<typeof createDevAuth> | undefined;
-export function auth() {
-  authInstance ??= createDevAuth({
-    secret: required("SESSION_SECRET"),
-    members: devMembers,
-    allowInProduction: process.env.PLATFORM_DEV_AUTH === "allow",
-  });
-  return authInstance;
-}
+let authInstance: ReturnType<typeof authFromEnv> | undefined;
+export const auth = () => (authInstance ??= authFromEnv(process.env));
 
 export const billing = createMemoryBilling();
 
@@ -86,8 +82,33 @@ export function uploads(): UploadService {
 
 let responseService: ResponseService | undefined;
 export function responses(): ResponseService {
-  responseService ??= createResponseService({ db: db(), billing });
+  responseService ??= createResponseService({ db: db(), billing, outbox: docketMail() ?? undefined });
   return responseService;
+}
+
+let docketMailInstance: Outbox | null | undefined;
+/** Mail about form responses, or null when the platform sends none. */
+export function docketMail(): Outbox | null {
+  if (docketMailInstance === undefined) {
+    let mail: PlatformMail | null = null;
+    try {
+      mail = mailFromEnv(process.env);
+    } catch (e) {
+      // Wrong mail settings mustn't stop anyone sending a form. The worker refuses to start with them.
+      console.error(`Mail is off: ${(e as Error).message}`);
+    }
+    docketMailInstance =
+      mail &&
+      createOutbox({
+        db: db(),
+        auth: auth(),
+        mail,
+        baseUrl: required("APP_URL"),
+        secret: required("MAIL_SECRET"),
+        allowReceipt: (address) => spamGuard.receipts.hit(spam.visitorKey(spamGuard.secret(), "receipt", address), 5).allowed,
+      });
+  }
+  return docketMailInstance;
 }
 
 let inboxService: InboxService | undefined;
@@ -157,6 +178,15 @@ export const spamGuard = {
   saves: spam.createRateLimiter(),
   uploads: spam.createRateLimiter(),
   challenges: spam.createRateLimiter(),
+  /** Resume links emailed, by visitor and by address, and receipts by address. */
+  links: spam.createRateLimiter(),
+  receipts: spam.createRateLimiter(),
+  /** Booking pages: looking, and booking, by visitor and by address. */
+  bookings: spam.createRateLimiter(),
+  /** What guests of a channel say, by guest. */
+  guests: spam.createRateLimiter(),
+  /** Signing in, by visitor, and by visitor and address. */
+  signIns: spam.createRateLimiter(),
   replay: spam.createReplayGuard(),
 };
 

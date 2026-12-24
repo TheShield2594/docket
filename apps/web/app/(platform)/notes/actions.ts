@@ -29,6 +29,15 @@ export async function restoreVersion(id: string, versionId: string) {
   if (result.error) return result;
   redirect(`/notes/${id}`);
 }
+/** Starts a new note from this one, or from an earlier version of it. */
+export async function duplicateNote(id: string, versionId?: string) {
+  let copy = "";
+  const result = await attempt(async (s) => {
+    copy = (await team().notes.duplicate(s, id, versionId)).id;
+  });
+  if (result.error) return result;
+  redirect(`/notes/${copy}`);
+}
 /** Turns a line of a note into a task, and gives back the text that links to it. */
 export async function taskFromLine(noteId: string, title: string, done = false): Promise<{ error?: string; token?: string }> {
   let token = "";

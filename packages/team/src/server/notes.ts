@@ -12,7 +12,7 @@ import { CANVAS_LIMITS, canvasText, itemsOf, readItems } from "../canvas";
 import { LIMITS, type EntityRef, type LiveTopic } from "../model";
 import { outsideText } from "../text/index";
 import { like, required, TeamError, type Core, type Tx } from "./core";
-import { files, notes, noteUpdates, noteVersions, type NoteRow, type NoteVersionRow } from "./db/schema";
+import { files, notes, noteUpdates, noteVersions, type NoteRow } from "./db/schema";
 
 /** The Yjs text both ends edit. */
 export const NOTE_FIELD = "body";
@@ -62,7 +62,7 @@ function createDocuments(core: Core, kind: "note" | "canvas") {
   }
 
   /** Adds an update to a locked document, keeping an earlier version now and then. */
-  async function append(tx: Tx, s: Session, note: NoteRow, doc: Y.Doc, count: number, update: Uint8Array, alwaysKeep = false): Promise<number> {
+  async function append(tx: Tx, s: Session, note: NoteRow, doc: Y.Doc, count: number, update: Uint8Array, o: { /** Keeps what this replaces, however recent the last version is. */ keep?: boolean; /** Tells nobody they were mentioned. */ quiet?: boolean } = {}): Promise<number> {
     if (kind === "canvas" && (itemsOf(doc).size > CANVAS_LIMITS.items || Y.encodeStateAsUpdate(doc).byteLength > CANVAS_LIMITS.bytes)) throw new TeamError("invalid", "This canvas is full. Start another for the rest.");
     const text = textIn(doc);
     if (text.length > LIMITS.note) throw new TeamError("invalid", `This ${kind} is too long. Split it into two.`);
@@ -70,7 +70,7 @@ function createDocuments(core: Core, kind: "note" | "canvas") {
     const seq = note.seq + 1;
     if (kind === "note" && text !== note.text && note.text.trim()) {
       const [latest] = await tx.select({ at: noteVersions.createdAt }).from(noteVersions).where(eq(noteVersions.noteId, note.id)).orderBy(desc(noteVersions.createdAt)).limit(1);
-      if (alwaysKeep || !latest || now.getTime() - latest.at.getTime() > VERSION_EVERY_MS)
+      if (o.keep || !latest || now.getTime() - latest.at.getTime() > VERSION_EVERY_MS)
         await tx.insert(noteVersions).values({ id: newId("ver"), noteId: note.id, text: note.text, savedAt: note.updatedAt, savedBy: note.updatedBy, createdAt: now });
     }
     if (count >= COMPACT_AFTER) {
@@ -80,10 +80,24 @@ function createDocuments(core: Core, kind: "note" | "canvas") {
     await tx.insert(noteUpdates).values({ noteId: note.id, seq, data: update });
     // A canvas changes when something on it moves, too. A note's text is all there is to it.
     await tx.update(notes).set({ seq, text, ...(kind === "canvas" || text !== note.text ? { updatedAt: now, updatedBy: s.user.id } : {}) }).where(eq(notes.id, note.id));
-    if (text !== note.text) await core.recordText(tx, s, { kind, id: note.id }, text);
+    if (text !== note.text) await core.recordText(tx, s, { kind, id: note.id }, text, undefined, o.quiet);
     await core.emit(tx, s, topic, note.id, await audience(tx, note));
     return seq;
   }
+
+  async function make(tx: Tx, s: Session, input: { title: string; text?: string | undefined; isPrivate?: boolean | undefined }, quiet = false): Promise<NoteRow> {
+    const now = new Date();
+    const [row] = await tx.insert(notes).values({ id: newId(kind === "note" ? "nte" : "cnv"), type: kind, workspaceId: s.workspaceId, title: required(input.title, "The title", LIMITS.title), isPrivate: input.isPrivate ?? false, createdBy: s.user.id, updatedBy: s.user.id, createdAt: now, updatedAt: now }).returning();
+    if (input.text && kind === "note") {
+      const doc = new Y.Doc();
+      doc.getText(NOTE_FIELD).insert(0, input.text);
+      await append(tx, s, row!, doc, 0, Y.encodeStateAsUpdate(doc), { quiet });
+    } else await core.emit(tx, s, topic, row!.id, await audience(tx, row!));
+    return row!;
+  }
+
+  /** What a private note used to say wasn't what its owner shared. */
+  const past = (s: Session, id: string) => and(eq(notes.id, id), visible(s), or(eq(notes.isPrivate, false), eq(notes.createdBy, s.user.id)));
 
   return {
     async list(session: Session | null, q?: string) {
@@ -100,16 +114,7 @@ function createDocuments(core: Core, kind: "note" | "canvas") {
 
     async create(session: Session | null, input: { title: string; /** For a note. */ text?: string | undefined; isPrivate?: boolean | undefined }): Promise<NoteRow> {
       const s = core.allow(session, "editor");
-      return db.transaction(async (tx) => {
-        const now = new Date();
-        const [row] = await tx.insert(notes).values({ id: newId(kind === "note" ? "nte" : "cnv"), type: kind, workspaceId: s.workspaceId, title: required(input.title, "The title", LIMITS.title), isPrivate: input.isPrivate ?? false, createdBy: s.user.id, updatedBy: s.user.id, createdAt: now, updatedAt: now }).returning();
-        if (input.text && kind === "note") {
-          const doc = new Y.Doc();
-          doc.getText(NOTE_FIELD).insert(0, input.text);
-          await append(tx, s, row!, doc, 0, Y.encodeStateAsUpdate(doc));
-        } else await core.emit(tx, s, topic, row!.id, await audience(tx, row!));
-        return row!;
-      });
+      return db.transaction((tx) => make(tx, s, input));
     },
 
     async get(session: Session | null, id: string) {
@@ -188,17 +193,41 @@ function createDocuments(core: Core, kind: "note" | "canvas") {
       await core.emit(db, s, topic, id, await audience(db, note), data);
     },
 
-    async versions(session: Session | null, id: string): Promise<(NoteVersionRow & { savedByName: string })[]> {
+    /** When earlier versions are from, newest first. What they say is read one at a time. */
+    async versions(session: Session | null, id: string, limit = 500): Promise<{ id: string; savedAt: Date; savedBy: string; savedByName: string }[]> {
       const s = core.allow(session, "viewer");
       const rows = await db
-        .select({ v: noteVersions })
+        .select({ id: noteVersions.id, savedAt: noteVersions.savedAt, savedBy: noteVersions.savedBy })
         .from(noteVersions)
         .innerJoin(notes, eq(notes.id, noteVersions.noteId))
-        // What a private note used to say wasn't what its owner shared.
-        .where(and(eq(notes.id, id), visible(s), or(eq(notes.isPrivate, false), eq(notes.createdBy, s.user.id))))
-        .orderBy(desc(noteVersions.savedAt))
-        .limit(100);
-      return rows.map(({ v }) => ({ ...v, savedByName: core.nameOf(s, v.savedBy)! }));
+        .where(past(s, id))
+        .orderBy(desc(noteVersions.savedAt), desc(noteVersions.createdAt))
+        .limit(limit);
+      return rows.map((v) => ({ ...v, savedByName: core.nameOf(s, v.savedBy)! }));
+    },
+
+    async version(session: Session | null, id: string, versionId: string): Promise<{ text: string }> {
+      const s = core.allow(session, "viewer");
+      const [v] = await db.select({ text: noteVersions.text }).from(noteVersions).innerJoin(notes, eq(notes.id, noteVersions.noteId)).where(and(past(s, id), eq(noteVersions.id, versionId)));
+      if (!v) throw new TeamError("not_found", "That version doesn't exist.");
+      return v;
+    },
+
+    /**
+     * Starts a new note from this one, or from an earlier version of it. A copy of a
+     * private note is private to whoever made the copy. Nobody is told they're
+     * mentioned again.
+     */
+    async duplicate(session: Session | null, id: string, versionId?: string): Promise<NoteRow> {
+      const s = core.allow(session, "editor");
+      if (kind !== "note") throw new TeamError("invalid", "Only notes can be copied.");
+      return db.transaction(async (tx) => {
+        const [note] = await tx.select().from(notes).where(and(eq(notes.id, id), visible(s)));
+        if (!note) throw notFound();
+        const [version] = versionId === undefined ? [note] : await tx.select({ text: noteVersions.text }).from(noteVersions).innerJoin(notes, eq(notes.id, noteVersions.noteId)).where(and(past(s, id), eq(noteVersions.id, versionId)));
+        if (!version) throw new TeamError("not_found", "That version doesn't exist.");
+        return make(tx, s, { title: `${note.title.slice(0, LIMITS.title - 7)} (copy)`, text: version.text, isPrivate: note.isPrivate }, true);
+      });
     },
 
     /** Puts an earlier version back as a new edit. What it replaces is kept as a version too. */
@@ -215,7 +244,7 @@ function createDocuments(core: Core, kind: "note" | "canvas") {
           text.delete(0, text.length);
           text.insert(0, version.text);
         });
-        await append(tx, s, note, doc, count, Y.encodeStateAsUpdate(doc, before), true);
+        await append(tx, s, note, doc, count, Y.encodeStateAsUpdate(doc, before), { keep: true });
       });
     },
   };

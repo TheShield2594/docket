@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { findMentions, mentionToken, parse, parseInline, plainText } from "../src/text";
+import { embedToken, findMentions, mentionToken, outsideText, parse, parseInline, plainText, readEmbed } from "../src/text";
 
 describe("mentions", () => {
   it("round-trips a label with brackets and newlines", () => {
@@ -42,4 +42,24 @@ describe("parse", () => {
 it("plainText flattens to one line", () => {
   expect(plainText("# Hi\n- [ ] **do** @[Ada](user:usr_1)")).toBe("Hi do @Ada");
   expect(plainText("x".repeat(500), 10)).toHaveLength(10);
+});
+
+describe("databases shown in a note", () => {
+  const token = embedToken({ label: "Suppliers", id: "dbs_1", query: "layout=board&f=fld_1.is.opt_1" });
+  it("is a line of its own, and still a mention", () => {
+    expect(token).toBe("!@[Suppliers](database:dbs_1){layout=board&f=fld_1.is.opt_1}");
+    expect(parse(`before\n${token}\nafter`)).toEqual([
+      { type: "paragraph", children: [{ type: "text", text: "before" }] },
+      { type: "embed", label: "Suppliers", id: "dbs_1", query: "layout=board&f=fld_1.is.opt_1" },
+      { type: "paragraph", children: [{ type: "text", text: "after" }] },
+    ]);
+    expect(findMentions(token)).toEqual([{ label: "Suppliers", kind: "database", id: "dbs_1" }]);
+    expect(readEmbed(embedToken({ label: "A", id: "dbs_1", query: "" }))).toEqual({ label: "A", id: "dbs_1", query: "" });
+  });
+  it("is only its name in plain text", () => {
+    expect(plainText(`See\n${token}`)).toBe("See Suppliers");
+    expect(outsideText(`See\n${token}\nok`)).toBe("See\nSuppliers\nok");
+    expect(readEmbed(`look ${token}`)).toBe(null);
+    expect(readEmbed("!@[Ada](user:usr_1)")).toBe(null);
+  });
 });
