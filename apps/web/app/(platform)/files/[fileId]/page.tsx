@@ -2,6 +2,7 @@ import { isImage, isPreviewable } from "@platform/team/model";
 import type { Metadata } from "next";
 import { ActionButton, ActionForm } from "@/components/forms";
 import Link from "@/components/link";
+import { Mute } from "@/components/mute";
 import { Linked } from "@/components/record";
 import { Seen } from "@/components/shell";
 import { NewVersion } from "@/components/upload";
@@ -87,6 +88,7 @@ export default async function FilePage({ params, searchParams }: Props) {
             {canEdit && <NewVersion id={id} />}
           </section>
           <Linked items={linked} />
+          <Mute session={session} about={{ kind: "file", id }} />
           {canEdit && (
             <details className="edit">
               <summary>Rename or move</summary>

@@ -69,8 +69,13 @@ export async function seedTeam(h: DbHandle, env: { SESSION_SECRET: string; STORA
   await team.mail.compose(maria, { mailboxId: box, to: "james@docket.internal", subject: "New template for replies", text: "Please use the new wording from today. It's in the notes." });
   await team.mail.deliver();
 
-  await team.contacts.create(maria, { name: "Priya Nair", company: "Northside Housing", role: "Caseworker", email: "priya@northside.example.test", stage: "active", ownerId: james.user.id, about: "Refers most of our housing cases. Prefers a call before noon." });
+  const priya = await team.contacts.create(maria, { name: "Priya Nair", company: "Northside Housing", role: "Caseworker", email: "priya@northside.example.test", stage: "active", ownerId: james.user.id, about: "Refers most of our housing cases. Prefers a call before noon." });
   await team.contacts.create(james, { name: "Tom Achebe", company: "City Print", role: "Accounts", email: "tom@cityprint.example.test", stage: "talking", ownerId: maria.user.id });
+  const northside = await team.companies.create(maria, { name: "Northside Housing", domain: "northside.example.test", stage: "active", ownerId: james.user.id, about: "Housing association. We take their referrals." });
+  const deals = await team.databases.createPipeline(maria);
+  const field = (name: string) => deals.fields.find((f) => f.name === name)!;
+  await team.databases.addRow(maria, deals.id, { name: "Referral agreement for next year", data: { [field("Stage").id]: field("Stage").options![1]!.id, [field("With").id]: `company:${northside.id}`, [field("Value").id]: 12000, [field("Expected by").id]: day(40), [field("Looked after by").id]: james.user.id } });
+  await team.tasks.create(james, { title: "Send Northside the new referral form", body: `Ask ${mentionToken({ label: priya.name, kind: "contact", id: priya.id })} who else at ${mentionToken({ label: northside.name, kind: "company", id: northside.id })} needs it.`, assigneeId: james.user.id, dueOn: day(5), status: "todo" });
 
   await team.events.create(maria, { title: "Weekly intake meeting", location: "Big room", body: `Notes: ${link("note", note)}`, startsAt: time(1, "10:00"), endsAt: time(1, "10:45"), attendees: [maria.user.id, james.user.id], repeat: { freq: "weekly", every: 1, count: 12 } });
   await team.events.create(james, { title: "Form training", location: "Front desk", body: "", startsAt: time(5, "13:00"), endsAt: time(5, "14:30"), attendees: [james.user.id] });

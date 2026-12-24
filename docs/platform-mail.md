@@ -1,7 +1,7 @@
 # Mail the platform sends
 
 Some features can send mail of their own: receipts for form responses, links to finish a
-form later, and news for a form's owners. It's off until whoever runs the server turns it
+form later, news for a form's owners, and a daily email about what's waiting in someone's inbox. It's off until whoever runs the server turns it
 on, and everything works without it. This is separate from the [mailboxes](mail-providers.md)
 people connect.
 
@@ -29,9 +29,10 @@ with mail off, so people can still send forms.
 - **Links to finish later.** After "Save and finish later", people can have the link emailed.
 - **New responses.** On a form's page, choose who is emailed: for each response, or once a day
   after 7:00 in the form's time zone. The mail says there is one, not what it says.
+- **What's waiting in someone's inbox.** Once a day, for people who [turned it on](notifications.md).
 - **Over the plan's limit.** Admins are told, once a day at most.
 
-Mail to owners has a link that turns it off without signing in.
+Mail to owners, and about the inbox, has a link that turns it off without signing in.
 
 ## What is kept
 

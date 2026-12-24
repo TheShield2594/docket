@@ -1,0 +1,133 @@
+import { asTime, NOTICE_KIND_LABEL, type NoticeKind } from "@platform/team/notices";
+import { kindLabel } from "@platform/team/model";
+import type { Metadata } from "next";
+import { ActionButton, ActionForm } from "@/components/forms";
+import Link from "@/components/link";
+import { brief } from "@/lib/dates";
+import { orNotFound, requireSession } from "@/lib/guard";
+import { team } from "@/lib/platform";
+import { thisDevice } from "@/lib/push-device";
+import { timeZone } from "@/lib/time";
+import { removeDevice, saveNotices, setMuted } from "../actions";
+import { ThisBrowser } from "./this-browser";
+
+export const metadata: Metadata = { title: "Notifications" };
+
+export default async function NoticesPage() {
+  const session = await requireSession();
+  const [tz, here] = await Promise.all([timeZone(), thisDevice()]);
+  const { push, digest } = team().notices.offered;
+  const { settings: v, devices, muted } = await orNotFound(team().notices.settings(session, tz));
+  const others = devices.filter((d) => d.id !== here);
+  return (
+    <div className="page page--narrow">
+      <p className="crumb">
+        <Link href="/inbox" data-hotkey="u">
+          Inbox
+        </Link>
+      </p>
+      <h1>Notifications</h1>
+      <p>Hear about what&apos;s in your inbox while the app is closed. Everything here is off until you turn it on, and only for you.</p>
+      {!push && !digest && <p className="note">Neither is set up on this server. Whoever runs it can: see docs/notifications.md.</p>}
+      {push && (
+        <section className="block" aria-labelledby="push-h">
+          <h2 id="push-h">In your browser</h2>
+          <ThisBrowser publicKey={push} device={devices.find((d) => d.id === here)?.id ?? null} />
+          <p className="note">They travel through servers of your browser&apos;s maker, encrypted. Signing out here turns them off.</p>
+          {others.length > 0 && (
+            <ul className="rows">
+              {others.map((d) => (
+                <li key={d.id} className="row">
+                  <span className="row__main">{d.label}</span>
+                  <span>since {brief(d.createdAt, tz)}</span>
+                  <ActionButton action={removeDevice.bind(null, d.id)} className="quiet" aria-label={`Turn off: ${d.label}`}>
+                    Turn off
+                  </ActionButton>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
+      {(push || digest) && (
+        <ActionForm action={saveNotices} className="fields block" key={JSON.stringify(v)}>
+          {digest && (
+            <fieldset>
+              <legend>By email</legend>
+              <label className="check">
+                <input type="checkbox" name="digest" defaultChecked={v.digest} /> Once a day, if something new is still waiting
+              </label>
+              <label>
+                Sent after
+                <select name="hour" defaultValue={v.digestHour}>
+                  {Array.from({ length: 24 }, (_, h) => (
+                    <option key={h} value={h}>
+                      {asTime(h * 60)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <p className="note">It goes to {session.user.email}. Each one has a link that turns it off.</p>
+            </fieldset>
+          )}
+          {!digest && <input type="hidden" name="hour" value={v.digestHour} />}
+          <fieldset>
+            <legend>About</legend>
+            {(Object.keys(NOTICE_KIND_LABEL) as NoticeKind[]).map((k) => (
+              <label key={k} className="check">
+                <input type="checkbox" name="kind" value={k} defaultChecked={v.kinds.includes(k)} /> {NOTICE_KIND_LABEL[k]}
+              </label>
+            ))}
+          </fieldset>
+          <fieldset>
+            <legend>What they say</legend>
+            <label className="check">
+              <input type="checkbox" name="details" defaultChecked={v.details} /> Say who and what
+            </label>
+            <p className="note">Otherwise only the kind of thing, such as “Someone mentioned you”. Titles can show on a locked screen, and in your mail.</p>
+          </fieldset>
+          <fieldset>
+            <legend>Quiet hours</legend>
+            <label className="check">
+              <input type="checkbox" name="quiet" defaultChecked={v.quietFrom !== null} /> Send nothing during these hours
+            </label>
+            <div className="fields__row">
+              <label>
+                From
+                <input type="time" name="from" defaultValue={asTime(v.quietFrom ?? 19 * 60)} />
+              </label>
+              <label>
+                Until
+                <input type="time" name="to" defaultValue={asTime(v.quietTo ?? 8 * 60)} />
+              </label>
+            </div>
+            <p className="note">Times are in {tz.replaceAll("_", " ")}. Whatever is still unread afterwards comes then, as one notification.</p>
+          </fieldset>
+          <button className="button--primary">Save</button>
+        </ActionForm>
+      )}
+      {(push || digest) && (
+        <section className="block" aria-labelledby="muted-h">
+          <h2 id="muted-h">Muted</h2>
+          {muted.length === 0 ? (
+            <p className="note">Nothing. Once something above is on, channels, tasks, notes and so on have a Mute button. Muted things still show in your inbox.</p>
+          ) : (
+            <ul className="rows">
+              {muted.map((m) => (
+                <li key={`${m.kind}:${m.id}`} className="row">
+                  <Link href={m.href} className="row__main">
+                    {m.title}
+                  </Link>
+                  <span className="kind">{kindLabel(m.kind)}</span>
+                  <ActionButton action={setMuted.bind(null, { kind: m.kind, id: m.id }, false)} className="quiet" aria-label={`Unmute: ${m.title}`}>
+                    Unmute
+                  </ActionButton>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
+    </div>
+  );
+}

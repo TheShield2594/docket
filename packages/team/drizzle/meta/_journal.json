@@ -134,6 +134,13 @@
       "when": 1798068385707,
       "tag": "0018_github_guests",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1798075433362,
+      "tag": "0019_companies_notices",
+      "breakpoints": true
     }
   ]
 }

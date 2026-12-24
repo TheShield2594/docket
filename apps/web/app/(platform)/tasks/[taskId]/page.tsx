@@ -4,6 +4,7 @@ import Link from "@/components/link";
 import { Approved } from "@/components/approved";
 import { ActionButton, ActionForm } from "@/components/forms";
 import { MentionInput } from "@/components/mention-input";
+import { Mute } from "@/components/mute";
 import { Discussion, Linked, PeopleOptions, TaskMark } from "@/components/record";
 import { PullMark } from "@/components/pull-link";
 import { Rich } from "@/components/rich";
@@ -144,6 +145,7 @@ export default async function TaskPage({ params }: Props) {
             </section>
           )}
           <Linked items={linked.filter((l) => l.kind !== "pull")} />
+          <Mute session={session} about={{ kind: "task", id }} />
           {(role === "admin" || (canEdit && task.createdBy === session.user.id)) && (
             <ActionButton action={deleteTask.bind(null, id)} className="quiet danger" confirm="Delete this task and its discussion? This can't be undone.">
               Delete task

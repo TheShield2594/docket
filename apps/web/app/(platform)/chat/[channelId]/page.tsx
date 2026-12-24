@@ -3,6 +3,7 @@ import Link from "@/components/link";
 import { notFound } from "next/navigation";
 import { CallLink } from "@/components/call-link";
 import { ActionButton, ActionForm } from "@/components/forms";
+import { Mute } from "@/components/mute";
 import { MentionInput } from "@/components/mention-input";
 import { dayOf } from "@/lib/dates";
 import { orNotFound, requireSession } from "@/lib/guard";
@@ -92,6 +93,7 @@ export default async function ChannelPage({ params, searchParams }: Props) {
               </div>
             </details>
           )}
+          <Mute session={session} about={{ kind: "channel", id: channelId }} />
         </header>
         {guests.length > 0 && <p className="chat__guests">Guests from outside can read this channel: {guests.map((g) => g.name).join(", ")}.</p>}
         <Stream newest={before ? undefined : newest?.id} key={`${channelId}:${before ?? ""}`}>
@@ -139,6 +141,7 @@ export default async function ChannelPage({ params, searchParams }: Props) {
         <section className="chat__thread" aria-labelledby="thread-h">
           <header className="chat__head">
             <h2 id="thread-h">Thread</h2>
+            <Mute session={session} about={{ kind: "message", id: thread.root.id }} />
             <Link href={before ? `/chat/${channelId}?before=${before}` : `/chat/${channelId}`} className="push" scroll={false} data-hotkey="u">
               Close
             </Link>

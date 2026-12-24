@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { DEV_WORKSPACE_ID, SESSION_COOKIE, SESSION_DAYS } from "@platform/auth";
 import { spam } from "@platform/docket/server";
 import { ActionForm } from "@/components/forms";
+import { forgetDevice } from "@/lib/push-device";
 import { auth, currentSession, spamGuard, visitorIp } from "@/lib/platform";
 
 export const metadata: Metadata = { title: "Sign in" };
@@ -16,7 +17,9 @@ async function pick(formData: FormData) {
   "use server";
   const a = auth();
   if ("hasPeople" in a) return;
-  (await cookies()).set(SESSION_COOKIE, a.signIn(String(formData.get("userId") ?? "")), cookie);
+  const userId = String(formData.get("userId") ?? "");
+  (await cookies()).set(SESSION_COOKIE, a.signIn(userId), cookie);
+  await forgetDevice(userId);
   redirect("/inbox");
 }
 
@@ -32,12 +35,14 @@ async function signIn(formData: FormData): Promise<{ error?: string } | void> {
   const value = await a.signIn(email, String(formData.get("password") ?? ""));
   if (!value) return { error: "That email address and password don't go together." };
   (await cookies()).set(SESSION_COOKIE, value, { ...cookie, maxAge: SESSION_DAYS * 86_400 });
+  await forgetDevice(a.sessionFromCookie(value)?.user.id);
   redirect("/inbox");
 }
 
 async function signOut() {
   "use server";
   (await cookies()).delete(SESSION_COOKIE);
+  await forgetDevice();
   redirect("/sign-in");
 }
 

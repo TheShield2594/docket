@@ -9,7 +9,7 @@ taken: no code, text or assets.
 ## How it fits together
 
 - **Everything can point at everything.** `@` in any text links a person, task,
-  note, canvas, file, database, row, message, mail thread, contact, event or form response. A mention is stored
+  note, canvas, file, database, row, message, mail thread, contact, company, event or form response. A mention is stored
   as `@[Label](kind:id)`; a table of links gives each page its "Linked" list, in
   both directions.
 - **Other modules join in** by registering an entity provider (how to find and
@@ -23,7 +23,7 @@ taken: no code, text or assets.
 
 | Thing | Who can see it |
 |---|---|
-| Tasks, contacts, events, databases, notes, public channels | Everyone in the workspace |
+| Tasks, contacts, companies, events, databases, notes, public channels | Everyone in the workspace |
 | Events marked "Only me", and events from a connected calendar until they're shared | Only their owner. Not even an admin |
 | When someone can be booked | Anyone with a booking page's address: which times are open, and nothing else |
 | Files and folders in Shared | Everyone in the workspace |
@@ -72,6 +72,8 @@ stopping sharing ends that at once. Each page says who can see it.
 - The window can be split in two, by keyboard or by opening something beside. The second
   half is an ordinary page in a frame from this site; other sites still can't frame it.
 - The inbox can show only one kind of thing, or only what's unread, and works by keyboard.
+- Mentions and the rest can reach people [while the app is closed](../notifications.md), by a push to
+  their browser or a daily email. Each person turns that on for themselves.
 - Tasks can be made from a mail, a message or a line in a note, with a link back. Everyone
   can see tasks, so making one from something private asks first. Ways of looking at tasks
   can be saved, and are shared by everyone.
@@ -250,6 +252,20 @@ including the escaping of formulas. A response can be linked from a row.
   sorted in the app, not by PostgreSQL, which is quick enough at that size.
 - No formulas and no automation.
 
+## Contacts and companies
+
+- **A company is a name and the domain of its email addresses.** Its people are the contacts with an
+  address there, and those whose company is given by the same name. That's worked out each time, so
+  there's nothing to keep up to date. Domains anyone can have an address at, such as gmail.com, are refused.
+- **A contact's page shows everything with that address, and a company's everything with anyone at
+  its domain**, contacts or not: mail and its attachments, files, tasks, messages, meetings and notes
+  that mention them or their mail. All of it is looked up as the person reading, so mail in someone's
+  own mailbox only shows to them and whoever they shared it with. Two people can see different things on one page.
+- What's linked is worked out from the newest 500 conversations.
+- **Deals and a team's own fields are databases.** Rows with a link to a contact or company show on its
+  page. "Start a database for deals" makes one with stages, a value and a date, shown as a board. From
+  then on it's like any other, so a team changes its stages and fields as it likes.
+
 ## Search
 
 - It finds any part of a word, in any language, using PostgreSQL's `pg_trgm` indexes.
@@ -334,4 +350,5 @@ those in its description and comments, and ones added by hand.
 - Follow-up questions to the assistant, and changing a draft before approving it
 - Changing how an event repeats, or who outside is invited, in a connected calendar; answering
   invitations sent from one; and calendars other than the main one of an account
-- Email or push notifications outside the app
+- Notifications on iPhones and iPads, which need an app on the home screen
+- Merging two contacts or companies, and contacts with more than one address

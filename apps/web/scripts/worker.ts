@@ -3,6 +3,7 @@
  * Puts people out of calls they may no longer be in, and notices when a call is over.
  * Keeps events in step with people's connected calendars.
  * Sends receipts and news about form responses, if the platform sends mail.
+ * Tells people about notifications outside the app: pushes to their browsers, and a daily email.
  * Asks GitHub how linked pull requests are going, where an admin has turned that on.
  * Forgets guests whose time is up.
  * Deletes old questions to the assistant. It never calls an AI provider.
@@ -17,7 +18,7 @@ import { connect } from "@platform/db";
 import { createOutbox } from "@platform/docket/server";
 import { mailFromEnv } from "@platform/mail";
 import { createLocalStorage } from "@platform/storage";
-import { callServerFromEnv, createMailTransport, createSecretBox, createTeam, oauthFromEnv } from "@platform/team/server";
+import { callServerFromEnv, createMailTransport, createSecretBox, createTeam, oauthFromEnv, pushFromEnv } from "@platform/team/server";
 
 const need = (name: string): string => {
   const value = process.env[name];
@@ -44,6 +45,7 @@ const team = createTeam({
   },
   calendars: oauthFromEnv(process.env, "calendar"),
   calls: callServerFromEnv(process.env),
+  notices: { push: pushFromEnv(process.env), mail, baseUrl: process.env.APP_URL, secret: need("MAIL_SECRET") },
 });
 
 let stopping = false;
@@ -81,6 +83,8 @@ await Promise.all([
     await team.mail.receiveAll();
   }),
   ...(docketMail ? [keep("Docket mail", () => docketMail.deliver()), keep("Docket summaries", () => docketMail.summarise(), 60_000), keep("Tidying Docket mail", () => docketMail.tidy(), 3_600_000)] : []),
+  ...(team.notices.offered.push ? [keep("Notifications", () => team.notices.push(), 2_000)] : []),
+  ...(team.notices.offered.digest ? [keep("Daily emails", () => team.notices.sendDigests(), 60_000)] : []),
   keep("Call worker", () => team.calls.sweep(), 10_000),
   keep("Calendar worker", () => team.calendars.syncAll()),
   keep("GitHub worker", () => team.github.refresh()),

@@ -86,7 +86,7 @@ describe.skipIf(!h)("mail", () => {
     expect(await team.mail.threads(james)).toHaveLength(2);
     expect((await team.mail.thread(james, t!.id)).messages.map((m) => m.text.trim())).toEqual(["It is cold.", "Still cold."]);
     expect((await team.inbox.list(james)).map((n) => [n.type, n.excerpt])).toContainEqual(["mail", "Ada Lovelace: Still cold."]);
-    expect((await team.mail.withAddress(lena, "ADA@x.org")).length).toBe(2);
+    expect((await team.mail.withPeople(lena, { addresses: ["ADA@x.org"] })).length).toBe(2);
   });
 
   it("doesn't duplicate mail when the server renumbers it", async () => {

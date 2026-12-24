@@ -24,7 +24,7 @@ import { createModel } from "@platform/llm";
 import { mailFromEnv, type PlatformMail } from "@platform/mail";
 import { createLocalStorage, type Storage } from "@platform/storage";
 import { teamModules } from "@platform/team/modules";
-import { callServerFromEnv, createLiveBus, createMailTransport, createSecretBox, createTeam, oauthFromEnv, type LiveBus, type Team } from "@platform/team/server";
+import { callServerFromEnv, createLiveBus, createMailTransport, createSecretBox, createTeam, oauthFromEnv, pushFromEnv, type LiveBus, type Team } from "@platform/team/server";
 import { cookies, headers } from "next/headers";
 
 /**
@@ -86,17 +86,24 @@ export function responses(): ResponseService {
   return responseService;
 }
 
+/** Wrong settings for something optional mustn't stop the rest of the site. The worker refuses to start with them. */
+function unlessWrong<T>(what: string, read: () => T): T | null {
+  try {
+    return read();
+  } catch (e) {
+    console.error(`${what} off: ${(e as Error).message}`);
+    return null;
+  }
+}
+let platformMailInstance: PlatformMail | null | undefined;
+/** The platform's own mail, or null when it sends none. */
+const platformMail = (): PlatformMail | null => (platformMailInstance === undefined ? (platformMailInstance = unlessWrong("Mail is", () => mailFromEnv(process.env))) : platformMailInstance);
+
 let docketMailInstance: Outbox | null | undefined;
 /** Mail about form responses, or null when the platform sends none. */
 export function docketMail(): Outbox | null {
   if (docketMailInstance === undefined) {
-    let mail: PlatformMail | null = null;
-    try {
-      mail = mailFromEnv(process.env);
-    } catch (e) {
-      // Wrong mail settings mustn't stop anyone sending a form. The worker refuses to start with them.
-      console.error(`Mail is off: ${(e as Error).message}`);
-    }
+    const mail = platformMail();
     docketMailInstance =
       mail &&
       createOutbox({
@@ -129,6 +136,7 @@ export function team(): Team {
     calls: callServerFromEnv(process.env),
     // Makes a connection only when asked to, which is only while an admin has the assistant turned on.
     model: createModel,
+    notices: { push: unlessWrong("Notifications to browsers are", () => pushFromEnv(process.env)), mail: platformMail(), baseUrl: process.env.APP_URL, secret: required("MAIL_SECRET") },
     entities: [
       {
         // Docket responses can be linked, mentioned and searched like anything else.

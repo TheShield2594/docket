@@ -1,5 +1,6 @@
 import { kindLabel } from "@platform/team/model";
-import { INBOX_SHOW, type InboxItem, type InboxShow } from "@platform/team/server";
+import { INBOX_SHOW, type InboxShow } from "@platform/team/server";
+import { HAPPENED } from "@platform/team/notices";
 import type { Metadata } from "next";
 import Link from "@/components/link";
 import { ActionButton } from "@/components/forms";
@@ -10,29 +11,6 @@ import { timeZone } from "@/lib/time";
 import { setDone } from "./actions";
 
 export const metadata: Metadata = { title: "Inbox" };
-
-function what(n: InboxItem): string {
-  switch (n.type) {
-    case "mention":
-      return "mentioned you in";
-    case "assigned":
-      return "gave you";
-    case "comment":
-      return "commented on";
-    case "reply":
-      return "replied to";
-    case "dm":
-      return "sent you a message";
-    case "mail":
-      return "New mail in";
-    case "invited":
-      return "added you to";
-    case "booked":
-      return "Someone booked";
-    case "answered":
-      return "A guest answered about";
-  }
-}
 
 const SHOW_LABEL: Record<InboxShow, string> = { mail: "Mail", chat: "Chat", tasks: "Tasks", notes: "Notes and canvases", events: "Events" };
 
@@ -62,11 +40,14 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
             Done
           </Link>
         </nav>
-        {!done && items.length > 1 && (
-          <ActionButton action={setDone.bind(null, items.map((n) => n.id), true)} className="push">
-            Mark all {items.length} done
-          </ActionButton>
-        )}
+        <div className="push inline">
+          {!done && items.length > 1 && (
+            <ActionButton action={setDone.bind(null, items.map((n) => n.id), true)}>Mark all {items.length} done</ActionButton>
+          )}
+          <Link className="button" href="/inbox/settings">
+            Notifications
+          </Link>
+        </div>
       </header>
       <nav aria-label="Kind" className="tabs tabs--small">
         <Link href={href({ show: undefined })} aria-current={show ? undefined : "page"}>
@@ -94,7 +75,7 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
                 <Link href={n.about.href} className="row__main">
                   <span className="row__line">
                     {n.actorName ? `${n.actorName} ` : ""}
-                    {what(n)} {n.type !== "dm" && <strong>{n.about.title}</strong>}
+                    {HAPPENED[n.type]} {n.type !== "dm" && <strong>{n.about.title}</strong>}
                   </span>
                   {n.excerpt && n.excerpt !== n.about.title && <span className="row__sub">{n.excerpt}</span>}
                 </Link>

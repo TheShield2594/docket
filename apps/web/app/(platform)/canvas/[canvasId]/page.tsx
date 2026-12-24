@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "@/components/link";
 import { ActionButton, ActionForm } from "@/components/forms";
+import { Mute } from "@/components/mute";
 import { Linked } from "@/components/record";
 import { SeenByBadge, Sharing } from "@/components/seen-by";
 import { Seen } from "@/components/shell";
@@ -45,6 +46,7 @@ export default async function CanvasPage({ params }: Props) {
       <aside className="under-board" aria-label="Details">
         <Sharing session={session} about={about} seen={seen} note="Cards for things they can't open don't show a title." />
         <Linked items={linked} />
+        <Mute session={session} about={about} />
         <div>
           {own && canEdit && <ActionButton action={setPrivate.bind(null, id, !canvas.isPrivate)}>{canvas.isPrivate ? "Open to the whole workspace" : "Make private"}</ActionButton>}
           {canEdit && (own || role === "admin") && (

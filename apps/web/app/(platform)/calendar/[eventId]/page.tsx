@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import Link from "@/components/link";
 import { CallLink } from "@/components/call-link";
 import { ActionButton } from "@/components/forms";
+import { Mute } from "@/components/mute";
 import { Linked } from "@/components/record";
 import { Rich } from "@/components/rich";
 import { Seen } from "@/components/shell";
@@ -177,6 +178,7 @@ export default async function EventPage(props: Props) {
             </section>
           )}
           <Linked items={linked} />
+          <Mute session={session} about={{ kind: "event", id: e.id }} />
           {!theirs && !calendar?.locked && (role === "admin" || (role === "editor" && e.createdBy === session.user.id && !locked)) && (
             <div className="stack">
               {!series && remove("all", "Delete event", calendar ? `Delete this event here and in your ${calendar.name} Calendar?` : isPrivate ? "Delete this event?" : "Delete this event for everyone?")}

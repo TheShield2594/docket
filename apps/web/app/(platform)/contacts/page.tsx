@@ -31,6 +31,9 @@ export default async function ContactsPage({ searchParams }: { searchParams: Pro
             </Link>
           ))}
         </nav>
+        <Link className="button" href="/contacts/companies">
+          Companies
+        </Link>
         <form action="/contacts" role="search" className="push">
           {stage && <input type="hidden" name="stage" value={stage} />}
           <input type="search" name="q" defaultValue={q} placeholder="Name, email or company" aria-label="Search contacts" />

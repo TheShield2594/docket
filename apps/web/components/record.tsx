@@ -9,12 +9,13 @@ import { MentionInput } from "./mention-input";
 import { Rich } from "./rich";
 
 /** Everything pointing at this, and everything it points at. */
-export function Linked({ items, children }: { items: EntityRef[]; children?: ReactNode }) {
+export function Linked({ items, children, id = "linked", title = "Linked", empty = "Nothing yet. Type @ in any text to link something here." }: { items: EntityRef[]; children?: ReactNode; id?: string; title?: string; /** Said when there's nothing. With null, it isn't shown at all then. */ empty?: string | null }) {
+  if (empty === null && !items.length && !children) return null;
   return (
-    <section className="block" aria-labelledby="linked-h">
-      <h2 id="linked-h">Linked</h2>
+    <section className="block" aria-labelledby={`${id}-h`}>
+      <h2 id={`${id}-h`}>{title}</h2>
       {items.length === 0 ? (
-        <p className="note">Nothing yet. Type @ in any text to link something here.</p>
+        empty && <p className="note">{empty}</p>
       ) : (
         <ul className="linked">
           {items.map((l) => (

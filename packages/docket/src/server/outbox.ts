@@ -13,7 +13,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import type { Auth, Session } from "@platform/auth";
 import { newId } from "@platform/core";
 import type { Database } from "@platform/db";
-import { isAddress, MailError, type Message, type PlatformMail } from "@platform/mail";
+import { esc, isAddress, link, MailError, page, writeNotice, type Message, type PlatformMail } from "@platform/mail";
 import { and, asc, count, eq, gt, inArray, lt, lte, sql } from "drizzle-orm";
 import { evaluateForm } from "../engine/evaluate";
 import type { FormDefinition } from "../schema/form";
@@ -50,11 +50,8 @@ const KEEP_MS = 30 * 24 * 60 * MINUTE;
 /** The hour, where the form is, from which yesterday's summary goes out. */
 const DIGEST_HOUR = 7;
 
-const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
 const paragraphs = (s: string) => s.split(/\n{2,}/).map((p) => `<p>${esc(p.trim()).replace(/\n/g, "<br>")}</p>`).join("");
-const page = (body: string) => `<!DOCTYPE html><html lang="en"><body style="font-family:sans-serif;font-size:16px;line-height:1.5;max-width:40em">${body}</body></html>`;
-const link = (url: string, words: string) => `<a href="${esc(url)}">${esc(words)}</a>`;
 
 function itemsText(items: ReceiptItem[], indent = ""): string {
   return items
@@ -151,15 +148,7 @@ export function createOutbox({ db, auth, mail, baseUrl, secret, allowReceipt = (
     return owners(to, `New response: ${title}`, [`“${title}” has a new response, ${reference}.`], { url: `${base}/docket/responses/${row.responseId}`, words: "Open it" }, off, stop);
   }
 
-  function owners(to: string, subject: string, lines: string[], open: { url: string; words: string }, off: string, stop: string): Omit<Message, "id"> {
-    return {
-      to,
-      subject,
-      text: [...lines, `${open.words}: ${open.url}`, `${stop}: ${off}`].join("\n\n"),
-      html: page(`${lines.map((l) => `<p>${esc(l)}</p>`).join("")}<p>${link(open.url, open.words)}</p><p><small>${link(off, stop)}</small></p>`),
-      unsubscribeUrl: off,
-    };
-  }
+  const owners = (to: string, subject: string, lines: string[], open: { url: string; words: string }, off: string, stop: string): Omit<Message, "id"> => writeNotice({ to, subject, lines, open, off: { url: off, words: stop } });
 
   async function deliverOne(id: string): Promise<boolean> {
     const at = now();

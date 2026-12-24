@@ -8,10 +8,10 @@
 import type { Auth, Member, Role, Session } from "@platform/auth";
 import { newId } from "@platform/core";
 import type { Database } from "@platform/db";
-import { and, eq, exists, inArray, isNull, or, sql, type SQL, type SQLWrapper } from "drizzle-orm";
+import { and, desc, eq, exists, inArray, isNull, or, sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import type { EntityRef, LiveTopic } from "../model";
 import { findMentions, plainText } from "../text/index";
-import { activity, channelMembers, counters, links, notifications, shares, type NotificationType } from "./db/schema";
+import { activity, channelMembers, counters, links, mutes, notifications, pushDevices, shares, type NotificationType } from "./db/schema";
 import { LIVE_CHANNEL } from "./live";
 
 export type TeamErrorCode = "not_found" | "invalid" | "conflict";
@@ -26,6 +26,9 @@ export class TeamError extends Error {
 }
 
 export type Tx = Database | Parameters<Parameters<Database["transaction"]>[0]>[0];
+
+/** How long a notification waits before it's pushed. Someone with the app open sees it there first. */
+export const PUSH_DELAY_MS = 5_000;
 
 /** How a kind of thing is looked up. Other modules (such as Docket) add their own. */
 export interface EntityProvider {
@@ -149,7 +152,9 @@ export function createCore({ db, auth }: { db: Database; auth: Auth }) {
     const visible = await providers.get(about.kind)?.resolve(tx, { user: member.user, workspaceId: s.workspaceId }, [about.id]);
     if (!visible?.length) return;
     const now = new Date();
-    const fresh = { actorId: s.user?.id ?? null, excerpt: plainText(excerpt), createdAt: now, readAt: null };
+    // Whether they want this one is asked when it's sent, as that may change until then.
+    const [device] = await tx.select({ id: pushDevices.id }).from(pushDevices).where(and(eq(pushDevices.workspaceId, s.workspaceId), eq(pushDevices.userId, userId))).limit(1);
+    const fresh = { actorId: s.user?.id ?? null, excerpt: plainText(excerpt), createdAt: now, readAt: null, pushAt: device ? new Date(now.getTime() + PUSH_DELAY_MS) : null };
     await tx
       .insert(notifications)
       .values({ id: newId("ntf"), workspaceId: s.workspaceId, userId, type, kind: about.kind, entityId: about.id, ...fresh })
@@ -208,11 +213,27 @@ export function createCore({ db, auth }: { db: Database; auth: Auth }) {
     return [...refs.values()].filter((r) => !(r.kind === p.kind && r.id === p.id));
   }
 
-  /** Removes a deleted thing's links, notifications and shares. */
+  /** Things pointing at any of these, or pointed at by them, that this person can see. The most recently linked come first. */
+  async function linkedToAny(s: Session, all: Pointer[], limit = 500): Promise<EntityRef[]> {
+    if (!all.length) return [];
+    const byKind = new Map<string, string[]>();
+    for (const p of all) byKind.set(p.kind, [...(byKind.get(p.kind) ?? []), p.id]);
+    const touching = [...byKind].flatMap(([kind, ids]) => [and(eq(links.fromKind, kind), inArray(links.fromId, ids)), and(eq(links.toKind, kind), inArray(links.toId, ids))]);
+    const rows = await db.select().from(links).where(and(eq(links.workspaceId, s.workspaceId), or(...touching))).orderBy(desc(links.createdAt)).limit(limit);
+    const own = new Set(all.map((p) => `${p.kind}:${p.id}`));
+    const others = rows.flatMap((l) => [{ kind: l.fromKind, id: l.fromId }, { kind: l.toKind, id: l.toId }]).filter((o) => o.kind !== "user" && !own.has(`${o.kind}:${o.id}`));
+    const seen = await resolve(s, others);
+    // A comment is shown as what it was made on, which may be one of these.
+    const refs = others.flatMap((o) => seen.get(`${o.kind}:${o.id}`) ?? []).filter((r) => !own.has(`${r.kind}:${r.id}`));
+    return [...new Map(refs.map((r) => [r.href, r])).values()];
+  }
+
+  /** Removes a deleted thing's links, notifications, shares and mutes. */
   async function forget(tx: Tx, kind: string, ids: string[]): Promise<void> {
     if (!ids.length) return;
     await tx.delete(links).where(or(and(eq(links.fromKind, kind), inArray(links.fromId, ids)), and(eq(links.toKind, kind), inArray(links.toId, ids))));
     await tx.delete(notifications).where(and(eq(notifications.kind, kind), inArray(notifications.entityId, ids)));
+    await tx.delete(mutes).where(and(eq(mutes.kind, kind), inArray(mutes.entityId, ids)));
     await unshareAll(tx, kind, ids);
   }
 
@@ -250,6 +271,7 @@ export function createCore({ db, auth }: { db: Database; auth: Auth }) {
     recordText,
     linkSource,
     linked,
+    linkedToAny,
     forget,
     log,
     nextNumber,
