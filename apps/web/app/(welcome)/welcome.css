@@ -1,0 +1,136 @@
+/* The front page, on the same graphite plate as the app. Dithering has two jobs here: the smoke
+   is work nobody has dealt with, and thins as the sample response moves along; and the edge
+   where the page turns light. */
+.welcome { --font: var(--grotesk), system-ui, sans-serif; --gutter: clamp(20px, 3vw, 48px); --gap: clamp(88px, 12vw, 176px); font-family: var(--font); font-size: 17px; line-height: 1.55; overflow-x: clip; }
+.welcome main { max-width: none; padding: 0; }
+.welcome main:focus { outline: none; }
+.welcome ::selection { background: var(--text); color: var(--bg); }
+.welcome :where(h1, h2, h3, p, figure, dl, dd, ul, ol) { margin: 0; }
+.welcome :where(ul, ol) { padding: 0; list-style: none; }
+.welcome a:not(.button, .skip) { text-underline-offset: 0.2em; text-decoration-thickness: 1px; text-decoration-color: var(--line); }
+.welcome a:not(.button, .skip):hover { text-decoration-color: currentColor; }
+.welcome h2 { font-size: clamp(30px, 3.5vw, 50px); font-weight: 500; line-height: 1.08; letter-spacing: -0.028em; text-wrap: balance; }
+.welcome img { display: block; max-width: 100%; height: auto; }
+.welcome figcaption { margin-top: 12px; font-size: 14px; color: var(--muted); }
+.w-large { font-size: clamp(20px, 1.75vw, 25px); line-height: 1.4; letter-spacing: -0.008em; text-wrap: pretty; }
+@media (prefers-reduced-motion: no-preference) { html:has(.welcome) { scroll-behavior: smooth; } }
+
+/* The plate */
+.w-open { position: relative; isolation: isolate; display: grid; grid-template: auto minmax(0, 1fr) / clamp(150px, 19vw, 300px) minmax(0, 1fr) clamp(280px, 23vw, 330px); gap: 0 32px; min-height: max(100svh, 680px); padding: 24px var(--gutter) 40px; }
+.w-plate { position: absolute; inset: 0; z-index: -1; overflow: hidden; background: var(--bg) url(/welcome/still.png) center / cover; image-rendering: pixelated; }
+.w-plate[data-smoke="thin"] { background-image: url(/welcome/still-thin.png); }
+.w-plate[data-smoke="clear"] { background-image: url(/welcome/still-clear.png); }
+.w-plate canvas { display: block; image-rendering: pixelated; }
+.w-plate canvas[hidden] { display: none; }
+.w-top { grid-column: 1 / -1; display: flex; justify-content: flex-end; align-items: center; gap: 24px; }
+.w-name { grid-area: 2 / 1; align-self: end; justify-self: start; writing-mode: vertical-rl; transform: rotate(180deg); font-size: clamp(150px, min(17.5vw, 28svh), 300px); font-weight: 500; line-height: 0.74; letter-spacing: -0.045em; white-space: nowrap; user-select: none; }
+.w-pitch { grid-area: 2 / 2; align-self: end; max-width: 620px; }
+.w-pitch h1 { font-size: clamp(38px, 4.3vw, 64px); font-weight: 500; line-height: 1.02; letter-spacing: -0.034em; margin: 0 0 20px; text-wrap: balance; }
+.w-pitch > p { max-width: 54ch; text-wrap: pretty; }
+.w-pitch > .w-go { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; margin-top: 28px; }
+.w-go .button { min-height: 48px; padding: 0 20px; }
+.w-pause { position: absolute; right: var(--gutter); bottom: 4px; }
+.welcome button.w-pause { padding: 0 8px; margin-right: -8px; background: var(--bg); }
+
+.w-record { grid-area: 2 / 3; align-self: end; padding: 6px 18px 16px; background: var(--bg); border: 1px solid var(--hair); font-size: 15px; }
+.w-record dl div { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 9px 0; border-bottom: 1px solid var(--hair); }
+.w-record dt, .w-record legend { color: var(--muted); }
+.w-record dd { display: flex; align-items: center; gap: 12px; }
+.w-record dd button { min-height: 28px; margin: -3px 0; padding: 0 10px; font-size: 14px; }
+.w-ref { font-family: var(--mono); font-size: 14px; }
+.w-record fieldset { border: 0; margin: 12px 0 0; padding: 0; display: grid; }
+.w-record legend { padding: 0 0 4px; }
+.w-record label { display: flex; align-items: center; gap: 10px; min-height: 36px; margin: 0 -8px; padding: 0 8px; color: var(--muted); cursor: pointer; }
+.w-record label:hover { color: var(--text); background: var(--surface); }
+.w-record label:has(:checked) { color: var(--text); background: var(--raise); }
+.w-record label:has(:focus-visible) { outline: 2px solid var(--text); outline-offset: -2px; }
+.w-record ol { min-height: calc(5 * 1.5em); margin-top: 12px; font-size: 13px; line-height: 1.5; color: var(--muted); }
+.w-record li strong { font-weight: 500; color: var(--text); }
+
+/* The list */
+.w-list { display: grid; grid-template-columns: 5fr 6fr; gap: 40px 64px; padding: var(--gap) 0 0 var(--gutter); }
+.w-list h2 { max-width: 11ch; }
+.w-list__words { display: grid; align-content: start; gap: 16px; max-width: 58ch; padding-right: var(--gutter); }
+.w-list__words p + p { color: var(--muted); }
+.w-list figure { grid-column: 1 / -1; margin-left: clamp(0px, 9vw, 160px); }
+.w-list img { width: 100%; border: 1px solid var(--hair); border-right: 0; }
+
+/* Linking */
+.w-link { display: grid; grid-template-columns: minmax(0, 312px) minmax(0, 660px); justify-content: center; align-items: center; gap: 48px clamp(48px, 9vw, 150px); padding: var(--gap) var(--gutter) 0; }
+.w-link h2 { margin-bottom: 24px; }
+.w-link .w-large + p { margin-top: 20px; max-width: 58ch; color: var(--muted); }
+
+/* The other apps */
+.w-apps { display: grid; grid-template-columns: minmax(0, 8fr) minmax(0, 5fr); gap: 48px clamp(40px, 5vw, 80px); padding: var(--gap) var(--gutter) 0 0; }
+.w-apps__list { grid-area: 1 / 2; }
+.w-apps__here { display: none; }
+.w-apps h2 { margin-bottom: 32px; }
+.w-apps li { border-top: 1px solid var(--hair); }
+.w-apps li:last-child { border-bottom: 1px solid var(--hair); }
+.w-apps li button { display: block; width: 100%; min-height: 48px; padding: 0; border: 0; background: none; text-align: left; font-size: 20px; letter-spacing: -0.01em; color: var(--muted); }
+.w-apps li button:hover, .w-apps li button[aria-pressed="true"] { color: var(--text); }
+.w-apps li p { max-width: 46ch; padding-bottom: 18px; font-size: 16px; }
+.w-apps figure { grid-area: 1 / 1; position: sticky; top: max(24px, calc(50vh - 22vw)); align-self: start; }
+.w-apps figure img { width: 100%; border: 1px solid var(--hair); border-left: 0; }
+
+/* What leaves */
+.w-leaves { padding: var(--gap) var(--gutter); }
+.w-leaves h2 { font-size: clamp(40px, 7.6vw, 116px); line-height: 0.98; letter-spacing: -0.04em; }
+.w-leaves .w-large { max-width: 48ch; margin: 28px 0 clamp(40px, 5vw, 72px); }
+.w-leaves dl div { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 4px 32px; align-items: baseline; padding: 18px 0; border-top: 1px solid var(--hair); }
+.w-leaves dt { font-size: clamp(20px, 1.75vw, 25px); letter-spacing: -0.012em; }
+.w-leaves dd { max-width: 62ch; color: var(--muted); }
+
+/* Installing, on the light side of the plate */
+.w-install { --line: #7d807c; --muted: #4a4d4a; color: #0e0f0f; background: #ecece8; scroll-margin-top: -100px; }
+.w-install::before { content: ""; display: block; height: 192px; background: url(/welcome/edge.png) 0 0 / 12px 192px repeat-x; image-rendering: pixelated; }
+.w-install__in { display: grid; grid-template-columns: minmax(0, 8fr) minmax(0, 4fr); gap: 56px clamp(48px, 7vw, 120px); padding: 48px var(--gutter) clamp(72px, 9vw, 128px); }
+.w-install .w-large { max-width: 40ch; margin-top: 20px; }
+.w-install :focus-visible { outline-color: #0e0f0f; }
+.welcome .w-install ::selection { background: #0e0f0f; color: #ecece8; }
+.w-steps { margin: 40px 0 32px; }
+.w-steps li { position: relative; padding: 14px 0; border-top: 1px solid #c4c6c1; }
+.w-steps__what { display: block; }
+.w-steps__line { display: flex; align-items: center; gap: 16px; }
+.w-steps code { flex: 1; min-width: 0; padding: 6px 0; font-family: var(--mono); font-size: 15px; overflow-wrap: anywhere; }
+.w-steps button { flex: none; color: inherit; background: none; border-color: var(--line); }
+.w-steps button:hover { border-color: currentColor; }
+.w-steps__said { position: absolute; right: 0; top: 14px; font-size: 14px; }
+.w-limits h3 { font-size: 20px; font-weight: 500; letter-spacing: -0.01em; }
+.w-limits li { padding: 14px 0; border-bottom: 1px solid #c4c6c1; font-size: 16px; }
+.w-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 32px; padding: 28px var(--gutter); }
+.w-foot span { margin-right: auto; font-weight: 500; }
+
+@media (max-width: 900px) {
+  .welcome { font-size: 16px; }
+  /* The name and the smoke fill a tall plate of their own, with the words under it. */
+  .w-open { --tall: clamp(300px, 46svh, 420px); grid-template: auto var(--tall) auto auto / minmax(0, 1fr); gap: 0; padding-top: 16px; padding-bottom: 0; }
+  .w-plate { bottom: auto; height: calc(var(--tall) + 190px); background-position: 74% 50%; }
+  .w-name { grid-area: 2 / 1; font-size: calc(var(--tall) / 3.15); }
+  /* The sample goes on the plate, so what it does to the smoke can be seen. */
+  .w-record { grid-area: 3 / 1; margin-top: 24px; padding: 2px 14px 10px; }
+  .w-record dl div:not(:last-child) { display: none; }
+  .w-record fieldset { grid-template-columns: 1fr 1fr; gap: 0 16px; margin-top: 8px; }
+  .w-record dd button { min-height: 40px; }
+  .w-record ol { min-height: 1.5em; margin-top: 6px; }
+  .w-record li:not(:last-child) { display: none; }
+  .w-pitch { grid-area: 4 / 1; padding-top: 48px; }
+  .w-record label { min-height: 44px; }
+  .w-pause { top: 16px; right: auto; bottom: auto; left: var(--gutter); }
+  .welcome button.w-pause { min-height: 40px; margin: 0; }
+  .w-list, .w-link, .w-apps, .w-install__in { grid-template-columns: minmax(0, 1fr); }
+  .w-list { gap: 24px; }
+  .w-list figure { margin-left: 0; margin-top: 16px; padding-right: var(--gutter); }
+  .w-list img { border: 0; }
+  .w-link figure { order: 2; }
+  .w-apps { padding-left: var(--gutter); }
+  .w-apps__list { grid-area: auto; }
+  .w-apps figure { display: none; }
+  /* Shown from its corner at a size that can be read, instead of shrunk to fit. */
+  .w-apps__here { display: block; height: 300px; margin-bottom: 20px; overflow: hidden; border: 1px solid var(--hair); }
+  .w-apps__here img { width: 640px; max-width: none; }
+  .w-leaves dl div { grid-template-columns: minmax(0, 1fr); }
+  .w-install::before { height: 144px; background-size: 9px 144px; }
+  .w-install__in { padding-top: 32px; }
+  .w-steps button { min-height: 44px; }
+}

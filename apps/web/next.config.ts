@@ -60,9 +60,6 @@ const config: NextConfig = {
       },
     ];
   },
-  async redirects() {
-    return [{ source: "/", destination: "/inbox", permanent: false }];
-  },
 };
 
 export default config;
