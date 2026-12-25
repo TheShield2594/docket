@@ -76,7 +76,7 @@ export default async function ResponsePage({ params, searchParams }: Props) {
   return (
     <div className="rd">
       <p className="note">
-        <Link href="/docket/responses">Docket</Link> / <Link href={`/docket/responses?form=${d.form.id}`}>{d.form.title}</Link> /
+        <Link href="/docket/responses">Responses</Link> / <Link href={`/docket/responses?form=${d.form.id}`}>{d.form.title}</Link> /
       </p>
       <h1>
         Response <span className="rd-ref">{d.reference}</span>

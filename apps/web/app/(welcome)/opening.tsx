@@ -3,30 +3,23 @@
 import { useState } from "react";
 import { Plate } from "./plate";
 
-/** Where a task stands, how much smoke that leaves on the plate, and what its page says about it. */
-const STATUSES = [
-  { name: "Backlog", mark: "backlog", smoke: 0.8 },
-  { name: "To do", mark: "todo", smoke: 0.56 },
-  { name: "In progress", mark: "doing", smoke: 0.28 },
-  { name: "Done", mark: "done", smoke: 0 },
+/** A made-up day, as the inbox gathers it from the other apps. */
+const DAY = [
+  ["Holiday phone cover", "task"],
+  ["Email from Priya", "mail"],
+  ["Weekly intake, 10:30", "event"],
+  ["James replied to you", "message"],
 ] as const;
 
+/** How much smoke is on the plate with this many things left to do. */
+const SMOKE = [0, 0.28, 0.54, 0.78, 1] as const;
+
 export function Opening({ source }: { source: string }) {
-  const [at, setAt] = useState(0);
-  const [assigned, setAssigned] = useState(false);
-  const history = [
-    ["Maria Okonkwo", "added this"],
-    ...(assigned ? [["Maria Okonkwo", "assigned it to James Reyes"]] : []),
-    ...STATUSES.slice(1, at + 1).map((s, i) => ["James Reyes", `moved it from ${STATUSES[i]!.name} to ${s.name}`]),
-  ];
-  // Nothing moves along without somebody's name on it.
-  const move = (to: number) => {
-    setAt(to);
-    if (to) setAssigned(true);
-  };
+  const [done, setDone] = useState<string[]>([]);
+  const left = DAY.length - done.length;
   return (
     <div className="w-open">
-      <Plate smoke={assigned ? STATUSES[at]!.smoke : 1} clearOf="pitch" />
+      <Plate smoke={SMOKE[left]!} clearOf="pitch" />
       <header className="w-top">
         <a href={source}>Source</a>
         <a className="button" href="/sign-in">
@@ -35,8 +28,8 @@ export function Opening({ source }: { source: string }) {
       </header>
       <p className="w-name">Docket</p>
       <div className="w-pitch" id="pitch">
-        <h1>Keep all your work together, on your own server</h1>
-        <p>Docket is a collaboration platform. Mail, tasks, notes, files, chat, a calendar and forms are in one place and link to each other. Use it with a team, or by yourself to stay on top of your own work.</p>
+        <h1>What’s on the docket today?</h1>
+        <p>A task, an email, a meeting, a message you haven’t answered. Docket is a collaboration platform that keeps them in one place, along with your notes, files and forms. Use it with a team or by yourself, on a server you control.</p>
         <p className="w-go">
           <a className="button button--primary" href="#install">
             Install Docket
@@ -44,43 +37,24 @@ export function Opening({ source }: { source: string }) {
           <a href="#apps-h">See the apps</a>
         </p>
       </div>
-      <section className="w-record" aria-label="A sample task">
-        <dl>
-          <div>
-            <dt>Task</dt>
-            <dd>Agree phone cover</dd>
-          </div>
-          <div>
-            <dt>Due</dt>
-            <dd className={STATUSES[at]!.smoke ? "is-late" : undefined}>{STATUSES[at]!.smoke ? "Overdue 24 Dec" : "24 Dec"}</dd>
-          </div>
-          <div>
-            <dt>Assigned to</dt>
-            <dd>
-              {assigned ? "James Reyes" : "Nobody"}
-              <button type="button" onClick={() => (assigned ? (setAssigned(false), setAt(0)) : setAssigned(true))}>
-                {assigned ? "Start over" : "Assign"}
-              </button>
-            </dd>
-          </div>
-        </dl>
-        <fieldset>
-          <legend>Move this sample along</legend>
-          {STATUSES.map((s, i) => (
-            <label key={s.name}>
-              <input type="radio" name="status" className="sr-only" checked={i === at} onChange={() => move(i)} />
-              <span className={`mark mark--${s.mark}`} aria-hidden="true" />
-              {s.name}
-            </label>
-          ))}
-        </fieldset>
-        <ol aria-label="Activity" aria-live="polite">
-          {history.map(([who, did]) => (
-            <li key={did}>
-              <strong>{who}</strong> {did}
-            </li>
-          ))}
-        </ol>
+      <section className="w-record" aria-labelledby="day-h">
+        <header>
+          <h2 id="day-h">Today</h2>
+          <p aria-live="polite">{left ? `${left} left` : "All clear"}</p>
+          {done.length > 0 && (
+            <button type="button" onClick={() => setDone([])}>
+              Start over
+            </button>
+          )}
+        </header>
+        {DAY.map(([what, kind]) => (
+          <label key={what}>
+            <input type="checkbox" className="sr-only" checked={done.includes(what)} onChange={(e) => setDone(e.target.checked ? [...done, what] : done.filter((d) => d !== what))} />
+            <span className={done.includes(what) ? "mark mark--done" : "mark"} aria-hidden="true" />
+            {what}
+            <span className="kind">{kind}</span>
+          </label>
+        ))}
       </section>
     </div>
   );

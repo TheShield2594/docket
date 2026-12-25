@@ -9,7 +9,7 @@ import "./platform.css";
 import "@/components/command-palette.css";
 import "./team.css";
 
-export const metadata: Metadata = { title: { default: "Platform", template: "%s · Platform" }, robots: { index: false } };
+export const metadata: Metadata = { title: { default: "Docket", template: "%s · Docket" }, robots: { index: false } };
 export const viewport: Viewport = { themeColor: "#0e0f0f" };
 
 export default async function PlatformLayout({ children }: { children: ReactNode }) {
@@ -39,7 +39,7 @@ export default async function PlatformLayout({ children }: { children: ReactNode
                 <rect x="8" y="8" width="6" height="6" fill="currentColor" />
                 <rect x="8.5" y=".5" width="5" height="5" fill="none" stroke="currentColor" />
               </svg>
-              Platform
+              Docket
             </span>
             {session && <Commands />}
             {session && <SplitButton />}

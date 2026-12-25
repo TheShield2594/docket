@@ -32,7 +32,7 @@ self.addEventListener("push", (e) => {
       if (on === false) return stop();
       // Without an answer someone else may be here by now, so it doesn't say what it's about.
       const body = (on && said.body) || GENERIC;
-      await self.registration.showNotification("Platform", { body, tag: said.tag || "waiting", data: { url: said.url || "/inbox" } });
+      await self.registration.showNotification("Docket", { body, tag: said.tag || "waiting", data: { url: said.url || "/inbox" } });
     })(),
   );
 });

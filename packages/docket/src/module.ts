@@ -5,7 +5,7 @@ export const docketModule = defineModule({
   id: "docket",
   name: "Docket",
   nav: [
-    { label: "Docket", href: "/docket/responses" },
+    { label: "Responses", href: "/docket/responses" },
     { label: "Forms", href: "/docket" },
   ],
   /** Reported to billing. Going over a limit never blocks or hides a response. */

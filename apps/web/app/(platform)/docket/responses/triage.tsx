@@ -289,7 +289,7 @@ export function TriageTable({
       </table>
 
       <dialog ref={help} className="ib-help" aria-labelledby="ib-help-title" onClick={(e) => e.target === e.currentTarget && e.currentTarget.close()}>
-        <h2 id="ib-help-title">Docket inbox shortcuts</h2>
+        <h2 id="ib-help-title">Response shortcuts</h2>
         <dl>
           {INBOX_KEYS.map(([keys, what]) => (
             <div key={keys}>

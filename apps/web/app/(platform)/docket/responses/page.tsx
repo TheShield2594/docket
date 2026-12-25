@@ -7,7 +7,7 @@ import { humanise, shortDate } from "./labels";
 import "./inbox.css";
 import { TriageTable } from "./triage";
 
-export const metadata: Metadata = { title: "Docket" };
+export const metadata: Metadata = { title: "Responses" };
 export const dynamic = "force-dynamic";
 
 type Search = Record<string, string | undefined>;
@@ -57,8 +57,8 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
     <div className="ib">
       <header className="ib-band">
         <div className="ib-band__title">
-          <h1>{formTitle ?? "Docket"}</h1>
-          <p className="note">{formTitle ? "Responses to this form" : "Responses to every form in this workspace"}</p>
+          <h1>{formTitle ?? "Responses"}</h1>
+          <p className="note">{formTitle ? "Responses to this form" : "From every form in this workspace"}</p>
         </div>
         <nav aria-label="Response groups" className="ib-groups">
           <ul>

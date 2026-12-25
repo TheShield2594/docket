@@ -28,7 +28,7 @@ export default async function DatabasesPage() {
       )}
       {all.length === 0 ? (
         <div className="empty">
-          <p>No databases yet. Make one for anything that isn&apos;t a task or a contact: suppliers, equipment, decisions. To collect answers from people outside, make a form in Docket.</p>
+          <p>No databases yet. Make one for anything that isn&apos;t a task or a contact: suppliers, equipment, decisions. To collect answers from people outside, make a form.</p>
         </div>
       ) : (
         <ul className="rows">

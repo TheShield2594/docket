@@ -10,7 +10,7 @@ const grotesk = localFont({ src: "./schibsted-grotesk.woff2", weight: "400 900",
 
 export const metadata: Metadata = {
   title: "Docket",
-  description: "A collaboration platform for a team or just for you: mail, tasks, notes, files, chat, a calendar and forms, on your own server.",
+  description: "What’s on the docket today? A collaboration platform for a team or just for you: mail, tasks, notes, files, chat, a calendar and forms, on your own server.",
   robots: { index: false },
 };
 export const viewport: Viewport = { themeColor: "#0e0f0f" };

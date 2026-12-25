@@ -271,7 +271,7 @@ export function createAssistant(core: Core, team: Services, deps: { model?: ((co
         /** They chose their ChatGPT plan, and still have to connect it. */
         connect: to?.provider === "chatgpt" && !account?.connected,
         account,
-        excluded: [...(x.excludeMail ? ["mail"] : []), ...(x.excludePrivate ? ["private notes, files, events, mailboxes and conversations"] : []), ...(x.excludeResponses ? ["Docket responses"] : [])] };
+        excluded: [...(x.excludeMail ? ["mail"] : []), ...(x.excludePrivate ? ["private notes, files, events, mailboxes and conversations"] : []), ...(x.excludeResponses ? ["form responses"] : [])] };
     },
 
     async settings(session: Session | null): Promise<AssistantSettings> {

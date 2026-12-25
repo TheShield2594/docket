@@ -1,5 +1,5 @@
 /* The front page, on the same graphite plate as the app. Dithering has two jobs here: the smoke
-   is work nobody has dealt with, and thins as the sample task moves along; and the edge
+   is work nobody has dealt with, and thins as the sample day gets done; and the edge
    where the page turns light. */
 .welcome { --font: var(--grotesk), system-ui, sans-serif; --gutter: clamp(20px, 3vw, 48px); --gap: clamp(88px, 12vw, 176px); font-family: var(--font); font-size: 17px; line-height: 1.55; overflow-x: clip; }
 .welcome main { max-width: none; padding: 0; }
@@ -32,20 +32,16 @@
 .w-pause { position: absolute; right: var(--gutter); bottom: 4px; }
 .welcome button.w-pause { padding: 0 8px; margin-right: -8px; background: var(--bg); }
 
-.w-record { grid-area: 2 / 3; align-self: end; padding: 6px 18px 16px; background: var(--bg); border: 1px solid var(--hair); font-size: 15px; }
-.w-record dl div { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 9px 0; border-bottom: 1px solid var(--hair); }
-.w-record dt, .w-record legend { color: var(--muted); }
-.w-record dd { display: flex; align-items: center; gap: 12px; }
-.w-record dd button { min-height: 28px; margin: -3px 0; padding: 0 10px; font-size: 14px; }
-.w-ref { font-family: var(--mono); font-size: 14px; }
-.w-record fieldset { border: 0; margin: 12px 0 0; padding: 0; display: grid; }
-.w-record legend { padding: 0 0 4px; }
-.w-record label { display: flex; align-items: center; gap: 10px; min-height: 36px; margin: 0 -8px; padding: 0 8px; color: var(--muted); cursor: pointer; }
-.w-record label:hover { color: var(--text); background: var(--surface); }
-.w-record label:has(:checked) { color: var(--text); background: var(--raise); }
+.w-record { grid-area: 2 / 3; align-self: end; padding: 6px 18px 10px; background: var(--bg); border: 1px solid var(--hair); font-size: 15px; }
+.w-record header { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 48px; border-bottom: 1px solid var(--hair); }
+.w-record h2 { font-size: 17px; }
+.w-record header button { min-height: 28px; padding: 0 10px; font-size: 14px; }
+.w-record header p { margin-left: auto; color: var(--muted); }
+.w-record label { display: flex; align-items: center; gap: 12px; min-height: 48px; margin: 0 -8px; padding: 0 8px; cursor: pointer; }
+.w-record label:hover { background: var(--surface); }
+.w-record label:has(:checked) { color: var(--muted); }
 .w-record label:has(:focus-visible) { outline: 2px solid var(--text); outline-offset: -2px; }
-.w-record ol { min-height: calc(5 * 1.5em); margin-top: 12px; font-size: 13px; line-height: 1.5; color: var(--muted); }
-.w-record li strong { font-weight: 500; color: var(--text); }
+.w-record .kind { margin-left: auto; }
 
 /* The list */
 .w-list { display: grid; grid-template-columns: 5fr 6fr; gap: 40px 64px; padding: var(--gap) 0 0 var(--gutter); }
@@ -109,13 +105,8 @@
   .w-name { grid-area: 2 / 1; font-size: calc(var(--tall) / 3.15); }
   /* The sample goes on the plate, so what it does to the smoke can be seen. */
   .w-record { grid-area: 3 / 1; margin-top: 24px; padding: 2px 14px 10px; }
-  .w-record dl div:not(:last-child) { display: none; }
-  .w-record fieldset { grid-template-columns: 1fr 1fr; gap: 0 16px; margin-top: 8px; }
-  .w-record dd button { min-height: 40px; }
-  .w-record ol { min-height: 1.5em; margin-top: 6px; }
-  .w-record li:not(:last-child) { display: none; }
+  .w-record header button { min-height: 40px; }
   .w-pitch { grid-area: 4 / 1; padding-top: 48px; }
-  .w-record label { min-height: 44px; }
   .w-pause { top: 16px; right: auto; bottom: auto; left: var(--gutter); }
   .welcome button.w-pause { min-height: 40px; margin: 0; }
   .w-list, .w-link, .w-apps, .w-install__in { grid-template-columns: minmax(0, 1fr); }

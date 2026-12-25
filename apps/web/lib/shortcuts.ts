@@ -47,7 +47,7 @@ export const GO_LABELS: Readonly<Record<string, string>> = {
   l: "Calendar",
   p: "Contacts",
   o: "Companies",
-  d: "Docket",
+  d: "Responses",
 };
 
 /** `c` then one of these starts something new. */

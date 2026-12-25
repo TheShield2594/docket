@@ -1,8 +1,10 @@
-# Platform
+# Docket
 
-Self-hosted, privacy-first apps for teams: an inbox, mail, tasks, notes, canvases, files,
-databases, chat, calls, a calendar and contacts, all linked to each other and to **Docket**, a form builder
-where every response becomes an item with a status, an owner and a history.
+A self-hosted, privacy-first collaboration platform, for a team or one person: an inbox, mail, tasks, notes, canvases, files,
+databases, chat, calls, a calendar, contacts and forms, all linked to each other. Every response to a form
+becomes an item with a status, an owner and a history.
+
+In the code, `docket` is the forms module, which came first; the product as a whole is Docket too.
 
 To run it on your own server, see [docs/docker.md](docs/docker.md).
 
@@ -34,7 +36,7 @@ To run it on your own server, see [docs/docker.md](docs/docker.md).
   `billing`, `storage`, `db`, `mail`). Each is an interface plus a small development
   version; the real platform replaces their insides without Docket changing.
 - `apps/web`: the Next.js host. A welcome page at `/` for people who aren't signed in, team apps at `/inbox`, `/mail`, `/tasks` and so on,
-  Docket under `/docket`, respondent forms under `/f/<slug>`, signing in at `/sign-in`:
+  forms and their responses under `/docket`, respondent forms under `/f/<slug>`, signing in at `/sign-in`:
   as a seeded person in development, or with a password for people added with `scripts/people.ts`. `scripts/worker.ts` is the worker for mail,
   connected calendars, calls and clearing up.
 - `docs/design`: design proposals and decisions

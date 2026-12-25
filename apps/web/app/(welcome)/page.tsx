@@ -59,9 +59,9 @@ export default async function Welcome() {
             <picture>
               <source media="(max-width: 900px)" srcSet="/welcome/docket-phone.webp" width={780} height={1132} />
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src="/welcome/docket.webp" width={2352} height={1478} loading="lazy" alt="The docket: benefit applications, each with where it stands, who sent it, its reference, who it’s assigned to and when it came in." />
+              <img src="/welcome/docket.webp" width={2352} height={1478} loading="lazy" alt="Responses: benefit applications, each with where it stands, who sent it, its reference, who it’s assigned to and when it came in." />
             </picture>
-            <figcaption>The docket on a test server. The applicants are made up.</figcaption>
+            <figcaption>Responses on a test server. The applicants are made up.</figcaption>
           </figure>
         </section>
 

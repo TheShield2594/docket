@@ -36,7 +36,7 @@ describe("command palette catalog", () => {
     expect(groupLabelFor("task")).toBe("Tasks");
     expect(groupLabelFor("thread")).toBe("Mail");
     expect(groupLabelFor("company")).toBe("Companies");
-    expect(groupLabelFor("response")).toBe("Docket responses");
+    expect(groupLabelFor("response")).toBe("Form responses");
     expect(groupLabelFor("widget")).toBe("Widgets");
   });
 });
@@ -57,7 +57,7 @@ describe("command palette ranking and grouping", () => {
 
   it("groups results by kind in a stable order and preserves row detail", () => {
     const groups = groupResults("plan", hits);
-    expect(groups.map((g) => g.label)).toEqual(["Tasks", "Notes", "Mail", "Messages", "Contacts", "Docket responses"]);
+    expect(groups.map((g) => g.label)).toEqual(["Tasks", "Notes", "Mail", "Messages", "Contacts", "Form responses"]);
     expect(flattenGroups(groups).map((i) => i.key)).toEqual([
       "task:t1",
       "task:t2",

@@ -49,7 +49,7 @@ export function Settings({ settings: s }: { settings: AssistantSettings }) {
           <input type="checkbox" name="excludePrivate" defaultChecked={s.excludePrivate} /> Private notes, canvases, files, events, mailboxes, channels and direct messages
         </label>
         <label className="check">
-          <input type="checkbox" name="excludeResponses" defaultChecked={s.excludeResponses} /> Docket responses
+          <input type="checkbox" name="excludeResponses" defaultChecked={s.excludeResponses} /> Form responses
         </label>
       </fieldset>
       <p className="note">This is about where things are kept. Words someone has copied from a mail into a task, or types into a question, are still sent.</p>
