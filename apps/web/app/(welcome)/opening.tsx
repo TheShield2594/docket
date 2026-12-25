@@ -3,21 +3,21 @@
 import { useState } from "react";
 import { Plate } from "./plate";
 
-/** The stages a response goes through, how much smoke each leaves on the plate, and what the history says. */
-const STAGES = [
-  { name: "New", shape: "new", smoke: 0.8, did: "" },
-  { name: "In review", shape: "stage", smoke: 0.56, did: "Moved from New to In review" },
-  { name: "Approved", shape: "decided", smoke: 0.28, did: "Decided: Approved" },
-  { name: "Closed", shape: "closed", smoke: 0, did: "Closed" },
+/** Where a task stands, how much smoke that leaves on the plate, and what its page says about it. */
+const STATUSES = [
+  { name: "Backlog", mark: "backlog", smoke: 0.8 },
+  { name: "To do", mark: "todo", smoke: 0.56 },
+  { name: "In progress", mark: "doing", smoke: 0.28 },
+  { name: "Done", mark: "done", smoke: 0 },
 ] as const;
 
 export function Opening({ source }: { source: string }) {
   const [at, setAt] = useState(0);
   const [assigned, setAssigned] = useState(false);
   const history = [
-    ["Respondent", "Submitted"],
-    ...(assigned ? [["Maria Okonkwo", "Assigned to James Reyes"]] : []),
-    ...STAGES.slice(1, at + 1).map((s) => ["James Reyes", s.did]),
+    ["Maria Okonkwo", "added this"],
+    ...(assigned ? [["Maria Okonkwo", "assigned it to James Reyes"]] : []),
+    ...STATUSES.slice(1, at + 1).map((s, i) => ["James Reyes", `moved it from ${STATUSES[i]!.name} to ${s.name}`]),
   ];
   // Nothing moves along without somebody's name on it.
   const move = (to: number) => {
@@ -26,7 +26,7 @@ export function Opening({ source }: { source: string }) {
   };
   return (
     <div className="w-open">
-      <Plate smoke={assigned ? STAGES[at]!.smoke : 1} clearOf="pitch" />
+      <Plate smoke={assigned ? STATUSES[at]!.smoke : 1} clearOf="pitch" />
       <header className="w-top">
         <a href={source}>Source</a>
         <a className="button" href="/sign-in">
@@ -35,24 +35,24 @@ export function Opening({ source }: { source: string }) {
       </header>
       <p className="w-name">Docket</p>
       <div className="w-pitch" id="pitch">
-        <h1>Put someone’s name on every form that comes in</h1>
-        <p>Docket is a form builder with a shared list behind it. Each response has an owner, a stage and a history. Your team’s mail, tasks, notes, chat and calendar are in there too, and all of it runs on a server you control.</p>
+        <h1>Keep all your work together, on your own server</h1>
+        <p>Docket is a collaboration platform. Mail, tasks, notes, files, chat, a calendar and forms are in one place and link to each other. Use it with a team, or by yourself to stay on top of your own work.</p>
         <p className="w-go">
           <a className="button button--primary" href="#install">
             Install Docket
           </a>
-          <a href="#list-h">See the docket</a>
+          <a href="#apps-h">See the apps</a>
         </p>
       </div>
-      <section className="w-record" aria-label="A sample response">
+      <section className="w-record" aria-label="A sample task">
         <dl>
           <div>
-            <dt>Response</dt>
-            <dd className="w-ref">J798-82W1</dd>
+            <dt>Task</dt>
+            <dd>Agree phone cover</dd>
           </div>
           <div>
-            <dt>Form</dt>
-            <dd>Household benefits</dd>
+            <dt>Due</dt>
+            <dd className={STATUSES[at]!.smoke ? "is-late" : undefined}>{STATUSES[at]!.smoke ? "Overdue 24 Dec" : "24 Dec"}</dd>
           </div>
           <div>
             <dt>Assigned to</dt>
@@ -66,10 +66,10 @@ export function Opening({ source }: { source: string }) {
         </dl>
         <fieldset>
           <legend>Move this sample along</legend>
-          {STAGES.map((s, i) => (
+          {STATUSES.map((s, i) => (
             <label key={s.name}>
-              <input type="radio" name="stage" className="sr-only" checked={i === at} onChange={() => move(i)} />
-              <span className={`ib-shape ib-shape--${s.shape}`} aria-hidden="true" />
+              <input type="radio" name="status" className="sr-only" checked={i === at} onChange={() => move(i)} />
+              <span className={`mark mark--${s.mark}`} aria-hidden="true" />
               {s.name}
             </label>
           ))}

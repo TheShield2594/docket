@@ -12,7 +12,7 @@ const SOURCE = "https://github.com/TheShield2594/docket";
 const LEAVES: [string, string][] = [
   ["Mail people send", "Goes out through their own mail account, as it would from any mail app. Receipts for forms go through a mail server you pick, if you want them."],
   ["Connected calendars", "Events are copied both ways with Google or Outlook, for the people who connect theirs."],
-  ["Pull request checks", "Off until an admin turns them on. Then the server asks GitHub about the pull requests your team has linked to."],
+  ["Pull request checks", "Off until an admin turns them on. Then the server asks GitHub about the pull requests you’ve linked to."],
   ["Browser notifications", "Off until each person turns them on. They pass through the push service of whoever makes the browser."],
   ["Questions to the assistant", "Off until an admin picks a provider, which can be a model you run yourself. What it looks up for an answer is sent there. Mail, private things and form responses are held back unless an admin allows them."],
   ["Pictures in mail", "Fetched only when the person reading asks for them, so tracking pixels don’t load by themselves."],
@@ -32,10 +32,25 @@ export default async function Welcome() {
       <main id="main" tabIndex={-1}>
         <Opening source={SOURCE} />
 
+        <Apps />
+
+        <section className="w-link" aria-labelledby="link-h">
+          <figure>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/welcome/linked.webp" width={624} height={712} loading="lazy" alt="A panel headed Linked, listing two tasks, a chat message and a repeating event." />
+            <figcaption>Beside the notes for a weekly meeting: everything that mentions them.</figcaption>
+          </figure>
+          <div>
+            <h2 id="link-h">Type @ to point at anything</h2>
+            <p className="w-large">Mention a task in a chat message and the task shows that message too. It works the same for people, notes, files, mail, events and form responses.</p>
+            <p>Mentioning something never gives anyone access to it. If a colleague can’t open the thing you linked, their page leaves out its name as well.</p>
+          </div>
+        </section>
+
         <section className="w-list" aria-labelledby="list-h">
-          <h2 id="list-h">Every response lands in one list</h2>
+          <h2 id="list-h">Forms come back to one list</h2>
           <div className="w-list__words">
-            <p>Applications, complaints, bug reports: whichever form they came through, they stay on the docket until somebody closes them. The amber dot goes once someone has started.</p>
+            <p>Build a form, send people the link, and what they fill in arrives here with a status, an owner and a history. It stays until somebody closes it. The amber dot goes once someone has started.</p>
             <p>
               Go down it with <kbd>j</kbd> and <kbd>k</kbd>, assign with <kbd>a</kbd>, close with <kbd>e</kbd>. When a decision needs a reason, it won’t save without one.
             </p>
@@ -49,21 +64,6 @@ export default async function Welcome() {
             <figcaption>The docket on a test server. The applicants are made up.</figcaption>
           </figure>
         </section>
-
-        <section className="w-link" aria-labelledby="link-h">
-          <figure>
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/welcome/linked.webp" width={624} height={712} loading="lazy" alt="A panel headed Linked, listing two tasks, a chat message and a repeating event." />
-            <figcaption>Beside the notes for a weekly meeting: everything that mentions them.</figcaption>
-          </figure>
-          <div>
-            <h2 id="link-h">Type @ to point at anything</h2>
-            <p className="w-large">Mention a form response in a chat message and the response shows that message too. It works the same for people, tasks, notes, files, mail and events.</p>
-            <p>Mentioning something never gives anyone access to it. If a colleague can’t open the thing you linked, their page leaves out its name as well.</p>
-          </div>
-        </section>
-
-        <Apps />
 
         <section className="w-leaves" aria-labelledby="leaves-h">
           <h2 id="leaves-h">What leaves your server</h2>

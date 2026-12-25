@@ -1,5 +1,5 @@
 /* The front page, on the same graphite plate as the app. Dithering has two jobs here: the smoke
-   is work nobody has dealt with, and thins as the sample response moves along; and the edge
+   is work nobody has dealt with, and thins as the sample task moves along; and the edge
    where the page turns light. */
 .welcome { --font: var(--grotesk), system-ui, sans-serif; --gutter: clamp(20px, 3vw, 48px); --gap: clamp(88px, 12vw, 176px); font-family: var(--font); font-size: 17px; line-height: 1.55; overflow-x: clip; }
 .welcome main { max-width: none; padding: 0; }
