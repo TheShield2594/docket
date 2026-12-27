@@ -26,7 +26,7 @@ const STEPS: [string, string][] = [
 ];
 
 export default async function Welcome() {
-  if (await currentSession()) redirect("/inbox");
+  if (await currentSession()) redirect("/today");
   return (
     <>
       <main id="main" tabIndex={-1}>

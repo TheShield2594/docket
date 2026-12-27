@@ -3,6 +3,7 @@
 import { useState } from "react";
 
 const APPS = [
+  { id: "today", name: "Today", what: "Today’s meetings, tasks that are due, what’s waiting in your inbox and form responses nobody has taken." },
   { id: "inbox", name: "Inbox", what: "Mentions, new mail and anything handed to you, in the order it happened." },
   { id: "mail", name: "Mail", what: "The accounts you already have, over IMAP and SMTP. Several people can share a mailbox and assign what’s in it." },
   { id: "tasks", name: "Tasks", what: "As a list or a board. Tasks can show how their GitHub pull requests are going." },
@@ -18,7 +19,7 @@ const APPS = [
 
 /** The apps, by name. Choosing one shows its screen beside the list. */
 export function Apps() {
-  const [open, setOpen] = useState<(typeof APPS)[number]["id"]>("tasks");
+  const [open, setOpen] = useState<(typeof APPS)[number]["id"]>("today");
   const app = APPS.find((a) => a.id === open)!;
   return (
     <section className="w-apps" aria-labelledby="apps-h">

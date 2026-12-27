@@ -35,7 +35,7 @@ To run it on your own server, see [docs/docker.md](docs/docker.md).
 - `packages/platform-*`: **stand-ins** for shared platform services (`core`, `auth`,
   `billing`, `storage`, `db`, `mail`). Each is an interface plus a small development
   version; the real platform replaces their insides without Docket changing.
-- `apps/web`: the Next.js host. A welcome page at `/` for people who aren't signed in, team apps at `/inbox`, `/mail`, `/tasks` and so on,
+- `apps/web`: the Next.js host. A welcome page at `/` for people who aren't signed in, what's on today at `/today`, team apps at `/inbox`, `/mail`, `/tasks` and so on,
   forms and their responses under `/docket`, respondent forms under `/f/<slug>`, signing in at `/sign-in`:
   as a seeded person in development, or with a password for people added with `scripts/people.ts`. `scripts/worker.ts` is the worker for mail,
   connected calendars, calls and clearing up.

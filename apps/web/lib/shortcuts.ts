@@ -25,6 +25,7 @@ export function setPendingShortcutPrefix(prefix: LeaderPrefix | null): void {
 
 /** `g` then one of these opens an app. */
 export const GO_KEYS: Readonly<Record<string, string>> = {
+  h: "/today",
   i: "/inbox",
   m: "/mail",
   t: "/tasks",
@@ -38,6 +39,7 @@ export const GO_KEYS: Readonly<Record<string, string>> = {
 };
 
 export const GO_LABELS: Readonly<Record<string, string>> = {
+  h: "Today",
   i: "Inbox",
   m: "Mail",
   t: "Tasks",
