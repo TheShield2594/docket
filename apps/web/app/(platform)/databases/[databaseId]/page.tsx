@@ -1,5 +1,7 @@
+import { TRASH_DAYS } from "@platform/team/model";
 import { canGroup } from "@platform/team/table";
 import type { Metadata } from "next";
+import { Favourite } from "@/components/favourite";
 import { ActionButton, ActionForm } from "@/components/forms";
 import Link from "@/components/link";
 import { Linked } from "@/components/record";
@@ -142,6 +144,7 @@ export default async function DatabasePage({ params, searchParams }: Props) {
           )}
         </div>
         <aside className="record__side" aria-label="Details">
+          <Favourite session={session} about={{ kind: "database", id }} />
           <Linked items={linked} />
           {canEdit && (
             <details className="edit">
@@ -162,7 +165,7 @@ export default async function DatabasePage({ params, searchParams }: Props) {
               </ActionButton>
             )}
             {(role === "admin" || (canEdit && database.createdBy === session.user.id)) && (
-              <ActionButton action={deleteDatabase.bind(null, id)} className="quiet danger" confirm={`Delete “${database.name}” with all its rows and their discussions? This can't be undone.`}>
+              <ActionButton action={deleteDatabase.bind(null, id)} className="quiet danger" confirm={`Delete “${database.name}” with all its rows and their discussions? You can put it back from the trash for ${TRASH_DAYS} days.`}>
                 Delete database
               </ActionButton>
             )}

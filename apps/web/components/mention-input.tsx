@@ -92,9 +92,19 @@ export function MentionInput({ name, label, showLabel, defaultValue = "", placeh
       tokens.current = sent.tokens;
       setText(sent.text);
     };
+    // Something chosen elsewhere on the page, to say something about.
+    const onQuote = (e: Event) => {
+      const chosen = toVisible((e as CustomEvent<string>).detail.trim());
+      for (const [label, token] of chosen.tokens) if (!tokens.current.has(label)) tokens.current.set(label, token);
+      const quote = chosen.text.split("\n").map((l) => `> ${l}`).join("\n");
+      setText((now) => `${now.trim() ? `${now.trimEnd()}\n\n` : ""}${quote}\n\n`);
+      box.current?.focus();
+    };
+    form?.addEventListener("quote", onQuote);
     form?.addEventListener("reset", onReset);
     form?.addEventListener("restore", onRestore);
     return () => {
+      form?.removeEventListener("quote", onQuote);
       form?.removeEventListener("reset", onReset);
       form?.removeEventListener("restore", onRestore);
     };

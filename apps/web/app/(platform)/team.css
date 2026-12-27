@@ -17,6 +17,9 @@ input[type="search"]::-webkit-search-cancel-button { appearance: none; width: 12
 .side nav a:hover { color: var(--text); background: var(--surface); }
 .side nav a[aria-current="page"] { color: var(--text); background: var(--raise); box-shadow: inset 2px 0 var(--text); }
 .side__n { margin-left: auto; font-family: var(--mono); font-size: 12px; color: var(--accent); }
+.side__label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.side__h { margin: 20px 0 4px; padding: 0 8px; font-size: 13px; font-weight: 500; color: var(--faint); }
+.side nav ul + ul { margin-top: 12px; }
 .side__search { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 0 8px 0 10px; color: var(--muted); font-size: 14px; background: var(--bg); }
 .side__help { order: 3; border: 0; background: none; text-align: left; padding: 0 8px; min-height: 28px; color: var(--faint); font-size: 13px; }
 .side__help:hover { color: var(--text); }
@@ -58,6 +61,10 @@ button.linky { border: 0; background: none; padding: 0; min-height: 24px; color:
 .rows { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--hair); }
 .row { position: relative; display: flex; align-items: center; gap: 14px; min-height: 52px; padding: 8px 10px; border-bottom: 1px solid var(--hair); color: var(--muted); font-size: 14px; }
 .row:hover, .row:focus-within { background: var(--surface); }
+.inside > summary { cursor: pointer; padding: 6px 10px; border-bottom: 1px solid var(--hair); color: var(--muted); font-size: 13px; }
+.inside > summary:hover { color: var(--text); }
+.inside > .rows { margin-left: 26px; border-top: 0; }
+.under-list { margin-top: 40px; }
 .row__main { flex: 1; min-width: 0; color: var(--text); font-size: 15px; text-decoration: none; }
 /* The link covers its row; other controls sit above it. */
 a.row__main::after { content: ""; position: absolute; inset: 0; }
@@ -475,7 +482,10 @@ details[open] > summary > .mails__peek { visibility: hidden; }
   .side__search kbd, .side__help { display: none; }
   .side__who { order: 0; border: 0; padding: 0; }
   .side nav { position: relative; flex-basis: 100%; order: 5; overflow-x: auto; margin: 0 -16px; padding: 0 8px; }
-  .side nav ul { display: flex; }
+  .side nav, .side nav ul { display: flex; }
+  .side nav ul + ul { margin-top: 0; }
+  .side nav a { max-width: 200px; }
+  .side__h { margin: 0; align-self: center; }
   .side nav a { min-height: 44px; white-space: nowrap; gap: 6px; }
   .side nav a[aria-current="page"] { background: none; box-shadow: inset 0 -2px var(--text); }
   .record, .with-aside { grid-template-columns: minmax(0, 1fr); gap: 24px; }

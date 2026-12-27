@@ -204,7 +204,7 @@ export function Commands() {
 
       if (!/^[a-z#]$/i.test(e.key)) return;
       const key = e.key.toLowerCase();
-      const rows = [...document.querySelectorAll<HTMLElement>("main [data-row]")];
+      const rows = [...document.querySelectorAll<HTMLElement>("main [data-row]")].filter((row) => row.checkVisibility());
       const linkIn = (row: HTMLElement) => (row.matches("a") ? row : row.querySelector<HTMLElement>("a[href]"));
       const here = rows.findIndex((row) => row.contains(document.activeElement));
 

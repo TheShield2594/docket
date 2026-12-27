@@ -1,3 +1,4 @@
+import { TRASH_DAYS } from "@platform/team/model";
 import type { Metadata } from "next";
 import { ActionButton } from "@/components/forms";
 import Link from "@/components/link";
@@ -44,7 +45,7 @@ export default async function RowPage({ params }: Props) {
           <Linked items={linked} />
           <Mute session={session} about={{ kind: "row", id: rowId }} />
           {(role === "admin" || (canEdit && row.createdBy === session.user.id)) && (
-            <ActionButton action={deleteRow.bind(null, id, rowId)} className="quiet danger" confirm="Delete this row and its discussion? This can't be undone.">
+            <ActionButton action={deleteRow.bind(null, id, rowId)} className="quiet danger" confirm={`Delete this row and its discussion? You can put it back from the trash for ${TRASH_DAYS} days.`}>
               Delete row
             </ActionButton>
           )}

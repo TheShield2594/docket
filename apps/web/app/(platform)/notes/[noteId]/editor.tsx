@@ -344,6 +344,16 @@ export function NoteEditor({ id, start, user, canEdit, isPrivate }: { id: string
     return file.overLimit ? "Attached. The workspace is now over its storage allowance." : undefined;
   }
 
+  /** Puts what's selected in the comment box, to say something about it. */
+  function quote() {
+    const v = view.current!;
+    const { from, to } = v.state.selection.main;
+    const chosen = reading ? String(window.getSelection() ?? "") : v.state.sliceDoc(from, to).replace(/^(?:#{1,4}|>)\s+/gm, "");
+    if (!chosen.trim()) return setError("Select what you want to comment on first.");
+    setError(undefined);
+    document.querySelector(".talk__form")?.dispatchEvent(new CustomEvent("quote", { detail: chosen.slice(0, 1000) }));
+  }
+
   return (
     <div className="editor">
       <div className="editor__bar">
@@ -372,6 +382,10 @@ export function NoteEditor({ id, start, user, canEdit, isPrivate }: { id: string
             Show a database
           </button>
         )}
+        {/* Pressing it mustn't let go of the selection. */}
+        <button type="button" className="quiet" onMouseDown={(e) => e.preventDefault()} onClick={quote}>
+          Comment on selection
+        </button>
         <span className="editor__who">
           {others.map((o) => (
             <span key={o.name} style={{ borderColor: o.color }}>

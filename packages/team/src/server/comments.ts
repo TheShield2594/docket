@@ -1,4 +1,4 @@
-/** Discussion and history on a record. Used by tasks and contacts. */
+/** Discussion and history on a record. Used by tasks, notes, rows and contacts. */
 import type { Session } from "@platform/auth";
 import { newId } from "@platform/core";
 import { and, asc, eq, inArray } from "drizzle-orm";
@@ -47,14 +47,17 @@ export function createComments(core: Core) {
       return items.sort((a, b) => a.at.getTime() - b.at.getTime());
     },
 
-    /** The caller has checked that `s` may see `about`. */
-    async add(s: Session, about: Pointer, body: string, watchers: (string | null)[], topic: LiveTopic): Promise<CommentRow> {
+    /** Everyone who has said something about it. */
+    authors: async (about: Pointer): Promise<string[]> => (await db.selectDistinct({ id: comments.authorId }).from(comments).where(and(eq(comments.kind, about.kind), eq(comments.entityId, about.id)))).map((r) => r.id),
+
+    /** The caller has checked that `s` may see `about`. For something not everyone can see, `audience` says who can. */
+    async add(s: Session, about: Pointer, body: string, watchers: (string | null)[], topic: LiveTopic, audience?: string[]): Promise<CommentRow> {
       const text = required(body, "The comment", LIMITS.body);
       return db.transaction(async (tx) => {
         const [row] = await tx.insert(comments).values({ id: newId("cmt"), workspaceId: s.workspaceId, kind: about.kind, entityId: about.id, authorId: s.user.id, body: text, createdAt: new Date() }).returning();
         const mentioned = await core.recordText(tx, s, { kind: "comment", id: row!.id }, text, about);
         for (const id of new Set(watchers)) if (id && !mentioned.includes(id)) await core.notify(tx, s, id, "comment", about, text);
-        await core.emit(tx, s, topic, about.id);
+        await core.emit(tx, s, topic, about.id, audience);
         return row!;
       });
     },

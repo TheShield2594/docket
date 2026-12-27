@@ -11,7 +11,7 @@ import type { Database } from "@platform/db";
 import { and, desc, eq, exists, inArray, isNull, or, sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import type { EntityRef, LiveTopic } from "../model";
 import { findMentions, plainText } from "../text/index";
-import { activity, channelMembers, counters, links, mutes, notifications, pushDevices, shares, type NotificationType } from "./db/schema";
+import { activity, channelMembers, counters, favourites, links, mutes, notifications, pushDevices, shares, type NotificationType } from "./db/schema";
 import { LIVE_CHANNEL } from "./live";
 
 export type TeamErrorCode = "not_found" | "invalid" | "conflict";
@@ -88,6 +88,7 @@ export function createCore({ db, auth }: { db: Database; auth: Auth }) {
     return session!;
   }
 
+  const isAdmin = (s: Session): boolean => members(s).some((m) => m.user.id === s.user.id && m.role === "admin");
   const members = (s: Session): Member[] => auth.listWorkspaceMembers(s.workspaceId);
   const nameOf = (s: Session, id: string | null): string | null => (id ? (members(s).find((m) => m.user.id === id)?.user.name ?? "Former member") : null);
 
@@ -238,12 +239,20 @@ export function createCore({ db, auth }: { db: Database; auth: Auth }) {
     return [...refs.values()];
   }
 
-  /** Removes a deleted thing's links, notifications, shares and mutes. */
+  /** Takes something that went to the trash off everyone's list of things to look at. */
+  async function hush(tx: Tx, s: { workspaceId: string }, kind: string, ids: string[]): Promise<void> {
+    if (!ids.length) return;
+    const told = await tx.delete(notifications).where(and(eq(notifications.kind, kind), inArray(notifications.entityId, ids))).returning({ userId: notifications.userId });
+    if (told.length) await emit(tx, s, "inbox", undefined, [...new Set(told.map((n) => n.userId))]);
+  }
+
+  /** Removes a deleted thing's links, notifications, shares, mutes and places among favourites. */
   async function forget(tx: Tx, kind: string, ids: string[]): Promise<void> {
     if (!ids.length) return;
     await tx.delete(links).where(or(and(eq(links.fromKind, kind), inArray(links.fromId, ids)), and(eq(links.toKind, kind), inArray(links.toId, ids))));
     await tx.delete(notifications).where(and(eq(notifications.kind, kind), inArray(notifications.entityId, ids)));
     await tx.delete(mutes).where(and(eq(mutes.kind, kind), inArray(mutes.entityId, ids)));
+    await tx.delete(favourites).where(and(eq(favourites.kind, kind), inArray(favourites.entityId, ids)));
     await unshareAll(tx, kind, ids);
   }
 
@@ -264,6 +273,7 @@ export function createCore({ db, auth }: { db: Database; auth: Auth }) {
     db,
     auth,
     allow,
+    isAdmin,
     members,
     nameOf,
     mustBeMember,
@@ -282,6 +292,7 @@ export function createCore({ db, auth }: { db: Database; auth: Auth }) {
     linkSource,
     linked,
     linkedToAny,
+    hush,
     forget,
     log,
     nextNumber,

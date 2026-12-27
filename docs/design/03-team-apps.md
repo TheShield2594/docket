@@ -30,6 +30,8 @@ optional assistant, in one package
 | Files and folders in Only me | Only the person who put them there |
 | Files attached to something private | Whoever can see that thing |
 | Private notes and canvases | The person who made them, and whoever they share them with |
+| Something in the trash | Whoever could delete it: the person who made it and, unless it was private, admins |
+| Favourites | Only the person whose they are |
 | Private channels and direct messages | Their members, admins included only if added |
 | A channel with guests | Its guests too, from when they were invited unless they're given all of it. Nothing else here |
 | Titles and states of linked GitHub pull requests | Everyone in the workspace, whatever the repository. Never guests |
@@ -50,6 +52,17 @@ stopping sharing ends that at once. Each page says who can see it.
 
 ## Notes
 
+- **Notes inside notes**, up to 10 deep. That only says where a note is shown. Who can see it is its own
+  affair: a note inside one that someone can't see is at the top for them, and nothing says there's more
+  above it. One started inside a private note is private too. Making a note private takes the
+  same person's notes inside it along; opening it opens only that one. Someone else's note can't be moved
+  into a private one.
+- **Templates** are notes marked as such. A new note can start with what one says. The notes inside a
+  template aren't copied, and nobody mentioned in it is told again. People are offered everyone's templates and
+  their own private ones.
+- **Comments** are under the note, for whoever can read it, viewers included. What's selected can be quoted
+  in one. The quote is a copy: it doesn't follow the text, or mark it. Whoever started the note and
+  everyone in the discussion hear of new ones.
 - **Versions.** At most every ten minutes while a note is being changed, what it said before is
   kept. A slider goes through them, showing what changed in each, how it differs from now, or
   how it looked. Any can be put back, which is itself an edit that others' work merges with, or
@@ -77,6 +90,24 @@ stopping sharing ends that at once. Each page says who can see it.
 - Tasks can be made from a mail, a message or a line in a note, with a link back. Everyone
   can see tasks, so making one from something private asks first. Ways of looking at tasks
   can be saved, and are shared by everyone.
+
+- **Favourites** are notes, canvases and databases someone keeps in their own sidebar, up to 50.
+
+## Trash
+
+Deleted notes, canvases, databases and rows go to the trash, and nothing else shows them. Everything else
+is still deleted at once.
+
+- Putting something back brings its links, discussion, sharing and place with it. Notifications about it
+  don't come back.
+- A note takes the notes inside it along, as far as the person may delete them, and they come back together.
+  The others stay, at the top until it's back. Someone whose note was deleted along with an admin's
+  finds it in their own trash.
+- A row in the trash still changes with its database's fields, so it fits when it's put back. A choice only used
+  there can't be removed until the row is put back or gone.
+- After 30 days the worker deletes things for good. That's as long as browsers keep edits made offline, so
+  those can still be sent if a note is put back.
+- Files added in a note stay in Files.
 
 ## Mail
 
@@ -417,6 +448,8 @@ those in its description and comments, and ones added by hand.
 
 ## Not done yet
 
+- Comments that stay with a part of a note, resolving discussions, and editing or deleting a comment
+- A trash for tasks, files, events and contacts
 - Guests at all-day events, and dragging events in the month view
 - Statistics about bookings, tracking time, and a view of who's away
 - Guests in more than one channel at once with one link, files from guests, and mail to invite them

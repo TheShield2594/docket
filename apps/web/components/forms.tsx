@@ -66,7 +66,7 @@ export function ActionForm({ action, auto = false, reset = false, onDone, childr
 }
 
 /** A button that runs one server action. `hotkey` is pressed on the selected row, or on the page. */
-export function ActionButton({ action, hotkey, confirm, children, className, ...rest }: Omit<ComponentProps<"button">, "action" | "onClick"> & { action: () => Promise<Result>; hotkey?: string; confirm?: string; children: ReactNode }) {
+export function ActionButton({ action, hotkey, confirm, children, className, ...rest }: Omit<ComponentProps<"button">, "action" | "onClick"> & { action: () => Promise<Result>; hotkey?: string; confirm?: string | undefined; children: ReactNode }) {
   const [pending, start] = useTransition();
   const [error, setError] = useState<string>();
   return (

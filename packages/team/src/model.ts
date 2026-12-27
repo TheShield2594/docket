@@ -41,6 +41,13 @@ export const CONTACT_STAGES = ["lead", "talking", "active", "past"] as const;
 export type ContactStage = (typeof CONTACT_STAGES)[number];
 export const CONTACT_STAGE_LABEL: Record<ContactStage, string> = { lead: "Lead", talking: "In conversation", active: "Active", past: "Past" };
 
+/** What can be kept at hand in the sidebar. */
+export const FAVOURITE_KINDS = ["note", "canvas", "database"] as const;
+/** How long things stay in the trash. As long as a browser keeps trying to send edits made offline. */
+export const TRASH_DAYS = 30;
+/** How many notes deep a note can be. */
+export const NOTE_DEPTH = 10;
+
 export const REACTIONS = ["👍", "❤️", "🎉", "👀", "✅", "😄"] as const;
 
 export const LIMITS = { title: 200, body: 20_000, note: 500_000, noteUpdate: 1_000_000, attachment: 25_000_000, mailAttachments: 20, file: 100_000_000 } as const;

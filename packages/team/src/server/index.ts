@@ -14,6 +14,7 @@ import { createContacts } from "./contacts";
 import { createCore, type EntityProvider } from "./core";
 import { createDatabases } from "./databases";
 import { createEvents } from "./events";
+import { createFavourites } from "./favourites";
 import { createFiles } from "./files";
 import { createGitHub } from "./github";
 import { createGuests } from "./guests";
@@ -23,6 +24,7 @@ import { createCanvases, createNotes } from "./notes";
 import { createNotices, type NoticeDeps } from "./notices";
 import { createShares } from "./shares";
 import { createTasks } from "./tasks";
+import { createTrash } from "./trash";
 
 export interface TeamDeps {
   db: Database;
@@ -52,10 +54,14 @@ export function createTeam({ db, auth, mail, calendars, calls: callServer, model
   const calls = createCalls(core, chat, callServer);
   const { service: events, desk } = createEvents(core, invitations, notices?.baseUrl);
   const databases = createDatabases(core, comments);
+  const notes = createNotes(core, comments);
+  const canvases = createCanvases(core, comments);
   const team = {
     tasks: createTasks(core, comments),
-    notes: createNotes(core),
-    canvases: createCanvases(core),
+    notes,
+    canvases,
+    trash: createTrash({ notes, canvases, databases }),
+    favourites: createFavourites(core),
     chat: {
       ...chat.service,
       async leave(session: Session | null, channelId: string): Promise<void> {
@@ -98,7 +104,8 @@ export type { CalendarView } from "./calendars/index";
 export type { CalendarSettings, EventItem, EventScope, GuestView, PersonView } from "./events";
 export type { OtherCalendar } from "./calendars/api";
 export type { FileItem, FileSpace, Upload } from "./files";
-export { NOTE_FIELD } from "./notes";
+export { NOTE_FIELD, type NoteLine } from "./notes";
+export type { Trashed } from "./trash";
 export { newPushKeys, pushFromEnv, type NoticeDeps, type NoticeSettings } from "./notices";
 export type { Around } from "./companies";
 export type { ChannelView, MessageView } from "./chat";

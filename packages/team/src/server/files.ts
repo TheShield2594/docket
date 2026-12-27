@@ -136,7 +136,7 @@ export function createFiles(core: Core, { storage, billing, mail }: FilesDeps) {
   async function place(tx: Tx, s: Session, to: Pick<Upload, "folderId" | "home" | "noteId">): Promise<Pick<FileRow, "folderId" | "ownerId" | "channelId" | "noteId">> {
     if (to.noteId) {
       // Held, so it can't be made private at the same moment and leave this file behind.
-      const [n] = await tx.select().from(notes).where(and(eq(notes.id, to.noteId), eq(notes.workspaceId, s.workspaceId), or(eq(notes.isPrivate, false), eq(notes.createdBy, s.user.id)))).for("share");
+      const [n] = await tx.select().from(notes).where(and(eq(notes.id, to.noteId), eq(notes.workspaceId, s.workspaceId), isNull(notes.deletedAt), or(eq(notes.isPrivate, false), eq(notes.createdBy, s.user.id)))).for("share");
       if (!n) throw new TeamError("not_found", "That note doesn't exist, or you can't see it.");
       return { folderId: null, ownerId: n.isPrivate ? n.createdBy : null, channelId: null, noteId: n.isPrivate ? null : n.id };
     }

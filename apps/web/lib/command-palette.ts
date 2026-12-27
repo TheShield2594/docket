@@ -10,8 +10,8 @@ export interface PaletteCommand {
   label: string;
   href: string;
   kind: PaletteCommandKind;
-  /** Leader key after `g` or `c`. */
-  key: string;
+  /** Leader key after `g` or `c`, for those that have one. */
+  key?: string | undefined;
   keywords?: readonly string[] | undefined;
 }
 
@@ -42,6 +42,7 @@ export const GO_TO: readonly PaletteCommand[] = [
   { id: "go-calendar", label: "Calendar", href: "/calendar", kind: "go", key: "l", keywords: ["events", "schedule", "meetings"] },
   { id: "go-contacts", label: "Contacts", href: "/contacts", kind: "go", key: "p", keywords: ["people", "crm", "companies"] },
   { id: "go-companies", label: "Companies", href: "/contacts/companies", kind: "go", key: "o", keywords: ["organisations", "crm", "accounts", "contacts"] },
+  { id: "go-trash", label: "Trash", href: "/trash", kind: "go", keywords: ["deleted", "bin", "restore", "undelete"] },
   { id: "go-docket", label: "Docket", href: "/docket/responses", kind: "go", key: "d", keywords: ["responses", "forms", "submissions"] },
 ];
 
@@ -148,7 +149,7 @@ export function groupResults(query: string, results: readonly EntityHit[]): Pale
 function commandMatches(query: string, command: PaletteCommand): boolean {
   const q = query.trim().toLowerCase();
   if (!q) return true;
-  const haystack = [command.label, command.key, command.href, ...(command.keywords ?? [])].join(" ").toLowerCase();
+  const haystack = [command.label, command.key ?? "", command.href, ...(command.keywords ?? [])].join(" ").toLowerCase();
   return q.split(/\s+/).every((token) => haystack.includes(token));
 }
 
@@ -162,7 +163,7 @@ function commandItem(command: PaletteCommand, query: string, prefix: "g" | "c"):
     kind: command.kind === "create" ? "create" : "go to",
     title: command.label,
     href,
-    shortcut: `${prefix} ${command.key}`,
+    shortcut: command.key && `${prefix} ${command.key}`,
   };
 }
 

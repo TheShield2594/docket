@@ -19,6 +19,8 @@ import type { RowData, TableField, ViewConfig } from "../../table";
 const at = (name: string) => timestamp(name, { withTimezone: true, mode: "date", precision: 3 });
 const created = () => at("created_at").notNull().defaultNow();
 const workspace = () => text("workspace_id").notNull();
+/** In the trash since then, and who put it there. Still kept, but only the trash shows it. */
+const trash = { deletedAt: at("deleted_at"), deletedBy: text("deleted_by") };
 const bytes = customType<{ data: Uint8Array; driverData: Buffer }>({
   dataType: () => "bytea",
   toDriver: (v) => Buffer.from(v),
@@ -109,7 +111,7 @@ export const taskViews = pgTable(
   (t) => [index("team_task_views_workspace_idx").on(t.workspaceId)],
 );
 
-/** Discussion on a record (a task or a contact). */
+/** Discussion on a record (a task, a note or a contact). */
 export const comments = pgTable(
   "team_comments",
   { id: text("id").primaryKey(), workspaceId: workspace(), kind: text("kind").notNull(), entityId: text("entity_id").notNull(), authorId: text("author_id").notNull(), body: text("body").notNull(), createdAt: created() },
@@ -146,14 +148,21 @@ export const notes = pgTable(
     text: text("text").notNull().default(""),
     /** Private notes are visible only to `createdBy`. */
     isPrivate: boolean("is_private").notNull().default(false),
+    /** The note this is kept inside. Only says where it's shown: who can see it is its own affair. */
+    parentId: text("parent_id").references((): AnyPgColumn => notes.id, { onDelete: "set null" }),
+    /** For starting other notes from. */
+    isTemplate: boolean("is_template").notNull().default(false),
     /** The latest update's number. */
     seq: integer("seq").notNull().default(0),
+    ...trash,
+    /** The note it went to the trash with, and comes back with. */
+    deletedWith: text("deleted_with"),
     createdBy: text("created_by").notNull(),
     createdAt: created(),
     updatedBy: text("updated_by").notNull(),
     updatedAt: at("updated_at").notNull().defaultNow(),
   },
-  (t) => [index("team_notes_workspace_idx").on(t.workspaceId, t.updatedAt), searchable("team_notes_title_search", t.title), searchable("team_notes_text_search", t.text)],
+  (t) => [index("team_notes_workspace_idx").on(t.workspaceId, t.updatedAt), index("team_notes_parent_idx").on(t.parentId), index("team_notes_deleted_idx").on(t.deletedAt).where(sql`${t.deletedAt} IS NOT NULL`), searchable("team_notes_title_search", t.title), searchable("team_notes_text_search", t.text)],
 );
 
 /** Yjs updates. Merging them in any order gives the same document, so people can edit at once or offline. */
@@ -1002,8 +1011,9 @@ export const databases = pgTable(
     fields: jsonb("fields").$type<TableField[]>().notNull().default([]),
     createdBy: text("created_by").notNull(),
     createdAt: created(),
+    ...trash,
   },
-  (t) => [index("team_databases_workspace_idx").on(t.workspaceId)],
+  (t) => [index("team_databases_workspace_idx").on(t.workspaceId), index("team_databases_deleted_idx").on(t.deletedAt).where(sql`${t.deletedAt} IS NOT NULL`)],
 );
 
 export const tableRows = pgTable(
@@ -1021,8 +1031,9 @@ export const tableRows = pgTable(
     createdBy: text("created_by").notNull(),
     createdAt: created(),
     updatedAt: at("updated_at").notNull().defaultNow(),
+    ...trash,
   },
-  (t) => [uniqueIndex("team_rows_number_key").on(t.databaseId, t.number), searchable("team_rows_search", t.search)],
+  (t) => [uniqueIndex("team_rows_number_key").on(t.databaseId, t.number), searchable("team_rows_search", t.search), index("team_rows_deleted_idx").on(t.deletedAt).where(sql`${t.deletedAt} IS NOT NULL`)],
 );
 
 /** A saved way of looking at a database, shared with everyone. */
@@ -1130,6 +1141,13 @@ export const pushDevices = pgTable(
 /** Channels and things someone doesn't want to hear about outside the app. */
 export const mutes = pgTable(
   "team_mutes",
+  { workspaceId: workspace(), userId: text("user_id").notNull(), kind: text("kind").notNull(), entityId: text("entity_id").notNull(), createdAt: created() },
+  (t) => [primaryKey({ columns: [t.workspaceId, t.userId, t.kind, t.entityId] })],
+);
+
+/** What someone keeps at hand in the sidebar. Only they see it there. */
+export const favourites = pgTable(
+  "team_favourites",
   { workspaceId: workspace(), userId: text("user_id").notNull(), kind: text("kind").notNull(), entityId: text("entity_id").notNull(), createdAt: created() },
   (t) => [primaryKey({ columns: [t.workspaceId, t.userId, t.kind, t.entityId] })],
 );
