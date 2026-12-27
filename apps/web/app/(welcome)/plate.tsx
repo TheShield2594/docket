@@ -115,7 +115,8 @@ export function Plate({ smoke, clearOf }: { smoke: number; clearOf: string }) {
         shown = still.matches ? wanted.current : shown + (wanted.current - shown) * (1 - Math.exp(-s * 2.6));
         if (Math.abs(shown - wanted.current) < 0.002) shown = wanted.current;
         draw();
-        if (holding && shown === wanted.current) return;
+        // With no smoke left there is nothing to move.
+        if ((holding || !shown) && shown === wanted.current) return;
       }
       go();
     };
@@ -145,6 +146,7 @@ export function Plate({ smoke, clearOf }: { smoke: number; clearOf: string }) {
 
     const picture = new Image();
     picture.onload = () => {
+      if (gl.isContextLost()) return;
       gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, gl.LUMINANCE, gl.UNSIGNED_BYTE, picture);
       for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE);

@@ -36,6 +36,8 @@ export interface InboxQuery {
   formId?: string | undefined;
   /** "open" (default), "decided", "closed", "all", or a stage ID. */
   group?: string | undefined;
+  /** Leaves out those with a decision. */
+  undecided?: boolean | undefined;
   /** "me", "none", or a user ID. */
   assignee?: string | undefined;
   /** A reference such as `7F3K-9Q2M`, or words in the answers. */
@@ -150,6 +152,7 @@ export function createInboxService({ db, auth }: { db: Database; auth: Auth }) {
     if (query.assignee === "me") scope.push(eq(responses.assigneeId, s.user.id));
     else if (query.assignee === "none") scope.push(isNull(responses.assigneeId));
     else if (query.assignee) scope.push(eq(responses.assigneeId, query.assignee));
+    if (query.undecided) scope.push(isNull(responses.outcome));
     const q = query.q?.trim().slice(0, 200);
     if (q) {
       const ref = q.replace(/[^A-Za-z0-9]/g, "").toUpperCase();

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isMyDue, isMyEvent, isOver, stillWaiting } from "../lib/today";
+import { isMyEvent, isOver, stillWaiting } from "../lib/today";
 
 const event = (o: Partial<Parameters<typeof isMyEvent>[0]> = {}) => ({ startsAt: new Date("2026-12-25T10:30:00Z"), endsAt: new Date("2026-12-25T11:00:00Z"), allDay: false, attendees: [], ownerId: null, answer: null, ...o });
 
@@ -21,20 +21,6 @@ describe("events on Today", () => {
     expect(isOver(event(), new Date("2026-12-25T10:59:00Z"))).toBe(false);
     expect(isOver(event(), new Date("2026-12-25T11:00:00Z"))).toBe(true);
     expect(isOver(event({ allDay: true }), new Date("2026-12-25T23:00:00Z"))).toBe(false);
-  });
-});
-
-describe("tasks on Today", () => {
-  const task = (dueOn: string | null, assigneeId: string | null, createdBy = "ann") => ({ dueOn, assigneeId, createdBy });
-  it("has a person's own up to today, and nobody's if they made it", () => {
-    const due = (t: ReturnType<typeof task>) => isMyDue(t, "me", "2026-12-25");
-    expect(due(task("2026-12-25", "me"))).toBe(true);
-    expect(due(task("2026-12-01", "me"))).toBe(true);
-    expect(due(task("2026-12-26", "me"))).toBe(false);
-    expect(due(task(null, "me"))).toBe(false);
-    expect(due(task("2026-12-25", null, "me"))).toBe(true);
-    expect(due(task("2026-12-25", null))).toBe(false);
-    expect(due(task("2026-12-25", "ann", "me"))).toBe(false);
   });
 });
 

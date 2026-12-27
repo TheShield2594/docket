@@ -7,14 +7,14 @@ import { addDays, brief, dayLabel, dayOf, fromLocal, fullDate, timeOnly } from "
 import { orNotFound, requireSession } from "@/lib/guard";
 import { auth, inbox, team } from "@/lib/platform";
 import { timeZone } from "@/lib/time";
-import { isMyDue, isMyEvent, isOver, stillWaiting } from "@/lib/today";
+import { isMyEvent, isOver, stillWaiting } from "@/lib/today";
 import { humanise } from "../docket/responses/labels";
 import { InboxRow } from "../inbox/row";
 import { moveTask } from "../tasks/actions";
 
 export const metadata: Metadata = { title: "Today" };
 
-/** Each part shows this many, then says where the rest are. */
+/** The inbox and form responses show this many, then say where the rest are. What's due is always shown in full. */
 const MOST = 10;
 
 function Part({ id, title, count, more, children }: { id: string; title: string; count: number; more?: { href: string; label: string } | undefined; children: ReactNode }) {
@@ -40,23 +40,20 @@ export default async function TodayPage() {
   const today = dayOf(now, tz);
   const me = session.user.id;
   const canEdit = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role !== "viewer";
-  const [found, given, loose, items, mine, nobodys] = await Promise.all([
+  const [found, tasks, items, mine, nobodys] = await Promise.all([
     orNotFound(team().events.between(session, fromLocal(`${today}T00:00`, tz), fromLocal(`${addDays(today, 1)}T00:00`, tz))),
-    team().tasks.list(session, { assignee: "me", due: "week", today, sort: "due" }),
-    team().tasks.list(session, { assignee: "none", due: "week", today, sort: "due" }),
+    team().tasks.dueFor(session, today),
     team().inbox.list(session),
-    inbox().list(session, { assignee: "me" }),
+    // One with a decision is only waiting to be closed.
+    inbox().list(session, { assignee: "me", undecided: true }),
     // Only people who can take one on are asked to.
-    canEdit ? inbox().list(session, { assignee: "none" }) : null,
+    canEdit ? inbox().list(session, { assignee: "none", undecided: true }) : null,
   ]);
 
   const events = found.filter((e) => isMyEvent(e, me, today));
-  const tasks = [...given, ...loose].filter((t) => isMyDue(t, me, today)).sort((a, b) => a.dueOn!.localeCompare(b.dueOn!) || b.priority - a.priority);
   const waiting = stillWaiting(items, tasks, events);
-  // One with a decision is only waiting to be closed.
-  const undecided = (p: typeof mine | null) => (p ? p.counts.open! - p.counts.decided! : 0);
-  const responses = [...mine.rows, ...(nobodys?.rows ?? [])].filter((r) => !r.outcome);
-  const responseCount = undecided(mine) + undecided(nobodys);
+  const responses = [...mine.rows, ...(nobodys?.rows ?? [])];
+  const responseCount = mine.total + (nobodys?.total ?? 0);
   const left = events.filter((e) => !isOver(e, now)).length + tasks.length + waiting.length + responseCount;
 
   return (
@@ -87,8 +84,8 @@ export default async function TodayPage() {
       )}
 
       {tasks.length > 0 && (
-        <Part id="today-tasks" title="Due" count={tasks.length} more={tasks.length > MOST ? { href: "/tasks?assignee=me&sort=due", label: "All your tasks" } : undefined}>
-          {tasks.slice(0, MOST).map((t) => (
+        <Part id="today-tasks" title="Due" count={tasks.length}>
+          {tasks.map((t) => (
             <li key={t.id} data-row className="row">
               <TaskMark status={t.status} />
               <span className="ref">{t.ref}</span>
