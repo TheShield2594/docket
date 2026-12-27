@@ -2,9 +2,10 @@
 
 import type { CellValue, ViewConfig } from "@platform/team/table";
 import { redirect } from "next/navigation";
-import { attempt, text } from "@/lib/actions";
+import { attempt, maybe, text } from "@/lib/actions";
 import { team } from "@/lib/platform";
 
+const totalFrom = (data: FormData) => (data.has("via") ? { via: text(data, "via"), of: text(data, "of"), how: text(data, "how") } : undefined);
 const lines = (s: string) => s.split(/\r?\n/);
 
 export async function createDatabase(data: FormData) {
@@ -25,11 +26,11 @@ export async function deleteDatabase(id: string) {
 }
 
 export async function addField(id: string, data: FormData) {
-  return attempt((s) => team().databases.addField(s, id, { name: text(data, "name"), type: text(data, "type"), options: lines(text(data, "options")), database: text(data, "database"), pairName: text(data, "pairName") }));
+  return attempt((s) => team().databases.addField(s, id, { name: text(data, "name"), type: text(data, "type"), options: lines(text(data, "options")), database: text(data, "database"), pairName: text(data, "pairName"), formula: text(data, "formula"), total: totalFrom(data) }));
 }
 export async function updateField(id: string, fieldId: string, data: FormData) {
   const options = data.getAll("option").map((name, i) => ({ id: String(data.getAll("optionId")[i]), name: String(name) }));
-  return attempt((s) => team().databases.updateField(s, id, fieldId, { name: text(data, "name"), ...(options.length || data.has("add") ? { options, add: lines(text(data, "add")) } : {}) }));
+  return attempt((s) => team().databases.updateField(s, id, fieldId, { name: text(data, "name"), formula: maybe(data, "formula"), total: totalFrom(data), ...(options.length || data.has("add") ? { options, add: lines(text(data, "add")) } : {}) }));
 }
 export async function moveField(id: string, fieldId: string, by: -1 | 1) {
   return attempt((s) => team().databases.moveField(s, id, fieldId, by === 1 ? 1 : -1));

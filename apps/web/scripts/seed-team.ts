@@ -68,7 +68,13 @@ export async function seedTeam(h: DbHandle, env: { SESSION_SECRET: string; STORA
   const repairs = await team.databases.create(maria, "Repairs");
   await team.databases.addField(maria, repairs.id, { name: "Fixes", type: "rows", database: kit.id, pairName: "Repairs" });
   await team.databases.addField(maria, repairs.id, { name: "Invoices", type: "files" });
-  await team.databases.addRow(maria, repairs.id, { name: "New printer drum" });
+  const price = await team.databases.addField(maria, repairs.id, { name: "Price", type: "number" });
+  const drum = await team.databases.addRow(maria, repairs.id, { name: "New printer drum", data: { [price.id]: 85 } });
+  const [fixes] = (await team.databases.open(maria, repairs.id)).database.fields;
+  const printer = (await team.databases.open(maria, kit.id)).rows.find((r) => r.name === "Front desk printer")!;
+  await team.databases.point(maria, repairs.id, drum.id, fixes!.id, `row:${printer.id}`, true);
+  await team.databases.addField(maria, kit.id, { name: "Spent on repairs", type: "total", total: { via: fixes!.relation!.field, of: price.id, how: "sum" } });
+  await team.databases.addField(maria, kit.id, { name: "Worth repairing", type: "formula", formula: "[Spent on repairs] < [Cost] / 2" });
   await team.databases.saveView(maria, kit.id, { name: "Checks", config: { layout: "calendar", filters: [], dateBy: check.id } });
   await team.databases.saveView(maria, kit.id, { name: "By state", config: { layout: "board", filters: [], groupBy: state.id } });
 

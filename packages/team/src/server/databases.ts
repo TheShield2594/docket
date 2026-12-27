@@ -12,8 +12,9 @@ import { csvText, newId, parseCsv, toCsv } from "@platform/core";
 import { and, asc, count, desc, eq, ilike, inArray, isNotNull, isNull, lt, max, sql } from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
 import { kindLabel, type EntityRef } from "../model";
-import { canGroup, cleanView, daysIn, display, each, FIELD_TYPES, fromText, hasOptions, inList, isDated, isDay, isFixed, isPointing, matches, NAME, PLAIN_VIEW, pointer, sameValue, sorted, TABLE_LIMITS, toText, type CellValue, type FieldType, type Reader, type RowData, type TableField, type ViewConfig, type Words } from "../table";
+import { canGroup, cleanView, daysIn, display, each, FIELD_TYPES, fromText, hasOptions, inList, isComputed, isDated, isDay, isFixed, isPointing, kindOf, matches, NAME, PLAIN_VIEW, pointer, sameValue, sorted, TABLE_LIMITS, toText, type CellValue, type FieldType, type Reader, type RowData, type TableField, type ViewConfig, type Words } from "../table";
 import { findMentions, mentionToken, plainText } from "../text/index";
+import { FormulaError, prepare, toIds } from "../formula";
 import { DAY } from "../time";
 import type { Comments } from "./comments";
 import { like, optional, required, TeamError, type Core, type Pointer, type Tx } from "./core";
@@ -59,13 +60,14 @@ export function createDatabases(core: Core, comments: Comments) {
     async read(tx, s, id) {
       const [r] = await tx.select({ row: tableRows, d: databases }).from(tableRows).innerJoin(databases, eq(databases.id, tableRows.databaseId)).where(and(ourRows(s), eq(tableRows.id, id)));
       if (!r) return null;
-      const [row] = await withLinks(tx, r.d.fields, [r.row]);
+      const d = await ready(tx, r.d);
+      const [row] = await d.fill(tx, s, [r.row]);
       // Not what it links to by name: that may be more private than the row is.
       const words = { person: (x: string) => core.nameOf(s, x) ?? "", link: (x: string) => `link to ${kindLabel(pointer(x).kind)}` };
       // Rows can be seen by everyone who sees this one.
       const linked = await core.resolve(s, r.d.fields.flatMap((f) => (f.type === "rows" ? each(row!.data[f.id]).map(pointer) : [])), tx);
       const titles = (v: CellValue | undefined) => each(v).map((p) => linked.get(p)?.title ?? "").join(", ");
-      return { text: [`${titled(r.row.name)}, a row in ${r.d.name}`, ...r.d.fields.flatMap((f) => (row!.data[f.id] === undefined ? [] : [`${f.name}: ${f.type === "rows" ? titles(row!.data[f.id]) : display(row!.data[f.id], f, words)}`]))].join("\n") };
+      return { text: [`${titled(r.row.name)}, a row in ${r.d.name}`, ...d.fields.flatMap((f) => (row!.data[f.id] === undefined ? [] : [`${f.name}: ${f.type === "rows" ? titles(row!.data[f.id]) : display(row!.data[f.id], f, words)}`]))].join("\n") };
     },
   });
 
@@ -112,6 +114,27 @@ export function createDatabases(core: Core, comments: Comments) {
     }
     return rows.map((r) => (found.has(r.id) ? { ...r, data: { ...r.data, ...found.get(r.id) } } : r));
   }
+  /** A database with its fields ready to be worked out, and a way to fill in rows. Only for reading: what's worked out isn't stored. */
+  async function ready(tx: Tx, d: DatabaseRow) {
+    const via = d.fields.filter((f) => f.relation && d.fields.some((t) => t.total?.via === f.id)).map((f) => f.relation!.database);
+    const others = via.length ? await tx.select({ id: databases.id, fields: databases.fields }).from(databases).where(and(inArray(databases.id, via), eq(databases.workspaceId, d.workspaceId))) : [];
+    const p = prepare(d.fields, new Map(others.map((o) => [o.id, o.fields])));
+    return {
+      ...d,
+      fields: p.fields,
+      /** These rows with their links, totals and formulas. */
+      async fill<R extends Row>(tx: Tx, s: Session, rows: R[], today = new Date().toISOString().slice(0, 10)): Promise<R[]> {
+        const linked = await withLinks(tx, d.fields, rows);
+        if (!p.fields.some((f) => isComputed(f.type) && !f.broken)) return linked;
+        const ids = [...new Set(linked.flatMap((r) => p.needs.flatMap((f) => each(r.data[f]).map((x) => pointer(x).id))))];
+        const there = new Map<string, Row>();
+        for (let i = 0; i < ids.length; i += 5000) for (const r of await tx.select({ id: tableRows.id, name: tableRows.name, data: tableRows.data }).from(tableRows).where(inArray(tableRows.id, ids.slice(i, i + 5000)))) there.set(`row:${r.id}`, r);
+        return linked.map((r) => p.fill(r, { today, person: person(s), linked: (x) => there.get(x) }));
+      },
+    };
+  }
+  type Ready = Awaited<ReturnType<typeof ready>>;
+
   /** Every row, those in the trash included, so what's in them keeps fitting the fields. */
   const rowsOf = (tx: Tx, id: string) => tx.select().from(tableRows).where(eq(tableRows.databaseId, id)).orderBy(asc(tableRows.number));
   const fieldOf = (d: DatabaseRow, id: string): TableField => {
@@ -136,6 +159,7 @@ export function createDatabases(core: Core, comments: Comments) {
     if (v === null || v === "" || v === false || (Array.isArray(v) && !v.length)) return null;
     if (sameValue(v, old)) return v;
     const bad = (why: string) => new TeamError("invalid", `${f.name}: ${why}`);
+    if (isComputed(f.type)) throw bad("this is worked out from the rest, so it can't be filled in.");
     // From a page opened before the field became another kind.
     if (f.type === "rows" || Array.isArray(v) !== (f.type === "choices" || f.type === "files")) throw bad("this field has changed. Reload the page and try again.");
     switch (f.type) {
@@ -179,6 +203,8 @@ export function createDatabases(core: Core, comments: Comments) {
         else await core.mustSee(s, p, tx);
         return `${p.kind}:${p.id}`;
       }
+      default:
+        throw bad("it can't be filled in like this.");
     }
   }
 
@@ -205,9 +231,9 @@ export function createDatabases(core: Core, comments: Comments) {
   }
 
   /** The rows a view shows, in its order. */
-  async function look(s: Session, d: DatabaseRow, config: ViewConfig): Promise<TableRow[]> {
+  async function look(s: Session, d: Ready, config: ViewConfig, today?: string): Promise<TableRow[]> {
     const live = (await rowsOf(db, d.id)).filter((r) => !r.deletedAt);
-    const rows = (await withLinks(db, d.fields, live)).filter((r) => matches(r, d.fields, config.filters, s.user.id));
+    const rows = (await d.fill(db, s, live, today)).filter((r) => matches(r, d.fields, config.filters, s.user.id));
     // By date where that's what places them, for when they're shown or exported as a list.
     const sort = config.sort ?? (isDated(config.layout) ? { field: config.dateBy!, desc: false } : undefined);
     const by = d.fields.filter((f) => f.id === sort?.field);
@@ -329,7 +355,26 @@ export function createDatabases(core: Core, comments: Comments) {
     }
   }
 
-  function checkView(d: DatabaseRow, config: ViewConfig): ViewConfig {
+  type TotalInput = { via: string; of?: string | undefined; how: string };
+  const readFormula = (text: string, fields: TableField[]): string => {
+    try {
+      return toIds(text, fields);
+    } catch (e) {
+      throw e instanceof FormulaError ? new TeamError("invalid", e.message) : e;
+    }
+  };
+  const readTotal = (t: TotalInput | undefined): NonNullable<TableField["total"]> => {
+    if (!t?.via) throw new TeamError("invalid", "Choose which linked rows to add up. If there's nothing to choose, add a field for rows of a database first.");
+    if (!t.of) return { via: t.via, how: "count" };
+    return { via: t.via, of: t.of, how: t.how as NonNullable<TableField["total"]>["how"] };
+  };
+  /** Refuses a formula or total that couldn't be worked out, saying why. */
+  async function mustWork(tx: Tx, d: DatabaseRow, fields: TableField[], id: string): Promise<void> {
+    const why = (await ready(tx, { ...d, fields })).fields.find((f) => f.id === id)?.broken;
+    if (why) throw new TeamError("invalid", why);
+  }
+
+  function checkView(d: Pick<DatabaseRow, "fields">, config: ViewConfig): ViewConfig {
     return cleanView({ ...config, filters: config.filters.map((f) => ({ field: f.field, op: f.op, ...(f.value !== undefined ? { value: String(f.value).slice(0, 200) } : {}) })) }, d.fields);
   }
 
@@ -362,13 +407,13 @@ export function createDatabases(core: Core, comments: Comments) {
      * calendar and a timeline show the rows with a day in `span`, or everything
      * without one, and `undated` counts those that have no day at all.
      */
-    async open(session: Session | null, id: string, o: { viewId?: string | undefined; config?: ViewConfig | undefined; page?: number | undefined; span?: { from: string; to: string } | undefined } = {}) {
+    async open(session: Session | null, id: string, o: { viewId?: string | undefined; config?: ViewConfig | undefined; page?: number | undefined; span?: { from: string; to: string } | undefined; /** Where the person is, for formulas. */ today?: string | undefined } = {}) {
       const s = core.allow(session, "viewer");
-      const d = await one(s, id);
+      const { fill, ...d } = await ready(db, await one(s, id));
       const views = await db.select().from(tableViews).where(eq(tableViews.databaseId, id)).orderBy(asc(tableViews.createdAt), asc(tableViews.id));
       const view = views.find((v) => v.id === o.viewId) ?? null;
       const config = checkView(d, o.config ?? view?.config ?? PLAIN_VIEW);
-      const all = await look(s, d, config);
+      const all = await look(s, { ...d, fill }, config, o.today);
       const whole = config.layout !== "table";
       const pages = whole ? 1 : Math.max(1, Math.ceil(all.length / TABLE_LIMITS.page));
       const page = Math.min(pages, Math.max(1, Math.floor(o.page ?? 1) || 1));
@@ -462,7 +507,16 @@ export function createDatabases(core: Core, comments: Comments) {
       });
     },
 
-    async addField(session: Session | null, id: string, input: { name: string; type: string; options?: string[] | undefined; /** For `rows`: where they are, and what the field there is called. */ database?: string | undefined; pairName?: string | undefined }): Promise<TableField> {
+    /** For each database this one's rows are linked to, its fields that can be totalled. */
+    async targets(session: Session | null, id: string): Promise<Record<string, TableField[]>> {
+      const s = core.allow(session, "viewer");
+      const d = await one(s, id);
+      const ids = d.fields.flatMap((f) => (f.relation ? [f.relation.database] : []));
+      const all = ids.length ? await db.select().from(databases).where(and(ours(s), inArray(databases.id, ids))) : [];
+      return Object.fromEntries(all.map((o) => [o.id, prepare(o.fields, null).fields.filter((f) => !f.broken)]));
+    },
+
+    async addField(session: Session | null, id: string, input: { name: string; type: string; options?: string[] | undefined; /** For `rows`: where they are, and what the field there is called. */ database?: string | undefined; pairName?: string | undefined; formula?: string | undefined; total?: TotalInput | undefined }): Promise<TableField> {
       const s = core.allow(session, "editor");
       const type = checkType(input.type);
       if (type === "rows") {
@@ -494,19 +548,23 @@ export function createDatabases(core: Core, comments: Comments) {
       return db.transaction(async (tx) => {
         const d = await hold(tx, s, id);
         room(d.fields.length + 1);
-        const f: TableField = { id: newId("fld"), name: fieldName(d.fields, input.name), type, ...(hasOptions({ type }) ? { options: newOptions(input.options ?? []) } : {}) };
+        const f: TableField = { id: newId("fld"), name: fieldName(d.fields, input.name), type, ...(hasOptions({ type }) ? { options: newOptions(input.options ?? []) } : {}), ...(type === "formula" ? { formula: readFormula(input.formula ?? "", d.fields) } : {}), ...(type === "total" ? { total: readTotal(input.total) } : {}) };
+        await mustWork(tx, d, [...d.fields, f], f.id);
         await changeFields(tx, s, d, [...d.fields, f]);
         return f;
       });
     },
 
     /** Renames a field, and changes its choices: `options` renames them by ID, and leaves out those to remove. */
-    async updateField(session: Session | null, id: string, fieldId: string, input: { name: string; options?: { id: string; name: string }[] | undefined; add?: string[] | undefined }): Promise<void> {
+    async updateField(session: Session | null, id: string, fieldId: string, input: { name: string; options?: { id: string; name: string }[] | undefined; add?: string[] | undefined; formula?: string | undefined; total?: TotalInput | undefined }): Promise<void> {
       const s = core.allow(session, "editor");
       await db.transaction(async (tx) => {
         const d = await hold(tx, s, id);
         const f = fieldOf(d, fieldId);
         const next: TableField = { ...f, name: fieldName(d.fields, input.name, fieldId) };
+        if (f.type === "formula" && input.formula !== undefined) next.formula = readFormula(input.formula, d.fields);
+        if (f.type === "total" && input.total) next.total = readTotal(input.total);
+        if (next.formula !== f.formula || next.total !== f.total) await mustWork(tx, d, d.fields.map((x) => (x.id === fieldId ? next : x)), fieldId);
         if (hasOptions(f) && (input.options || input.add?.length)) {
           const wanted = input.options ?? f.options!;
           const kept = f.options!.flatMap((o) => {
@@ -566,7 +624,7 @@ export function createDatabases(core: Core, comments: Comments) {
         const d = await hold(tx, s, id);
         const f = fieldOf(d, fieldId);
         if (f.type === type) return { changed: true };
-        if (isFixed(f.type) || isFixed(type)) throw new TeamError("invalid", "Files and rows can't become another kind, or the other way round. Add a new field instead.");
+        if (isFixed(f.type) || isFixed(type)) throw new TeamError("invalid", "Files, rows, totals and formulas can't become another kind, or the other way round. Add a new field instead.");
         const rows = (await rowsOf(tx, id)).filter((r) => r.data[fieldId] !== undefined);
         const refs = f.type === "link" ? await core.resolve(s, rows.map((r) => pointer(String(r.data[fieldId]))), tx) : new Map<string, EntityRef>();
         // Everyone will read this text, so it can't give away what only some may see.
@@ -654,13 +712,15 @@ export function createDatabases(core: Core, comments: Comments) {
       const s = core.allow(session, "viewer");
       if (!rowIds.length) return [];
       const found = await db.select({ r: tableRows, d: databases }).from(tableRows).innerJoin(databases, eq(databases.id, tableRows.databaseId)).where(and(ourRows(s), inArray(tableRows.id, rowIds))).orderBy(asc(databases.name), desc(tableRows.updatedAt));
-      const all = await Promise.all(found.map(async (x) => ({ ...x, r: (await withLinks(db, x.d.fields, [x.r]))[0]! })));
+      const kinds = new Map<string, Ready>();
+      for (const { d } of found) if (!kinds.has(d.id)) kinds.set(d.id, await ready(db, d));
+      const all = await Promise.all(found.map(async (x) => ({ d: kinds.get(x.d.id)!, r: (await kinds.get(x.d.id)!.fill(db, s, [x.r]))[0]! })));
       const { words } = await wordsFor(s, [...new Map(found.map((x) => [x.d.id, x.d.fields])).values()].flat(), all.map((x) => x.r));
       return all.map(({ r, d }) => ({
         id: r.id,
         title: titled(r.name),
         database: { id: d.id, name: d.name },
-        facts: d.fields.flatMap((f) => (r.data[f.id] === undefined || r.data[f.id] === `${leaveOut.kind}:${leaveOut.id}` ? [] : [{ name: f.name, value: f.type === "text" ? plainText(String(r.data[f.id]), 200) : display(r.data[f.id], f, words) }])),
+        facts: d.fields.flatMap((f) => (r.data[f.id] === undefined || r.data[f.id] === `${leaveOut.kind}:${leaveOut.id}` ? [] : [{ name: f.name, value: kindOf(f) === "text" ? plainText(String(r.data[f.id]), 200) : display(r.data[f.id], f, words) }])),
       }));
     },
 
@@ -785,12 +845,12 @@ export function createDatabases(core: Core, comments: Comments) {
       });
     },
 
-    async row(session: Session | null, id: string, rowId: string) {
+    async row(session: Session | null, id: string, rowId: string, today?: string) {
       const s = core.allow(session, "viewer");
-      const d = await one(s, id);
+      const { fill, ...d } = await ready(db, await one(s, id));
       const [plain] = await db.select().from(tableRows).where(liveRow(id, rowId));
       if (!plain) throw noRow();
-      const r = (await withLinks(db, d.fields, [plain]))[0]!;
+      const r = (await fill(db, s, [plain], today))[0]!;
       const about: Pointer = { kind: "row", id: rowId };
       const [history, linked, { refs }] = await Promise.all([comments.history(s, about), core.linked(s, about), wordsFor(s, d.fields, [r])]);
       return { database: d, row: r, title: titled(r.name), history, linked, refs: Object.fromEntries(refs) };
@@ -825,7 +885,7 @@ export function createDatabases(core: Core, comments: Comments) {
         const d = await hold(tx, s, id);
         if (isDated(input.config.layout) && !d.fields.some((f) => f.type === "date")) throw new TeamError("invalid", `A ${input.config.layout} needs a date field to place rows by. Add one first.`);
         if (input.config.layout === "board" && !d.fields.some(canGroup)) throw new TeamError("invalid", "A board needs a choice or person field to make its columns from. Add one first.");
-        const config = checkView(d, input.config);
+        const config = checkView(await ready(tx, d), input.config);
         const views = await tx.select().from(tableViews).where(eq(tableViews.databaseId, id));
         let saved: TableViewRow | undefined;
         if (input.viewId) [saved] = await tx.update(tableViews).set({ config, ...(input.name !== undefined ? { name: required(input.name, "The view's name", 80) } : {}) }).where(and(eq(tableViews.id, input.viewId), eq(tableViews.databaseId, id))).returning();
@@ -849,11 +909,11 @@ export function createDatabases(core: Core, comments: Comments) {
     },
 
     /** The rows a view shows, with every field, as a CSV file. */
-    async exportCsv(session: Session | null, id: string, o: { viewId?: string | undefined; config?: ViewConfig | undefined } = {}): Promise<{ name: string; csv: string }> {
+    async exportCsv(session: Session | null, id: string, o: { viewId?: string | undefined; config?: ViewConfig | undefined; today?: string | undefined } = {}): Promise<{ name: string; csv: string }> {
       const s = core.allow(session, "viewer");
-      const d = await one(s, id);
+      const d = await ready(db, await one(s, id));
       const [view] = o.viewId ? await db.select().from(tableViews).where(and(eq(tableViews.id, o.viewId), eq(tableViews.databaseId, id))) : [];
-      const rows = await look(s, d, checkView(d, o.config ?? view?.config ?? PLAIN_VIEW));
+      const rows = await look(s, d, checkView(d, o.config ?? view?.config ?? PLAIN_VIEW), o.today);
       const { words } = await wordsFor(s, d.fields, rows);
       const all = people(s);
       const cell = (v: CellValue | undefined, f: TableField): string => {
@@ -897,6 +957,8 @@ export function createDatabases(core: Core, comments: Comments) {
             room(fields.length + 1);
             fields.push((f = { id: newId("fld"), name: fieldName(fields, h || `Column ${i + 1}`), type: "text" }));
           }
+          // Worked out again from what's imported.
+          if (isComputed(f.type)) return null;
           return { f, i, options: hasOptions(f) ? optionsFor(f) : null };
         });
         room(fields.length);
@@ -923,7 +985,7 @@ export function createDatabases(core: Core, comments: Comments) {
             if (!c) continue;
             const text = line[c.i] ?? "";
             const v = fromText(text, c.f.type, { people: everyone, option: (o) => c.options!.option(o), row: (name) => targets.get(c.f.id)?.byName.get(name.toLowerCase()) });
-            if (v === undefined) say(`${c.f.name}: “${text.trim().slice(0, 40)}” isn't ${{ text: "short enough", number: "a number", date: "a date like 2026-12-31", choice: "a choice that can be added", choices: "a list of choices that can be added", person: "one person here", checkbox: "yes or no", link: "a link from here", files: "a list of files from here", rows: "a list of rows from there" }[c.f.type]}.`);
+            if (v === undefined) say(`${c.f.name}: “${text.trim().slice(0, 40)}” isn't ${{ text: "short enough", number: "a number", date: "a date like 2026-12-31", choice: "a choice that can be added", choices: "a list of choices that can be added", person: "one person here", checkbox: "yes or no", link: "a link from here", total: "", formula: "", files: "a list of files from here", rows: "a list of rows from there" }[c.f.type]}.`);
             else if (v !== null && c.f.relation) {
               if (each(v).some((x) => !targets.get(c.f.id)!.ids.has(x))) say(`${c.f.name}: a row it links to isn't there.`);
               joins.push({ row: n, f: c.f, to: each(v) });

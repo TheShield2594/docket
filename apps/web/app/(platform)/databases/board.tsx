@@ -2,7 +2,7 @@
 
 import type { EntityRef } from "@platform/team/model";
 import type { RowView } from "@platform/team/server";
-import type { TableField } from "@platform/team/table";
+import { kindOf, type TableField } from "@platform/team/table";
 import { useOptimistic, useState, useTransition } from "react";
 import { reach } from "@/components/forms";
 import Link from "@/components/link";
@@ -80,7 +80,7 @@ export function Board({ databaseId, fields, by, rows, refs, people, canEdit }: {
                         <p className="card__meta">
                           {facts.map((f) => (
                             <span key={f.id} title={f.name}>
-                              {f.type === "checkbox" ? f.name : <Words field={f} value={r.data[f.id]} refs={refs} people={people} plain />}
+                              {kindOf(f) === "checkbox" ? f.name : <Words field={f} value={r.data[f.id]} refs={refs} people={people} plain />}
                             </span>
                           ))}
                         </p>

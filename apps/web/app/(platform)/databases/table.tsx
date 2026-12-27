@@ -2,7 +2,7 @@
 
 import type { EntityRef } from "@platform/team/model";
 import type { RowView } from "@platform/team/server";
-import { NAME, type TableField, type ViewConfig } from "@platform/team/table";
+import { kindOf, NAME, type TableField, type ViewConfig } from "@platform/team/table";
 import { useState, type KeyboardEvent } from "react";
 import Link from "@/components/link";
 import { viewQuery } from "@/lib/view";
@@ -79,7 +79,7 @@ export function Table({ databaseId, name, fields, rows, refs, people, config, vi
                   {fields.map((f) => {
                     const v = r.data[f.id];
                     return (
-                      <td key={f.id} className={`is-${f.type}`}>
+                      <td key={f.id} className={`is-${kindOf(f)}`}>
                         {canEdit ? <Cell databaseId={databaseId} rowId={r.id} field={f} value={v} refs={refs} people={people} label={`${f.name}, ${title}`} onError={setError} /> : <Words field={f} value={v} refs={refs} people={people} />}
                       </td>
                     );

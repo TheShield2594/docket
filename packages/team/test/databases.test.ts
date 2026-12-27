@@ -22,7 +22,7 @@ describe.skipIf(!h)("databases", () => {
 
   it("makes a table with every kind of field", async () => {
     id = (await dbs.create(maria, "Suppliers")).id;
-    for (const type of FIELD_TYPES.filter((t) => t !== "rows")) f[type] = await dbs.addField(maria, id, { name: `The ${type}`, type, options: ["Big", "Small"] });
+    for (const type of FIELD_TYPES.filter((t) => !["rows", "total", "formula"].includes(t))) f[type] = await dbs.addField(maria, id, { name: `The ${type}`, type, options: ["Big", "Small"] });
     task = (await team.tasks.create(maria, { title: "Call them" })).id;
     const [big, small] = f.choice.options!;
     const row = (name: string, x: Partial<Record<FieldType, CellValue>>) => dbs.addRow(maria, id, { name, data: Object.fromEntries(Object.entries(x).map(([k, v]) => [f[k as FieldType].id, v])) });
@@ -103,7 +103,7 @@ describe.skipIf(!h)("databases", () => {
       for (const to of kinds.filter((t) => t !== from)) {
         const d = (await dbs.create(maria, `${from} to ${to}`)).id;
         const field = await dbs.addField(maria, d, { name: "V", type: from, options: ["Big", "2027-01-02", "10", "Leeds, UK", '5" pipe'] });
-        const cells: CellValue[] = { text: values.text!, number: [0, -1.5, 1e21, 1], date: ["2027-01-02"], choice: field.options?.map((o) => o.id) ?? [], choices: [field.options?.map((o) => o.id) ?? [], [field.options?.[3]?.id ?? ""], [field.options?.[4]?.id ?? "", field.options?.[0]?.id ?? ""]], person: [james.user.id], checkbox: [true], link: [`task:${task}`, `user:${james.user.id}`], files: [], rows: [] }[from];
+        const cells: CellValue[] = { text: values.text!, number: [0, -1.5, 1e21, 1], date: ["2027-01-02"], choice: field.options?.map((o) => o.id) ?? [], choices: [field.options?.map((o) => o.id) ?? [], [field.options?.[3]?.id ?? ""], [field.options?.[4]?.id ?? "", field.options?.[0]?.id ?? ""]], person: [james.user.id], checkbox: [true], link: [`task:${task}`, `user:${james.user.id}`], files: [], rows: [], total: [], formula: [] }[from];
         for (const v of cells) await dbs.addRow(maria, d, { name: "", data: { [field.id]: v } });
         const before = (await dbs.open(maria, d)).rows;
         const asked = await dbs.changeType(maria, d, field.id, to);
@@ -299,6 +299,90 @@ describe.skipIf(!h)("databases", () => {
     await Promise.allSettled(made.flatMap((m, i) => [dbs.removeField(maria, i % 2 ? x.id : y.id, m.id), dbs.removeField(james, m.relation!.database, m.relation!.field)]));
     expect([...(await fieldsOf(x.id)), ...(await fieldsOf(y.id))]).toEqual([]);
   });
+
+  it("totals linked rows and works out formulas", async () => {
+    const [p, t] = [(await dbs.create(maria, "Builds")).id, (await dbs.create(maria, "Tasks")).id];
+    const cost = await dbs.addField(maria, t, { name: "Cost", type: "number" });
+    const vat = await dbs.addField(maria, t, { name: "With VAT", type: "formula", formula: "round([Cost] * 1.2, 2)" });
+    const due = await dbs.addField(maria, t, { name: "Due", type: "date" });
+    const done = await dbs.addField(maria, t, { name: "Done", type: "checkbox" });
+    await expect(dbs.addField(maria, p, { name: "x", type: "total" })).rejects.toThrow("add a field for rows");
+    const jobs = await dbs.addField(maria, p, { name: "Jobs", type: "rows", database: t });
+    const total = (name: string, of: string | undefined, how: string) => dbs.addField(maria, p, { name, type: "total", total: { via: jobs.id, of, how } });
+    const n = await total("Number", undefined, "count");
+    const sum = await total("Total", cost.id, "sum");
+    const gross = await total("Gross", vat.id, "sum");
+    const last = await total("Last", due.id, "latest");
+    const pct = await total("Progress", done.id, "percent");
+    const list = await total("What", NAME, "list");
+    await expect(total("Bad", due.id, "sum")).rejects.toThrow("another kind");
+    const state = await dbs.addField(james, p, { name: "State", type: "formula", formula: 'if([Progress] = 100, "Finished", if([Last] < today(), "Late", "On time"))' });
+    const big = await dbs.addField(james, p, { name: "Big", type: "formula", formula: "[Total] > 100" });
+    await expect(dbs.addField(lena, p, { name: "x", type: "formula", formula: "1" })).rejects.toThrow();
+    await expect(dbs.addField(maria, p, { name: "x", type: "formula", formula: "[Nope] + 1" })).rejects.toThrow("no field called “Nope”");
+
+    const build = (await dbs.addRow(maria, p, { name: "House" })).id;
+    await dbs.addRow(maria, p, { name: "Shed" });
+    const add = async (name: string, c: number, d: string, ok: boolean) => {
+      const { id: r } = await dbs.addRow(maria, t, { name, data: { [cost.id]: c, [due.id]: d, [done.id]: ok } });
+      await dbs.point(maria, p, build, jobs.id, `row:${r}`, true);
+      return r;
+    };
+    await add("Walls", 100.1, "2027-01-10", true);
+    const roof = await add("Roof", 50.2, "2027-02-10", false);
+    const of = async (today?: string) => (await dbs.row(lena, p, build, today)).row.data;
+    expect(await of("2027-02-10")).toMatchObject({ [n.id]: 2, [sum.id]: 150.3, [gross.id]: 180.36, [last.id]: "2027-02-10", [pct.id]: 50, [list.id]: "Walls, Roof", [state.id]: "On time", [big.id]: true });
+    expect((await of("2027-02-11"))[state.id]).toBe("Late");
+    // None of it is kept in the row, or can be written to.
+    await dbs.setCell(maria, p, build, NAME, "The house");
+    await expect(dbs.setCell(maria, p, build, sum.id, 1)).rejects.toThrow("worked out");
+    // Views use them like any other.
+    expect(await names(p, { filters: [{ field: sum.id, op: "more", value: "150" }] })).toEqual(["The house"]);
+    expect(await names(p, { filters: [{ field: big.id, op: "empty" }] })).toEqual(["Shed"]);
+    expect(await names(p, { sort: { field: n.id, desc: false } })).toEqual(["Shed", "The house"]);
+    const { csv } = await dbs.exportCsv(maria, p);
+    expect(csv).toContain("50%");
+    await dbs.importCsv(maria, { id: p, bytes: Buffer.from(csv) });
+    expect((await dbs.open(maria, p)).rows[2]!.data[sum.id]).toBe(150.3);
+    // The trash doesn't count.
+    await dbs.removeRow(maria, t, roof);
+    expect(await of()).toMatchObject({ [n.id]: 1, [sum.id]: 100.1, [state.id]: "Finished" });
+
+    // Renaming changes nothing. Changing what it uses says why it stopped, and it's put right again.
+    await dbs.updateField(maria, t, cost.id, { name: "Price" });
+    expect((await of())[gross.id]).toBe(120.12);
+    await change(maria, t, cost.id, "text");
+    const broken = Object.fromEntries((await fieldsOf(p)).map((x) => [x.name, x.broken]));
+    expect(broken).toMatchObject({ Number: undefined, Total: expect.stringContaining("another kind"), Gross: expect.stringContaining("problem"), Big: expect.stringContaining("“Total”") });
+    expect((await of())[sum.id]).toBeUndefined();
+    await change(maria, t, cost.id, "number");
+    expect((await of())[sum.id]).toBe(100.1);
+    // No going round, in one database or between two.
+    await expect(dbs.updateField(maria, p, big.id, { name: "Big", formula: "[Big] = true" })).rejects.toThrow("circle");
+    const pair = (await fieldsOf(t)).find((x) => x.type === "rows")!;
+    await expect(dbs.addField(maria, t, { name: "x", type: "total", total: { via: pair.id, of: sum.id, how: "sum" } })).rejects.toThrow("linked rows itself");
+    await dbs.removeField(maria, p, jobs.id);
+    expect((await fieldsOf(p)).find((x) => x.name === "Total")!.broken).toContain("deleted");
+    expect((await dbs.open(maria, p, { config: view({ sort: { field: sum.id, desc: true } }) })).config.sort).toBeUndefined();
+  });
+
+  it("totals a full database quickly", async () => {
+    const lines = Array.from({ length: 5000 }, (_, i) => `r${i},${i}`).join("\n");
+    const a = (await dbs.importCsv(maria, { name: "Many", bytes: Buffer.from(`Name,N\n${lines}`) })).id;
+    const field = (await fieldsOf(a))[0]!;
+    await dbs.changeType(maria, a, field.id, "number");
+    const b = (await dbs.create(maria, "Sides")).id;
+    const link = await dbs.addField(maria, b, { name: "Of", type: "rows", database: a });
+    await dbs.importCsv(maria, { id: b, bytes: Buffer.from(`Name,Of\n${Array.from({ length: 5000 }, (_, i) => `s${i},r${i}`).join("\n")}`) });
+    const sum = await dbs.addField(maria, b, { name: "Sum", type: "total", total: { via: link.id, of: field.id, how: "sum" } });
+    const twice = await dbs.addField(maria, b, { name: "Twice", type: "formula", formula: "[Sum] * 2" });
+    const start = Date.now();
+    const { rows } = await dbs.open(maria, b, { config: view({ sort: { field: twice.id, desc: true } }) });
+    expect(rows[0]!.data).toMatchObject({ [sum.id]: 4999, [twice.id]: 9998 });
+    const took = Date.now() - start;
+    console.log("5,000 totals:", took, "ms");
+    expect(took).toBeLessThan(3000);
+  }, 30_000);
 
   it("holds files, shown only to people who may see them", async () => {
     const d = (await dbs.create(maria, "Contracts")).id;

@@ -9,7 +9,7 @@ import { searchAll, toRaw, toVisible } from "@/components/mention-input";
 import { PickFiles } from "@/components/upload";
 import { sendFile, uploadUrl } from "@/lib/send-file";
 import { point, setCell } from "./actions";
-import { FEW } from "./words";
+import { FEW, Words } from "./words";
 
 export interface Person {
   id: string;
@@ -44,6 +44,8 @@ export function Cell({ databaseId, rowId, field, value, refs, people, label, lon
       }),
     );
   const same = { "aria-label": label, "aria-invalid": bad || undefined };
+  // Worked out from the rest: to read, like for anyone else.
+  if (field.type === "total" || field.type === "formula") return <Words field={field} value={value} refs={refs} people={people} />;
   switch (field.type) {
     case "checkbox":
       return <Tick {...same} value={value === true} save={(v) => save(v || null)} />;

@@ -36,10 +36,11 @@ export default async function DatabasePage({ params, searchParams }: Props) {
   const weeks = monthWeeks(month);
   const last = addDays(`${addMonths(month, 3)}-01`, -1);
   const span = { from: weeks[0]![0]!, to: last };
-  const { database, views, view, config, rows, refs, total, undated, page, pages, linked } = await orNotFound(team().databases.open(session, id, { viewId: first(p.view), config: viewFrom(p), page: Number(first(p.page) ?? 1), span }));
+  const { database, views, view, config, rows, refs, total, undated, page, pages, linked } = await orNotFound(team().databases.open(session, id, { viewId: first(p.view), config: viewFrom(p), page: Number(first(p.page) ?? 1), span, today }));
   const role = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role;
   const canEdit = role !== "viewer";
   const all = canEdit ? (await team().databases.choices(session)).map((d) => ({ id: d.id, name: d.name })) : [];
+  const targets = canEdit ? await team().databases.targets(session, id) : {};
   const filled = canEdit ? await team().databases.filled(session, id) : {};
   const people = auth().listWorkspaceMembers(session.workspaceId).map((m) => ({ id: m.user.id, name: m.user.name }));
   const { fields } = database;
@@ -179,11 +180,11 @@ export default async function DatabasePage({ params, searchParams }: Props) {
             <section aria-labelledby="fields-h">
               <h2 id="fields-h">Fields</h2>
               {fields.map((f, i) => (
-                <EditField key={f.id} databaseId={id} field={f} pairedWith={all.find((d) => d.id === f.relation?.database)?.name} filled={filled[f.id] ?? 0} first={i === 0} last={i === fields.length - 1} />
+                <EditField key={f.id} databaseId={id} field={f} fields={fields} targets={targets} pairedWith={all.find((d) => d.id === f.relation?.database)?.name} filled={filled[f.id] ?? 0} first={i === 0} last={i === fields.length - 1} />
               ))}
               <details className="edit" open={fields.length === 0}>
                 <summary>New field</summary>
-                <NewField databaseId={id} databases={all} />
+                <NewField databaseId={id} databases={all} fields={fields} targets={targets} />
               </details>
             </section>
           )}

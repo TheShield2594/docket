@@ -4,9 +4,27 @@
  */
 import { findMentions, mentionToken } from "./text/index";
 
-export const FIELD_TYPES = ["text", "number", "date", "choice", "choices", "person", "checkbox", "link", "files", "rows"] as const;
+export const FIELD_TYPES = ["text", "number", "date", "choice", "choices", "person", "checkbox", "link", "files", "rows", "total", "formula"] as const;
 export type FieldType = (typeof FIELD_TYPES)[number];
-export const FIELD_TYPE_LABEL: Record<FieldType, string> = { text: "Text", number: "Number", date: "Date", choice: "Choice", choices: "Several choices", person: "Person", checkbox: "Checkbox", link: "Link to anything", files: "Files", rows: "Rows of a database" };
+export const FIELD_TYPE_LABEL: Record<FieldType, string> = { text: "Text", number: "Number", date: "Date", choice: "Choice", choices: "Several choices", person: "Person", checkbox: "Checkbox", link: "Link to anything", files: "Files", rows: "Rows of a database", total: "Total of linked rows", formula: "Formula" };
+
+/** What a worked-out field can give. */
+export type Kind = "text" | "number" | "date" | "checkbox";
+
+export const TOTALS = {
+  count: "How many rows",
+  sum: "Added up",
+  average: "Average",
+  min: "Smallest",
+  max: "Largest",
+  earliest: "Earliest",
+  latest: "Latest",
+  ticked: "How many are ticked",
+  percent: "Percent ticked",
+  list: "All of them, as text",
+  filled: "How many aren't empty",
+} as const;
+export type Total = keyof typeof TOTALS;
 
 export interface FieldOption {
   id: string;
@@ -20,6 +38,14 @@ export interface TableField {
   options?: FieldOption[] | undefined;
   /** For `rows`: where they are, and the field there that shows the same links from the other side. */
   relation?: { id: string; side: "a" | "b"; database: string; field: string } | undefined;
+  /** For `formula`: with fields by ID, in square brackets. */
+  formula?: string | undefined;
+  /** For `total`: the field here with the linked rows, the field of theirs, and what to make of it. */
+  total?: { via: string; of?: string | undefined; how: Total } | undefined;
+  /** What a worked-out field gives. Found each time it's read, never stored, like `broken`. */
+  result?: Kind | undefined;
+  /** Why it can't be worked out. */
+  broken?: string | undefined;
 }
 /**
  * Text, a number, a `YYYY-MM-DD` day, an option's ID, a person's ID, true for a
@@ -33,7 +59,30 @@ export type RowData = Record<string, CellValue>;
 /** Kinds whose values point at things, which are looked up for whoever is looking. */
 export const isPointing = (f: { type: FieldType }): boolean => f.type === "link" || f.type === "files" || f.type === "rows";
 /** Kinds that nothing else can be turned into, or back from. */
-export const isFixed = (t: FieldType): boolean => t === "files" || t === "rows";
+export const isFixed = (t: FieldType): boolean => t === "files" || t === "rows" || isComputed(t);
+/** Kinds nobody fills in: they're worked out from the rest when a row is read. */
+export const isComputed = (t: FieldType): boolean => t === "total" || t === "formula";
+/** How a field's values behave: a worked-out one like what it gives. */
+export const kindOf = (f: Pick<TableField, "type" | "result">): FieldType => (isComputed(f.type) ? (f.result ?? "text") : f.type);
+export const totalKind = (how: Total): Kind => (how === "earliest" || how === "latest" ? "date" : how === "list" ? "text" : "number");
+/** What can be made of a field's values. */
+export function totalsFor(f: Pick<TableField, "type" | "result">): Total[] {
+  switch (kindOf(f)) {
+    case "number":
+      return ["sum", "average", "min", "max", "list", "filled"];
+    case "date":
+      return ["earliest", "latest", "list", "filled"];
+    case "checkbox":
+      return ["ticked", "percent"];
+    case "text":
+    case "choice":
+    case "choices":
+    case "person":
+      return ["list", "filled"];
+    default:
+      return ["filled"];
+  }
+}
 export const hasOptions = (f: { type: FieldType }): boolean => f.type === "choice" || f.type === "choices";
 /** A value as a list, however many it can hold. */
 export const each = (v: CellValue | undefined): string[] => (v === undefined ? [] : Array.isArray(v) ? v : [String(v)]);
@@ -56,6 +105,9 @@ export const OPS_FOR: Record<FieldType, Op[]> = {
   link: ["filled", "empty"],
   files: ["filled", "empty"],
   rows: ["filled", "empty"],
+  // These go by what they give.
+  total: [],
+  formula: [],
 };
 export const opLabel = (type: FieldType, op: Op): string => (type === "checkbox" ? (op === "filled" ? "is ticked" : "isn't ticked") : OPS[op]);
 export const needsValue = (op: Op): boolean => op !== "empty" && op !== "filled";
@@ -82,7 +134,11 @@ export interface ViewConfig {
 export const PLAIN_VIEW: ViewConfig = { layout: "table", filters: [] };
 
 export const isDay = (v: string): boolean => /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(`${v}T00:00:00Z`)) && new Date(`${v}T00:00:00Z`).toISOString().slice(0, 10) === v;
-const typeOf = (fields: TableField[], id: string): FieldType | undefined => (id === NAME ? "text" : fields.find((f) => f.id === id)?.type);
+const typeOf = (fields: TableField[], id: string): FieldType | undefined => {
+  if (id === NAME) return "text";
+  const f = fields.find((x) => x.id === id);
+  return f && !f.broken ? kindOf(f) : undefined;
+};
 export const canGroup = (f: TableField | undefined): boolean => f?.type === "choice" || f?.type === "person";
 
 export const isDated = (l: Layout): boolean => l === "calendar" || l === "timeline";
@@ -186,9 +242,10 @@ export function sorted<T extends Named>(rows: T[], fields: TableField[], sort: V
 }
 
 /** A value as words, for lists, history and search. */
-export function display(v: CellValue | undefined, field: Pick<TableField, "type" | "options">, words: Pick<Words, "person" | "link">): string {
+export function display(v: CellValue | undefined, field: Pick<TableField, "type" | "options" | "result" | "total">, words: Pick<Words, "person" | "link">): string {
   if (v === undefined) return "";
-  switch (field.type) {
+  if (field.total?.how === "percent") return `${v as number}%`;
+  switch (kindOf(field)) {
     case "choice":
       return field.options?.find((o) => o.id === v)?.name ?? "";
     case "choices":
@@ -287,6 +344,9 @@ export function fromText(text: string, type: FieldType, r: Reader): CellValue | 
       // Two people with one name: guessing would be worse than asking.
       return found.length === 1 ? found[0]!.id : undefined;
     }
+    case "total":
+    case "formula":
+      return undefined;
     case "files":
     case "rows": {
       const kind = type === "files" ? "file" : "row";

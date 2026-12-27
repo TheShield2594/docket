@@ -345,7 +345,7 @@ What's shared is what's really the same: reading and writing CSV (`@platform/cor
 including the escaping of formulas. A response can be linked from a row.
 
 - **Fields:** text, number, date, one choice, several choices, person, checkbox, a link to anything,
-  files, and rows of a database.
+  files, rows of a database, totals of linked rows and formulas.
   Every row also has a name, which is what mentions and search show.
 - **Changing a field's type loses nothing.** Each value is turned into text and read
   back as the new type. If that doesn't give exactly the same thing, the person is
@@ -358,7 +358,18 @@ including the escaping of formulas. A response can be linked from a row.
   a database for good.
 - **Files** in a field are uploaded to shared Files, so everyone can see them. A private file added
   some other way only shows to people who may see it.
-- Files and rows can't become another kind of field, or the other way round. In CSV files both are lists with
+- **Totals and formulas** are worked out each time a row is read and never stored, so they can't be out of date. They
+  can be filtered, sorted, exported and shown in every view, but search doesn't look through them, and importing a
+  CSV file skips their columns.
+- **A total** goes through the rows linked to a row: how many there are, or one of their fields added up, averaged,
+  its earliest or latest date, the percent ticked, or all of it as text. It can use a formula of theirs, but not one that
+  uses linked rows itself, so databases can't go round in a circle.
+- **A formula** reads fields of its own row, by name in square brackets. It's stored with their IDs, so renaming one changes
+  nothing. Kinds are checked when it's saved. If something it uses is deleted or becomes another kind, its cells say
+  it can't be worked out and the field says why. The language (`formula.ts`) is our own and small: it can only read and
+  calculate, has no loops, and runs no JavaScript. "Today" is the day where the person looking is. On a contact's page
+  and for the assistant it's the day in UTC.
+- Files, rows, totals and formulas can't become another kind of field, or the other way round. In CSV files both are lists with
   IDs; rows can also be given by name, if only one has it.
 - A choice in use can't be removed until the rows using it are changed.
 - **A link shows its title only to people who may see what it points at**, in the
@@ -373,7 +384,7 @@ including the escaping of formulas. A response can be linked from a row.
   Columns match fields by name; new ones become text fields.
 - Limits: 5,000 rows, 50 fields, 200 choices and 50 views. Rows are filtered and
   sorted in the app, not by PostgreSQL, which is quick enough at that size.
-- No totals from linked rows, no formulas and no automation.
+- No automation.
 
 ## Contacts and companies
 

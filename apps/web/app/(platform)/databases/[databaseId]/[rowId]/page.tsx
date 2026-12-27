@@ -5,6 +5,7 @@ import Link from "@/components/link";
 import { Mute } from "@/components/mute";
 import { Discussion, Linked } from "@/components/record";
 import { Seen } from "@/components/shell";
+import { dayOf } from "@/lib/dates";
 import { orNotFound, requireSession } from "@/lib/guard";
 import { auth, team } from "@/lib/platform";
 import { timeZone } from "@/lib/time";
@@ -22,7 +23,8 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 export default async function RowPage({ params }: Props) {
   const session = await requireSession();
   const { databaseId: id, rowId } = await params;
-  const [{ database, row, title, history, linked, refs }, tz] = await Promise.all([orNotFound(team().databases.row(session, id, rowId)), timeZone()]);
+  const tz = await timeZone();
+  const { database, row, title, history, linked, refs } = await orNotFound(team().databases.row(session, id, rowId, dayOf(new Date(), tz)));
   const members = auth().listWorkspaceMembers(session.workspaceId);
   const role = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role;
   const canEdit = role !== "viewer";

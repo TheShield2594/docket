@@ -1,5 +1,5 @@
 import type { EntityRef } from "@platform/team/model";
-import { display, each, GONE, isPointing, type CellValue, type TableField } from "@platform/team/table";
+import { display, each, GONE, isComputed, isPointing, kindOf, type CellValue, type TableField } from "@platform/team/table";
 import Link from "@/components/link";
 import { RichLine } from "@/components/rich";
 import { dayLabel } from "@/lib/dates";
@@ -10,6 +10,7 @@ export const FEW = 10;
 
 /** A value to read, not change. */
 export function Words({ field, value, refs, people, plain = false }: { field: TableField; value: CellValue | undefined; /** What it points at, where this person may see it. */ refs: Record<string, EntityRef>; people: Person[]; plain?: boolean }) {
+  if (field.broken) return plain ? null : <span className="note" title={field.broken}>Can&apos;t be worked out</span>;
   if (value === undefined) return null;
   if (isPointing(field) && !plain) {
     const all = each(value);
@@ -30,7 +31,7 @@ export function Words({ field, value, refs, people, plain = false }: { field: Ta
         ))}
       </span>
     );
-  if (field.type === "date") return <time dateTime={String(value)}>{dayLabel(String(value))} {String(value).slice(0, 4)}</time>;
-  if (field.type === "text" && !plain) return <RichLine text={String(value)} />;
+  if (kindOf(field) === "date") return <time dateTime={String(value)}>{dayLabel(String(value))} {String(value).slice(0, 4)}</time>;
+  if (kindOf(field) === "text" && !isComputed(field.type) && !plain) return <RichLine text={String(value)} />;
   return <>{display(value, field, { person: (id) => people.find((p) => p.id === id)?.name ?? "Former member", link: (p) => refs[p]?.title })}</>;
 }

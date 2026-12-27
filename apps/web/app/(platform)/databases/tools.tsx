@@ -1,8 +1,9 @@
 "use client";
 
-import { FIELD_TYPE_LABEL, FIELD_TYPES, hasOptions, isFixed, NAME, needsValue, opLabel, OPS_FOR, type FieldType, type Filter, type Op, type TableField, type ViewConfig } from "@platform/team/table";
+import { FUNCTIONS, toNames } from "@platform/team/formula";
+import { FIELD_TYPE_LABEL, FIELD_TYPES, hasOptions, isComputed, isFixed, kindOf, NAME, needsValue, opLabel, OPS_FOR, TOTALS, totalsFor, type FieldType, type Filter, type Op, type TableField, type ViewConfig } from "@platform/team/table";
 import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
 import { flushSync } from "react-dom";
 import { ActionButton, ActionForm } from "@/components/forms";
 import Link from "@/components/link";
@@ -10,7 +11,10 @@ import { viewQuery } from "@/lib/view";
 import { addField, changeType, deleteField, moveField, updateField } from "./actions";
 import type { Person } from "./cell";
 
-const typeOf = (fields: TableField[], id: string): FieldType => fields.find((f) => f.id === id)?.type ?? "text";
+const typeOf = (fields: TableField[], id: string): FieldType => {
+  const f = fields.find((x) => x.id === id);
+  return f ? kindOf(f) : "text";
+};
 
 /** The filters in use, each with a way to take it off, and one more to add. */
 export function Filters({ databaseId, fields, config, viewId, people }: { databaseId: string; fields: TableField[]; config: ViewConfig; viewId: string | null; people: Person[] }) {
@@ -59,7 +63,7 @@ export function Filters({ databaseId, fields, config, viewId, people }: { databa
         >
           <select aria-label="Field" value={field} onChange={(e) => pick(e.target.value)}>
             <option value={NAME}>Name</option>
-            {fields.map((f) => (
+            {fields.filter((f) => !f.broken).map((f) => (
               <option key={f.id} value={f.id}>
                 {f.name}
               </option>
@@ -134,7 +138,109 @@ const typeOptions = (types: readonly FieldType[]) =>
     </option>
   ));
 
-export function NewField({ databaseId, databases }: { databaseId: string; databases: { id: string; name: string }[] }) {
+/** For each database this one's rows are linked to, its fields that can be totalled. */
+type Targets = Record<string, TableField[]>;
+
+function FormulaInput({ fields, field }: { fields: TableField[]; /** The one being changed. */ field?: TableField | undefined }) {
+  const box = useRef<HTMLTextAreaElement>(null);
+  const formula = field?.formula;
+  return (
+    <>
+      <label>
+        Formula
+        <textarea ref={box} name="formula" rows={3} required maxLength={1000} defaultValue={formula === undefined ? "" : toNames(formula, fields)} spellCheck={false} className="formula" placeholder={'if([Price] > 100, "Ask first", "Fine")'} />
+      </label>
+      <p className="inline" role="group" aria-label="Put a field in the formula">
+        {[{ id: NAME, name: "Name" }, ...fields.filter((f) => f.id !== field?.id && !f.broken)].map((f) => (
+          <button
+            key={f.id}
+            type="button"
+            className="quiet"
+            onClick={() => {
+              const at = box.current!;
+              at.setRangeText(toNames(`[${f.id}]`, fields), at.selectionStart, at.selectionEnd, "end");
+              at.focus();
+            }}
+          >
+            {f.name}
+          </button>
+        ))}
+      </p>
+      <details className="edit">
+        <summary>What a formula can do</summary>
+        <p className="note">
+          Field names go in [square brackets] and text in &quot;quotes&quot;. Use + - * / to calculate, &amp; to join text, and = &lt;&gt; &lt; &gt; &lt;= &gt;= to compare. A date plus a number is that many days later. Anything worked out from an empty field is empty.
+        </p>
+        <dl className="formula__help">
+          {Object.values(FUNCTIONS).map((f) => (
+            <div key={f.use}>
+              <dt>
+                <code>{f.use}</code>
+              </dt>
+              <dd>{f.does}</dd>
+            </div>
+          ))}
+        </dl>
+      </details>
+    </>
+  );
+}
+
+function TotalInputs({ fields, targets, total }: { fields: TableField[]; targets: Targets; total?: TableField["total"] }) {
+  const linked = fields.filter((f) => f.relation && targets[f.relation.database]);
+  const [via, setVia] = useState(linked.find((f) => f.id === total?.via)?.id ?? linked[0]?.id ?? "");
+  const there = targets[linked.find((f) => f.id === via)?.relation?.database ?? ""] ?? [];
+  const [of, setOf] = useState(total?.of ?? "");
+  const source: Pick<TableField, "type"> | undefined = of === NAME ? { type: "text" } : there.find((f) => f.id === of);
+  if (!linked.length) return <p className="note">There&apos;s nothing to total yet. Add a field for rows of a database first.</p>;
+  return (
+    <div className="fields__row">
+      <label>
+        Linked rows
+        <select
+          name="via"
+          value={via}
+          onChange={(e) => {
+            setVia(e.target.value);
+            setOf("");
+          }}
+        >
+          {linked.map((f) => (
+            <option key={f.id} value={f.id}>
+              {f.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        What to total
+        <select name="of" value={source ? of : ""} onChange={(e) => setOf(e.target.value)}>
+          <option value="">{TOTALS.count}</option>
+          <option value={NAME}>Name</option>
+          {there.map((f) => (
+            <option key={f.id} value={f.id}>
+              {f.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      {source && (
+        <label>
+          How
+          <select name="how" key={of} defaultValue={total?.of === of ? total.how : undefined}>
+            {totalsFor(source).map((h) => (
+              <option key={h} value={h}>
+                {TOTALS[h]}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+    </div>
+  );
+}
+
+export function NewField({ databaseId, databases, fields, targets }: { databaseId: string; databases: { id: string; name: string }[]; fields: TableField[]; targets: Targets }) {
   const [type, setType] = useState<string>("text");
   return (
     <ActionForm
@@ -188,12 +294,14 @@ export function NewField({ databaseId, databases }: { databaseId: string; databa
           <p className="note">That database gets a field too, which shows the same links from its side.</p>
         </div>
       )}
+      {type === "formula" && <FormulaInput fields={fields} />}
+      {type === "total" && <TotalInputs fields={fields} targets={targets} />}
       <button>Add field</button>
     </ActionForm>
   );
 }
 
-export function EditField({ databaseId, field, pairedWith, filled, first, last }: { databaseId: string; field: TableField; /** The name of the database its rows are in. */ pairedWith?: string | undefined; filled: number; first: boolean; last: boolean }) {
+export function EditField({ databaseId, field, fields, targets, pairedWith, filled, first, last }: { databaseId: string; field: TableField; fields: TableField[]; targets: Targets; /** The name of the database its rows are in. */ pairedWith?: string | undefined; filled: number; first: boolean; last: boolean }) {
   const rows = filled === 1 ? "1 row" : `${filled} rows`;
   return (
     <details className="edit">
@@ -225,8 +333,11 @@ export function EditField({ databaseId, field, pairedWith, filled, first, last }
               </label>
             </>
           )}
+          {field.type === "formula" && <FormulaInput fields={fields} field={field} />}
+          {field.type === "total" && <TotalInputs fields={fields} targets={targets} total={field.total} />}
           <button>Save</button>
         </ActionForm>
+        {field.broken && <p className="form-error">It can&apos;t be worked out. {field.broken}</p>}
         {!isFixed(field.type) && <ChangeType databaseId={databaseId} field={field} />}
         {field.relation && (
           <p className="note">
@@ -236,7 +347,7 @@ export function EditField({ databaseId, field, pairedWith, filled, first, last }
         <p className="inline">
           {!first && <ActionButton action={moveField.bind(null, databaseId, field.id, -1)}>Move left</ActionButton>}
           {!last && <ActionButton action={moveField.bind(null, databaseId, field.id, 1)}>Move right</ActionButton>}
-          <ActionButton action={deleteField.bind(null, databaseId, field.id)} className="quiet danger" confirm={field.relation ? `Delete “${field.name}”, its other half in ${pairedWith ? `“${pairedWith}”` : "the other database"}, and every link between their rows? The rows stay. This can't be undone.` : filled ? `Delete “${field.name}” and what's in it, in ${rows}? This can't be undone.` : `Delete “${field.name}”? It's empty.`}>
+          <ActionButton action={deleteField.bind(null, databaseId, field.id)} className="quiet danger" confirm={field.relation ? `Delete “${field.name}”, its other half in ${pairedWith ? `“${pairedWith}”` : "the other database"}, and every link between their rows? The rows stay. This can't be undone.` : isComputed(field.type) ? `Delete “${field.name}”? What it's worked out from stays.` : filled ? `Delete “${field.name}” and what's in it, in ${rows}? This can't be undone.` : `Delete “${field.name}”? It's empty.`}>
             Delete field
           </ActionButton>
         </p>
