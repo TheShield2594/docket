@@ -1,14 +1,25 @@
 import type { EntityRef } from "@platform/team/model";
-import { display, each, type CellValue, type TableField } from "@platform/team/table";
+import { display, each, GONE, isPointing, type CellValue, type TableField } from "@platform/team/table";
 import Link from "@/components/link";
 import { RichLine } from "@/components/rich";
 import { dayLabel } from "@/lib/dates";
 import type { Person } from "./cell";
 
+/** How many of a long list a cell shows. */
+export const FEW = 10;
+
 /** A value to read, not change. */
-export function Words({ field, value, target, people, plain = false }: { field: TableField; value: CellValue | undefined; target?: EntityRef | undefined; people: Person[]; plain?: boolean }) {
+export function Words({ field, value, refs, people, plain = false }: { field: TableField; value: CellValue | undefined; /** What it points at, where this person may see it. */ refs: Record<string, EntityRef>; people: Person[]; plain?: boolean }) {
   if (value === undefined) return null;
-  if (field.type === "link" && target && !plain) return <Link href={target.href}>{target.title}</Link>;
+  if (isPointing(field) && !plain) {
+    const all = each(value);
+    return (
+      <span className="points">
+        {all.slice(0, FEW).map((p) => (refs[p] ? <Link key={p} href={refs[p].href}>{refs[p].title}</Link> : <span key={p} className="note">{GONE}</span>))}
+        {all.length > FEW && <span className="note">and {all.length - FEW} more</span>}
+      </span>
+    );
+  }
   if (field.type === "choices" && !plain)
     return (
       <span className="picks">
@@ -21,5 +32,5 @@ export function Words({ field, value, target, people, plain = false }: { field: 
     );
   if (field.type === "date") return <time dateTime={String(value)}>{dayLabel(String(value))} {String(value).slice(0, 4)}</time>;
   if (field.type === "text" && !plain) return <RichLine text={String(value)} />;
-  return <>{display(value, field, { person: (id) => people.find((p) => p.id === id)?.name ?? "Former member", link: () => target?.title })}</>;
+  return <>{display(value, field, { person: (id) => people.find((p) => p.id === id)?.name ?? "Former member", link: (p) => refs[p]?.title })}</>;
 }

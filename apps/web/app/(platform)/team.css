@@ -436,7 +436,7 @@ details[open] > summary > .mails__peek { visibility: hidden; }
 .grid :is(td, .grid__name) > :is(input:not([type="checkbox"]), select, textarea) { display: block; width: 100%; min-height: 40px; padding: 8px 10px; border-color: transparent; background: none; color: var(--text); font-family: inherit; font-size: 14px; }
 .grid select option { background: var(--raise); }
 .grid :is(td, .grid__name) > :is(input, select, textarea):hover { border-color: var(--line); }
-.grid :is(.is-text, .is-choices) { min-width: 200px; }
+.grid :is(.is-text, .is-choices, .is-files, .is-rows) { min-width: 200px; }
 .grid .is-number, .is-number input { text-align: right; }
 .grid td > :is(span:not(.cell__link, .cell__pick), time) { padding: 0 10px; }
 .grid td > input[type="checkbox"] { margin: 0 12px; }
@@ -445,6 +445,14 @@ details[open] > summary > .mails__peek { visibility: hidden; }
 .cell__link { display: flex; align-items: center; justify-content: space-between; gap: 4px; padding: 0 0 0 10px; }
 .cell__link > button:only-child { margin-left: -10px; }
 .cell__link > a { overflow-wrap: anywhere; }
+.cell__points { display: flex; flex-wrap: wrap; align-items: center; gap: 0 10px; }
+.cell__point { display: inline-flex; align-items: center; max-width: 100%; }
+.cell__point > a, .points > a { overflow-wrap: anywhere; }
+.cell__points.is-long { gap: 0 16px; }
+.cell__points:not(.is-long) > .cell__add { margin-left: -10px; }
+.cell__points:not(.is-long) > .cell__point + .cell__add { margin-left: 0; }
+.cell__points .cell__pick { flex: 1 1 100%; }
+.points { display: flex; flex-wrap: wrap; gap: 2px 10px; }
 .cell__pick { position: relative; display: block; min-width: 260px; }
 .cell__pick input { width: 100%; }
 .picks { display: flex; flex-wrap: wrap; gap: 4px; }

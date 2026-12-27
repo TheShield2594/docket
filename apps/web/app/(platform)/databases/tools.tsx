@@ -1,6 +1,6 @@
 "use client";
 
-import { FIELD_TYPE_LABEL, FIELD_TYPES, hasOptions, NAME, needsValue, opLabel, OPS_FOR, type FieldType, type Filter, type Op, type TableField, type ViewConfig } from "@platform/team/table";
+import { FIELD_TYPE_LABEL, FIELD_TYPES, hasOptions, isFixed, NAME, needsValue, opLabel, OPS_FOR, type FieldType, type Filter, type Op, type TableField, type ViewConfig } from "@platform/team/table";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { flushSync } from "react-dom";
@@ -127,13 +127,14 @@ export function Dates({ databaseId, fields, config, viewId, at }: { databaseId: 
   );
 }
 
-const typeOptions = FIELD_TYPES.map((t) => (
-  <option key={t} value={t}>
-    {FIELD_TYPE_LABEL[t]}
-  </option>
-));
+const typeOptions = (types: readonly FieldType[]) =>
+  types.map((t) => (
+    <option key={t} value={t}>
+      {FIELD_TYPE_LABEL[t]}
+    </option>
+  ));
 
-export function NewField({ databaseId }: { databaseId: string }) {
+export function NewField({ databaseId, databases }: { databaseId: string; databases: { id: string; name: string }[] }) {
   const [type, setType] = useState<string>("text");
   return (
     <ActionForm
@@ -155,7 +156,7 @@ export function NewField({ databaseId }: { databaseId: string }) {
         <label>
           Kind
           <select name="type" value={type} onChange={(e) => setType(e.target.value)}>
-            {typeOptions}
+            {typeOptions(FIELD_TYPES)}
           </select>
         </label>
       </div>
@@ -165,12 +166,34 @@ export function NewField({ databaseId }: { databaseId: string }) {
           <textarea name="options" rows={4} />
         </label>
       )}
+      {type === "rows" && (
+        <div className="fields__row">
+          <label>
+            Rows of
+            <select name="database" required defaultValue="">
+              <option value="" disabled>
+                Choose a database
+              </option>
+              {databases.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.id === databaseId ? `${d.name} (this one)` : d.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Name of the field there (optional)
+            <input name="pairName" maxLength={80} autoComplete="off" />
+          </label>
+          <p className="note">That database gets a field too, which shows the same links from its side.</p>
+        </div>
+      )}
       <button>Add field</button>
     </ActionForm>
   );
 }
 
-export function EditField({ databaseId, field, filled, first, last }: { databaseId: string; field: TableField; filled: number; first: boolean; last: boolean }) {
+export function EditField({ databaseId, field, pairedWith, filled, first, last }: { databaseId: string; field: TableField; /** The name of the database its rows are in. */ pairedWith?: string | undefined; filled: number; first: boolean; last: boolean }) {
   const rows = filled === 1 ? "1 row" : `${filled} rows`;
   return (
     <details className="edit">
@@ -204,11 +227,16 @@ export function EditField({ databaseId, field, filled, first, last }: { database
           )}
           <button>Save</button>
         </ActionForm>
-        <ChangeType databaseId={databaseId} field={field} />
+        {!isFixed(field.type) && <ChangeType databaseId={databaseId} field={field} />}
+        {field.relation && (
+          <p className="note">
+            Linked with a field in <Link href={`/databases/${field.relation.database}`}>{pairedWith ?? "a database in the trash"}</Link>. Deleting one deletes both.
+          </p>
+        )}
         <p className="inline">
           {!first && <ActionButton action={moveField.bind(null, databaseId, field.id, -1)}>Move left</ActionButton>}
           {!last && <ActionButton action={moveField.bind(null, databaseId, field.id, 1)}>Move right</ActionButton>}
-          <ActionButton action={deleteField.bind(null, databaseId, field.id)} className="quiet danger" confirm={filled ? `Delete “${field.name}” and what's in it, in ${rows}? This can't be undone.` : `Delete “${field.name}”? It's empty.`}>
+          <ActionButton action={deleteField.bind(null, databaseId, field.id)} className="quiet danger" confirm={field.relation ? `Delete “${field.name}”, its other half in ${pairedWith ? `“${pairedWith}”` : "the other database"}, and every link between their rows? The rows stay. This can't be undone.` : filled ? `Delete “${field.name}” and what's in it, in ${rows}? This can't be undone.` : `Delete “${field.name}”? It's empty.`}>
             Delete field
           </ActionButton>
         </p>
@@ -248,7 +276,7 @@ function ChangeType({ databaseId, field }: { databaseId: string; field: TableFie
             setState({});
           }}
         >
-          {typeOptions}
+          {typeOptions(FIELD_TYPES.filter((t) => !isFixed(t)))}
         </select>
       </label>
       <button disabled={pending || to === field.type}>{state.ask ? "Change it and keep the old values" : "Change kind"}</button>

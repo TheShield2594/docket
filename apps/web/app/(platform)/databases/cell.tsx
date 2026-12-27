@@ -6,7 +6,10 @@ import { useEffect, useId, useRef, useState, useTransition, type KeyboardEvent }
 import { reach } from "@/components/forms";
 import Link from "@/components/link";
 import { searchAll, toRaw, toVisible } from "@/components/mention-input";
-import { setCell } from "./actions";
+import { PickFiles } from "@/components/upload";
+import { sendFile, uploadUrl } from "@/lib/send-file";
+import { point, setCell } from "./actions";
+import { FEW } from "./words";
 
 export interface Person {
   id: string;
@@ -17,8 +20,8 @@ interface Props {
   rowId: string;
   field: TableField;
   value: CellValue | undefined;
-  /** What a link points at, if this person may see it. */
-  target?: EntityRef | undefined;
+  /** What it points at, where this person may see it. */
+  refs: Record<string, EntityRef>;
   people: Person[];
   /** For screen readers: the field and the row. */
   label: string;
@@ -28,7 +31,7 @@ interface Props {
 }
 
 /** One value that saves itself when it changes. */
-export function Cell({ databaseId, rowId, field, value, target, people, label, long = false, onError }: Props) {
+export function Cell({ databaseId, rowId, field, value, refs, people, label, long = false, onError }: Props) {
   const [, start] = useTransition();
   const [bad, setBad] = useState(false);
   const save = (v: CellValue | null) =>
@@ -53,7 +56,10 @@ export function Cell({ databaseId, rowId, field, value, target, people, label, l
     case "choices":
       return <Several {...same} value={each(value).join(",")} options={field.options ?? []} save={(v) => save(v ? v.split(",") : null)} />;
     case "link":
-      return <LinkTo label={label} value={value as string | undefined} target={target} save={save} />;
+      return <LinkTo label={label} value={value as string | undefined} target={refs[String(value)]} save={save} />;
+    case "files":
+    case "rows":
+      return <Pointers label={label} field={field} databaseId={databaseId} rowId={rowId} value={each(value)} refs={refs} long={long} onError={onError} />;
     default:
       return <Typed {...same} type={field.type} value={value === undefined ? "" : String(value)} long={long} save={(v) => save(v || null)} />;
   }
@@ -278,17 +284,95 @@ function LinkTo({ label, value, target, save }: { label: string; value: string |
   );
 }
 
-function LinkPicker({ label, onDone }: { label: string; onDone(e: EntityRef | null, back: boolean): void }) {
+/** Files, or rows of another database. Each is added and taken out on its own, so two people can do it at once. */
+function Pointers({ label, field, databaseId, rowId, value, refs, long, onError }: { label: string; field: TableField; databaseId: string; rowId: string; value: string[]; refs: Record<string, EntityRef>; long: boolean; onError(message: string | undefined): void }) {
+  const [picking, setPicking] = useState(false);
+  const [all, setAll] = useState(false);
+  const [pending, start] = useTransition();
+  const box = useRef<HTMLSpanElement>(null);
+  const refocus = useRef(false);
+  useEffect(() => {
+    if (!refocus.current || pending || picking) return;
+    refocus.current = false;
+    box.current?.querySelector<HTMLElement>(".cell__add")?.focus();
+  });
+  const set = (to: string, on: boolean) =>
+    start(async () => {
+      onError((await reach(() => point(databaseId, rowId, field.id, to, on)))?.error);
+    });
+  const some = all ? value : value.slice(0, FEW);
+  const { relation } = field;
+  return (
+    <span ref={box} className={long ? "cell__points is-long" : "cell__points"} aria-busy={pending || undefined}>
+      {some.map((p) => (
+        <span key={p} className="cell__point">
+          {refs[p] ? <Link href={refs[p].href}>{refs[p].title}</Link> : <span className="note">{GONE}</span>}
+          <button
+            type="button"
+            className="quiet"
+            disabled={pending}
+            aria-label={`Take out ${refs[p]?.title ?? "this one"}: ${label}`}
+            onClick={() => {
+              refocus.current = true;
+              set(p, false);
+            }}
+          >
+            ×
+          </button>
+        </span>
+      ))}
+      {value.length > some.length && (
+        <button type="button" className="quiet" onClick={() => setAll(true)}>
+          {value.length - some.length} more
+        </button>
+      )}
+      {field.type === "files" ? (
+        <PickFiles
+          multiple
+          className="quiet cell__add"
+          onFile={async (f) => {
+            const file = await sendFile(uploadUrl(f.name, { home: "shared" }), f);
+            const error = (await reach(() => point(databaseId, rowId, field.id, `file:${file.id}`, true)))?.error;
+            if (error) throw new Error(error);
+          }}
+        >
+          Add files…
+        </PickFiles>
+      ) : picking && relation ? (
+        <LinkPicker
+          label={label}
+          find={async (q, signal) => {
+            const res = await fetch(`/api/databases/${relation.database}/rows?q=${encodeURIComponent(q)}`, { signal });
+            return res.ok ? ((await res.json()) as EntityRef[]).filter((e) => !value.includes(`row:${e.id}`)) : [];
+          }}
+          onDone={(e, back) => {
+            refocus.current = back;
+            setPicking(false);
+            if (e) set(`row:${e.id}`, true);
+          }}
+        />
+      ) : (
+        <button type="button" className="quiet cell__add" disabled={pending} aria-label={`Add… ${label}`} onClick={() => setPicking(true)}>
+          Add…
+        </button>
+      )}
+    </span>
+  );
+}
+
+function LinkPicker({ label, onDone, find = searchAll }: { label: string; find?: (q: string, signal: AbortSignal) => Promise<EntityRef[]>; onDone(e: EntityRef | null, back: boolean): void }) {
   const id = useId();
   const [q, setQ] = useState("");
   const [found, setFound] = useState<EntityRef[]>([]);
   const [active, setActive] = useState(0);
   const input = useRef<HTMLInputElement>(null);
+  const look = useRef(find);
+  useEffect(() => void (look.current = find));
   useEffect(() => input.current?.focus(), []);
   useEffect(() => {
     const stop = new AbortController();
     const t = setTimeout(() => {
-      searchAll(q, stop.signal).then(
+      look.current(q, stop.signal).then(
         (r) => {
           setFound(r.slice(0, 8));
           setActive(0);

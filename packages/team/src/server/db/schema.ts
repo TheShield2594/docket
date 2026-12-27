@@ -7,7 +7,7 @@
  */
 import { PROVIDERS, type Provider } from "@platform/llm/model";
 import { sql, type SQL } from "drizzle-orm";
-import { bigint, boolean, check, customType, date, foreignKey, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, type AnyPgColumn } from "drizzle-orm/pg-core";
+import { bigint, bigserial, boolean, check, customType, date, foreignKey, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, type AnyPgColumn } from "drizzle-orm/pg-core";
 import type { PullChecks, PullState } from "../../model";
 import type { BookingMode, BookingQuestion, SpecialHours, WeekHours } from "../../booking";
 import { DEFAULT_REMINDER, type CalendarColour } from "../../calendar";
@@ -1034,6 +1034,21 @@ export const tableRows = pgTable(
     ...trash,
   },
   (t) => [uniqueIndex("team_rows_number_key").on(t.databaseId, t.number), searchable("team_rows_search", t.search), index("team_rows_deleted_idx").on(t.deletedAt).where(sql`${t.deletedAt} IS NOT NULL`)],
+);
+
+/** Two rows linked through a pair of fields, one in each database. Kept once, and read from both sides. */
+export const rowLinks = pgTable(
+  "team_row_links",
+  {
+    /** The pair of fields. */
+    relation: text("relation").notNull(),
+    /** The row on the side where the pair was made. */
+    a: text("a").notNull().references(() => tableRows.id, { onDelete: "cascade" }),
+    b: text("b").notNull().references(() => tableRows.id, { onDelete: "cascade" }),
+    /** The order they were linked in. */
+    number: bigserial("number", { mode: "number" }),
+  },
+  (t) => [primaryKey({ columns: [t.relation, t.a, t.b] }), index("team_row_links_a_idx").on(t.a), index("team_row_links_b_idx").on(t.b)],
 );
 
 /** A saved way of looking at a database, shared with everyone. */

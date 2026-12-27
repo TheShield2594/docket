@@ -341,12 +341,22 @@ forms**, and doesn't reuse their field definitions or validation:
 What's shared is what's really the same: reading and writing CSV (`@platform/core`),
 including the escaping of formulas. A response can be linked from a row.
 
-- **Fields:** text, number, date, one choice, several choices, person, checkbox and a link to anything.
+- **Fields:** text, number, date, one choice, several choices, person, checkbox, a link to anything,
+  files, and rows of a database.
   Every row also has a name, which is what mentions and search show.
 - **Changing a field's type loses nothing.** Each value is turned into text and read
   back as the new type. If that doesn't give exactly the same thing, the person is
   told how many won't, and what they were is kept in a new text field beside it. If
   the values change before they agree, they're asked again.
+- **Rows of a database** are fields that come in pairs, one in each database (or both in the same
+  one). They show the same links from either side: linking a project to a job shows the project on the job.
+  A link is kept once, in `team_row_links`, and read from both sides, so the two can't disagree. A row in the
+  trash isn't shown as linked, and is again once it's back. Deleting either field deletes both, and so does deleting
+  a database for good.
+- **Files** in a field are uploaded to shared Files, so everyone can see them. A private file added
+  some other way only shows to people who may see it.
+- Files and rows can't become another kind of field, or the other way round. In CSV files both are lists with
+  IDs; rows can also be given by name, if only one has it.
 - A choice in use can't be removed until the rows using it are changed.
 - **A link shows its title only to people who may see what it points at**, in the
   table, in exports and in a row's history.
@@ -360,7 +370,7 @@ including the escaping of formulas. A response can be linked from a row.
   Columns match fields by name; new ones become text fields.
 - Limits: 5,000 rows, 50 fields, 200 choices and 50 views. Rows are filtered and
   sorted in the app, not by PostgreSQL, which is quick enough at that size.
-- No formulas and no automation.
+- No totals from linked rows, no formulas and no automation.
 
 ## Contacts and companies
 

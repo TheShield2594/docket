@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { mentionToken } from "../src/text/index";
-import { FIELD_TYPES, NAME, type CellValue, type FieldType, type TableField, type ViewConfig } from "../src/table";
+import { FIELD_TYPES, isFixed, NAME, type CellValue, type FieldType, type TableField, type ViewConfig } from "../src/table";
 import { setup, type Setup } from "./helpers";
 
 const h = (await setup()) as Setup;
@@ -22,7 +22,7 @@ describe.skipIf(!h)("databases", () => {
 
   it("makes a table with every kind of field", async () => {
     id = (await dbs.create(maria, "Suppliers")).id;
-    for (const type of FIELD_TYPES) f[type] = await dbs.addField(maria, id, { name: `The ${type}`, type, options: ["Big", "Small"] });
+    for (const type of FIELD_TYPES.filter((t) => t !== "rows")) f[type] = await dbs.addField(maria, id, { name: `The ${type}`, type, options: ["Big", "Small"] });
     task = (await team.tasks.create(maria, { title: "Call them" })).id;
     const [big, small] = f.choice.options!;
     const row = (name: string, x: Partial<Record<FieldType, CellValue>>) => dbs.addRow(maria, id, { name, data: Object.fromEntries(Object.entries(x).map(([k, v]) => [f[k as FieldType].id, v])) });
@@ -98,11 +98,12 @@ describe.skipIf(!h)("databases", () => {
 
   it("never loses a value when a field changes type, whatever it was and becomes", async () => {
     const values: Partial<Record<FieldType, string[]>> = { text: ["10", "1.50", "007", "2027-01-02", "2027-1-2", "Yes", "no", "Big", " spaced", "James Reyes", "x".repeat(200), "=1+1", mentionToken({ label: "James Reyes", kind: "user", id: james.user.id }), "1e400"] };
-    for (const from of FIELD_TYPES)
-      for (const to of FIELD_TYPES.filter((t) => t !== from)) {
+    const kinds = FIELD_TYPES.filter((t) => !isFixed(t));
+    for (const from of kinds)
+      for (const to of kinds.filter((t) => t !== from)) {
         const d = (await dbs.create(maria, `${from} to ${to}`)).id;
         const field = await dbs.addField(maria, d, { name: "V", type: from, options: ["Big", "2027-01-02", "10", "Leeds, UK", '5" pipe'] });
-        const cells: CellValue[] = { text: values.text!, number: [0, -1.5, 1e21, 1], date: ["2027-01-02"], choice: field.options?.map((o) => o.id) ?? [], choices: [field.options?.map((o) => o.id) ?? [], [field.options?.[3]?.id ?? ""], [field.options?.[4]?.id ?? "", field.options?.[0]?.id ?? ""]], person: [james.user.id], checkbox: [true], link: [`task:${task}`, `user:${james.user.id}`] }[from];
+        const cells: CellValue[] = { text: values.text!, number: [0, -1.5, 1e21, 1], date: ["2027-01-02"], choice: field.options?.map((o) => o.id) ?? [], choices: [field.options?.map((o) => o.id) ?? [], [field.options?.[3]?.id ?? ""], [field.options?.[4]?.id ?? "", field.options?.[0]?.id ?? ""]], person: [james.user.id], checkbox: [true], link: [`task:${task}`, `user:${james.user.id}`], files: [], rows: [] }[from];
         for (const v of cells) await dbs.addRow(maria, d, { name: "", data: { [field.id]: v } });
         const before = (await dbs.open(maria, d)).rows;
         const asked = await dbs.changeType(maria, d, field.id, to);
@@ -224,6 +225,100 @@ describe.skipIf(!h)("databases", () => {
     await dbs.removeField(maria, d, from.id);
     await dbs.removeField(maria, d, to.id);
     expect((await dbs.open(maria, d, { config })).config.layout).toBe("table");
+  });
+
+  it("links rows of two databases from both sides", async () => {
+    const [p, t] = [await dbs.create(maria, "Projects"), await dbs.create(maria, "Jobs")];
+    const jobs = await dbs.addField(maria, p.id, { name: "Jobs", type: "rows", database: t.id });
+    const pair = (await fieldsOf(t.id))[0]!;
+    expect(pair).toMatchObject({ name: "Projects", type: "rows", relation: { database: p.id, field: jobs.id, side: "b" } });
+    await expect(dbs.addField(other, p.id, { name: "x", type: "rows", database: t.id })).rejects.toThrow();
+    await expect(dbs.addField(maria, p.id, { name: "x", type: "rows", database: "dbs_nope" })).rejects.toThrow("doesn't exist");
+    await expect(dbs.addField(maria, p.id, { name: "x", type: "rows", database: t.id, pairName: "projects" })).rejects.toThrow("already a field");
+    const row = async (d: string, name: string) => (await dbs.addRow(maria, d, { name })).id;
+    const [north, south, paint, roof] = [await row(p.id, "North"), await row(p.id, "South"), await row(t.id, "Paint, white"), await row(t.id, "Roof")];
+    const link = (d: string, r: string, f: string, to: string, on = true, who = maria) => dbs.point(who, d, r, f, `row:${to}`, on);
+    await link(p.id, north, jobs.id, roof);
+    await link(t.id, paint, pair.id, north, true, james);
+    await link(p.id, north, jobs.id, roof);
+    const of = async (d: string, r: string, f: string) => ((await dbs.row(maria, d, r)).row.data[f] as string[] | undefined) ?? [];
+    expect(await of(p.id, north, jobs.id)).toEqual([`row:${roof}`, `row:${paint}`]);
+    expect(await of(t.id, roof, pair.id)).toEqual([`row:${north}`]);
+    expect((await dbs.open(lena, p.id)).refs[`row:${paint}`]?.title).toBe("Paint, white");
+    expect((await dbs.row(maria, t.id, roof)).history.some((x) => x.type === "change" && x.row.detail.to === "added “North”")).toBe(true);
+    await expect(link(p.id, north, jobs.id, south)).rejects.toThrow("doesn't exist");
+    await expect(link(p.id, north, jobs.id, roof, true, lena)).rejects.toThrow();
+    await expect(dbs.setCell(maria, p.id, north, jobs.id, [])).resolves.toBeUndefined();
+    await expect(dbs.setCell(maria, p.id, north, jobs.id, [`row:${south}`])).rejects.toThrow("has changed");
+    expect(await names(p.id, { filters: [{ field: jobs.id, op: "filled" }] })).toEqual(["North"]);
+    expect(await dbs.filled(maria, t.id)).toEqual({ [pair.id]: 2 });
+    await expect(dbs.changeType(maria, p.id, jobs.id, "text")).rejects.toThrow("Add a new field");
+    // Changing something else in the row leaves what it's linked to alone.
+    await dbs.setCell(maria, p.id, north, NAME, "North wing");
+    expect(await of(p.id, north, jobs.id)).toHaveLength(2);
+
+    // In the trash a row isn't shown as linked, and it's linked again once it's back.
+    await dbs.removeRow(maria, t.id, roof);
+    expect(await of(p.id, north, jobs.id)).toEqual([`row:${paint}`]);
+    await team.trash.putBack(maria, "row", roof);
+    expect(await of(p.id, north, jobs.id)).toEqual([`row:${roof}`, `row:${paint}`]);
+    await dbs.remove(maria, t.id);
+    expect(await of(p.id, north, jobs.id)).toEqual([]);
+    await team.trash.putBack(maria, "database", t.id);
+
+    // Files round-trip, and rows can be given by name.
+    const { csv } = await dbs.exportCsv(maria, p.id);
+    await dbs.importCsv(maria, { id: p.id, bytes: Buffer.from(csv) });
+    const copy = (await dbs.open(maria, p.id)).rows[2]!;
+    expect(copy.data[jobs.id]).toEqual([`row:${roof}`, `row:${paint}`]);
+    await dbs.importCsv(maria, { id: p.id, bytes: Buffer.from('Name,Jobs\nEast,"roof, ""Paint, white"""') });
+    expect((await dbs.open(maria, p.id)).rows.at(-1)!.data[jobs.id]).toEqual([`row:${roof}`, `row:${paint}`]);
+    await expect(dbs.importCsv(maria, { id: p.id, bytes: Buffer.from("Name,Jobs\nWest,Nope") })).rejects.toThrow("isn't a list of rows");
+
+    await link(t.id, roof, pair.id, north, false);
+    expect(await of(p.id, north, jobs.id)).toEqual([`row:${paint}`]);
+    // Both halves go together, whichever is deleted.
+    await dbs.removeField(james, t.id, pair.id);
+    expect(await fieldsOf(p.id)).toEqual([]);
+
+    // Within one database, and gone from the other when a database is deleted for good.
+    const blocks = await dbs.addField(maria, t.id, { name: "Blocks", type: "rows", database: t.id, pairName: "Blocked by" });
+    await link(t.id, paint, blocks.id, roof);
+    expect(await of(t.id, roof, blocks.relation!.field)).toEqual([`row:${paint}`]);
+    expect(await of(t.id, roof, blocks.id)).toEqual([]);
+    await dbs.addField(maria, p.id, { name: "Jobs", type: "rows", database: t.id });
+    await dbs.remove(maria, t.id);
+    await team.trash.erase(maria, "database", t.id);
+    expect(await fieldsOf(p.id)).toEqual([]);
+  });
+
+  it("lets people make and delete pairs at the same time", async () => {
+    const [x, y] = [await dbs.create(maria, "X"), await dbs.create(maria, "Y")];
+    const made = await Promise.all(Array.from({ length: 8 }, (_, i) => dbs.addField(i % 2 ? james : maria, i % 2 ? x.id : y.id, { name: `P${i}`, type: "rows", database: i % 2 ? y.id : x.id })));
+    expect(await fieldsOf(x.id)).toHaveLength(8);
+    await Promise.allSettled(made.flatMap((m, i) => [dbs.removeField(maria, i % 2 ? x.id : y.id, m.id), dbs.removeField(james, m.relation!.database, m.relation!.field)]));
+    expect([...(await fieldsOf(x.id)), ...(await fieldsOf(y.id))]).toEqual([]);
+  });
+
+  it("holds files, shown only to people who may see them", async () => {
+    const d = (await dbs.create(maria, "Contracts")).id;
+    const papers = await dbs.addField(maria, d, { name: "Papers", type: "files" });
+    const row = (await dbs.addRow(maria, d, { name: "Lease" })).id;
+    const up = async (name: string, home?: "private" | "shared") => (await team.files.upload(maria, { name, bytes: new TextEncoder().encode(name), ...(home ? { home } : {}) } as never)).file.id;
+    const [open, secret] = [await up("lease.pdf", "shared"), await up("salary.pdf", "private")];
+    await dbs.point(maria, d, row, papers.id, `file:${open}`, true);
+    await dbs.point(maria, d, row, papers.id, `file:${secret}`, true);
+    const seen = await dbs.row(james, d, row);
+    expect(seen.row.data[papers.id]).toHaveLength(2);
+    expect(Object.values(seen.refs).map((r) => r.title)).toEqual(["lease.pdf"]);
+    expect((await dbs.exportCsv(james, d)).csv).not.toContain("salary");
+    await expect(dbs.point(james, d, row, papers.id, `task:${task}`, true)).rejects.toThrow("isn't a file");
+    // Someone who can't see one of them can still change the others.
+    await dbs.point(james, d, row, papers.id, `file:${open}`, false);
+    expect((await dbs.row(maria, d, row)).row.data[papers.id]).toEqual([`file:${secret}`]);
+    expect((await dbs.row(maria, d, row)).linked.map((l) => l.kind)).toEqual(["file"]);
+    await dbs.point(maria, d, row, papers.id, `file:${secret}`, false);
+    expect((await dbs.row(maria, d, row)).row.data).toEqual({});
   });
 
   it("exports safely, and imports what it exported", async () => {

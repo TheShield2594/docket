@@ -25,7 +25,7 @@ export async function deleteDatabase(id: string) {
 }
 
 export async function addField(id: string, data: FormData) {
-  return attempt((s) => team().databases.addField(s, id, { name: text(data, "name"), type: text(data, "type"), options: lines(text(data, "options")) }));
+  return attempt((s) => team().databases.addField(s, id, { name: text(data, "name"), type: text(data, "type"), options: lines(text(data, "options")), database: text(data, "database"), pairName: text(data, "pairName") }));
 }
 export async function updateField(id: string, fieldId: string, data: FormData) {
   const options = data.getAll("option").map((name, i) => ({ id: String(data.getAll("optionId")[i]), name: String(name) }));
@@ -66,6 +66,10 @@ export async function moveDays(id: string, rowId: string, o: { dateBy: string; e
 }
 export async function setCell(id: string, rowId: string, fieldId: string, value: CellValue | null) {
   return attempt((s) => team().databases.setCell(s, id, rowId, fieldId, value));
+}
+/** Adds one file or row to a field that holds several, or takes it out. */
+export async function point(id: string, rowId: string, fieldId: string, to: string, on: boolean) {
+  return attempt((s) => team().databases.point(s, id, rowId, fieldId, to, on));
 }
 export async function commentOnRow(id: string, rowId: string, data: FormData) {
   return attempt((s) => team().databases.comment(s, id, rowId, text(data, "body")));

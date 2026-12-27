@@ -107,7 +107,7 @@ function Rows({ id, v, heading }: { id: string; v: EmbeddedView; heading: string
               </th>
               {v.fields.map((f) => (
                 <td key={f.id} className={`is-${f.type}`}>
-                  <Words field={f} value={r.data[f.id]} target={f.type === "link" ? v.refs[String(r.data[f.id])] : undefined} people={v.people} />
+                  <Words field={f} value={r.data[f.id]} refs={v.refs} people={v.people} />
                 </td>
               ))}
             </tr>
@@ -144,7 +144,7 @@ function Columns({ id, v, by }: { id: string; v: EmbeddedView; by: TableField })
                     .slice(0, 4)
                     .map((f) => (
                       <span key={f.id} title={f.name}>
-                        {f.type === "checkbox" ? f.name : <Words field={f} value={r.data[f.id]} target={v.refs[String(r.data[f.id])]} people={v.people} plain />}
+                        {f.type === "checkbox" ? f.name : <Words field={f} value={r.data[f.id]} refs={v.refs} people={v.people} plain />}
                       </span>
                     ))}
                 </p>

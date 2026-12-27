@@ -4,9 +4,9 @@
  */
 import { findMentions, mentionToken } from "./text/index";
 
-export const FIELD_TYPES = ["text", "number", "date", "choice", "choices", "person", "checkbox", "link"] as const;
+export const FIELD_TYPES = ["text", "number", "date", "choice", "choices", "person", "checkbox", "link", "files", "rows"] as const;
 export type FieldType = (typeof FIELD_TYPES)[number];
-export const FIELD_TYPE_LABEL: Record<FieldType, string> = { text: "Text", number: "Number", date: "Date", choice: "Choice", choices: "Several choices", person: "Person", checkbox: "Checkbox", link: "Link to anything" };
+export const FIELD_TYPE_LABEL: Record<FieldType, string> = { text: "Text", number: "Number", date: "Date", choice: "Choice", choices: "Several choices", person: "Person", checkbox: "Checkbox", link: "Link to anything", files: "Files", rows: "Rows of a database" };
 
 export interface FieldOption {
   id: string;
@@ -18,14 +18,22 @@ export interface TableField {
   type: FieldType;
   /** What can be chosen, for `choice` and `choices`. */
   options?: FieldOption[] | undefined;
+  /** For `rows`: where they are, and the field there that shows the same links from the other side. */
+  relation?: { id: string; side: "a" | "b"; database: string; field: string } | undefined;
 }
 /**
  * Text, a number, a `YYYY-MM-DD` day, an option's ID, a person's ID, true for a
  * ticked checkbox, or `kind:id` for a link. Several options are a list of their
- * IDs, never an empty one. Empty values aren't stored.
+ * IDs, never an empty one, and files are a list of `file:id`. Empty values
+ * aren't stored. Linked rows are a list of `row:id`, but aren't stored in the row:
+ * they're kept once for both sides, and filled in when a row is read.
  */
 export type CellValue = string | number | boolean | string[];
 export type RowData = Record<string, CellValue>;
+/** Kinds whose values point at things, which are looked up for whoever is looking. */
+export const isPointing = (f: { type: FieldType }): boolean => f.type === "link" || f.type === "files" || f.type === "rows";
+/** Kinds that nothing else can be turned into, or back from. */
+export const isFixed = (t: FieldType): boolean => t === "files" || t === "rows";
 export const hasOptions = (f: { type: FieldType }): boolean => f.type === "choice" || f.type === "choices";
 /** A value as a list, however many it can hold. */
 export const each = (v: CellValue | undefined): string[] => (v === undefined ? [] : Array.isArray(v) ? v : [String(v)]);
@@ -33,7 +41,7 @@ export const sameValue = (a: CellValue | undefined, b: CellValue | undefined): b
 
 /** The column every row has: its name, which is what mentions and search show. */
 export const NAME = "name";
-export const TABLE_LIMITS = { rows: 5000, fields: 50, options: 200, chosen: 50, views: 50, text: 5000, option: 80, csv: 5_000_000, page: 100 } as const;
+export const TABLE_LIMITS = { rows: 5000, fields: 50, options: 200, chosen: 50, files: 50, linked: 1000, views: 50, text: 5000, option: 80, csv: 5_000_000, page: 100 } as const;
 
 export const OPS = { has: "contains", hasnt: "doesn't contain", is: "is", isnt: "isn't", less: "is less than", more: "is more than", before: "is before", after: "is after", empty: "is empty", filled: "isn't empty" } as const;
 export type Op = keyof typeof OPS;
@@ -46,6 +54,8 @@ export const OPS_FOR: Record<FieldType, Op[]> = {
   person: ["is", "isnt", "empty", "filled"],
   checkbox: ["filled", "empty"],
   link: ["filled", "empty"],
+  files: ["filled", "empty"],
+  rows: ["filled", "empty"],
 };
 export const opLabel = (type: FieldType, op: Op): string => (type === "checkbox" ? (op === "filled" ? "is ticked" : "isn't ticked") : OPS[op]);
 export const needsValue = (op: Op): boolean => op !== "empty" && op !== "filled";
@@ -161,7 +171,7 @@ export function sorted<T extends Named>(rows: T[], fields: TableField[], sort: V
     // In the order the choices are in: first by the first one, then by the next.
     if (field?.type === "choices") return places(v, field).join(" ");
     if (field?.type === "person") return words.person(v as string);
-    if (field?.type === "link") return words.link(v as string);
+    if (field && isPointing(field)) return words.link(each(v)[0]!);
     return typeof v === "boolean" ? 0 : (v as string | number);
   };
   const order = new Intl.Collator("en-GB", { numeric: true, sensitivity: "base" });
@@ -189,6 +199,9 @@ export function display(v: CellValue | undefined, field: Pick<TableField, "type"
       return "Yes";
     case "link":
       return words.link(v as string) ?? GONE;
+    case "files":
+    case "rows":
+      return each(v).map((p) => words.link(p) ?? GONE).join(", ");
     default:
       return String(v);
   }
@@ -234,6 +247,8 @@ export interface Reader {
   people: { id: string; name: string; email: string }[];
   /** Finds an option by name, or adds one. Undefined when there's no room. */
   option(name: string): string | undefined;
+  /** Finds a row of the database a field links to by its name, when only one has it. */
+  row?(name: string): string | undefined;
 }
 
 /**
@@ -271,6 +286,13 @@ export function fromText(text: string, type: FieldType, r: Reader): CellValue | 
       const found = alone?.kind === "user" ? r.people.filter((p) => p.id === alone.id) : r.people.filter((p) => [p.name, p.email, `${p.name} <${p.email}>`].some((x) => x.toLowerCase() === t.toLowerCase()));
       // Two people with one name: guessing would be worse than asking.
       return found.length === 1 ? found[0]!.id : undefined;
+    }
+    case "files":
+    case "rows": {
+      const kind = type === "files" ? "file" : "row";
+      const found = fromList(t)?.map((x) => new RegExp(`(?:^|\\()(${kind}:[A-Za-z0-9_]{1,64})\\)?$`).exec(x)?.[1] ?? (kind === "row" ? r.row?.(x) : undefined));
+      if (!found || found.includes(undefined) || found.length > (kind === "file" ? TABLE_LIMITS.files : TABLE_LIMITS.linked)) return undefined;
+      return found.length ? ([...new Set(found)] as string[]) : null;
     }
     case "link": {
       if (alone) return `${alone.kind}:${alone.id}`;

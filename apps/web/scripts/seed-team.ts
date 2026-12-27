@@ -65,6 +65,10 @@ export async function seedTeam(h: DbHandle, env: { SESSION_SECRET: string; STORA
   await team.databases.addRow(maria, kit.id, { name: "Front desk printer", data: { [state.id]: repair!.id, [cost.id]: 249.5, [check.id]: day(4), [about.id]: `task:${phones.id}` } });
   await team.databases.addRow(maria, kit.id, { name: "Laptop 7", data: { [state.id]: working!.id, [holder.id]: james.user.id, [cost.id]: 780, [check.id]: day(90) } });
   await team.databases.addRow(james, kit.id, { name: "Projector", data: { [state.id]: working!.id, [cost.id]: 420 } });
+  const repairs = await team.databases.create(maria, "Repairs");
+  await team.databases.addField(maria, repairs.id, { name: "Fixes", type: "rows", database: kit.id, pairName: "Repairs" });
+  await team.databases.addField(maria, repairs.id, { name: "Invoices", type: "files" });
+  await team.databases.addRow(maria, repairs.id, { name: "New printer drum" });
   await team.databases.saveView(maria, kit.id, { name: "Checks", config: { layout: "calendar", filters: [], dateBy: check.id } });
   await team.databases.saveView(maria, kit.id, { name: "By state", config: { layout: "board", filters: [], groupBy: state.id } });
 

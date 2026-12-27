@@ -70,6 +70,8 @@ function change(h: Extract<HistoryItem, { type: "change" }>, names: (id: string 
       return to ? `set it due ${dayLabel(to)}` : "removed the due date";
     case "cell":
       return to ? `set ${from} to “${to}”` : `cleared ${from}`;
+    case "linked":
+      return `${to} in ${from}`;
     case "projectId":
       return to ? "changed the project" : "took it out of its project";
     default:
