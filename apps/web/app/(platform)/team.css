@@ -669,3 +669,8 @@ html[data-pane] .side > :not(dialog), html[data-pane] .skip { display: none; }
 .guests__link + .fields { margin-top: 16px; }
 
 .sign-in { max-width: 360px; }
+
+/* Today */
+.bar > time { color: var(--muted); }
+.today__left { margin-block: 0; color: var(--muted); }
+.today__when { width: 84px; flex: none; font-family: var(--mono); font-size: 12px; }

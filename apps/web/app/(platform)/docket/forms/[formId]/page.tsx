@@ -156,7 +156,7 @@ export default async function FormPage({ params, searchParams }: Props) {
                     <a href={`/api/docket/forms/${formId}/responses?format=json`}>All responses (JSON)</a>
                   </li>
                   <li>
-                    <Link href={`/docket/responses?form=${formId}`}>Open them in Docket</Link>
+                    <Link href={`/docket/responses?form=${formId}`}>Open them in Responses</Link>
                   </li>
                 </ul>
                 <h3>Form definition</h3>

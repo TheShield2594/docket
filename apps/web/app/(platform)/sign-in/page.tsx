@@ -20,7 +20,7 @@ async function pick(formData: FormData) {
   const userId = String(formData.get("userId") ?? "");
   (await cookies()).set(SESSION_COOKIE, a.signIn(userId), cookie);
   await forgetDevice(userId);
-  redirect("/inbox");
+  redirect("/today");
 }
 
 async function signIn(formData: FormData): Promise<{ error?: string } | void> {
@@ -36,7 +36,7 @@ async function signIn(formData: FormData): Promise<{ error?: string } | void> {
   if (!value) return { error: "That email address and password don't go together." };
   (await cookies()).set(SESSION_COOKIE, value, { ...cookie, maxAge: SESSION_DAYS * 86_400 });
   await forgetDevice(a.sessionFromCookie(value)?.user.id);
-  redirect("/inbox");
+  redirect("/today");
 }
 
 async function signOut() {

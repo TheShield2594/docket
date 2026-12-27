@@ -69,6 +69,9 @@ stopping sharing ends that at once. Each page says who can see it.
 
 ## Getting around
 
+- Today is the first page after signing in: today's meetings, tasks due by today, what's in the
+  inbox, and undecided form responses that are the person's or nobody's. A meeting or task it already
+  shows isn't repeated from the inbox. Nothing is stored for it; it's read from the other apps.
 - The window can be split in two, by keyboard or by opening something beside. The second
   half is an ordinary page in a frame from this site; other sites still can't frame it.
 - The inbox can show only one kind of thing, or only what's unread, and works by keyboard.

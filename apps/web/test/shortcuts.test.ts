@@ -15,6 +15,7 @@ import {
 describe("global keyboard shortcut parser", () => {
   it("maps every required app and create action", () => {
     expect(GO_KEYS).toMatchObject({
+      h: "/today",
       i: "/inbox",
       m: "/mail",
       t: "/tasks",
