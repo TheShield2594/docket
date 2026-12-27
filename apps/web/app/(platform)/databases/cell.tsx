@@ -344,8 +344,8 @@ function Pointers({ label, field, databaseId, rowId, value, refs, long, onError 
         <LinkPicker
           label={label}
           find={async (q, signal) => {
-            const res = await fetch(`/api/databases/${relation.database}/rows?q=${encodeURIComponent(q)}`, { signal });
-            return res.ok ? ((await res.json()) as EntityRef[]).filter((e) => !value.includes(`row:${e.id}`)) : [];
+            const res = await fetch(`/api/databases/${relation.database}/rows?${new URLSearchParams({ q, row: rowId, relation: relation.id, side: relation.side })}`, { signal });
+            return res.ok ? ((await res.json()) as EntityRef[]) : [];
           }}
           onDone={(e, back) => {
             refocus.current = back;

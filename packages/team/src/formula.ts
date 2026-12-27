@@ -45,7 +45,8 @@ export function toNames(formula: string, fields: TableField[]): string {
   return formula.replace(NAMES, (all, id: string | undefined) => (id === undefined ? all : write(id === NAME ? "Name" : (fields.find((f) => f.id === id)?.name ?? "a deleted field"))));
 }
 
-const tidy = (n: number): Value => (Number.isFinite(n) ? Number(n.toPrecision(14)) || 0 : undefined);
+/** Without what binary fractions leave behind, so 0.1 + 0.2 is 0.3. Whole numbers stay exact. */
+const tidy = (n: number): Value => (Number.isSafeInteger(n) ? n || 0 : Number.isFinite(n) ? Number(n.toPrecision(15)) || 0 : undefined);
 const words = (v: Value): string => (v === undefined || v === false ? "" : v === true ? "Yes" : String(v));
 const daysApart = (a: string, b: string) => Math.round((Date.parse(a) - Date.parse(b)) / DAY);
 function later(day: string, n: number): Value {
@@ -144,8 +145,9 @@ export const FUNCTIONS: Record<string, Fn> = {
   },
   round: fn("round(number, places)", "Rounded. Without places, to a whole number", ["number", "number"], "number", (n: number, p = 0) => {
     const at = 10 ** Math.min(10, Math.max(0, Math.trunc(p)));
+    if (Number.isSafeInteger(n)) return n;
     // Away from zero at a half, and on the number as it's written, not as it's kept.
-    return tidy((Math.sign(n) * Math.round(Number((Math.abs(n) * at).toPrecision(14)))) / at);
+    return tidy((Math.sign(n) * Math.round(Number((Math.abs(n) * at).toPrecision(15)))) / at);
   }, 1),
   floor: fn("floor(number)", "Rounded down", ["number"], "number", (n: number) => tidy(Math.floor(n))),
   ceil: fn("ceil(number)", "Rounded up", ["number"], "number", (n: number) => tidy(Math.ceil(n))),
@@ -366,7 +368,7 @@ export function prepare(fields: TableField[], targets: Map<string, TableField[]>
     others.set(link.relation!.database, other);
     const source = of === NAME ? ({ id: NAME, name: "Name", type: "text" } satisfies TableField) : other.fields.find((x) => x.id === of);
     if (!source) return fail("The field it adds up has been deleted.");
-    if (source.broken || source.type === "total") return fail(`“${source.name}” there has a problem, or uses linked rows itself.`);
+    if (source.broken || source.type === "total" || source.type === "rows") return fail(`“${source.name}” there has a problem, or uses linked rows itself.`);
     if (!totalsFor(source).includes(how)) return fail(`“${source.name}” there has become another kind of field.`);
     needs.add(via);
     steps.push((data, _name, o) => {

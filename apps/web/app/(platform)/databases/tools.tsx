@@ -1,7 +1,7 @@
 "use client";
 
 import { FUNCTIONS, toNames } from "@platform/team/formula";
-import { FIELD_TYPE_LABEL, FIELD_TYPES, hasOptions, isComputed, isFixed, kindOf, NAME, needsValue, opLabel, OPS_FOR, TOTALS, totalsFor, type FieldType, type Filter, type Op, type TableField, type ViewConfig } from "@platform/team/table";
+import { FIELD_TYPE_LABEL, FIELD_TYPES, hasOptions, isComputed, isFixed, kindOf, NAME, needsValue, opLabel, OPS_FOR, TOTALS, totalsFor, type FieldType, type Filter, type Op, type TableField, type Total, type ViewConfig } from "@platform/team/table";
 import { useRouter } from "next/navigation";
 import { useRef, useState, useTransition } from "react";
 import { flushSync } from "react-dom";
@@ -188,11 +188,15 @@ function FormulaInput({ fields, field }: { fields: TableField[]; /** The one bei
 
 function TotalInputs({ fields, targets, total }: { fields: TableField[]; targets: Targets; total?: TableField["total"] }) {
   const linked = fields.filter((f) => f.relation && targets[f.relation.database]);
-  const [via, setVia] = useState(linked.find((f) => f.id === total?.via)?.id ?? linked[0]?.id ?? "");
+  const [via, setVia] = useState(total?.via ?? linked[0]?.id ?? "");
   const there = targets[linked.find((f) => f.id === via)?.relation?.database ?? ""] ?? [];
   const [of, setOf] = useState(total?.of ?? "");
   const source: Pick<TableField, "type"> | undefined = of === NAME ? { type: "text" } : there.find((f) => f.id === of);
-  if (!linked.length) return <p className="note">There&apos;s nothing to total yet. Add a field for rows of a database first.</p>;
+  // What it totals now stays chosen, even when it can't be reached or has become another kind. Saving a new name mustn't change it.
+  const lost = !!total && !linked.some((f) => f.id === total.via);
+  const mine = !!total?.of && total.of === of && total.via === via;
+  const hows = [...new Set([...(mine ? [total.how] : []), ...(source ? totalsFor(source) : [])])];
+  if (!linked.length && !total) return <p className="note">There&apos;s nothing to total yet. Add a field for rows of a database first.</p>;
   return (
     <div className="fields__row">
       <label>
@@ -205,6 +209,7 @@ function TotalInputs({ fields, targets, total }: { fields: TableField[]; targets
             setOf("");
           }}
         >
+          {lost && <option value={total.via}>{fields.find((f) => f.id === total.via)?.name ?? "A deleted field"} (can&apos;t be reached)</option>}
           {linked.map((f) => (
             <option key={f.id} value={f.id}>
               {f.name}
@@ -214,9 +219,10 @@ function TotalInputs({ fields, targets, total }: { fields: TableField[]; targets
       </label>
       <label>
         What to total
-        <select name="of" value={source ? of : ""} onChange={(e) => setOf(e.target.value)}>
+        <select name="of" value={of} onChange={(e) => setOf(e.target.value)}>
           <option value="">{TOTALS.count}</option>
           <option value={NAME}>Name</option>
+          {mine && !source && <option value={of}>What it totals now (can&apos;t be reached)</option>}
           {there.map((f) => (
             <option key={f.id} value={f.id}>
               {f.name}
@@ -224,11 +230,11 @@ function TotalInputs({ fields, targets, total }: { fields: TableField[]; targets
           ))}
         </select>
       </label>
-      {source && (
+      {hows.length > 0 && (
         <label>
           How
-          <select name="how" key={of} defaultValue={total?.of === of ? total.how : undefined}>
-            {totalsFor(source).map((h) => (
+          <select name="how" key={`${via} ${of}`} defaultValue={mine ? total.how : undefined}>
+            {hows.map((h) => (
               <option key={h} value={h}>
                 {TOTALS[h]}
               </option>
@@ -242,12 +248,17 @@ function TotalInputs({ fields, targets, total }: { fields: TableField[]; targets
 
 export function NewField({ databaseId, databases, fields, targets }: { databaseId: string; databases: { id: string; name: string }[]; fields: TableField[]; targets: Targets }) {
   const [type, setType] = useState<string>("text");
+  /** What was chosen for a total that couldn't be added, to start from again. */
+  const [tried, setTried] = useState<TableField["total"]>();
   return (
     <ActionForm
       action={async (data) => {
         const result = await addField(databaseId, data);
         // The list of choices has to be back before the form puts what was typed into it.
-        if (result.error) flushSync(() => setType((now) => (now === "text" ? String(data.get("type")) : now)));
+        flushSync(() => {
+          setTried(result.error && data.has("via") ? { via: String(data.get("via")), of: String(data.get("of")) || undefined, how: (data.get("how") ?? "count") as Total } : undefined);
+          if (result.error) setType((now) => (now === "text" ? String(data.get("type")) : now));
+        });
         return result;
       }}
       reset
@@ -295,7 +306,7 @@ export function NewField({ databaseId, databases, fields, targets }: { databaseI
         </div>
       )}
       {type === "formula" && <FormulaInput fields={fields} />}
-      {type === "total" && <TotalInputs fields={fields} targets={targets} />}
+      {type === "total" && <TotalInputs fields={fields} targets={targets} total={tried} />}
       <button>Add field</button>
     </ActionForm>
   );

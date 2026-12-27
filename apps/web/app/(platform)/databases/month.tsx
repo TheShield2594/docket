@@ -90,7 +90,7 @@ export function MonthOf({ databaseId, rows, dateBy, endBy, month, weeks, today, 
                       )}
                     </p>
                     {adding === day && (
-                      <ActionForm action={addRowOn.bind(null, databaseId, dateBy, day)} reset onReset={() => setAdding(null)} className="cal__new">
+                      <ActionForm action={addRowOn.bind(null, databaseId, dateBy, day)} reset onDone={() => setAdding(null)} className="cal__new">
                         <input name="name" required maxLength={200} autoFocus aria-label={`Name of the new row on ${long(day, { day: "numeric", month: "long" })}`} autoComplete="off" onKeyDown={(e) => e.key === "Escape" && setAdding(null)} />
                         <button>Add</button>
                       </ActionForm>

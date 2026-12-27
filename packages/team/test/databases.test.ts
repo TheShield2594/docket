@@ -1,4 +1,5 @@
 import { afterAll, describe, expect, it } from "vitest";
+import { toNames } from "../src/formula";
 import { mentionToken } from "../src/text/index";
 import { FIELD_TYPES, isFixed, NAME, type CellValue, type FieldType, type TableField, type ViewConfig } from "../src/table";
 import { setup, type Setup } from "./helpers";
@@ -361,8 +362,17 @@ describe.skipIf(!h)("databases", () => {
     await expect(dbs.updateField(maria, p, big.id, { name: "Big", formula: "[Big] = true" })).rejects.toThrow("circle");
     const pair = (await fieldsOf(t)).find((x) => x.type === "rows")!;
     await expect(dbs.addField(maria, t, { name: "x", type: "total", total: { via: pair.id, of: sum.id, how: "sum" } })).rejects.toThrow("linked rows itself");
+    await expect(total("Pairs", pair.id, "filled")).rejects.toThrow("linked rows itself");
+    expect((await dbs.targets(maria, p))[t]!.map((x) => x.name)).toEqual(["Price", "With VAT", "Due", "Done"]);
+    // A new name while the other database is in the trash leaves the total as it was.
+    await dbs.remove(maria, t);
+    await dbs.updateField(maria, p, sum.id, { name: "Sum", total: { via: jobs.id, of: cost.id, how: "sum" } });
+    await team.trash.putBack(maria, "database", t);
+    expect((await fieldsOf(p)).find((x) => x.id === sum.id)).toMatchObject({ name: "Sum", total: { via: jobs.id, of: cost.id, how: "sum" } });
     await dbs.removeField(maria, p, jobs.id);
-    expect((await fieldsOf(p)).find((x) => x.name === "Total")!.broken).toContain("deleted");
+    expect((await fieldsOf(p)).find((x) => x.name === "Sum")!.broken).toContain("deleted");
+    // One that's broken can still be renamed.
+    await dbs.updateField(maria, p, state.id, { name: "Status", formula: toNames(state.formula!, await fieldsOf(p)) });
     expect((await dbs.open(maria, p, { config: view({ sort: { field: sum.id, desc: true } }) })).config.sort).toBeUndefined();
   });
 
@@ -383,6 +393,36 @@ describe.skipIf(!h)("databases", () => {
     console.log("5,000 totals:", took, "ms");
     expect(took).toBeLessThan(3000);
   }, 30_000);
+
+  it("offers rows that aren't linked yet, and holds both ends to the limit", async () => {
+    const jobs = (await dbs.importCsv(maria, { name: "Work", bytes: Buffer.from(`Name\n${Array.from({ length: 1001 }, (_, i) => `job ${i}`).join("\n")}`) })).id;
+    const places = (await dbs.create(maria, "Places")).id;
+    const link = await dbs.addField(maria, places, { name: "Work", type: "rows", database: jobs });
+    const here = (await dbs.addRow(maria, places, { name: "North" })).id;
+    const ask = async () => (await dbs.named(maria, jobs, "job", { row: here, relation: link.relation!.id, side: "a" })).map((r) => r.id);
+    const first = await ask();
+    expect(first).toHaveLength(20);
+    for (const r of first) await dbs.point(maria, places, here, link.id, `row:${r}`, true);
+    const next = await ask();
+    expect(next).toHaveLength(20);
+    expect(next.filter((r) => first.includes(r))).toEqual([]);
+    // From the other side, by file and by hand.
+    const many = (n: number) => dbs.importCsv(maria, { id: jobs, bytes: Buffer.from(`Name,Places\n${Array.from({ length: n }, (_, i) => `more ${i},North`).join("\n")}`) });
+    await expect(many(981)).rejects.toThrow("Nothing was imported");
+    await many(980);
+    await expect(dbs.point(maria, jobs, next[0]!, link.relation!.field, `row:${here}`, true)).rejects.toThrow("“North” is linked to 1,000 rows");
+  }, 20_000);
+
+  it("deletes paired databases for good while their fields change", async () => {
+    for (let i = 0; i < 6; i++) {
+      const [x, y] = [(await dbs.create(maria, "X")).id, (await dbs.create(maria, "Y")).id];
+      const f = await dbs.addField(maria, x, { name: "F", type: "rows", database: y });
+      await dbs.remove(maria, y);
+      const done = await Promise.allSettled([team.trash.erase(maria, "database", y), dbs.removeField(maria, x, f.id), dbs.addField(maria, x, { name: "G", type: "text" })]);
+      expect(JSON.stringify(done.flatMap((r) => (r.status === "rejected" ? [String(r.reason), String((r.reason as Error).cause)] : [])))).not.toContain("deadlock");
+      expect((await fieldsOf(x)).map((z) => z.name)).toEqual(["G"]);
+    }
+  });
 
   it("holds files, shown only to people who may see them", async () => {
     const d = (await dbs.create(maria, "Contracts")).id;

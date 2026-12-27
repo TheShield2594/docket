@@ -9,12 +9,12 @@
 import { createHash } from "node:crypto";
 import type { Session } from "@platform/auth";
 import { csvText, newId, parseCsv, toCsv } from "@platform/core";
-import { and, asc, count, desc, eq, ilike, inArray, isNotNull, isNull, lt, max, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, ilike, inArray, isNotNull, isNull, lt, max, notInArray, sql } from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
 import { kindLabel, type EntityRef } from "../model";
 import { canGroup, cleanView, daysIn, display, each, FIELD_TYPES, fromText, hasOptions, inList, isComputed, isDated, isDay, isFixed, isPointing, kindOf, matches, NAME, PLAIN_VIEW, pointer, sameValue, sorted, TABLE_LIMITS, toText, type CellValue, type FieldType, type Reader, type RowData, type TableField, type ViewConfig, type Words } from "../table";
 import { findMentions, mentionToken, plainText } from "../text/index";
-import { FormulaError, prepare, toIds } from "../formula";
+import { FormulaError, prepare, toIds, toNames } from "../formula";
 import { DAY } from "../time";
 import type { Comments } from "./comments";
 import { like, optional, required, TeamError, type Core, type Pointer, type Tx } from "./core";
@@ -247,6 +247,12 @@ export function createDatabases(core: Core, comments: Comments) {
     await core.forget(tx, "row", ids);
     await tx.delete(tableRows).where(inArray(tableRows.id, ids));
   }
+  /** Holds a database and the ones it shares fields with, in the order `holdBoth` does. In the trash it can't get new ones. */
+  async function lockPaired(tx: Tx, id: string): Promise<void> {
+    const [d] = await tx.select({ fields: databases.fields }).from(databases).where(eq(databases.id, id));
+    for (const x of [...new Set([id, ...(d?.fields.flatMap((f) => (f.relation ? [f.relation.database] : [])) ?? [])])].sort()) await tx.select({ id: databases.id }).from(databases).where(eq(databases.id, x)).for("update");
+  }
+  /** For one that's held with those it shares fields with. */
   async function destroy(tx: Tx, id: string): Promise<void> {
     await destroyRows(tx, (await tx.select({ id: tableRows.id }).from(tableRows).where(eq(tableRows.databaseId, id))).map((r) => r.id));
     // The other halves of its pairs of fields go too: there's nothing left for them to show.
@@ -494,6 +500,7 @@ export function createDatabases(core: Core, comments: Comments) {
     async erase(session: Session | null, kind: "database" | "row", id: string): Promise<void> {
       const s = core.allow(session, "editor");
       await db.transaction(async (tx) => {
+        if (kind === "database") await lockPaired(tx, id);
         await fromTrash(tx, s, kind, id);
         await (kind === "row" ? destroyRows(tx, [id]) : destroy(tx, id));
       });
@@ -501,8 +508,15 @@ export function createDatabases(core: Core, comments: Comments) {
 
     /** Deletes for good what went to the trash before this. */
     async sweep(before: Date): Promise<void> {
+      // Each on its own, so one that fails doesn't keep the others.
+      for (const { id } of await db.select({ id: databases.id }).from(databases).where(lt(databases.deletedAt, before)).limit(50))
+        await db.transaction(async (tx) => {
+          await lockPaired(tx, id);
+          // It may have been put back meanwhile.
+          const [d] = await tx.select({ id: databases.id }).from(databases).where(and(eq(databases.id, id), lt(databases.deletedAt, before)));
+          if (d) await destroy(tx, id);
+        });
       await db.transaction(async (tx) => {
-        for (const d of await tx.select({ id: databases.id }).from(databases).where(lt(databases.deletedAt, before)).limit(50).for("update", { skipLocked: true })) await destroy(tx, d.id);
         await destroyRows(tx, (await tx.select({ id: tableRows.id }).from(tableRows).where(lt(tableRows.deletedAt, before)).limit(1000).for("update", { skipLocked: true })).map((r) => r.id));
       });
     },
@@ -513,7 +527,7 @@ export function createDatabases(core: Core, comments: Comments) {
       const d = await one(s, id);
       const ids = d.fields.flatMap((f) => (f.relation ? [f.relation.database] : []));
       const all = ids.length ? await db.select().from(databases).where(and(ours(s), inArray(databases.id, ids))) : [];
-      return Object.fromEntries(all.map((o) => [o.id, prepare(o.fields, null).fields.filter((f) => !f.broken)]));
+      return Object.fromEntries(all.map((o) => [o.id, prepare(o.fields, null).fields.filter((f) => !f.broken && f.type !== "rows")]));
     },
 
     async addField(session: Session | null, id: string, input: { name: string; type: string; options?: string[] | undefined; /** For `rows`: where they are, and what the field there is called. */ database?: string | undefined; pairName?: string | undefined; formula?: string | undefined; total?: TotalInput | undefined }): Promise<TableField> {
@@ -562,8 +576,9 @@ export function createDatabases(core: Core, comments: Comments) {
         const d = await hold(tx, s, id);
         const f = fieldOf(d, fieldId);
         const next: TableField = { ...f, name: fieldName(d.fields, input.name, fieldId) };
-        if (f.type === "formula" && input.formula !== undefined) next.formula = readFormula(input.formula, d.fields);
-        if (f.type === "total" && input.total) next.total = readTotal(input.total);
+        if (f.type === "formula" && input.formula !== undefined && input.formula.trim() !== toNames(f.formula ?? "", d.fields)) next.formula = readFormula(input.formula, d.fields);
+        // The same as before may not work at the moment, as when the other database is in the trash. That's no reason to refuse a new name.
+        if (f.type === "total" && input.total && !(input.total.via === f.total?.via && (input.total.of || undefined) === f.total.of && (!input.total.of || input.total.how === f.total.how))) next.total = readTotal(input.total);
         if (next.formula !== f.formula || next.total !== f.total) await mustWork(tx, d, d.fields.map((x) => (x.id === fieldId ? next : x)), fieldId);
         if (hasOptions(f) && (input.options || input.add?.length)) {
           const wanted = input.options ?? f.options!;
@@ -803,10 +818,12 @@ export function createDatabases(core: Core, comments: Comments) {
       });
     },
 
-    /** Rows to choose from by name, the newest first. */
-    async named(session: Session | null, id: string, q: string): Promise<EntityRef[]> {
+    /** Rows to choose from by name, the newest first. Leaves out those already linked to a row through a pair of fields. */
+    async named(session: Session | null, id: string, q: string, not?: { row: string; relation: string; side: "a" | "b" }): Promise<EntityRef[]> {
       const s = core.allow(session, "viewer");
-      return (await findRows(db).where(and(ourRows(s), eq(tableRows.databaseId, id), q.trim() ? ilike(tableRows.name, like(q.trim())) : undefined)).orderBy(desc(tableRows.number)).limit(20)).map(rowRef);
+      const [own, other] = not?.side === "b" ? [rowLinks.b, rowLinks.a] : [rowLinks.a, rowLinks.b];
+      const linked = not && notInArray(tableRows.id, db.select({ id: other }).from(rowLinks).where(and(eq(rowLinks.relation, not.relation), eq(own, not.row))));
+      return (await findRows(db).where(and(ourRows(s), eq(tableRows.databaseId, id), q.trim() ? ilike(tableRows.name, like(q.trim())) : undefined, linked)).orderBy(desc(tableRows.number)).limit(20)).map(rowRef);
     },
 
     /**
@@ -828,8 +845,11 @@ export function createDatabases(core: Core, comments: Comments) {
           const [other] = await tx.select({ id: tableRows.id, name: tableRows.name, fields: databases.fields }).from(tableRows).innerJoin(databases, eq(databases.id, tableRows.databaseId)).where(and(ourRows(s), eq(tableRows.id, p.id), eq(tableRows.databaseId, f.relation.database)));
           if (!other) throw noRow();
           const link = f.relation.side === "a" ? { a: rowId, b: other.id } : { a: other.id, b: rowId };
-          const [n] = on ? await tx.select({ n: count() }).from(rowLinks).where(and(eq(rowLinks.relation, f.relation.id), eq(f.relation.side === "a" ? rowLinks.a : rowLinks.b, rowId))) : [];
-          if (n && n.n >= TABLE_LIMITS.linked) throw new TeamError("invalid", `${f.name}: it can hold ${TABLE_LIMITS.linked.toLocaleString("en-GB")} rows at most.`);
+          if (on)
+            for (const [at, who, name] of [[rowLinks.a, link.a, f.relation.side === "a" ? r.name : other.name], [rowLinks.b, link.b, f.relation.side === "a" ? other.name : r.name]] as const) {
+              const [n] = await tx.select({ n: count() }).from(rowLinks).where(and(eq(rowLinks.relation, f.relation.id), eq(at, who)));
+              if (n!.n >= TABLE_LIMITS.linked) throw new TeamError("invalid", `“${titled(name)}” is linked to ${TABLE_LIMITS.linked.toLocaleString("en-GB")} rows already, which is the most it can be.`);
+            }
           const done = on
             ? await tx.insert(rowLinks).values({ relation: f.relation.id, ...link }).onConflictDoNothing().returning()
             : await tx.delete(rowLinks).where(and(eq(rowLinks.relation, f.relation.id), eq(rowLinks.a, link.a), eq(rowLinks.b, link.b))).returning();
@@ -1005,6 +1025,15 @@ export function createDatabases(core: Core, comments: Comments) {
         await changeFields(tx, s, d, fields);
         const made = await insert(tx, s, { ...d, fields }, rows);
         const joined = joins.flatMap((j) => j.to.map((x) => ({ relation: j.f.relation!.id, ...(j.f.relation!.side === "a" ? { a: made[j.row]!.id, b: pointer(x).id } : { a: pointer(x).id, b: made[j.row]!.id }) })));
+        // The rows at the other end have the same limit.
+        for (const f of new Set(joins.map((j) => j.f))) {
+          const far = f.relation!.side === "a" ? "b" : "a";
+          const more = new Map<string, number>();
+          for (const x of joined) if (x.relation === f.relation!.id) more.set(x[far], (more.get(x[far]) ?? 0) + 1);
+          const now = await tx.select({ id: rowLinks[far], n: count() }).from(rowLinks).where(eq(rowLinks.relation, f.relation!.id)).groupBy(rowLinks[far]);
+          for (const x of now) if (more.has(x.id)) more.set(x.id, more.get(x.id)! + x.n);
+          if ([...more.values()].some((n) => n > TABLE_LIMITS.linked)) throw new TeamError("invalid", `Nothing was imported. ${f.name}: a row can be linked to ${TABLE_LIMITS.linked.toLocaleString("en-GB")} others at most, and one would have more.`);
+        }
         for (let i = 0; i < joined.length; i += 1000) await tx.insert(rowLinks).values(joined.slice(i, i + 1000)).onConflictDoNothing();
         for (const x of new Set(joins.map((j) => j.f.relation!.database))) if (x !== d.id) await core.emit(tx, s, "databases", x);
         return { id: d.id, rows: rows.length };
