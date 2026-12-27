@@ -6,7 +6,7 @@ export default function NotFound() {
       <h1>Nothing here</h1>
       <p>It may have been deleted, or it&apos;s private and you haven&apos;t been given access.</p>
       <p>
-        <Link href="/inbox">Go to your inbox</Link>
+        <Link href="/today">Go to today</Link>
       </p>
     </div>
   );

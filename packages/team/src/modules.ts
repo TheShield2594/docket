@@ -6,6 +6,7 @@ import { defineModule, type PlatformModule } from "@platform/core";
  * live updates run across all of them.
  */
 export const teamModules: PlatformModule[] = [
+  defineModule({ id: "today", name: "Today", nav: [{ label: "Today", href: "/today" }], usageMetrics: [] }),
   defineModule({ id: "inbox", name: "Inbox", nav: [{ label: "Inbox", href: "/inbox" }], usageMetrics: [] }),
   defineModule({ id: "mail", name: "Mail", nav: [{ label: "Mail", href: "/mail" }], usageMetrics: [] }),
   defineModule({ id: "tasks", name: "Tasks", nav: [{ label: "Tasks", href: "/tasks" }], usageMetrics: [] }),

@@ -39,7 +39,7 @@ export function Nav({ items, labelledBy }: { items: NavEntry[]; labelledBy?: str
 export type LiveDetail = LiveEvent & { data?: string };
 /** Everything but these topics only matters on its own pages; these also change the sidebar. */
 const EVERYWHERE: LiveTopic[] = ["inbox", "chat", "mail", "favourites"];
-const PAGES: Record<string, string[]> = { tasks: ["/tasks", "/calendar", "/chat", "/mail"], notes: ["/notes", "/trash"], canvas: ["/canvas", "/trash"], events: ["/calendar"], contacts: ["/contacts", "/mail"], files: ["/files"], databases: ["/databases", "/trash"], assistant: ["/assistant"], pulls: ["/tasks"] };
+const PAGES: Record<string, string[]> = { tasks: ["/today", "/tasks", "/calendar", "/chat", "/mail"], notes: ["/notes", "/trash"], canvas: ["/canvas", "/trash"], events: ["/today", "/calendar"], contacts: ["/contacts", "/mail"], files: ["/files"], databases: ["/databases", "/trash"], assistant: ["/assistant"], pulls: ["/tasks"] };
 
 /** Keeps the page current. One connection, dropped while the tab is hidden. */
 export function Live() {
@@ -132,7 +132,7 @@ export function Live() {
   return null;
 }
 
-const GO: Record<string, [string, string]> = { i: ["/inbox", "Inbox"], m: ["/mail", "Mail"], t: ["/tasks", "Tasks"], n: ["/notes", "Notes"], f: ["/files", "Files"], c: ["/chat", "Chat"], a: ["/calendar", "Calendar"], p: ["/contacts", "Contacts"], b: ["/databases", "Databases"], d: ["/docket/responses", "Docket"] };
+const GO: Record<string, [string, string]> = { i: ["/inbox", "Inbox"], m: ["/mail", "Mail"], t: ["/tasks", "Tasks"], n: ["/notes", "Notes"], f: ["/files", "Files"], c: ["/chat", "Chat"], a: ["/calendar", "Calendar"], p: ["/contacts", "Contacts"], b: ["/databases", "Databases"], d: ["/docket/responses", "Responses"] };
 const CREATE: Record<string, [string, string]> = { t: ["/tasks/new", "New task"], n: ["/notes?new=1", "New note"], m: ["/mail/new", "New mail"], e: ["/calendar/new", "New event"], p: ["/contacts?new=1", "New contact"] };
 const LIST: [string, string][] = [["j", "Next row"], ["k", "Previous row"], ["o", "Open"], ["e", "Done, or archive"], ["r", "Reply"], ["f", "Forward"], ["u", "Back to the list"]];
 const CALENDAR: [string, string][] = [["d", "Day"], ["y", "3 days"], ["w", "Week"], ["m", "Month"], ["a", "Agenda"], ["t", "Today"], ["p", "Earlier"], ["n", "Later"]];

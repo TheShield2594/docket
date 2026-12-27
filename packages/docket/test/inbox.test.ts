@@ -102,6 +102,9 @@ describe.skipIf(!h)("inbox service", () => {
       expect(await ids("new")).toEqual([a.id]);
       expect(await ids("in_review")).toEqual([b.id]);
       expect(await ids("decided")).toEqual([c.id]);
+      const undecided = await inbox.list(viewer, { formId: form.id, undecided: true });
+      expect(undecided.total).toBe(2);
+      expect(undecided.rows.some((r) => r.id === c.id)).toBe(false);
       expect(await ids("closed")).toEqual([d.id]);
       expect(await ids("open")).toEqual([a.id, b.id, c.id].sort());
       expect(await ids("all")).toEqual([a.id, b.id, c.id, d.id].sort());

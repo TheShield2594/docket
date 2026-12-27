@@ -126,6 +126,13 @@ export function createTasks(core: Core, comments: Comments) {
       return rows.map(listItem(s));
     },
 
+    /** A person's unfinished tasks due by `today`. One that's nobody's is on the list of whoever made it. */
+    async dueFor(session: Session | null, today: string): Promise<TaskListItem[]> {
+      const s = core.allow(session, "viewer");
+      const rows = await select().where(and(eq(tasks.workspaceId, s.workspaceId), isNull(tasks.finishedAt), lte(tasks.dueOn, today), sql`coalesce(${tasks.assigneeId}, ${tasks.createdBy}) = ${s.user.id}`)).orderBy(...order("due")).limit(500);
+      return rows.map(listItem(s));
+    },
+
     async get(session: Session | null, id: string) {
       const s = core.allow(session, "viewer");
       const [row] = await select().where(mine(s, id));

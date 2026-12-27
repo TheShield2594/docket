@@ -31,8 +31,8 @@ const KEY_ROWS: readonly [string, string][] = [
   ["s", "Flag mail, or remove the flag"],
   ["#", "Delete mail"],
   ["u", "Back to the list"],
-  ["x", "Choose mail, or a Docket response"],
-  ["a", "Assign to me in Docket responses"],
+  ["x", "Choose mail, or a form response"],
+  ["a", "Assign a form response to me"],
 ];
 
 /** Search across the workspace, jump to apps, start things, and run shortcuts. */

@@ -35,6 +35,7 @@ export interface PaletteGroup {
 }
 
 export const GO_TO: readonly PaletteCommand[] = [
+  { id: "go-today", label: "Today", href: "/today", kind: "go", key: "h", keywords: ["home", "docket", "due", "agenda"] },
   { id: "go-inbox", label: "Inbox", href: "/inbox", kind: "go", key: "i", keywords: ["notifications", "waiting", "mentions"] },
   { id: "go-mail", label: "Mail", href: "/mail", kind: "go", key: "m", keywords: ["email", "inbox", "threads"] },
   { id: "go-tasks", label: "Tasks", href: "/tasks", kind: "go", key: "t", keywords: ["todo", "projects", "board"] },
@@ -45,7 +46,7 @@ export const GO_TO: readonly PaletteCommand[] = [
   { id: "go-contacts", label: "Contacts", href: "/contacts", kind: "go", key: "p", keywords: ["people", "crm", "companies"] },
   { id: "go-companies", label: "Companies", href: "/contacts/companies", kind: "go", key: "o", keywords: ["organisations", "crm", "accounts", "contacts"] },
   { id: "go-trash", label: "Trash", href: "/trash", kind: "go", editors: true, keywords: ["deleted", "bin", "restore", "undelete"] },
-  { id: "go-docket", label: "Docket", href: "/docket/responses", kind: "go", key: "d", keywords: ["responses", "forms", "submissions"] },
+  { id: "go-docket", label: "Responses", href: "/docket/responses", kind: "go", key: "d", keywords: ["forms", "submissions"] },
 ];
 
 export const CREATE: readonly PaletteCommand[] = [
@@ -71,7 +72,7 @@ const KIND_PLURAL: Readonly<Record<string, string>> = {
   contact: "Contacts",
   company: "Companies",
   event: "Events",
-  response: "Docket responses",
+  response: "Form responses",
   user: "People",
   person: "People",
   form: "Forms",

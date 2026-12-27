@@ -92,6 +92,12 @@ describe.skipIf(!h)("tasks from elsewhere, and saved views", () => {
     expect(await find({ due: "late", finished: true })).toEqual(["late"]);
     expect(await find({ due: "week", sort: "due" })).toEqual(["late", "soon"]);
     expect(await find({ due: "none" })).toEqual(["whenever"]);
+    const due = async (s: typeof maria, today: string) => (await team.tasks.dueFor(s, today)).filter((t) => t.title.startsWith("zz ")).map((t) => t.title.slice(3));
+    // Nobody's, so they're for Maria, who made them. The one given to James is his.
+    expect(await due(maria, "2026-12-12")).toEqual(["late", "soon"]);
+    expect(await due(maria, "2026-12-11")).toEqual(["late"]);
+    expect(await due(james, "2027-01-31")).toEqual([]);
+    expect(await due(james, "2027-02-01")).toEqual(["later"]);
     expect(await find({ status: "done" })).toEqual(["done late"]);
     expect(await find({ priority: 1 })).toEqual(["soon", "late"]);
     expect(await find({ projectId: project.id })).toEqual(["soon"]);

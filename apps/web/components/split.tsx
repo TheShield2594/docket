@@ -85,7 +85,7 @@ export function Split() {
     const onAt = (e: Event) => {
       const [href = "", name = ""] = told(e).split("\n");
       sessionStorage.setItem(KEPT, href);
-      setTitle(name.replace(/ · Platform$/, ""));
+      setTitle(name.replace(/ · Docket$/, ""));
     };
     const onMain = (e: Event) => {
       router.push(told(e));
