@@ -101,8 +101,8 @@ describe.skipIf(!h)("databases", () => {
     for (const from of FIELD_TYPES)
       for (const to of FIELD_TYPES.filter((t) => t !== from)) {
         const d = (await dbs.create(maria, `${from} to ${to}`)).id;
-        const field = await dbs.addField(maria, d, { name: "V", type: from, options: ["Big", "2027-01-02", "10"] });
-        const cells: CellValue[] = { text: values.text!, number: [0, -1.5, 1e21, 1], date: ["2027-01-02"], choice: field.options?.map((o) => o.id) ?? [], person: [james.user.id], checkbox: [true], link: [`task:${task}`, `user:${james.user.id}`] }[from];
+        const field = await dbs.addField(maria, d, { name: "V", type: from, options: ["Big", "2027-01-02", "10", "Leeds, UK", '5" pipe'] });
+        const cells: CellValue[] = { text: values.text!, number: [0, -1.5, 1e21, 1], date: ["2027-01-02"], choice: field.options?.map((o) => o.id) ?? [], choices: [field.options?.map((o) => o.id) ?? [], [field.options?.[3]?.id ?? ""], [field.options?.[4]?.id ?? "", field.options?.[0]?.id ?? ""]], person: [james.user.id], checkbox: [true], link: [`task:${task}`, `user:${james.user.id}`] }[from];
         for (const v of cells) await dbs.addRow(maria, d, { name: "", data: { [field.id]: v } });
         const before = (await dbs.open(maria, d)).rows;
         const asked = await dbs.changeType(maria, d, field.id, to);
@@ -121,12 +121,12 @@ describe.skipIf(!h)("databases", () => {
         expect(again.changed).toBe(true);
         const back = await dbs.open(maria, d);
         const options = back.database.fields.find((x) => x.id === field.id)!.options;
-        const say = (v: CellValue | undefined, o: TableField["options"]) => (from === "choice" ? o?.find((x) => x.id === v)?.name : v);
+        const say = (v: CellValue | undefined, o: TableField["options"]) => (from === "choice" ? o?.find((x) => x.id === v)?.name : from === "choices" ? (v as string[] | undefined)?.map((id) => o?.find((x) => x.id === id)?.name) : v);
         for (const [i, r] of back.rows.entries()) {
           const was = say(before[i]!.data[field.id], field.options);
           const text = keep && r.data[keep.id];
           if (text === undefined) expect(say(r.data[field.id], options), `${from} → ${to}`).toEqual(was);
-          else expect(String(text), `${from} → ${to}`).toContain(from === "person" ? james.user.id : from === "link" ? String(was).split(":")[1] : from === "checkbox" ? "Yes" : String(was));
+          else expect(String(text), `${from} → ${to}`).toContain(from === "person" ? james.user.id : from === "link" ? String(was).split(":")[1] : from === "checkbox" ? "Yes" : from === "choices" ? (was as string[])[0] : String(was));
         }
       }
   });
@@ -157,6 +157,73 @@ describe.skipIf(!h)("databases", () => {
     expect((await fieldsOf(id)).find((x) => x.id === f.choice.id)).toMatchObject({ name: "Size", options: [{ name: "Big" }, { id: small!.id, name: "Tiny" }, { name: "Huge" }] });
     expect((await team.search(maria, "tiny")).map((r) => r.title)).toContain("Acme");
     await expect(dbs.updateField(maria, id, f.choice.id, { name: "Size", add: ["big"] })).rejects.toThrow("same name");
+  });
+
+  it("holds several choices", async () => {
+    const d = (await dbs.create(maria, "Tags")).id;
+    const tags = await dbs.addField(maria, d, { name: "Tags", type: "choices", options: ["Red", "Green, dark", "Blue"] });
+    const [red, green, blue] = tags.options!.map((o) => o.id) as [string, string, string];
+    const a = await dbs.addRow(maria, d, { name: "A", data: { [tags.id]: [blue, red, red] } });
+    await dbs.addRow(maria, d, { name: "B", data: { [tags.id]: [green] } });
+    await dbs.addRow(maria, d, { name: "C", data: { [tags.id]: [] } });
+    await dbs.addRow(maria, d, { name: "D", data: { [tags.id]: [red] } });
+    expect((await dbs.row(maria, d, a.id)).row.data).toEqual({ [tags.id]: [blue, red] });
+    const where = (op: string, value?: string) => names(d, { filters: [{ field: tags.id, op: op as never, value }] });
+    expect(await where("has", red)).toEqual(["A", "D"]);
+    expect(await where("hasnt", red)).toEqual(["B", "C"]);
+    expect(await where("empty")).toEqual(["C"]);
+    expect(await names(d, { sort: { field: tags.id, desc: false } })).toEqual(["D", "A", "B", "C"]);
+    await expect(dbs.setCell(maria, d, a.id, tags.id, ["nope"])).rejects.toThrow("from the list");
+    await expect(dbs.setCell(maria, d, a.id, tags.id, red)).rejects.toThrow("has changed");
+    expect((await team.search(maria, "green, dark")).map((r) => r.title)).toContain("B");
+    await expect(dbs.updateField(maria, d, tags.id, { name: "Tags", options: [{ id: red, name: "Red" }] })).rejects.toThrow("is chosen in 1 row");
+    const { csv } = await dbs.exportCsv(maria, d);
+    await dbs.importCsv(maria, { id: d, bytes: Buffer.from(csv) });
+    const all = (await dbs.open(maria, d)).rows;
+    expect(all.slice(4).map((r) => r.data)).toEqual(all.slice(0, 4).map((r) => r.data));
+    // The trash doesn't hold a choice, but the row's other ones stay.
+    await dbs.updateField(maria, d, tags.id, { name: "Tags", add: ["Old"] });
+    const old = (await fieldsOf(d))[0]!.options![3]!;
+    await dbs.setCell(maria, d, a.id, tags.id, [red, old.id]);
+    await dbs.removeRow(maria, d, a.id);
+    await dbs.updateField(maria, d, tags.id, { name: "Tags", options: tags.options });
+    await team.trash.putBack(maria, "row", a.id);
+    expect((await dbs.row(maria, d, a.id)).row.data).toEqual({ [tags.id]: [red] });
+    // To one choice and back: the same choices, unused ones too.
+    await dbs.setCell(maria, d, a.id, tags.id, [red]);
+    for (const r of (await dbs.open(maria, d)).rows) if ((r.data[tags.id] as string[] | undefined)?.length === 2) await dbs.setCell(maria, d, r.id, tags.id, [blue]);
+    expect(await dbs.changeType(maria, d, tags.id, "choice")).toEqual({ changed: true });
+    expect(await dbs.changeType(maria, d, tags.id, "choices")).toEqual({ changed: true });
+    expect((await fieldsOf(d))[0]!.options).toEqual(tags.options);
+  });
+
+  it("places rows by their dates, and moves them", async () => {
+    const d = (await dbs.create(maria, "Plan")).id;
+    await expect(dbs.saveView(maria, d, { name: "x", config: view({ layout: "calendar" }) })).rejects.toThrow("needs a date field");
+    const from = await dbs.addField(maria, d, { name: "From", type: "date" });
+    const to = await dbs.addField(maria, d, { name: "To", type: "date" });
+    const add = async (name: string, a?: string, b?: string) => (await dbs.addRow(maria, d, { name, data: { [from.id]: a ?? null, [to.id]: b ?? null } })).id;
+    const long = await add("Long", "2027-01-20", "2027-03-02");
+    await add("Later", "2027-02-10");
+    await add("Backwards", "2027-02-05", "2027-01-01");
+    await add("Never");
+    await add("March", "2027-03-01");
+    const config = view({ layout: "timeline", dateBy: from.id, endBy: to.id });
+    const seen = await dbs.open(maria, d, { config, span: { from: "2027-02-01", to: "2027-02-28" } });
+    expect(seen.rows.map((r) => r.name)).toEqual(["Long", "Backwards", "Later"]);
+    expect(seen).toMatchObject({ total: 5, undated: 1, config: { layout: "timeline", dateBy: from.id, endBy: to.id } });
+    const o = { dateBy: from.id, endBy: to.id };
+    const dates = async () => Object.values((await dbs.row(maria, d, long)).row.data);
+    await dbs.moveDays(james, d, long, { ...o, days: 9 });
+    expect(await dates()).toEqual(["2027-01-29", "2027-03-11"]);
+    await dbs.moveDays(james, d, long, { ...o, days: -90, end: true });
+    expect(await dates()).toEqual(["2027-01-29", "2027-01-29"]);
+    await expect(dbs.moveDays(lena, d, long, { ...o, days: 1 })).rejects.toThrow();
+    await expect(dbs.moveDays(maria, d, long, { dateBy: from.id, days: 1, end: true })).rejects.toThrow("no field");
+    // Without its date field, the view is a table.
+    await dbs.removeField(maria, d, from.id);
+    await dbs.removeField(maria, d, to.id);
+    expect((await dbs.open(maria, d, { config })).config.layout).toBe("table");
   });
 
   it("exports safely, and imports what it exported", async () => {

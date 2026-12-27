@@ -4,9 +4,9 @@
  */
 import { findMentions, mentionToken } from "./text/index";
 
-export const FIELD_TYPES = ["text", "number", "date", "choice", "person", "checkbox", "link"] as const;
+export const FIELD_TYPES = ["text", "number", "date", "choice", "choices", "person", "checkbox", "link"] as const;
 export type FieldType = (typeof FIELD_TYPES)[number];
-export const FIELD_TYPE_LABEL: Record<FieldType, string> = { text: "Text", number: "Number", date: "Date", choice: "Choice", person: "Person", checkbox: "Checkbox", link: "Link to anything" };
+export const FIELD_TYPE_LABEL: Record<FieldType, string> = { text: "Text", number: "Number", date: "Date", choice: "Choice", choices: "Several choices", person: "Person", checkbox: "Checkbox", link: "Link to anything" };
 
 export interface FieldOption {
   id: string;
@@ -16,19 +16,24 @@ export interface TableField {
   id: string;
   name: string;
   type: FieldType;
-  /** What can be chosen, for `choice`. */
+  /** What can be chosen, for `choice` and `choices`. */
   options?: FieldOption[] | undefined;
 }
 /**
  * Text, a number, a `YYYY-MM-DD` day, an option's ID, a person's ID, true for a
- * ticked checkbox, or `kind:id` for a link. Empty values aren't stored.
+ * ticked checkbox, or `kind:id` for a link. Several options are a list of their
+ * IDs, never an empty one. Empty values aren't stored.
  */
-export type CellValue = string | number | boolean;
+export type CellValue = string | number | boolean | string[];
 export type RowData = Record<string, CellValue>;
+export const hasOptions = (f: { type: FieldType }): boolean => f.type === "choice" || f.type === "choices";
+/** A value as a list, however many it can hold. */
+export const each = (v: CellValue | undefined): string[] => (v === undefined ? [] : Array.isArray(v) ? v : [String(v)]);
+export const sameValue = (a: CellValue | undefined, b: CellValue | undefined): boolean => a === b || (Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((x, i) => x === b[i]));
 
 /** The column every row has: its name, which is what mentions and search show. */
 export const NAME = "name";
-export const TABLE_LIMITS = { rows: 5000, fields: 50, options: 200, views: 50, text: 5000, option: 80, csv: 5_000_000, page: 100 } as const;
+export const TABLE_LIMITS = { rows: 5000, fields: 50, options: 200, chosen: 50, views: 50, text: 5000, option: 80, csv: 5_000_000, page: 100 } as const;
 
 export const OPS = { has: "contains", hasnt: "doesn't contain", is: "is", isnt: "isn't", less: "is less than", more: "is more than", before: "is before", after: "is after", empty: "is empty", filled: "isn't empty" } as const;
 export type Op = keyof typeof OPS;
@@ -37,6 +42,7 @@ export const OPS_FOR: Record<FieldType, Op[]> = {
   number: ["is", "less", "more", "empty", "filled"],
   date: ["is", "before", "after", "empty", "filled"],
   choice: ["is", "isnt", "empty", "filled"],
+  choices: ["has", "hasnt", "empty", "filled"],
   person: ["is", "isnt", "empty", "filled"],
   checkbox: ["filled", "empty"],
   link: ["filled", "empty"],
@@ -50,12 +56,18 @@ export interface Filter {
   /** For people, "me" is whoever is looking. */
   value?: string | undefined;
 }
+export const LAYOUTS = ["table", "board", "calendar", "timeline"] as const;
+export type Layout = (typeof LAYOUTS)[number];
 export interface ViewConfig {
-  layout: "table" | "board";
+  layout: Layout;
   filters: Filter[];
   sort?: { field: string; desc: boolean } | undefined;
   /** The choice or person field that makes a board's columns. */
   groupBy?: string | undefined;
+  /** The date field that places rows in a calendar or on a timeline. */
+  dateBy?: string | undefined;
+  /** A second one, for the day they end. */
+  endBy?: string | undefined;
 }
 export const PLAIN_VIEW: ViewConfig = { layout: "table", filters: [] };
 
@@ -63,9 +75,15 @@ export const isDay = (v: string): boolean => /^\d{4}-\d{2}-\d{2}$/.test(v) && !N
 const typeOf = (fields: TableField[], id: string): FieldType | undefined => (id === NAME ? "text" : fields.find((f) => f.id === id)?.type);
 export const canGroup = (f: TableField | undefined): boolean => f?.type === "choice" || f?.type === "person";
 
+export const isDated = (l: Layout): boolean => l === "calendar" || l === "timeline";
+
 /** A view without what no longer fits: fields that went, or changed type since. */
 export function cleanView(v: ViewConfig, fields: TableField[]): ViewConfig {
   const groupBy = canGroup(fields.find((f) => f.id === v.groupBy)) ? v.groupBy : fields.find(canGroup)?.id;
+  const isDate = (id: string | undefined) => fields.some((f) => f.id === id && f.type === "date");
+  const dateBy = isDate(v.dateBy) ? v.dateBy : fields.find((f) => f.type === "date")?.id;
+  const endBy = v.endBy !== dateBy && isDate(v.endBy) ? v.endBy : undefined;
+  const fits = (l: Layout) => (l === "board" ? !!groupBy : isDated(l) ? !!dateBy : l === "table");
   const filters = v.filters.filter((f) => {
     const type = typeOf(fields, f.field);
     if (!type || !OPS_FOR[type].includes(f.op)) return false;
@@ -73,7 +91,7 @@ export function cleanView(v: ViewConfig, fields: TableField[]): ViewConfig {
     if (!f.value) return false;
     return type === "number" ? Number.isFinite(Number(f.value)) : type === "date" ? isDay(f.value) : true;
   });
-  return { layout: v.layout === "board" && groupBy ? "board" : "table", filters: filters.slice(0, 20), ...(v.sort && typeOf(fields, v.sort.field) ? { sort: { field: v.sort.field, desc: !!v.sort.desc } } : {}), ...(groupBy ? { groupBy } : {}) };
+  return { layout: fits(v.layout) ? v.layout : "table", filters: filters.slice(0, 20), ...(v.sort && typeOf(fields, v.sort.field) ? { sort: { field: v.sort.field, desc: !!v.sort.desc } } : {}), ...(groupBy ? { groupBy } : {}), ...(dateBy ? { dateBy } : {}), ...(endBy ? { endBy } : {}) };
 }
 
 export interface Named {
@@ -88,6 +106,14 @@ export interface Words {
   link(pointer: string): string | undefined;
 }
 
+/** The first and last day of a row in a calendar or on a timeline. An end before the start is left out of it. */
+export function daysIn(r: Pick<Named, "data">, v: Pick<ViewConfig, "dateBy" | "endBy">): { from: string; to: string } | null {
+  const from = v.dateBy && (r.data[v.dateBy] as string | undefined);
+  const to = v.endBy && (r.data[v.endBy] as string | undefined);
+  if (from) return { from, to: to && to > from ? to : from };
+  return to ? { from: to, to } : null;
+}
+
 const read = (r: Named, field: string): CellValue | undefined => (field === NAME ? r.name || undefined : r.data[field]);
 
 export function matches(r: Named, fields: TableField[], filters: Filter[], me: string): boolean {
@@ -100,8 +126,10 @@ export function matches(r: Named, fields: TableField[], filters: Filter[], me: s
       case "filled":
         return v !== undefined;
       case "has":
+        if (Array.isArray(v) || typeOf(fields, f.field) === "choices") return each(v).includes(want);
         return String(v ?? "").toLowerCase().includes(want.toLowerCase());
       case "hasnt":
+        if (Array.isArray(v) || typeOf(fields, f.field) === "choices") return !each(v).includes(want);
         return !String(v ?? "").toLowerCase().includes(want.toLowerCase());
       case "less":
         return v !== undefined && (v as number) < Number(want);
@@ -120,6 +148,8 @@ export function matches(r: Named, fields: TableField[], filters: Filter[], me: s
   });
 }
 
+const places = (v: CellValue, f: TableField) => each(v).map((id) => f.options!.findIndex((o) => o.id === id)).sort((a, b) => a - b);
+
 /** Sorted copies of the rows. Empty cells come last either way, and ties keep their order. */
 export function sorted<T extends Named>(rows: T[], fields: TableField[], sort: ViewConfig["sort"], words: Words): T[] {
   if (!sort) return rows;
@@ -128,9 +158,11 @@ export function sorted<T extends Named>(rows: T[], fields: TableField[], sort: V
     const v = read(r, sort.field);
     if (v === undefined) return undefined;
     if (field?.type === "choice") return field.options!.findIndex((o) => o.id === v);
+    // In the order the choices are in: first by the first one, then by the next.
+    if (field?.type === "choices") return places(v, field).join(" ");
     if (field?.type === "person") return words.person(v as string);
     if (field?.type === "link") return words.link(v as string);
-    return typeof v === "boolean" ? 0 : v;
+    return typeof v === "boolean" ? 0 : (v as string | number);
   };
   const order = new Intl.Collator("en-GB", { numeric: true, sensitivity: "base" });
   const keyed = rows.map((r) => ({ r, k: key(r) }));
@@ -149,6 +181,8 @@ export function display(v: CellValue | undefined, field: Pick<TableField, "type"
   switch (field.type) {
     case "choice":
       return field.options?.find((o) => o.id === v)?.name ?? "";
+    case "choices":
+      return each(v).flatMap((id) => field.options?.find((o) => o.id === id)?.name ?? []).join(", ");
     case "person":
       return words.person(v as string);
     case "checkbox":
@@ -168,10 +202,28 @@ export const pointer = (v: string): { kind: string; id: string } => {
   return { kind: v.slice(0, at), id: v.slice(at + 1) };
 };
 
+/** A name among others with commas between them, in quotes where it would read as something else. */
+export const inList = (name: string): string => (/^["\s]|,|\s$/.test(name) ? `"${name.replaceAll('"', '""')}"` : name);
+
+/** The names in a list like that. Undefined if a quote is never closed, or has more after it. */
+export function fromList(text: string): string[] | undefined {
+  const names: string[] = [];
+  const next = /\s*(?:"((?:[^"]|"")*)"|([^",][^,]*)|)\s*(,|$)/y;
+  for (let at = 0; ; at = next.lastIndex) {
+    next.lastIndex = at;
+    const m = next.exec(text);
+    if (!m) return undefined;
+    const name = m[1] !== undefined ? m[1].replaceAll('""', '"') : (m[2] ?? "").trim();
+    if (name) names.push(name);
+    if (!m[3]) return names;
+  }
+}
+
 /** A value as text that says exactly the same: people and links keep their ID. */
 export function toText(v: CellValue, field: TableField, words: { person(id: string): string; label(pointer: string): string }): string {
   if (field.type === "person") return mentionToken({ label: words.person(v as string), kind: "user", id: v as string });
   if (field.type === "link") return mentionToken({ label: words.label(v as string), ...pointer(v as string) });
+  if (field.type === "choices") return each(v).map((id) => inList(field.options!.find((o) => o.id === id)?.name ?? "")).join(", ");
   return display(v, field, { person: words.person, link: () => undefined });
 }
 
@@ -204,6 +256,17 @@ export function fromText(text: string, type: FieldType, r: Reader): CellValue | 
       return YES.includes(t.toLowerCase()) ? true : NO.includes(t.toLowerCase()) ? null : undefined;
     case "choice":
       return r.option(t);
+    case "choices": {
+      const names = fromList(t);
+      if (!names || names.length > TABLE_LIMITS.chosen) return undefined;
+      const ids: string[] = [];
+      for (const n of names) {
+        const id = r.option(n);
+        if (id === undefined) return undefined;
+        if (!ids.includes(id)) ids.push(id);
+      }
+      return ids.length ? ids : null;
+    }
     case "person": {
       const found = alone?.kind === "user" ? r.people.filter((p) => p.id === alone.id) : r.people.filter((p) => [p.name, p.email, `${p.name} <${p.email}>`].some((x) => x.toLowerCase() === t.toLowerCase()));
       // Two people with one name: guessing would be worse than asking.

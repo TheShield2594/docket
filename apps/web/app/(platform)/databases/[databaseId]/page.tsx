@@ -1,18 +1,22 @@
 import { TRASH_DAYS } from "@platform/team/model";
-import { canGroup } from "@platform/team/table";
+import { canGroup, isDated, type Layout } from "@platform/team/table";
 import type { Metadata } from "next";
 import { Favourite } from "@/components/favourite";
 import { ActionButton, ActionForm } from "@/components/forms";
 import Link from "@/components/link";
 import { Linked } from "@/components/record";
+import { addDays, addMonths, dayOf, monthWeeks } from "@/lib/dates";
 import { orNotFound, requireSession } from "@/lib/guard";
 import { auth, team } from "@/lib/platform";
+import { timeZone } from "@/lib/time";
 import { first, viewFrom, viewQuery, type Search } from "@/lib/view";
 import { addRow, deleteDatabase, deleteView, renameDatabase, saveView } from "../actions";
 import { Board } from "../board";
+import { MonthOf } from "../month";
 import { ImportCsv } from "../import";
 import { Table } from "../table";
-import { EditField, Filters, NewField } from "../tools";
+import { Timeline } from "../timeline";
+import { Dates, EditField, Filters, NewField } from "../tools";
 
 type Props = { params: Promise<{ databaseId: string }>; searchParams: Promise<Search> };
 
@@ -26,7 +30,13 @@ export default async function DatabasePage({ params, searchParams }: Props) {
   const session = await requireSession();
   const { databaseId: id } = await params;
   const p = await searchParams;
-  const { database, views, view, config, rows, refs, total, page, pages, linked } = await orNotFound(team().databases.open(session, id, { viewId: first(p.view), config: viewFrom(p), page: Number(first(p.page) ?? 1) }));
+  const today = dayOf(new Date(), await timeZone());
+  // The month a calendar shows, and the first of the three on a timeline.
+  const month = /^(19|20)\d{2}-(0[1-9]|1[0-2])$/.test(first(p.at) ?? "") ? first(p.at)! : today.slice(0, 7);
+  const weeks = monthWeeks(month);
+  const last = addDays(`${addMonths(month, 3)}-01`, -1);
+  const span = { from: weeks[0]![0]!, to: last };
+  const { database, views, view, config, rows, refs, total, undated, page, pages, linked } = await orNotFound(team().databases.open(session, id, { viewId: first(p.view), config: viewFrom(p), page: Number(first(p.page) ?? 1), span }));
   const role = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role;
   const canEdit = role !== "viewer";
   const filled = canEdit ? await team().databases.filled(session, id) : {};
@@ -40,6 +50,19 @@ export default async function DatabasePage({ params, searchParams }: Props) {
     q.set("page", String(n));
     return at(q);
   };
+  const dated = isDated(config.layout);
+  const goTo = (m: string) => {
+    const q = changed ? viewQuery(config, viewId) : new URLSearchParams(viewId ? { view: viewId } : {});
+    q.set("at", m);
+    return at(q);
+  };
+  const say = (m: string, o: Intl.DateTimeFormatOptions = { month: "long", year: "numeric" }) => new Intl.DateTimeFormat("en-GB", { ...o, timeZone: "UTC" }).format(new Date(`${m}-15T12:00:00Z`));
+  const layouts: { id: Layout; name: string; when: boolean }[] = [
+    { id: "table", name: "Table", when: true },
+    { id: "board", name: "Board", when: fields.some(canGroup) },
+    { id: "calendar", name: "Calendar", when: fields.some((f) => f.type === "date") },
+    { id: "timeline", name: "Timeline", when: fields.some((f) => f.type === "date") },
+  ];
   const by = fields.find((f) => f.id === config.groupBy);
   const groups = fields.filter(canGroup);
 
@@ -63,14 +86,13 @@ export default async function DatabasePage({ params, searchParams }: Props) {
           ))}
         </nav>
         <nav aria-label="Layout" className="tabs push">
-          <Link href={at(viewQuery({ ...config, layout: "table" }, viewId))} aria-current={config.layout === "table" ? "page" : undefined}>
-            Table
-          </Link>
-          {groups.length > 0 && (
-            <Link href={at(viewQuery({ ...config, layout: "board" }, viewId))} aria-current={config.layout === "board" ? "page" : undefined}>
-              Board
-            </Link>
-          )}
+          {layouts
+            .filter((l) => l.when)
+            .map((l) => (
+              <Link key={l.id} href={at(viewQuery({ ...config, layout: l.id }, viewId))} aria-current={config.layout === l.id ? "page" : undefined}>
+                {l.name}
+              </Link>
+            ))}
         </nav>
       </header>
 
@@ -83,6 +105,23 @@ export default async function DatabasePage({ params, searchParams }: Props) {
             </Link>
           ))}
         </nav>
+      )}
+      {dated && (
+        <div className="bar bar--dates">
+          <h2>{config.layout === "calendar" ? say(month) : `${say(month, { month: "long", ...(month.slice(5) > "10" ? { year: "numeric" } : {}) })} to ${say(addMonths(month, 2))}`}</h2>
+          <nav aria-label="Dates" className="tabs">
+            <Link href={goTo(addMonths(month, -1))} scroll={false}>
+              Previous month
+            </Link>
+            <Link href={goTo(today.slice(0, 7))} scroll={false} aria-current={month === today.slice(0, 7) ? "date" : undefined}>
+              Today
+            </Link>
+            <Link href={goTo(addMonths(month, 1))} scroll={false}>
+              Next month
+            </Link>
+          </nav>
+          <Dates databaseId={id} fields={fields} config={config} viewId={viewId} at={month} />
+        </div>
       )}
       {changed && (
         <div className="quick">
@@ -99,6 +138,10 @@ export default async function DatabasePage({ params, searchParams }: Props) {
 
       {config.layout === "board" && by ? (
         <Board databaseId={id} fields={fields} by={by} rows={rows} refs={refs} people={people} canEdit={canEdit} />
+      ) : config.layout === "calendar" ? (
+        <MonthOf databaseId={id} rows={rows} dateBy={config.dateBy!} endBy={config.endBy} month={month} weeks={weeks} today={today} canEdit={canEdit} />
+      ) : config.layout === "timeline" ? (
+        <Timeline databaseId={id} rows={rows} dateBy={config.dateBy!} endBy={config.endBy} from={`${month}-01`} to={last} today={today} canEdit={canEdit} />
       ) : rows.length === 0 ? (
         <div className="empty">
           <p>{config.filters.length ? "No rows match these filters." : canEdit ? "No rows yet. Add one below, or import a CSV file." : "No rows yet."}</p>
@@ -118,6 +161,7 @@ export default async function DatabasePage({ params, searchParams }: Props) {
           {total === 1 ? "1 row" : `${total.toLocaleString("en-GB")} rows`}
           {pages > 1 && `, page ${page} of ${pages}`}
         </span>
+        {undated > 0 && <Link href={at(viewQuery({ ...config, layout: "table", filters: [...config.filters, ...[config.dateBy!, ...(config.endBy ? [config.endBy] : [])].map((f) => ({ field: f, op: "empty" as const }))] }, viewId))}>{undated === 1 ? "1 has no date" : `${undated.toLocaleString("en-GB")} have no date`}</Link>}
         {page > 1 && <Link href={turn(page - 1)}>Previous</Link>}
         {page < pages && <Link href={turn(page + 1)}>Next</Link>}
         {total > 0 && (

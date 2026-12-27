@@ -18,7 +18,7 @@ export interface EmbeddedView {
 }
 
 /** The parts of a database page's address that say which rows, in what order. */
-const KEEP = ["view", "layout", "by", "sort", "f"];
+const KEEP = ["view", "layout", "by", "date", "end", "sort", "f"];
 
 /** What to show for the address of a database's page here, as someone pastes it. */
 export function embedFrom(text: string, origin: string): Omit<Embed, "label"> | null {

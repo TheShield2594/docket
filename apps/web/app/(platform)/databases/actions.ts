@@ -57,6 +57,13 @@ export async function changeType(id: string, fieldId: string, type: string, conf
 export async function addRow(id: string, data: FormData) {
   return attempt((s) => team().databases.addRow(s, id, { name: text(data, "name") }));
 }
+/** Adds a row on a day, from a calendar. */
+export async function addRowOn(id: string, fieldId: string, day: string, data: FormData) {
+  return attempt((s) => team().databases.addRow(s, id, { name: text(data, "name"), data: { [fieldId]: day } }));
+}
+export async function moveDays(id: string, rowId: string, o: { dateBy: string; endBy?: string | undefined; days: number; end?: boolean | undefined }) {
+  return attempt((s) => team().databases.moveDays(s, id, rowId, o));
+}
 export async function setCell(id: string, rowId: string, fieldId: string, value: CellValue | null) {
   return attempt((s) => team().databases.setCell(s, id, rowId, fieldId, value));
 }

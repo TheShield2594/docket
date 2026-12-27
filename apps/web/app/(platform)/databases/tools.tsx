@@ -1,6 +1,6 @@
 "use client";
 
-import { FIELD_TYPE_LABEL, FIELD_TYPES, NAME, needsValue, opLabel, OPS_FOR, type FieldType, type Filter, type Op, type TableField, type ViewConfig } from "@platform/team/table";
+import { FIELD_TYPE_LABEL, FIELD_TYPES, hasOptions, NAME, needsValue, opLabel, OPS_FOR, type FieldType, type Filter, type Op, type TableField, type ViewConfig } from "@platform/team/table";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { flushSync } from "react-dom";
@@ -23,7 +23,7 @@ export function Filters({ databaseId, fields, config, viewId, people }: { databa
   const nameOf = (id: string) => (id === NAME ? "Name" : fields.find((f) => f.id === id)?.name);
   const choices = (id: string): { id: string; name: string }[] | null => {
     const f = fields.find((x) => x.id === id);
-    return f?.type === "choice" ? (f.options ?? []) : f?.type === "person" ? [{ id: "me", name: "Me" }, ...people] : null;
+    return f && hasOptions(f) ? (f.options ?? []) : f?.type === "person" ? [{ id: "me", name: "Me" }, ...people] : null;
   };
   const list = choices(field);
   const pick = (id: string) => {
@@ -91,6 +91,42 @@ export function Filters({ databaseId, fields, config, viewId, people }: { databa
   );
 }
 
+/** Which dates place the rows of a calendar or a timeline. */
+export function Dates({ databaseId, fields, config, viewId, at }: { databaseId: string; fields: TableField[]; config: ViewConfig; viewId: string | null; at: string }) {
+  const router = useRouter();
+  const dates = fields.filter((f) => f.type === "date");
+  const go = (x: Partial<ViewConfig>) => {
+    const q = viewQuery({ ...config, ...x }, viewId);
+    q.set("at", at);
+    router.push(`/databases/${databaseId}?${q}`, { scroll: false });
+  };
+  const options = (some: TableField[]) =>
+    some.map((f) => (
+      <option key={f.id} value={f.id}>
+        {f.name}
+      </option>
+    ));
+  return (
+    <div className="quick dates">
+      <label>
+        From{" "}
+        <select value={config.dateBy} onChange={(e) => go({ dateBy: e.target.value, endBy: e.target.value === config.endBy ? undefined : config.endBy })}>
+          {options(dates)}
+        </select>
+      </label>
+      {dates.length > 1 && (
+        <label>
+          To{" "}
+          <select value={config.endBy ?? ""} onChange={(e) => go({ endBy: e.target.value || undefined })}>
+            <option value="">The same day</option>
+            {options(dates.filter((f) => f.id !== config.dateBy))}
+          </select>
+        </label>
+      )}
+    </div>
+  );
+}
+
 const typeOptions = FIELD_TYPES.map((t) => (
   <option key={t} value={t}>
     {FIELD_TYPE_LABEL[t]}
@@ -123,7 +159,7 @@ export function NewField({ databaseId }: { databaseId: string }) {
           </select>
         </label>
       </div>
-      {type === "choice" && (
+      {(type === "choice" || type === "choices") && (
         <label>
           Choices, one a line
           <textarea name="options" rows={4} />
@@ -147,7 +183,7 @@ export function EditField({ databaseId, field, filled, first, last }: { database
             Name
             <input name="name" required maxLength={80} defaultValue={field.name} autoComplete="off" />
           </label>
-          {field.type === "choice" && (
+          {hasOptions(field) && (
             <>
               {field.options!.length > 0 && (
                 <fieldset>

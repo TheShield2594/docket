@@ -12,8 +12,9 @@ import { csvText, newId, parseCsv, toCsv } from "@platform/core";
 import { and, asc, count, desc, eq, ilike, inArray, isNotNull, isNull, lt, max, sql } from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
 import { kindLabel, type EntityRef } from "../model";
-import { canGroup, cleanView, display, FIELD_TYPES, fromText, isDay, matches, NAME, PLAIN_VIEW, pointer, sorted, TABLE_LIMITS, toText, type CellValue, type FieldType, type Reader, type RowData, type TableField, type ViewConfig, type Words } from "../table";
+import { canGroup, cleanView, daysIn, display, each, FIELD_TYPES, fromText, hasOptions, inList, isDated, isDay, matches, NAME, PLAIN_VIEW, pointer, sameValue, sorted, TABLE_LIMITS, toText, type CellValue, type FieldType, type Reader, type RowData, type TableField, type ViewConfig, type Words } from "../table";
 import { findMentions, mentionToken, plainText } from "../text/index";
+import { DAY } from "../time";
 import type { Comments } from "./comments";
 import { like, optional, required, TeamError, type Core, type Pointer, type Tx } from "./core";
 import { databases, tableRows, tableViews, type DatabaseRow, type TableRow, type TableViewRow } from "./db/schema";
@@ -78,7 +79,7 @@ export function createDatabases(core: Core, comments: Comments) {
     return f;
   };
   const person = (s: Session) => (id: string) => core.nameOf(s, id) ?? "";
-  const searchText = (name: string, data: RowData, fields: TableField[]) => [name, ...fields.flatMap((f) => (data[f.id] !== undefined && ["text", "number", "date", "choice"].includes(f.type) ? [display(data[f.id], f, { person: () => "", link: () => "" })] : []))].join("\n");
+  const searchText = (name: string, data: RowData, fields: TableField[]) => [name, ...fields.flatMap((f) => (data[f.id] !== undefined && ["text", "number", "date", "choice", "choices"].includes(f.type) ? [display(data[f.id], f, { person: () => "", link: () => "" })] : []))].join("\n");
 
   function fieldName(fields: TableField[], name: string, not?: string): string {
     const clean = required(name.replace(/\s+/g, " "), "The field's name", 80);
@@ -91,9 +92,11 @@ export function createDatabases(core: Core, comments: Comments) {
 
   /** Checks a value from a form, or from an open page that may be out of date. Null empties the cell. */
   async function check(tx: Tx, s: Session, f: TableField, v: CellValue | null, old: CellValue | undefined): Promise<CellValue | null> {
-    if (v === null || v === "" || v === false) return null;
-    if (v === old) return v;
+    if (v === null || v === "" || v === false || (Array.isArray(v) && !v.length)) return null;
+    if (sameValue(v, old)) return v;
     const bad = (why: string) => new TeamError("invalid", `${f.name}: ${why}`);
+    // From a page opened before the field became another kind.
+    if (Array.isArray(v) !== (f.type === "choices")) throw bad("this field has changed. Reload the page and try again.");
     switch (f.type) {
       case "text":
         return optional(String(v), f.name, TABLE_LIMITS.text) || null;
@@ -108,6 +111,12 @@ export function createDatabases(core: Core, comments: Comments) {
       case "choice":
         if (!f.options?.some((o) => o.id === v)) throw bad("choose one from the list.");
         return v;
+      case "choices": {
+        const ids = [...new Set(each(v))];
+        if (ids.some((id) => !f.options?.some((o) => o.id === id))) throw bad("choose from the list.");
+        if (ids.length > TABLE_LIMITS.chosen) throw bad(`choose ${TABLE_LIMITS.chosen} at most.`);
+        return ids;
+      }
       case "person":
         return core.mustBeMember(s, String(v));
       case "checkbox":
@@ -147,8 +156,10 @@ export function createDatabases(core: Core, comments: Comments) {
   /** The rows a view shows, in its order. */
   async function look(s: Session, d: DatabaseRow, config: ViewConfig): Promise<TableRow[]> {
     const rows = (await rowsOf(db, d.id)).filter((r) => !r.deletedAt && matches(r, d.fields, config.filters, s.user.id));
-    const by = d.fields.filter((f) => f.id === config.sort?.field);
-    return sorted(rows, d.fields, config.sort, (await wordsFor(s, by, by[0]?.type === "link" ? rows : [])).words);
+    // By date where that's what places them, for when they're shown or exported as a list.
+    const sort = config.sort ?? (isDated(config.layout) ? { field: config.dateBy!, desc: false } : undefined);
+    const by = d.fields.filter((f) => f.id === sort?.field);
+    return sorted(rows, d.fields, sort, (await wordsFor(s, by, by[0]?.type === "link" ? rows : [])).words);
   }
 
   /** Deletes rows for good, with their discussions. */
@@ -232,6 +243,34 @@ export function createDatabases(core: Core, comments: Comments) {
     return o.options;
   }
 
+  /** Changes one cell of a row. The database is held. */
+  async function change(tx: Tx, s: Session, d: DatabaseRow, rowId: string, fieldId: string, value: CellValue | null): Promise<void> {
+    const [r] = await tx.select().from(tableRows).where(liveRow(d.id, rowId));
+    if (!r) throw noRow();
+    const about = { kind: "row", id: rowId };
+    if (fieldId === NAME) {
+      const name = optional(String(value ?? ""), "The name", 200);
+      if (name === r.name) return;
+      await save(tx, [{ ...r, name }], d.fields);
+      await core.log(tx, s, about, "title", { from: titled(r.name), to: titled(name) });
+      if (findMentions(name + r.name).length) await record(tx, s, d.fields, { ...r, name });
+    } else {
+      const f = fieldOf(d, fieldId);
+      const old = r.data[fieldId];
+      const next = await check(tx, s, f, value, old);
+      if (sameValue(next ?? undefined, old)) return;
+      const data = { ...r.data };
+      if (next === null) delete data[fieldId];
+      else data[fieldId] = next;
+      await save(tx, [{ ...r, data }], d.fields);
+      // History is read by everyone, so a link's title stays out of it.
+      const say = f.type === "link" ? (next === null ? null : "a link") : next === null ? null : display(next, f, { person: person(s), link: () => undefined }).slice(0, 200);
+      await core.log(tx, s, about, "cell", { from: f.name, to: say });
+      const told = pointsAt(old, f) || pointsAt(next ?? undefined, f) ? await record(tx, s, d.fields, { ...r, data }) : [];
+      if (f.type === "person" && next && !told.includes(String(next))) await core.notify(tx, s, String(next), "assigned", about, titled(r.name));
+    }
+  }
+
   function checkView(d: DatabaseRow, config: ViewConfig): ViewConfig {
     return cleanView({ ...config, filters: config.filters.map((f) => ({ field: f.field, op: f.op, ...(f.value !== undefined ? { value: String(f.value).slice(0, 200) } : {}) })) }, d.fields);
   }
@@ -261,20 +300,28 @@ export function createDatabases(core: Core, comments: Comments) {
 
     /**
      * A database seen through a saved view, or through `config` when someone is
-     * trying out filters. `page` counts from 1; a board shows everything.
+     * trying out filters. `page` counts from 1; a board shows everything. A
+     * calendar and a timeline show the rows with a day in `span`, or everything
+     * without one, and `undated` counts those that have no day at all.
      */
-    async open(session: Session | null, id: string, o: { viewId?: string | undefined; config?: ViewConfig | undefined; page?: number | undefined } = {}) {
+    async open(session: Session | null, id: string, o: { viewId?: string | undefined; config?: ViewConfig | undefined; page?: number | undefined; span?: { from: string; to: string } | undefined } = {}) {
       const s = core.allow(session, "viewer");
       const d = await one(s, id);
       const views = await db.select().from(tableViews).where(eq(tableViews.databaseId, id)).orderBy(asc(tableViews.createdAt), asc(tableViews.id));
       const view = views.find((v) => v.id === o.viewId) ?? null;
       const config = checkView(d, o.config ?? view?.config ?? PLAIN_VIEW);
       const all = await look(s, d, config);
-      const pages = config.layout === "board" ? 1 : Math.max(1, Math.ceil(all.length / TABLE_LIMITS.page));
+      const whole = config.layout !== "table";
+      const pages = whole ? 1 : Math.max(1, Math.ceil(all.length / TABLE_LIMITS.page));
       const page = Math.min(pages, Math.max(1, Math.floor(o.page ?? 1) || 1));
-      const shown = config.layout === "board" ? all : all.slice((page - 1) * TABLE_LIMITS.page, page * TABLE_LIMITS.page);
+      const { span } = o;
+      const inSpan = (r: TableRow) => {
+        const days = daysIn(r, config);
+        return !!days && days.from <= span!.to && days.to >= span!.from;
+      };
+      const shown = whole ? (isDated(config.layout) && span ? all.filter(inSpan) : all) : all.slice((page - 1) * TABLE_LIMITS.page, page * TABLE_LIMITS.page);
       const { refs } = await wordsFor(s, d.fields, shown);
-      return { database: d, views, view, config, rows: shown.map((r): RowView => ({ id: r.id, name: r.name, data: r.data })), refs: Object.fromEntries(refs), total: all.length, page, pages, linked: await core.linked(s, { kind: "database", id }) };
+      return { database: d, views, view, config, rows: shown.map((r): RowView => ({ id: r.id, name: r.name, data: r.data })), refs: Object.fromEntries(refs), total: all.length, undated: isDated(config.layout) ? all.filter((r) => !daysIn(r, config)).length : 0, page, pages, linked: await core.linked(s, { kind: "database", id }) };
     },
 
     async create(session: Session | null, name: string): Promise<DatabaseRow> {
@@ -363,7 +410,7 @@ export function createDatabases(core: Core, comments: Comments) {
       return db.transaction(async (tx) => {
         const d = await hold(tx, s, id);
         room(d.fields.length + 1);
-        const f: TableField = { id: newId("fld"), name: fieldName(d.fields, input.name), type, ...(type === "choice" ? { options: newOptions(input.options ?? []) } : {}) };
+        const f: TableField = { id: newId("fld"), name: fieldName(d.fields, input.name), type, ...(hasOptions({ type }) ? { options: newOptions(input.options ?? []) } : {}) };
         await changeFields(tx, s, d, [...d.fields, f]);
         return f;
       });
@@ -376,7 +423,7 @@ export function createDatabases(core: Core, comments: Comments) {
         const d = await hold(tx, s, id);
         const f = fieldOf(d, fieldId);
         const next: TableField = { ...f, name: fieldName(d.fields, input.name, fieldId) };
-        if (f.type === "choice" && (input.options || input.add?.length)) {
+        if (hasOptions(f) && (input.options || input.add?.length)) {
           const wanted = input.options ?? f.options!;
           const kept = f.options!.flatMap((o) => {
             const name = wanted.find((w) => w.id === o.id)?.name.replace(/\s+/g, " ").trim();
@@ -384,7 +431,7 @@ export function createDatabases(core: Core, comments: Comments) {
           });
           const rows = await rowsOf(tx, id);
           for (const o of f.options!.filter((x) => !kept.some((k) => k.id === x.id))) {
-            const n = rows.filter((r) => !r.deletedAt && r.data[fieldId] === o.id).length;
+            const n = rows.filter((r) => !r.deletedAt && each(r.data[fieldId]).includes(o.id)).length;
             if (n) throw new TeamError("invalid", `“${o.name}” is chosen in ${n === 1 ? "1 row" : `${n} rows`}. Change ${n === 1 ? "it" : "them"} first, then remove it.`);
           }
           const names = [...kept.map((o) => o.name), ...(input.add ?? []).map((a) => a.replace(/\s+/g, " ").trim()).filter(Boolean)];
@@ -394,9 +441,11 @@ export function createDatabases(core: Core, comments: Comments) {
           next.options = [...kept, ...more];
           // Rows in the trash don't stand in the way: not everyone can get at them. They lose it, and their history says so.
           for (const r of rows) {
-            if (!r.deletedAt || r.data[fieldId] === undefined || kept.some((o) => o.id === r.data[fieldId])) continue;
+            const left = each(r.data[fieldId]).filter((id) => kept.some((o) => o.id === id));
+            if (!r.deletedAt || left.length === each(r.data[fieldId]).length) continue;
             const was = display(r.data[fieldId], f, { person: person(s), link: () => undefined });
-            delete r.data[fieldId];
+            if (left.length) r.data[fieldId] = left;
+            else delete r.data[fieldId];
             await core.log(tx, s, { kind: "row", id: r.id }, "cell", { from: `${f.name}, which was “${was}”`, to: null });
           }
           // Search looks through the names of choices.
@@ -438,20 +487,23 @@ export function createDatabases(core: Core, comments: Comments) {
         // Everyone will read this text, so it can't give away what only some may see.
         const label = (p: string) => (OPEN_KINDS.includes(pointer(p).kind) && refs.get(p)?.title) || (pointer(p).kind === "user" ? person(s)(pointer(p).id) : pointer(p).kind);
         const next: TableField = { id: fieldId, name: f.name, type };
-        const o = optionsFor({ ...next, options: [] });
+        // Between one choice and several, the choices stay what they are, with the ones nobody uses.
+        const o = optionsFor({ ...next, options: hasOptions(f) && hasOptions(next) ? f.options : [] });
         const reader: Reader = { people: people(s), option: o.option };
         const read = rows.map((r) => {
-          const was = toText(r.data[fieldId]!, f, { person: person(s), label });
-          return { r, was, value: fromText(was, type, reader) ?? undefined };
+          const v = r.data[fieldId]!;
+          const was = toText(v, f, { person: person(s), label });
+          if (hasOptions(f) && hasOptions(next)) return { r, was, value: type === "choices" ? each(v) : each(v).length === 1 ? each(v)[0] : undefined, same: true };
+          return { r, was, value: fromText(was, type, reader) ?? undefined, same: false };
         });
         // A link says all that its text did, as long as it leads somewhere: the name is looked up again.
         const led = type === "link" ? await core.resolve(s, read.flatMap((x) => (x.value === undefined ? [] : [pointer(String(x.value))])), tx) : new Map<string, EntityRef>();
         const plan = read.map((x) => {
           const alone = findMentions(x.was)[0];
           const link = type === "link" && alone && mentionToken(alone) === x.was && led.has(String(x.value));
-          return { ...x, exact: x.value !== undefined && (type === "text" || link || toText(x.value, { ...next, options: o.options }, { person: person(s), label }) === x.was) };
+          return { ...x, exact: x.value !== undefined && (x.same || type === "text" || link || toText(x.value, { ...next, options: o.options }, { person: person(s), label }) === x.was) };
         });
-        if (type === "choice") next.options = o.options;
+        if (hasOptions(next)) next.options = o.options;
         const lossy = plan.filter((p) => !p.exact);
         let fields = d.fields.map((x) => (x.id === fieldId ? next : x));
         let keep: TableField | undefined;
@@ -561,30 +613,36 @@ export function createDatabases(core: Core, comments: Comments) {
       const s = core.allow(session, "editor");
       await db.transaction(async (tx) => {
         const d = await hold(tx, s, id);
+        await change(tx, s, d, rowId, fieldId, value);
+        await core.emit(tx, s, "databases", id);
+      });
+    },
+
+    /**
+     * Moves a row to other days, keeping how long it takes: both its dates move by
+     * the same number of days. With `end`, only the day it ends does.
+     */
+    async moveDays(session: Session | null, id: string, rowId: string, o: { dateBy: string; endBy?: string | undefined; days: number; end?: boolean | undefined }): Promise<void> {
+      const s = core.allow(session, "editor");
+      if (!Number.isInteger(o.days) || Math.abs(o.days) > 40_000) throw new TeamError("invalid", "That's too far away.");
+      await db.transaction(async (tx) => {
+        const d = await hold(tx, s, id);
         const [r] = await tx.select().from(tableRows).where(liveRow(id, rowId));
         if (!r) throw noRow();
-        const about = { kind: "row", id: rowId };
-        if (fieldId === NAME) {
-          const name = optional(String(value ?? ""), "The name", 200);
-          if (name === r.name) return;
-          await save(tx, [{ ...r, name }], d.fields);
-          await core.log(tx, s, about, "title", { from: titled(r.name), to: titled(name) });
-          if (findMentions(name + r.name).length) await record(tx, s, d.fields, { ...r, name });
-        } else {
-          const f = fieldOf(d, fieldId);
-          const old = r.data[fieldId];
-          const next = await check(tx, s, f, value, old);
-          if ((next ?? undefined) === old) return;
-          const data = { ...r.data };
-          if (next === null) delete data[fieldId];
-          else data[fieldId] = next;
-          await save(tx, [{ ...r, data }], d.fields);
-          // History is read by everyone, so a link's title stays out of it.
-          const say = f.type === "link" ? (next === null ? null : "a link") : next === null ? null : display(next, f, { person: person(s), link: () => undefined }).slice(0, 200);
-          await core.log(tx, s, about, "cell", { from: f.name, to: say });
-          const told = pointsAt(old, f) || pointsAt(next ?? undefined, f) ? await record(tx, s, d.fields, { ...r, data }) : [];
-          if (f.type === "person" && next && !told.includes(String(next))) await core.notify(tx, s, String(next), "assigned", about, titled(r.name));
-        }
+        const ends = o.endBy && o.endBy !== o.dateBy ? [o.endBy] : [];
+        if ([o.dateBy, ...ends].some((f) => fieldOf(d, f).type !== "date")) throw new TeamError("invalid", "This view's dates have changed. Reload the page and try again.");
+        const now = daysIn(r, o);
+        if (!now) throw new TeamError("invalid", "That row has no date any more.");
+        const moved = (day: string) => {
+          const to = new Date(Date.parse(`${day}T00:00:00Z`) + o.days * DAY).toISOString().slice(0, 10);
+          if (!isDay(to)) throw new TeamError("invalid", "That's too far away.");
+          return to;
+        };
+        if (o.end) {
+          if (!ends.length) throw new TeamError("invalid", "This view has no field for the day a row ends.");
+          const to = moved(now.to);
+          await change(tx, s, d, rowId, ends[0]!, to < now.from ? now.from : to);
+        } else for (const f of [o.dateBy, ...ends]) if (r.data[f] !== undefined) await change(tx, s, d, rowId, f, moved(String(r.data[f])));
         await core.emit(tx, s, "databases", id);
       });
     },
@@ -626,6 +684,7 @@ export function createDatabases(core: Core, comments: Comments) {
       const s = core.allow(session, "editor");
       return db.transaction(async (tx) => {
         const d = await hold(tx, s, id);
+        if (isDated(input.config.layout) && !d.fields.some((f) => f.type === "date")) throw new TeamError("invalid", `A ${input.config.layout} needs a date field to place rows by. Add one first.`);
         if (input.config.layout === "board" && !d.fields.some(canGroup)) throw new TeamError("invalid", "A board needs a choice or person field to make its columns from. Add one first.");
         const config = checkView(d, input.config);
         const views = await tx.select().from(tableViews).where(eq(tableViews.databaseId, id));
@@ -663,6 +722,7 @@ export function createDatabases(core: Core, comments: Comments) {
         // The ID comes along, so the file can be imported again.
         if (f.type === "link") return `${words.link(String(v)) ?? ""} (${v})`.trim();
         // Two people can share a name.
+        if (f.type === "choices") return each(v).map((id) => inList(display([id], f, words))).join(", ");
         if (f.type === "person" && all.filter((p) => p.name === words.person(String(v))).length > 1) return all.find((p) => p.id === v)?.email ?? words.person(String(v));
         return display(v, f, words);
       };
@@ -697,7 +757,7 @@ export function createDatabases(core: Core, comments: Comments) {
             room(fields.length + 1);
             fields.push((f = { id: newId("fld"), name: fieldName(fields, h || `Column ${i + 1}`), type: "text" }));
           }
-          return { f, i, options: f.type === "choice" ? optionsFor(f) : null };
+          return { f, i, options: hasOptions(f) ? optionsFor(f) : null };
         });
         room(fields.length);
         const problems: string[] = [];
@@ -713,7 +773,7 @@ export function createDatabases(core: Core, comments: Comments) {
             if (!c) continue;
             const text = line[c.i] ?? "";
             const v = fromText(text, c.f.type, { people: everyone, option: (o) => c.options!.option(o) });
-            if (v === undefined) say(`${c.f.name}: “${text.trim().slice(0, 40)}” isn't ${{ text: "short enough", number: "a number", date: "a date like 2026-12-31", choice: "a choice that can be added", person: "one person here", checkbox: "yes or no", link: "a link from here" }[c.f.type]}.`);
+            if (v === undefined) say(`${c.f.name}: “${text.trim().slice(0, 40)}” isn't ${{ text: "short enough", number: "a number", date: "a date like 2026-12-31", choice: "a choice that can be added", choices: "a list of choices that can be added", person: "one person here", checkbox: "yes or no", link: "a link from here" }[c.f.type]}.`);
             else if (v !== null) {
               data[c.f.id] = v;
               if (c.f.type === "link") links.set(String(v), `Row ${n + 2}, ${c.f.name}: `);

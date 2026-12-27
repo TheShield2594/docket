@@ -341,7 +341,7 @@ forms**, and doesn't reuse their field definitions or validation:
 What's shared is what's really the same: reading and writing CSV (`@platform/core`),
 including the escaping of formulas. A response can be linked from a row.
 
-- **Fields:** text, number, date, choice, person, checkbox and a link to anything.
+- **Fields:** text, number, date, one choice, several choices, person, checkbox and a link to anything.
   Every row also has a name, which is what mentions and search show.
 - **Changing a field's type loses nothing.** Each value is turned into text and read
   back as the new type. If that doesn't give exactly the same thing, the person is
@@ -350,8 +350,12 @@ including the escaping of formulas. A response can be linked from a row.
 - A choice in use can't be removed until the rows using it are changed.
 - **A link shows its title only to people who may see what it points at**, in the
   table, in exports and in a row's history.
-- **Views** (a table or a board, with filters and sorting) are shared by everyone.
+- **Views** (a table, board, calendar or timeline, with filters and sorting) are shared by everyone.
   Filters live in the page's address until they're saved.
+- **A calendar and a timeline** place rows by a date field, and by a second one for the day they
+  end if there is one. The calendar shows a month and the timeline three. Dragging a row, or
+  Shift with an arrow key, moves both dates by the same number of days. Rows without a date are counted
+  below, with a link to them. In a note, these views show as a table.
 - **Importing** a CSV file adds every row or none, and says which rows don't fit.
   Columns match fields by name; new ones become text fields.
 - Limits: 5,000 rows, 50 fields, 200 choices and 50 views. Rows are filtered and

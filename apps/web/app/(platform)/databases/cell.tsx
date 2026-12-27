@@ -1,7 +1,7 @@
 "use client";
 
 import { kindLabel, type EntityRef } from "@platform/team/model";
-import { GONE, type CellValue, type TableField } from "@platform/team/table";
+import { each, GONE, type CellValue, type TableField } from "@platform/team/table";
 import { useEffect, useId, useRef, useState, useTransition, type KeyboardEvent } from "react";
 import { reach } from "@/components/forms";
 import Link from "@/components/link";
@@ -50,6 +50,8 @@ export function Cell({ databaseId, rowId, field, value, target, people, label, l
       const gone = value !== undefined && !options.some((o) => o.id === value);
       return <Pick {...same} value={String(value ?? "")} options={gone ? [...options, { id: String(value), name: "Former member" }] : options} save={(v) => save(v || null)} />;
     }
+    case "choices":
+      return <Several {...same} value={each(value).join(",")} options={field.options ?? []} save={(v) => save(v ? v.split(",") : null)} />;
     case "link":
       return <LinkTo label={label} value={value as string | undefined} target={target} save={save} />;
     default:
@@ -169,6 +171,50 @@ function Pick({ value, options, save, ...rest }: Common & { value: string; optio
         </option>
       ))}
     </select>
+  );
+}
+
+/** Any number of choices. Opens a list of boxes to tick, and saves each as it's ticked. */
+function Several({ value, options, save, ...rest }: Common & { /** IDs with commas between them. */ value: string; options: { id: string; name: string }[]; save: Save<string> }) {
+  const { draft, edit, submit } = useDraft(value, save);
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  const button = useRef<HTMLButtonElement>(null);
+  const chosen = draft ? draft.split(",") : [];
+  const names = options.filter((o) => chosen.includes(o.id)).map((o) => o.name);
+  return (
+    <span
+      className="cell__several"
+      onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && setOpen(false)}
+      onKeyDown={(e) => {
+        if (e.key !== "Escape" || !open) return;
+        e.stopPropagation();
+        setOpen(false);
+        button.current?.focus();
+      }}
+    >
+      <button ref={button} type="button" aria-expanded={open} aria-controls={`${id}-list`} aria-invalid={rest["aria-invalid"]} aria-label={`${rest["aria-label"]}: ${names.join(", ") || "nothing chosen"}`} onClick={() => setOpen(!open)}>
+        {names.length ? names.map((n) => <span key={n} className="pick">{n}</span>) : "–"}
+      </button>
+      <span id={`${id}-list`} role="group" aria-label={rest["aria-label"]} hidden={!open}>
+        {options.map((o) => (
+          <label key={o.id}>
+            <input
+              type="checkbox"
+              checked={chosen.includes(o.id)}
+              onChange={(e) => {
+                // In the order the choices are in, whichever was ticked first.
+                const next = options.filter((x) => (x.id === o.id ? e.target.checked : chosen.includes(x.id))).map((x) => x.id).join(",");
+                edit(next);
+                submit(next);
+              }}
+            />
+            {o.name}
+          </label>
+        ))}
+        {!options.length && <span className="note">No choices yet. Add some under Fields.</span>}
+      </span>
+    </span>
   );
 }
 
