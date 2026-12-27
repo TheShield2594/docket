@@ -42,9 +42,9 @@ function createDocuments(core: Core, comments: Comments, kind: "note" | "canvas"
   /** A private one that's been shared can be read, but is still only its owner's to change. */
   const canChange = (s: Session, n: NoteRow) => !n.isPrivate || n.createdBy === s.user.id;
   /** Its maker can delete it, and admins what everyone can see. */
-  const canRemove = (s: Session, n: NoteRow) => n.createdBy === s.user.id || (!n.isPrivate && core.isAdmin(s));
+  const canRemove = (s: Session, n: Pick<NoteRow, "createdBy" | "isPrivate">) => n.createdBy === s.user.id || (!n.isPrivate && core.isAdmin(s));
   const ref = (n: Pick<NoteRow, "id" | "title" | "isPrivate" | "isTemplate">): EntityRef => ({ kind, id: n.id, title: n.title, detail: [n.isTemplate && "Template", n.isPrivate && "Private"].filter(Boolean).join(", ") || undefined, isPrivate: n.isPrivate, href: `/${topic}/${n.id}` });
-  const audience = async (tx: Tx, n: NoteRow) => (n.isPrivate ? [n.createdBy, ...(await core.shareAudience(tx, kind, n.id))] : undefined);
+  const audience = async (tx: Tx, n: Pick<NoteRow, "id" | "isPrivate" | "createdBy">) => (n.isPrivate ? [n.createdBy, ...(await core.shareAudience(tx, kind, n.id))] : undefined);
 
   core.register({
     kind,
@@ -69,16 +69,24 @@ function createDocuments(core: Core, comments: Comments, kind: "note" | "canvas"
 
   /** Moving, deleting and hiding notes happen one at a time, so what's inside what can't change underneath. */
   const oneAtATime = (tx: Tx, s: Session) => tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`notes:${s.workspaceId}`}))`);
-  /** Everything inside a note, at any depth, as this person sees it. Locked. */
-  async function inside(tx: Tx, s: Session, id: string): Promise<NoteRow[]> {
-    const all: NoteRow[] = [];
+  type Within = Pick<NoteRow, "id" | "isPrivate" | "createdBy" | "deletedAt">;
+  /** Everything inside a note, at any depth, templates too, as this person sees it. With `binned`, also what they have in the trash. */
+  async function inside(tx: Tx, s: Session, id: string, o: { lock?: boolean; binned?: boolean } = {}): Promise<Within[]> {
+    const all: Within[] = [];
     for (let level = [id]; level.length; ) {
-      const rows = await tx.select().from(notes).where(and(visible(s), inArray(notes.parentId, level))).orderBy(asc(notes.id)).for("update");
+      const query = tx
+        .select({ id: notes.id, isPrivate: notes.isPrivate, createdBy: notes.createdBy, deletedAt: notes.deletedAt })
+        .from(notes)
+        .where(and(o.binned ? or(visible(s), binned(s)) : visible(s), inArray(notes.parentId, level)))
+        .orderBy(asc(notes.id));
+      const rows = await (o.lock ? query.for("update") : query);
       all.push(...rows);
       level = rows.map((r) => r.id);
     }
     return all;
   }
+  /** Which of those are hidden when the note they're in is. */
+  const hideWith = (s: Session, some: Within[]) => some.filter((n) => !n.isPrivate && n.createdBy === s.user.id);
   /** The notes one is inside, the outermost first, as far up as this person can see. */
   async function above(s: Session, parentId: string | null): Promise<NoteLine[]> {
     const path: NoteLine[] = [];
@@ -264,14 +272,15 @@ function createDocuments(core: Core, comments: Comments, kind: "note" | "canvas"
       const s = core.allow(session, "viewer");
       const [note] = await db.select().from(notes).where(and(eq(notes.id, id), visible(s)));
       if (!note) throw notFound();
-      const [linked, history, path, children] = await Promise.all([
+      const [linked, history, path, children, within] = await Promise.all([
         core.linked(s, { kind, id }),
         comments.history(s, { kind, id }),
         above(s, note.parentId),
         db.select({ id: notes.id, title: notes.title, isPrivate: notes.isPrivate }).from(notes).where(and(visible(s), eq(notes.parentId, id), eq(notes.isTemplate, false))).orderBy(asc(sql`lower(${notes.title})`), asc(notes.id)),
+        inside(db, s, id),
       ]);
       // Being inside a note that someone can't see isn't theirs to know.
-      return { note: { ...note, parentId: path.at(-1)?.id ?? null }, canChange: canChange(s, note), canRemove: canChange(s, note) && canRemove(s, note), linked, history, path, children };
+      return { note: { ...note, parentId: path.at(-1)?.id ?? null }, canChange: canChange(s, note), canRemove: canChange(s, note) && canRemove(s, note), linked, history, path, children, /** How many notes inside it, templates too, are deleted or made private with it. */ along: { removed: within.filter((n) => canRemove(s, n)).length, hidden: hideWith(s, within).length } };
     },
 
     /** Whoever can read it can say something about it. */
@@ -289,12 +298,13 @@ function createDocuments(core: Core, comments: Comments, kind: "note" | "canvas"
         const note = await lock(tx, s, id);
         await tx.update(notes).set({ title: required(title, "The title", LIMITS.title), updatedAt: new Date(), updatedBy: s.user.id }).where(eq(notes.id, id));
         await core.emit(tx, s, topic, id, await audience(tx, note));
+        await core.tellFavourites(tx, s, kind, [id]);
       });
     },
 
     /**
      * Only the person who started a note can make it private or share it again.
-     * Making it private takes their notes inside it along. Opening it doesn't: each of those is opened by itself.
+     * Making it private takes their notes inside it along, ones in the trash too. Opening it doesn't: each of those is opened by itself.
      */
     async setPrivate(session: Session | null, id: string, isPrivate: boolean): Promise<void> {
       const s = core.allow(session, "editor");
@@ -302,13 +312,14 @@ function createDocuments(core: Core, comments: Comments, kind: "note" | "canvas"
         await oneAtATime(tx, s);
         const note = await lock(tx, s, id);
         if (note.createdBy !== s.user.id) throw new TeamError("invalid", `Only the person who started a ${kind} can change who sees it.`);
-        const ids = [id, ...(isPrivate ? (await inside(tx, s, id)).filter((n) => !n.isPrivate && n.createdBy === s.user.id).map((n) => n.id) : [])];
+        const ids = [id, ...(isPrivate ? hideWith(s, await inside(tx, s, id, { lock: true, binned: true })).map((n) => n.id) : [])];
         await tx.update(notes).set({ isPrivate }).where(inArray(notes.id, ids));
         // Files added in it go too, unless someone has since put them in a place of their own.
         if (isPrivate && (await tx.update(files).set({ ownerId: s.user.id, noteId: null }).where(inArray(files.noteId, ids)).returning({ id: files.id })).length) await core.emit(tx, s, "files");
         // Everyone can see it now, or nobody else can: either way it's not shared with anyone in particular.
         await core.unshareAll(tx, kind, ids);
         for (const x of ids) await core.emit(tx, s, topic, x);
+        await core.tellFavourites(tx, s, kind, ids);
       });
     },
 
@@ -319,11 +330,12 @@ function createDocuments(core: Core, comments: Comments, kind: "note" | "canvas"
         await oneAtATime(tx, s);
         const note = await lock(tx, s, id);
         if (note.createdBy !== s.user.id) core.allow(s, "admin");
-        const along = (await inside(tx, s, id)).filter((n) => canRemove(s, n));
+        const along = (await inside(tx, s, id, { lock: true })).filter((n) => canRemove(s, n));
         const gone = { deletedAt: new Date(), deletedBy: s.user.id };
         await tx.update(notes).set({ ...gone, deletedWith: null }).where(eq(notes.id, id));
         if (along.length) await tx.update(notes).set({ ...gone, deletedWith: id }).where(inArray(notes.id, along.map((n) => n.id)));
         await core.hush(tx, s, kind, [id, ...along.map((n) => n.id)]);
+        await core.tellFavourites(tx, s, kind, [id, ...along.map((n) => n.id)]);
         for (const n of [note, ...along]) await core.emit(tx, s, topic, n.id, await audience(tx, n));
       });
     },
@@ -345,6 +357,7 @@ function createDocuments(core: Core, comments: Comments, kind: "note" | "canvas"
         const all = [note, ...along];
         await tx.update(notes).set({ deletedAt: null, deletedBy: null, deletedWith: null }).where(inArray(notes.id, all.map((n) => n.id)));
         for (const n of all) await core.emit(tx, s, topic, n.id, await audience(tx, n));
+        await core.tellFavourites(tx, s, kind, all.map((n) => n.id));
       });
     },
 

@@ -290,6 +290,7 @@ export function createDatabases(core: Core, comments: Comments) {
       await db.transaction(async (tx) => {
         await hold(tx, s, id);
         await tx.update(databases).set({ name: clean }).where(eq(databases.id, id));
+        await core.tellFavourites(tx, s, "database", [id]);
         await core.emit(tx, s, "databases", id);
       });
     },
@@ -303,6 +304,7 @@ export function createDatabases(core: Core, comments: Comments) {
         await tx.update(databases).set({ deletedAt: new Date(), deletedBy: s.user.id }).where(eq(databases.id, id));
         await core.hush(tx, s, "row", (await rowsOf(tx, id)).map((r) => r.id));
         await core.hush(tx, s, "database", [id]);
+        await core.tellFavourites(tx, s, "database", [id]);
         await core.emit(tx, s, "databases", id);
       });
     },
@@ -330,7 +332,10 @@ export function createDatabases(core: Core, comments: Comments) {
           const [now] = await tx.select({ n: count() }).from(tableRows).where(and(eq(tableRows.databaseId, at), isNull(tableRows.deletedAt)));
           if (now!.n >= TABLE_LIMITS.rows) throw new TeamError("invalid", `That database is full: it can have ${TABLE_LIMITS.rows.toLocaleString("en-GB")} rows at most.`);
           await tx.update(tableRows).set(back).where(eq(tableRows.id, id));
-        } else await tx.update(databases).set(back).where(eq(databases.id, id));
+        } else {
+          await tx.update(databases).set(back).where(eq(databases.id, id));
+          await core.tellFavourites(tx, s, "database", [id]);
+        }
         await core.emit(tx, s, "databases", at);
       });
     },
@@ -379,9 +384,7 @@ export function createDatabases(core: Core, comments: Comments) {
           });
           const rows = await rowsOf(tx, id);
           for (const o of f.options!.filter((x) => !kept.some((k) => k.id === x.id))) {
-            const using = rows.filter((r) => r.data[fieldId] === o.id);
-            const n = using.filter((r) => !r.deletedAt).length;
-            if (using.length && !n) throw new TeamError("invalid", `“${o.name}” is chosen in ${using.length === 1 ? "a row that's" : `${using.length} rows that are`} in the trash. Put ${using.length === 1 ? "it" : "them"} back or delete ${using.length === 1 ? "it" : "them"} for good first.`);
+            const n = rows.filter((r) => !r.deletedAt && r.data[fieldId] === o.id).length;
             if (n) throw new TeamError("invalid", `“${o.name}” is chosen in ${n === 1 ? "1 row" : `${n} rows`}. Change ${n === 1 ? "it" : "them"} first, then remove it.`);
           }
           const names = [...kept.map((o) => o.name), ...(input.add ?? []).map((a) => a.replace(/\s+/g, " ").trim()).filter(Boolean)];
@@ -389,6 +392,13 @@ export function createDatabases(core: Core, comments: Comments) {
           const more = newOptions(names.slice(kept.length))!;
           if (kept.length + more.length > TABLE_LIMITS.options) throw new TeamError("invalid", `There can be ${TABLE_LIMITS.options} choices at most.`);
           next.options = [...kept, ...more];
+          // Rows in the trash don't stand in the way: not everyone can get at them. They lose it, and their history says so.
+          for (const r of rows) {
+            if (!r.deletedAt || r.data[fieldId] === undefined || kept.some((o) => o.id === r.data[fieldId])) continue;
+            const was = display(r.data[fieldId], f, { person: person(s), link: () => undefined });
+            delete r.data[fieldId];
+            await core.log(tx, s, { kind: "row", id: r.id }, "cell", { from: `${f.name}, which was “${was}”`, to: null });
+          }
           // Search looks through the names of choices.
           const fields = d.fields.map((x) => (x.id === fieldId ? next : x));
           await save(tx, rows.filter((r) => searchText(r.name, r.data, fields) !== r.search), fields);

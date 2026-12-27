@@ -5,7 +5,7 @@ import Link from "./link";
 import type { ReactNode } from "react";
 import { brief, dayLabel, fullDate } from "@/lib/dates";
 import { ActionForm } from "./forms";
-import { MentionInput } from "./mention-input";
+import { MentionInput, type Attach } from "./mention-input";
 import { Rich } from "./rich";
 
 /** Everything pointing at this, and everything it points at. */
@@ -77,7 +77,7 @@ function change(h: Extract<HistoryItem, { type: "change" }>, names: (id: string 
   }
 }
 
-export function Discussion({ items, tz, members, comment, attach }: { items: HistoryItem[]; tz: string; members: Member[]; comment: (data: FormData) => Promise<{ error?: string }>; attach?: string | undefined }) {
+export function Discussion({ items, tz, members, comment, attach }: { items: HistoryItem[]; tz: string; members: Member[]; comment: (data: FormData) => Promise<{ error?: string }>; attach?: Attach | undefined }) {
   const names = (id: string | null | undefined) => members.find((m) => m.user.id === id)?.user.name ?? "a former member";
   return (
     <section className="talk" aria-labelledby="talk-h">

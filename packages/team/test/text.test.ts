@@ -1,11 +1,20 @@
 import { describe, expect, it } from "vitest";
-import { embedToken, findMentions, mentionToken, outsideText, parse, parseInline, plainText, readEmbed } from "../src/text";
+import { embedToken, findMentions, mentionToken, outsideText, parse, parseInline, plainText, readEmbed, shorten } from "../src/text";
 
 describe("mentions", () => {
   it("round-trips a label with brackets and newlines", () => {
     const token = mentionToken({ label: "Fix [urgent]\nthing", kind: "task", id: "tsk_1" });
     expect(token).toBe("@[Fix urgent thing](task:tsk_1)");
     expect(findMentions(`a ${token} b ${token}`)).toEqual([{ label: "Fix urgent thing", kind: "task", id: "tsk_1" }]);
+  });
+});
+
+describe("shorten", () => {
+  it("never cuts a mention in two", () => {
+    const token = mentionToken({ label: "James", kind: "user", id: "usr_1" });
+    expect(shorten(`ask ${token} now`, 12)).toBe("ask…");
+    expect(shorten(`ask ${token} now, or later`, token.length + 9)).toBe(`ask ${token} now…`);
+    expect(shorten("short", 12)).toBe("short");
   });
 });
 

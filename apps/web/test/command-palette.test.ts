@@ -22,6 +22,10 @@ const hits: EntityHit[] = [
 ];
 
 describe("command palette catalog", () => {
+  it("doesn't offer the trash to people who can only read", () => {
+    expect(flattenGroups(buildPaletteGroups("trash", [], false)).map((i) => i.href)).not.toContain("/trash");
+    expect(flattenGroups(buildPaletteGroups("trash", [], true)).map((i) => i.href)).toContain("/trash");
+  });
   it("offers every app and quick-create action", () => {
     expect(GO_TO.map((c) => c.href)).toEqual(["/inbox", "/mail", "/tasks", "/notes", "/canvas", "/chat", "/calendar", "/contacts", "/contacts/companies", "/trash", "/docket/responses"]);
     expect(GO_TO.find((c) => c.href === "/calendar")?.key).toBe("l");

@@ -37,8 +37,8 @@ export function Nav({ items, labelledBy }: { items: NavEntry[]; labelledBy?: str
 }
 
 export type LiveDetail = LiveEvent & { data?: string };
-/** Everything but these topics only matters on its own pages; these also change the counts in the sidebar. */
-const EVERYWHERE: LiveTopic[] = ["inbox", "chat", "mail"];
+/** Everything but these topics only matters on its own pages; these also change the sidebar. */
+const EVERYWHERE: LiveTopic[] = ["inbox", "chat", "mail", "favourites"];
 const PAGES: Record<string, string[]> = { tasks: ["/tasks", "/calendar", "/chat", "/mail"], notes: ["/notes", "/trash"], canvas: ["/canvas", "/trash"], events: ["/calendar"], contacts: ["/contacts", "/mail"], files: ["/files"], databases: ["/databases", "/trash"], assistant: ["/assistant"], pulls: ["/tasks"] };
 
 /** Keeps the page current. One connection, dropped while the tab is hidden. */

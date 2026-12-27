@@ -160,7 +160,6 @@ describe.skipIf(!h)("trash, nested notes, templates, favourites and comments on 
       await expect(team.databases.setCell(james, d.id, row.id, "name", "x")).rejects.toMatchObject(missing);
       expect((await team.databases.addRow(james, d.id, { name: "Next" })).number).toBe(2);
       // Fields can change meanwhile, and the row still fits when it's back.
-      await expect(team.databases.updateField(james, d.id, f.id, { name: "State", options: [f.options![1]!] })).rejects.toThrow(/in the trash/);
       expect(await team.databases.changeType(james, d.id, f.id, "text")).toEqual({ changed: true });
       expect((await team.trash.list(james)).find((t) => t.id === row.id)).toMatchObject({ title: "Quokka Ltd", where: "Suppliers" });
       await team.trash.putBack(james, "row", row.id);
@@ -195,6 +194,42 @@ describe.skipIf(!h)("trash, nested notes, templates, favourites and comments on 
     });
   });
 
+  it("lets a choice go that only a row in the trash uses, and says so in the row", async () => {
+    const d = await team.databases.create(maria, "Vans");
+    const f = await team.databases.addField(maria, d.id, { name: "State", type: "choice", options: ["New", "Old"] });
+    const row = await team.databases.addRow(maria, d.id, { name: "Van", data: { [f.id]: f.options![1]!.id } });
+    await team.databases.removeRow(maria, d.id, row.id);
+    await team.databases.updateField(james, d.id, f.id, { name: "State", options: [f.options![0]!] });
+    await team.trash.putBack(maria, "row", row.id);
+    const back = await team.databases.row(maria, d.id, row.id);
+    expect(back.row.data).toEqual({});
+    expect(back.history.some((x) => x.type === "change" && x.row.detail.from?.includes("“Old”"))).toBe(true);
+  });
+
+  it("hides a note in the trash with the one it was in, and its files", async () => {
+    const top = await team.notes.create(maria, { title: "Budget 2" });
+    const pay = await team.notes.create(maria, { title: "Pay 2", parentId: top.id });
+    const { file } = await team.files.upload(maria, { name: "pay.txt", bytes: new TextEncoder().encode("x"), noteId: pay.id });
+    await team.notes.setTemplate(maria, (await team.notes.create(maria, { title: "Form", parentId: top.id })).id, true);
+    expect((await team.notes.get(maria, top.id)).along).toEqual({ removed: 2, hidden: 2 });
+    expect((await team.notes.get(james, top.id)).along).toEqual({ removed: 0, hidden: 0 });
+    await team.notes.remove(maria, pay.id);
+    await team.notes.setPrivate(maria, top.id, true);
+    await team.trash.putBack(maria, "note", pay.id);
+    await expect(team.notes.get(james, pay.id)).rejects.toMatchObject(missing);
+    await expect(team.files.get(james, file.id)).rejects.toMatchObject(missing);
+  });
+
+  it("doesn't let links from the trash crowd out the rest", async () => {
+    const c = await team.contacts.create(maria, { name: "Bo" });
+    const d = await team.databases.create(maria, "Calls");
+    const f = await team.databases.addField(maria, d.id, { name: "Who", type: "link" });
+    for (let i = 0; i < 205; i++) await team.databases.addRow(maria, d.id, { name: `${i}`, data: { [f.id]: `contact:${c.id}` } });
+    await team.notes.create(maria, { title: "About Bo", text: mentionToken({ label: "Bo", kind: "contact", id: c.id }) });
+    await team.databases.remove(maria, d.id);
+    expect((await team.linked(maria, { kind: "contact", id: c.id })).map((l) => l.title)).toEqual(["About Bo"]);
+  });
+
   it("starts notes from templates", async () => {
     const t = await team.notes.create(maria, { title: "Meeting", text: `## Agenda\n${mentionToken({ label: "James", kind: "user", id: james.user.id })}` });
     await expect(team.notes.create(james, { title: "x", templateId: t.id })).rejects.toMatchObject(missing);
@@ -226,6 +261,14 @@ describe.skipIf(!h)("trash, nested notes, templates, favourites and comments on 
     expect(await team.favourites.list(lena)).toEqual([]);
     await team.favourites.set(lena, about, false);
     await expect(team.favourites.set(lena, about, true)).rejects.toMatchObject(missing);
+    // Ones she can't see any more don't use up her room.
+    await team.favourites.set(lena, { kind: "note", id: (await team.notes.create(maria, { title: "Soon hidden" })).id }, true);
+    const hidden = (await team.favourites.list(lena))[0]!;
+    for (let i = 0; i < 49; i++) await team.favourites.set(lena, { kind: "note", id: (await team.notes.create(maria, { title: `F${i}` })).id }, true);
+    const more = { kind: "note", id: (await team.notes.create(maria, { title: "One more" })).id };
+    await expect(team.favourites.set(lena, more, true)).rejects.toMatchObject({ code: "invalid" });
+    await team.notes.setPrivate(maria, hidden.id, true);
+    await team.favourites.set(lena, more, true);
     await expect(team.favourites.set(lena, { kind: "comment", id: "x" }, true)).rejects.toMatchObject({ code: "invalid" });
   });
 

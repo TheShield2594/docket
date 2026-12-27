@@ -71,7 +71,7 @@ stopping sharing ends that at once. Each page says who can see it.
   the page or a crash loses nothing. It's sent the next time the platform is opened here by the
   same person, in whatever app, and deleted from the browser once the server has it. Only unsent
   edits are kept, never whole notes, but they aren't encrypted: on a shared computer, go back
-  online before leaving it. Edits the server still refuses after 30 days are dropped.
+  online before leaving it. Edits the server still refuses after 60 days are dropped.
   Opening a page takes a connection: notes can't be opened while offline yet.
 - **Databases in a note.** `/database`, or pasting the address of a database's page on an empty
   line, shows its rows there as a table or a board. It's written
@@ -103,9 +103,9 @@ is still deleted at once.
 - A note takes the notes inside it along, as far as the person may delete them, and they come back together.
   The others stay, at the top until it's back. Someone whose note was deleted along with an admin's
   finds it in their own trash.
-- A row in the trash still changes with its database's fields, so it fits when it's put back. A choice only used
-  there can't be removed until the row is put back or gone.
-- After 30 days the worker deletes things for good. That's as long as browsers keep edits made offline, so
+- A row in the trash still changes with its database's fields, so it fits when it's put back. If a choice it
+  used is removed, it loses it, and its history says what it was.
+- After 30 days the worker deletes things for good. Browsers keep edits made offline for 60, so
   those can still be sent if a note is put back.
 - Files added in a note stay in Files.
 

@@ -31,6 +31,8 @@ export type Tx = Database | Parameters<Parameters<Database["transaction"]>[0]>[0
 export const PUSH_DELAY_MS = 5_000;
 /** Links read at a time when gathering what's around several things, and how often at most. */
 const LINK_BATCH = 500;
+/** How many a "Linked" list shows. */
+const LINKED = 200;
 const LINK_BATCHES = 20;
 
 /** How a kind of thing is looked up. Other modules (such as Docket) add their own. */
@@ -209,15 +211,21 @@ export function createCore({ db, auth }: { db: Database; auth: Auth }) {
 
   /** Everything linked to or from a thing that this person can see. People aren't listed. */
   async function linked(s: Session, p: Pointer): Promise<EntityRef[]> {
-    const rows = await db
-      .select()
-      .from(links)
-      .where(and(eq(links.workspaceId, s.workspaceId), or(and(eq(links.fromKind, p.kind), eq(links.fromId, p.id)), and(eq(links.toKind, p.kind), eq(links.toId, p.id)))))
-      .orderBy(links.createdAt)
-      .limit(200);
-    const others = rows.map((l) => (l.fromKind === p.kind && l.fromId === p.id ? { kind: l.toKind, id: l.toId } : { kind: l.fromKind, id: l.fromId })).filter((o) => o.kind !== "user");
-    const refs = new Map([...(await resolve(s, others)).values()].map((r) => [r.href, r]));
-    return [...refs.values()].filter((r) => !(r.kind === p.kind && r.id === p.id));
+    const refs = new Map<string, EntityRef>();
+    // Links with things in the trash, or that this person can't see, mustn't crowd out the rest, so it reads on until there's enough.
+    for (let batch = 0; batch < LINK_BATCHES && refs.size < LINKED; batch++) {
+      const rows = await db
+        .select()
+        .from(links)
+        .where(and(eq(links.workspaceId, s.workspaceId), or(and(eq(links.fromKind, p.kind), eq(links.fromId, p.id)), and(eq(links.toKind, p.kind), eq(links.toId, p.id)))))
+        .orderBy(links.createdAt, links.fromKind, links.fromId, links.toKind, links.toId, links.source)
+        .limit(LINK_BATCH)
+        .offset(batch * LINK_BATCH);
+      const others = rows.map((l) => (l.fromKind === p.kind && l.fromId === p.id ? { kind: l.toKind, id: l.toId } : { kind: l.fromKind, id: l.fromId })).filter((o) => o.kind !== "user");
+      for (const r of (await resolve(s, others)).values()) if (!(r.kind === p.kind && r.id === p.id) && refs.size < LINKED) refs.set(r.href, r);
+      if (rows.length < LINK_BATCH) break;
+    }
+    return [...refs.values()];
   }
 
   /** Things pointing at any of these, or pointed at by them, that this person can see, the newest links first. */
@@ -237,6 +245,12 @@ export function createCore({ db, auth }: { db: Database; auth: Auth }) {
       if (rows.length < LINK_BATCH) break;
     }
     return [...refs.values()];
+  }
+
+  /** Tells people who have these among their favourites, wherever they are in the app, as their sidebar may be out of date. */
+  async function tellFavourites(tx: Tx, s: { workspaceId: string }, kind: string, ids: string[]): Promise<void> {
+    const who = ids.length ? await tx.selectDistinct({ id: favourites.userId }).from(favourites).where(and(eq(favourites.workspaceId, s.workspaceId), eq(favourites.kind, kind), inArray(favourites.entityId, ids))) : [];
+    if (who.length) await emit(tx, s, "favourites", undefined, who.map((w) => w.id));
   }
 
   /** Takes something that went to the trash off everyone's list of things to look at. */
@@ -292,6 +306,7 @@ export function createCore({ db, auth }: { db: Database; auth: Auth }) {
     linkSource,
     linked,
     linkedToAny,
+    tellFavourites,
     hush,
     forget,
     log,

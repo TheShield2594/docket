@@ -69,6 +69,7 @@ export function createShares(core: Core, chat: ReturnType<typeof createChat>) {
         const before = await core.shareAudience(tx, p.kind, p.id);
         await tx.delete(shares).where(and(eq(shares.kind, p.kind), eq(shares.entityId, p.id), eq(shares.channelId, channelId)));
         await tell(tx, s, p, before);
+        await core.tellFavourites(tx, s, p.kind, [p.id]);
       });
     },
 

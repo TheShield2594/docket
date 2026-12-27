@@ -26,7 +26,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 export default async function NotePage({ params }: Props) {
   const session = await requireSession();
   const { noteId: id } = await params;
-  const [{ note, canChange, canRemove, linked, history, path, children }, start, versions, seen, tz] = await Promise.all([orNotFound(team().notes.get(session, id)), orNotFound(team().notes.pull(session, id, 0)), team().notes.versions(session, id, 5), orNotFound(team().shares.seenBy(session, { kind: "note", id })), timeZone()]);
+  const [{ note, canChange, canRemove, linked, history, path, children, along }, start, versions, seen, tz] = await Promise.all([orNotFound(team().notes.get(session, id)), orNotFound(team().notes.pull(session, id, 0)), team().notes.versions(session, id, 5), orNotFound(team().shares.seenBy(session, { kind: "note", id })), timeZone()]);
   const role = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role;
   const canEdit = role !== "viewer" && canChange;
   const own = note.createdBy === session.user.id;
@@ -60,7 +60,7 @@ export default async function NotePage({ params }: Props) {
         <div className="record__main">
           <Approved list={approvals.get(id)} tz={tz} />
           <NoteEditor key={id} id={id} start={{ seq: start.seq, update: start.update && Buffer.from(start.update).toString("base64") }} user={{ id: session.user.id, name: session.user.name }} canEdit={canEdit} isPrivate={note.isPrivate} />
-          <Discussion items={history} tz={tz} members={auth().listWorkspaceMembers(session.workspaceId)} comment={commentOnNote.bind(null, id)} attach={canEdit ? (note.isPrivate ? "private" : "shared") : undefined} />
+          <Discussion items={history} tz={tz} members={auth().listWorkspaceMembers(session.workspaceId)} comment={commentOnNote.bind(null, id)} attach={canEdit ? { note: id } : undefined} />
         </div>
         <aside className="record__side" aria-label="Details">
           <Favourite session={session} about={{ kind: "note", id }} />
@@ -120,9 +120,9 @@ export default async function NotePage({ params }: Props) {
             </ActionButton>
           )}
           {role !== "viewer" && <ActionButton action={duplicateNote.bind(null, id, undefined)}>Duplicate</ActionButton>}
-          {own && canEdit && <ActionButton action={setPrivate.bind(null, id, !note.isPrivate)} confirm={!note.isPrivate && children.length ? "Make this private, with the notes inside it that you started? Other people's stay as they are." : undefined}>{note.isPrivate ? "Open to the whole workspace" : "Make private"}</ActionButton>}
+          {own && canEdit && <ActionButton action={setPrivate.bind(null, id, !note.isPrivate)} confirm={!note.isPrivate && along.hidden ? `Make this private, with ${along.hidden === 1 ? "the note" : `the ${along.hidden} notes`} inside it that you started? Other people's stay as they are.` : undefined}>{note.isPrivate ? "Open to the whole workspace" : "Make private"}</ActionButton>}
           {canEdit && canRemove && (
-            <ActionButton action={deleteNote.bind(null, id)} className="quiet danger" confirm={`Delete this note${children.length ? " and the notes inside it that are yours to delete" : ""}? You can put this back from the trash for ${TRASH_DAYS} days.`}>
+            <ActionButton action={deleteNote.bind(null, id)} className="quiet danger" confirm={`Delete this note${along.removed ? ` and ${along.removed === 1 ? "the note" : `${along.removed} notes`} inside it` : ""}? You can put this back from the trash for ${TRASH_DAYS} days.`}>
               Delete note
             </ActionButton>
           )}

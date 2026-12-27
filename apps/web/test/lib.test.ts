@@ -42,6 +42,11 @@ describe("mentions while typing", () => {
       expect(toRaw(text, tokens)).toBe(raw);
     }
   });
+  it("tells people with the same name apart when adding to what's there", () => {
+    const { tokens } = toVisible(ann);
+    const quoted = toVisible(`${otherAnn} and ${ann}`, tokens);
+    expect(toRaw(`@Ann: ${quoted.text}`, tokens)).toBe(`${ann}: ${otherAnn} and ${ann}`);
+  });
   it("leaves a longer word alone", () => {
     expect(toRaw("@Anna", new Map([["Ann", ann]]))).toBe("@Anna");
   });

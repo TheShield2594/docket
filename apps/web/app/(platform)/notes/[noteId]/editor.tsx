@@ -8,7 +8,7 @@ import { EditorState, Prec, StateEffect, StateField, type Text } from "@codemirr
 import { Decoration, EditorView, keymap, MatchDecorator, placeholder, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 import { kindLabel, TASK_STATUS_LABEL, type EntityRef } from "@platform/team/model";
-import { embedToken, findMentions, mentionToken, readEmbed, type Embed } from "@platform/team/text";
+import { embedToken, findMentions, mentionToken, readEmbed, shorten, type Embed } from "@platform/team/text";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { yCollab, yUndoManagerKeymap } from "y-codemirror.next";
@@ -351,7 +351,7 @@ export function NoteEditor({ id, start, user, canEdit, isPrivate }: { id: string
     const chosen = reading ? String(window.getSelection() ?? "") : v.state.sliceDoc(from, to).replace(/^(?:#{1,4}|>)\s+/gm, "");
     if (!chosen.trim()) return setError("Select what you want to comment on first.");
     setError(undefined);
-    document.querySelector(".talk__form")?.dispatchEvent(new CustomEvent("quote", { detail: chosen.slice(0, 1000) }));
+    document.querySelector(".talk__form")?.dispatchEvent(new CustomEvent("quote", { detail: shorten(chosen, 1000) }));
   }
 
   return (

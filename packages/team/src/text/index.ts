@@ -53,6 +53,14 @@ export function findMentions(text: string): Mention[] {
   return [...seen.values()];
 }
 
+/** The start of a text, never ending inside a mention. */
+export function shorten(text: string, max: number): string {
+  if (text.length <= max) return text;
+  let end = max - 1;
+  for (const m of text.matchAll(new RegExp(MENTION, "g"))) if (m.index < end && m.index + m[0].length > end) end = m.index;
+  return `${text.slice(0, end).trimEnd()}…`;
+}
+
 /** The text as one plain line, for previews and notifications. */
 export function plainText(text: string, max = 160): string {
   const flat = unembed(text)

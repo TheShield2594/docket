@@ -36,7 +36,7 @@ const KEY_ROWS: readonly [string, string][] = [
 ];
 
 /** Search across the workspace, jump to apps, start things, and run shortcuts. */
-export function Commands() {
+export function Commands({ canEdit }: { canEdit: boolean }) {
   const router = useRouter();
   const path = usePathname();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -114,8 +114,8 @@ export function Commands() {
   }, [q]);
 
   const groups = useMemo(
-    () => buildPaletteGroups(q, found.query === q.trim() ? found.rows : []),
-    [q, found],
+    () => buildPaletteGroups(q, found.query === q.trim() ? found.rows : [], canEdit),
+    [q, found, canEdit],
   );
   const items = useMemo(() => flattenGroups(groups), [groups]);
   const at = items.length === 0 ? -1 : Math.min(Math.max(active, 0), items.length - 1);

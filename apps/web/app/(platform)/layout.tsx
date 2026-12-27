@@ -46,7 +46,7 @@ export default async function PlatformLayout({ children }: { children: ReactNode
               </svg>
               Platform
             </span>
-            {session && <Commands />}
+            {session && <Commands canEdit={canEdit} />}
             {session && <SplitButton />}
             <nav aria-label="Apps">
               <Nav items={items} />
