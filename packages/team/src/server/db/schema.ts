@@ -141,7 +141,7 @@ export const notes = pgTable(
   {
     id: text("id").primaryKey(),
     workspaceId: workspace(),
-    /** "note" or "canvas": both are documents people edit together, kept the same way. */
+    /** "note", "canvas" or "row", for what's written on a database row's page, which has the row's ID: all are documents people edit together, kept the same way. */
     type: text("type").notNull().default("note"),
     title: text("title").notNull(),
     /** The document as text, kept in step with the updates, for reading and search. */
@@ -152,6 +152,8 @@ export const notes = pgTable(
     parentId: text("parent_id").references((): AnyPgColumn => notes.id, { onDelete: "set null" }),
     /** For starting other notes from. */
     isTemplate: boolean("is_template").notNull().default(false),
+    /** The row it belongs to, for a row's page. Goes with it. */
+    rowId: text("row_id").unique().references((): AnyPgColumn => tableRows.id, { onDelete: "cascade" }),
     /** The latest update's number. */
     seq: integer("seq").notNull().default(0),
     ...trash,
@@ -1028,6 +1030,8 @@ export const tableRows = pgTable(
     data: jsonb("data").$type<RowData>().notNull().default({}),
     /** What search looks through. */
     search: text("search").notNull().default(""),
+    /** For starting other rows from. Not among the rows anywhere else. */
+    isTemplate: boolean("is_template").notNull().default(false),
     createdBy: text("created_by").notNull(),
     createdAt: created(),
     updatedAt: at("updated_at").notNull().defaultNow(),
@@ -1075,8 +1079,8 @@ export const links = pgTable(
     fromId: text("from_id").notNull(),
     toKind: text("to_kind").notNull(),
     toId: text("to_id").notNull(),
-    /** `mention` links follow the text they came from; `source` links record what something was made from; `attached` ones were put there by hand. */
-    source: text("source", { enum: ["mention", "source", "attached"] }).notNull(),
+    /** `mention` links follow the text they came from, and `body` ones what's written on a row's page; `source` links record what something was made from; `attached` ones were put there by hand. */
+    source: text("source", { enum: ["mention", "body", "source", "attached"] }).notNull(),
     createdAt: created(),
   },
   (t) => [primaryKey({ columns: [t.fromKind, t.fromId, t.toKind, t.toId, t.source] }), index("team_links_to_idx").on(t.workspaceId, t.toKind, t.toId)],

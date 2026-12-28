@@ -5,10 +5,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { DatabaseEmbed } from "@/components/database-embed";
 import { ActionButton } from "@/components/forms";
 import { Rich } from "@/components/rich";
-import { duplicateNote, restoreVersion } from "../../actions";
 
 export interface Point {
-  /** Null for the note as it is now. */
+  /** Null for how it is now. */
   id: string | null;
   when: string;
   who: string;
@@ -17,7 +16,7 @@ type Show = "before" | "now" | "text";
 const SHOW: [Show, string][] = [["before", "What changed"], ["now", "Compared with now"], ["text", "How it looked"]];
 
 /** What the versions said, read as they're needed and remembered: they never change. */
-function useTexts(noteId: string, wanted: (string | null)[]) {
+function useTexts(url: string, wanted: (string | null)[]) {
   const [texts, setTexts] = useState<ReadonlyMap<string, string | null>>(new Map());
   const asked = useRef(new Set<string>());
   const key = wanted.filter(Boolean).join(" ");
@@ -26,7 +25,7 @@ function useTexts(noteId: string, wanted: (string | null)[]) {
     const t = setTimeout(() => {
       for (const id of key.split(" ").filter((x) => x && !asked.current.has(x))) {
         asked.current.add(id);
-        void fetch(`/api/notes/${noteId}/versions/${id}`)
+        void fetch(`${url}/${id}`)
           .then((res) => (res.ok ? res.text() : null), () => null)
           .then((text) => {
             if (text === null) asked.current.delete(id);
@@ -35,18 +34,18 @@ function useTexts(noteId: string, wanted: (string | null)[]) {
       }
     }, 80);
     return () => clearTimeout(t);
-  }, [noteId, key]);
+  }, [url, key]);
   return texts;
 }
 
-export function History({ noteId, points, now, start, canRestore, canCopy }: { noteId: string; /** Oldest first, ending with the note as it is. */ points: Point[]; now: string; start: string | undefined; canRestore: boolean; canCopy: boolean }) {
+export function History({ url, points, now, start, restore, copy }: { /** Where the versions are read from. */ url: string; /** Oldest first, ending with how it is now. */ points: Point[]; now: string; start: string | undefined; /** Puts one back. */ restore?: ((version: string) => Promise<{ error?: string }>) | undefined; /** Starts something new from one. */ copy?: ((version?: string) => Promise<{ error?: string }>) | undefined }) {
   // By version, not by place: a new version can be kept while this is open.
   const [at, setAt] = useState<string | null>(points.find((p) => p.id === start)?.id ?? points.at(-2)!.id);
   const [show, setShow] = useState<Show>("before");
   const i = Math.max(0, points.findIndex((p) => p.id === at));
   const point = points[i]!;
   const before = points[i - 1];
-  const texts = useTexts(noteId, [point.id, before?.id ?? null]);
+  const texts = useTexts(url, [point.id, before?.id ?? null]);
   const textOf = (p: Point) => (p.id === null ? now : texts.get(p.id));
   const text = textOf(point);
   const other = show === "now" ? now : before ? textOf(before) : "";
@@ -78,8 +77,8 @@ export function History({ noteId, points, now, start, canRestore, canCopy }: { n
           ))}
         </div>
         <span className="inline">
-          {canCopy && <ActionButton action={duplicateNote.bind(null, noteId, point.id ?? undefined)}>Duplicate as a new note</ActionButton>}
-          {canRestore && point.id !== null && <ActionButton action={restoreVersion.bind(null, noteId, point.id)}>Put this version back</ActionButton>}
+          {copy && <ActionButton action={copy.bind(null, point.id ?? undefined)}>Duplicate as a new note</ActionButton>}
+          {restore && point.id !== null && <ActionButton action={restore.bind(null, point.id)}>Put this version back</ActionButton>}
         </span>
       </div>
       {text === null || other === null ? (
@@ -89,9 +88,9 @@ export function History({ noteId, points, now, start, canRestore, canCopy }: { n
       ) : text === undefined || other === undefined ? (
         <p className="note">Loading…</p>
       ) : show === "text" ? (
-        text.trim() ? <Rich text={text} base={1} embed={(e) => <DatabaseEmbed {...e} />} /> : <p className="note">The note was empty.</p>
+        text.trim() ? <Rich text={text} base={1} embed={(e) => <DatabaseEmbed {...e} />} /> : <p className="note">It was empty.</p>
       ) : (
-        <Changes pieces={pieces!} none={show === "now" ? "This is what the note says now." : "Nothing changed in the text."} />
+        <Changes pieces={pieces!} none={show === "now" ? "This is what it says now." : "Nothing changed in the text."} />
       )}
     </>
   );

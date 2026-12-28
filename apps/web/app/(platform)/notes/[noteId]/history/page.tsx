@@ -5,6 +5,7 @@ import { orNotFound, requireSession } from "@/lib/guard";
 import { auth, team } from "@/lib/platform";
 import { timeZone } from "@/lib/time";
 import { first, type Search } from "@/lib/view";
+import { duplicateNote, restoreVersion } from "../../actions";
 import { History, type Point } from "./history";
 
 type Props = { params: Promise<{ noteId: string }>; searchParams: Promise<Search> };
@@ -35,7 +36,7 @@ export default async function HistoryPage({ params, searchParams }: Props) {
           <p>No earlier versions yet. They&apos;re kept every ten minutes or so while the note is being changed.</p>
         </div>
       ) : (
-        <History noteId={id} points={points} now={note.text} start={first((await searchParams).at)} canRestore={member && canChange} canCopy={member} />
+        <History url={`/api/notes/${id}/versions`} points={points} now={note.text} start={first((await searchParams).at)} restore={member && canChange ? restoreVersion.bind(null, id) : undefined} copy={member ? duplicateNote.bind(null, id) : undefined} />
       )}
     </div>
   );

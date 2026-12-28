@@ -56,7 +56,29 @@ export async function changeType(id: string, fieldId: string, type: string, conf
 }
 
 export async function addRow(id: string, data: FormData) {
-  return attempt((s) => team().databases.addRow(s, id, { name: text(data, "name") }));
+  return attempt((s) => team().databases.addRow(s, id, { name: text(data, "name"), templateId: maybe(data, "template") || undefined }));
+}
+/** Starts a template, and opens it to be filled in. */
+export async function newTemplate(id: string, data: FormData) {
+  let made = "";
+  const result = await attempt(async (s) => {
+    made = (await team().databases.addRow(s, id, { name: text(data, "name"), isTemplate: true })).id;
+  });
+  if (result.error) return result;
+  redirect(`/databases/${id}/${made}`);
+}
+export async function copyRow(id: string, rowId: string, isTemplate: boolean) {
+  let made = "";
+  const result = await attempt(async (s) => {
+    made = (await team().databases.copyRow(s, id, rowId, isTemplate === true)).id;
+  });
+  if (result.error) return result;
+  redirect(`/databases/${id}/${made}`);
+}
+export async function restorePage(id: string, rowId: string, version: string) {
+  const result = await attempt((s) => team().pages.restore(s, rowId, version));
+  if (result.error) return result;
+  redirect(`/databases/${id}/${rowId}`);
 }
 /** Adds a row on a day, from a calendar. */
 export async function addRowOn(id: string, fieldId: string, day: string, data: FormData) {

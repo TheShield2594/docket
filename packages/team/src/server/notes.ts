@@ -6,14 +6,14 @@
  */
 import type { Session } from "@platform/auth";
 import { newId } from "@platform/core";
-import { and, asc, desc, eq, gt, ilike, inArray, isNotNull, isNull, lt, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, exists, gt, ilike, inArray, isNotNull, isNull, lt, or, sql, type SQL } from "drizzle-orm";
 import * as Y from "yjs";
 import { CANVAS_LIMITS, canvasText, itemsOf, readItems } from "../canvas";
 import { LIMITS, NOTE_DEPTH, type EntityRef, type LiveTopic } from "../model";
 import { outsideText } from "../text/index";
 import type { Comments } from "./comments";
 import { like, required, TeamError, type Core, type Tx } from "./core";
-import { files, notes, noteUpdates, noteVersions, type NoteRow } from "./db/schema";
+import { databases, files, notes, noteUpdates, noteVersions, tableRows, type NoteRow } from "./db/schema";
 import type { Trashed } from "./trash";
 
 /** The Yjs text both ends edit. */
@@ -25,6 +25,12 @@ const LISTED = 500;
 
 export const createNotes = (core: Core, comments: Comments) => createDocuments(core, comments, "note");
 export const createCanvases = (core: Core, comments: Comments) => createDocuments(core, comments, "canvas");
+/** What's written on the pages of database rows. Each belongs to its row: whoever sees that sees it, and it's made once someone writes something. */
+export function createPages(core: Core, comments: Comments) {
+  const { pull, push, presence, versions, version, restore, text, write } = createDocuments(core, comments, "row");
+  return { pull, push, presence, versions, version, restore, text, write };
+}
+export type Pages = ReturnType<typeof createPages>;
 
 /** A note as lists show it, without what it says. */
 export interface NoteLine {
@@ -33,12 +39,16 @@ export interface NoteLine {
   isPrivate: boolean;
 }
 
-function createDocuments(core: Core, comments: Comments, kind: "note" | "canvas") {
+function createDocuments(core: Core, comments: Comments, kind: "note" | "canvas" | "row") {
   const { db } = core;
-  const topic: LiveTopic = kind === "note" ? "notes" : "canvas";
-  const textIn = (doc: Y.Doc) => (kind === "note" ? doc.getText(NOTE_FIELD).toString() : canvasText(readItems(doc)));
+  const topic: LiveTopic = ({ note: "notes", canvas: "canvas", row: "rows" } as const)[kind];
+  const textIn = (doc: Y.Doc) => (kind === "canvas" ? canvasText(readItems(doc)) : doc.getText(NOTE_FIELD).toString());
   const notFound = () => new TeamError("not_found", `That ${kind} doesn't exist, or it's private.`);
-  const visible = (s: Session) => and(eq(notes.workspaceId, s.workspaceId), eq(notes.type, kind), isNull(notes.deletedAt), or(eq(notes.isPrivate, false), eq(notes.createdBy, s.user.id), core.sharedWith(s, kind, notes.id)));
+  /** Rows this person can see. */
+  const row = (s: Session, id: SQL | string) => and(eq(tableRows.id, id), eq(databases.workspaceId, s.workspaceId), isNull(tableRows.deletedAt), isNull(databases.deletedAt));
+  const findRow = (tx: Tx, s: Session, id: SQL | string) => tx.select({ id: tableRows.id }).from(tableRows).innerJoin(databases, eq(databases.id, tableRows.databaseId)).where(row(s, id));
+  const visible = (s: Session) => (kind === "row" ? and(eq(notes.type, kind), exists(findRow(db, s, sql`${notes.rowId}`))) : seen(s));
+  const seen = (s: Session) => and(eq(notes.workspaceId, s.workspaceId), eq(notes.type, kind), isNull(notes.deletedAt), or(eq(notes.isPrivate, false), eq(notes.createdBy, s.user.id), core.sharedWith(s, kind, notes.id)));
   /** A private one that's been shared can be read, but is still only its owner's to change. */
   const canChange = (s: Session, n: NoteRow) => !n.isPrivate || n.createdBy === s.user.id;
   /** Its maker can delete it, and admins what everyone can see. */
@@ -46,7 +56,8 @@ function createDocuments(core: Core, comments: Comments, kind: "note" | "canvas"
   const ref = (n: Pick<NoteRow, "id" | "title" | "isPrivate" | "isTemplate">): EntityRef => ({ kind, id: n.id, title: n.title, detail: [n.isTemplate && "Template", n.isPrivate && "Private"].filter(Boolean).join(", ") || undefined, isPrivate: n.isPrivate, href: `/${topic}/${n.id}` });
   const audience = async (tx: Tx, n: Pick<NoteRow, "id" | "isPrivate" | "createdBy">) => (n.isPrivate ? [n.createdBy, ...(await core.shareAudience(tx, kind, n.id))] : undefined);
 
-  core.register({
+  // A row stands for its page everywhere else.
+  if (kind !== "row") core.register({
     kind,
     resolve: async (tx, s, ids) => (await tx.select().from(notes).where(and(visible(s), inArray(notes.id, ids)))).map(ref),
     search: async (s, q, limit) => (await db.select().from(notes).where(and(visible(s), or(ilike(notes.title, like(q)), ilike(notes.text, like(q))))).orderBy(desc(notes.updatedAt)).limit(limit)).map(ref),
@@ -61,6 +72,7 @@ function createDocuments(core: Core, comments: Comments, kind: "note" | "canvas"
   });
 
   async function lock(tx: Tx, s: Session, id: string): Promise<NoteRow> {
+    if (kind === "row" && (await findRow(tx, s, id)).length) await tx.insert(notes).values({ id, rowId: id, type: kind, workspaceId: s.workspaceId, title: "", createdBy: s.user.id, updatedBy: s.user.id }).onConflictDoNothing();
     const [row] = await tx.select().from(notes).where(and(eq(notes.id, id), visible(s))).for("update");
     if (!row) throw notFound();
     if (!canChange(s, row)) throw new TeamError("invalid", `This ${kind} was shared with you to read. Only ${core.nameOf(s, row.createdBy)} can change it.`);
@@ -149,7 +161,7 @@ function createDocuments(core: Core, comments: Comments, kind: "note" | "canvas"
     if (text.length > LIMITS.note) throw new TeamError("invalid", `This ${kind} is too long. Split it into two.`);
     const now = new Date();
     const seq = note.seq + 1;
-    if (kind === "note" && text !== note.text && note.text.trim()) {
+    if (kind !== "canvas" && text !== note.text && note.text.trim()) {
       const [latest] = await tx.select({ at: noteVersions.createdAt }).from(noteVersions).where(eq(noteVersions.noteId, note.id)).orderBy(desc(noteVersions.createdAt)).limit(1);
       if (o.keep || !latest || now.getTime() - latest.at.getTime() > VERSION_EVERY_MS)
         await tx.insert(noteVersions).values({ id: newId("ver"), noteId: note.id, text: note.text, savedAt: note.updatedAt, savedBy: note.updatedBy, createdAt: now });
@@ -161,7 +173,7 @@ function createDocuments(core: Core, comments: Comments, kind: "note" | "canvas"
     await tx.insert(noteUpdates).values({ noteId: note.id, seq, data: update });
     // A canvas changes when something on it moves, too. A note's text is all there is to it.
     await tx.update(notes).set({ seq, text, ...(kind === "canvas" || text !== note.text ? { updatedAt: now, updatedBy: s.user.id } : {}) }).where(eq(notes.id, note.id));
-    if (text !== note.text) await core.recordText(tx, s, { kind, id: note.id }, text, undefined, o.quiet);
+    if (text !== note.text) await core.recordText(tx, s, { kind, id: note.id }, text, undefined, o.quiet, kind === "row" ? "body" : "mention");
     await core.emit(tx, s, topic, note.id, await audience(tx, note));
     return seq;
   }
@@ -175,6 +187,13 @@ function createDocuments(core: Core, comments: Comments, kind: "note" | "canvas"
       await append(tx, s, row!, doc, 0, Y.encodeStateAsUpdate(doc), { quiet });
     } else await core.emit(tx, s, topic, row!.id, await audience(tx, row!));
     return row!;
+  }
+
+  /** What a row's page needs to exist for: a row. The page itself may not, yet. */
+  async function mustExist(s: Session, id: string): Promise<NoteRow | undefined> {
+    const [note] = await db.select().from(notes).where(and(eq(notes.id, id), visible(s)));
+    if (!note && !(kind === "row" && (await findRow(db, s, id)).length)) throw notFound();
+    return note;
   }
 
   /** What a private note used to say wasn't what its owner shared. */
@@ -380,8 +399,8 @@ function createDocuments(core: Core, comments: Comments, kind: "note" | "canvas"
     /** Everything after update `since`, merged into one. `since` 0 is the whole document. */
     async pull(session: Session | null, id: string, since: number): Promise<{ seq: number; update: Uint8Array | null }> {
       const s = core.allow(session, "viewer");
-      const [note] = await db.select({ seq: notes.seq }).from(notes).where(and(eq(notes.id, id), visible(s)));
-      if (!note) throw notFound();
+      const note = await mustExist(s, id);
+      if (!note) return { seq: since, update: null };
       const rows = await db.select().from(noteUpdates).where(and(eq(noteUpdates.noteId, id), gt(noteUpdates.seq, since))).orderBy(asc(noteUpdates.seq));
       const last = rows.at(-1);
       return last ? { seq: last.seq, update: Y.mergeUpdates(rows.map((r) => r.data)) } : { seq: Math.max(since, note.seq), update: null };
@@ -405,10 +424,9 @@ function createDocuments(core: Core, comments: Comments, kind: "note" | "canvas"
     /** Passes on where someone's cursor is. Nothing is stored. */
     async presence(session: Session | null, id: string, data: string): Promise<void> {
       const s = core.allow(session, "viewer");
-      const [note] = await db.select().from(notes).where(and(eq(notes.id, id), visible(s)));
-      if (!note) throw notFound();
+      const note = await mustExist(s, id);
       if (data.length > 6000) return;
-      await core.emit(db, s, topic, id, await audience(db, note), data);
+      await core.emit(db, s, topic, id, note && (await audience(db, note)), data);
     },
 
     /** When earlier versions are from, newest first. What they say is read one at a time. */
@@ -449,6 +467,23 @@ function createDocuments(core: Core, comments: Comments, kind: "note" | "canvas"
         const beside = parent && canChange(s, parent) && !parent.isTemplate ? parent : undefined;
         return make(tx, s, { title: `${note.title.slice(0, LIMITS.title - 7)} (copy)`, text: version.text, isPrivate: note.isPrivate, parentId: beside?.id }, true);
       });
+    },
+
+    /** What it says now, and who changed it last. Null if nobody has written anything. */
+    async text(session: Session | null, id: string): Promise<Pick<NoteRow, "text" | "updatedAt" | "updatedBy"> | null> {
+      return (await mustExist(core.allow(session, "viewer"), id)) ?? null;
+    },
+
+    /** Writes a text at the end, as an edit like any other. Tells nobody they're mentioned if `quiet`. */
+    async write(tx: Tx, session: Session, id: string, text: string, quiet = false): Promise<void> {
+      if (!text.trim()) return;
+      const s = core.allow(session, "editor");
+      const note = await lock(tx, s, id);
+      const { doc, count } = await load(tx, id);
+      const before = Y.encodeStateVector(doc);
+      const body = doc.getText(NOTE_FIELD);
+      body.insert(body.length, body.length ? `\n\n${text}` : text);
+      await append(tx, s, note, doc, count, Y.encodeStateAsUpdate(doc, before), { quiet });
     },
 
     /** Puts an earlier version back as a new edit. What it replaces is kept as a version too. */

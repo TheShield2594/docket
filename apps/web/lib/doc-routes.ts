@@ -1,4 +1,4 @@
-/** The API of a kind of document people edit together: notes and canvases. */
+/** The API of a kind of document people edit together: notes, canvases and the pages of database rows. */
 import { AccessDenied } from "@platform/auth";
 import { LIMITS } from "@platform/team/model";
 import { TeamError } from "@platform/team/server";
@@ -13,7 +13,7 @@ function problem(e: unknown): Response {
   throw e;
 }
 
-export function docRoutes(service: () => ReturnType<typeof team>["notes"]) {
+export function docRoutes(service: () => Pick<ReturnType<typeof team>["notes"], "pull" | "push" | "presence">) {
   /** Edits after `?since=`, as one Yjs update. `X-Doc-Seq` says how far that goes. */
   async function GET(request: Request, { params }: Context) {
     const since = Number(new URL(request.url).searchParams.get("since") ?? 0);

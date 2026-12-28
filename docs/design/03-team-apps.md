@@ -358,6 +358,10 @@ including the escaping of formulas. A response can be linked from a row.
   a database for good.
 - **Files** in a field are uploaded to shared Files, so everyone can see them. A private file added
   some other way only shows to people who may see it.
+- **Each row has a page** to write on, with everything a note's text can do, earlier versions too. It's kept like a note
+  with the row's ID, made when someone first writes there, and seen, deleted and put back with the row.
+- **Templates** are rows kept out of the views, totals, counts and search. A new row can start with one's cells, links
+  and page. Nobody is told they're mentioned or assigned in a template or a copy.
 - **Totals and formulas** are worked out each time a row is read and never stored, so they can't be out of date. They
   can be filtered, sorted, exported and shown in every view, but search doesn't look through them, and importing a
   CSV file skips their columns.

@@ -1,13 +1,16 @@
+import { eq } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
+import * as Y from "yjs";
 import { toNames } from "../src/formula";
 import { mentionToken } from "../src/text/index";
 import { FIELD_TYPES, isFixed, NAME, type CellValue, type FieldType, type TableField, type ViewConfig } from "../src/table";
+import { notes } from "../src/server/db/schema";
 import { setup, type Setup } from "./helpers";
 
 const h = (await setup()) as Setup;
 describe.skipIf(!h)("databases", () => {
   afterAll(() => h?.drop());
-  const { team, maria, james, lena, other } = h ?? ({} as Setup);
+  const { team, db, maria, james, lena, other } = h ?? ({} as Setup);
   const dbs = team?.databases;
   const view = (x: Partial<ViewConfig>): ViewConfig => ({ layout: "table", filters: [], ...x });
   const names = async (id: string, x: Partial<ViewConfig>, who = maria) => (await dbs.open(who, id, { config: view(x) })).rows.map((r) => r.name);
@@ -422,6 +425,74 @@ describe.skipIf(!h)("databases", () => {
       expect(JSON.stringify(done.flatMap((r) => (r.status === "rejected" ? [String(r.reason), String((r.reason as Error).cause)] : [])))).not.toContain("deadlock");
       expect((await fieldsOf(x)).map((z) => z.name)).toEqual(["G"]);
     }
+  });
+
+  it("gives a row a page of its own", async () => {
+    const id = (await dbs.create(maria, "Projects")).id;
+    const other = (await dbs.create(maria, "Secret")).id;
+    const row = (await dbs.addRow(maria, id, { name: "Garden" })).id;
+    const { pages } = team;
+    const write = (s: typeof maria, to: string, text: string) => {
+      const doc = new Y.Doc();
+      doc.getText("body").insert(0, text);
+      return pages.push(s, to, Y.encodeStateAsUpdate(doc));
+    };
+    expect(await pages.pull(lena, row, 0)).toEqual({ seq: 0, update: null });
+    expect(await pages.text(lena, row)).toBeNull();
+    await write(james, row, `Dig the *pond* with @[James](user:${james.user.id}) @[Secret](database:${other})`);
+    expect((await pages.text(lena, row))!.text).toContain("pond");
+    await expect(write(lena, row, "x")).rejects.toThrow();
+    await expect(write(maria, "row_nope", "x")).rejects.toThrow("doesn't exist");
+    await expect(pages.pull(maria, "row_nope", 0)).rejects.toThrow("doesn't exist");
+    // It's found, read and linked as the row, and isn't a note.
+    expect((await team.search(lena, "the *pond")).map((r) => `${r.kind}:${r.id}`)).toEqual([`row:${row}`]);
+    expect((await dbs.row(maria, id, row)).linked.map((l) => l.title)).toEqual(["Secret"]);
+    expect((await team.notes.list(maria)).some((n) => n.id === row)).toBe(false);
+    await expect(team.notes.get(maria, row)).rejects.toThrow();
+    await expect(team.notes.remove(maria, row)).rejects.toThrow();
+    // Changing a cell keeps what the page links to.
+    await dbs.setCell(maria, id, row, NAME, "The garden @[Maria](user:x)");
+    expect((await dbs.row(maria, id, row)).linked.map((l) => l.title)).toEqual(["Secret"]);
+    // It goes to the trash and comes back with the row.
+    await dbs.removeRow(maria, id, row);
+    await expect(pages.text(maria, row)).rejects.toThrow();
+    expect(await team.search(maria, "the *pond")).toEqual([]);
+    await team.trash.putBack(maria, "row", row);
+    expect((await pages.text(maria, row))!.text).toContain("pond");
+    await dbs.removeRow(maria, id, row);
+    await team.trash.erase(maria, "row", row);
+    expect(await db.select().from(notes).where(eq(notes.id, row))).toEqual([]);
+  });
+
+  it("starts rows from templates", async () => {
+    const id = (await dbs.create(maria, "Events")).id;
+    const people = (await dbs.create(maria, "Crew")).id;
+    const size = await dbs.addField(maria, id, { name: "Size", type: "number" });
+    const crew = await dbs.addField(maria, id, { name: "Crew", type: "rows", database: people });
+    const ann = (await dbs.addRow(maria, people, { name: "Ann" })).id;
+    const t = (await dbs.addRow(maria, id, { name: "Wedding", data: { [size.id]: 80 }, isTemplate: true })).id;
+    await dbs.point(maria, id, t, crew.id, `row:${ann}`, true);
+    await db.transaction((tx) => team.pages.write(tx, maria, t, "- [ ] Book the hall"));
+    // A template isn't one of the rows, from either side.
+    expect((await dbs.open(maria, id)).total).toBe(0);
+    expect((await dbs.list(maria)).find((d) => d.id === id)!.count).toBe(0);
+    expect((await dbs.row(maria, people, ann)).row.data[crew.relation!.field]).toBeUndefined();
+    expect(await dbs.named(maria, id, "")).toEqual([]);
+    expect(await team.search(maria, "Book the hall")).toEqual([]);
+    expect(await dbs.templates(lena, id)).toEqual([{ id: t, name: "Wedding" }]);
+    const made = (await dbs.addRow(james, id, { name: "Smiths", templateId: t })).id;
+    const { row } = await dbs.row(james, id, made);
+    expect(row).toMatchObject({ name: "Smiths", isTemplate: false, data: { [size.id]: 80, [crew.id]: [`row:${ann}`] } });
+    expect((await team.pages.text(james, made))!.text).toBe("- [ ] Book the hall");
+    await expect(dbs.addRow(james, id, { name: "x", templateId: made })).rejects.toThrow("template doesn't exist");
+    const copy = await dbs.copyRow(james, id, made);
+    expect(copy.name).toBe("Smiths (copy)");
+    expect((await dbs.row(maria, people, ann)).row.data[crew.relation!.field]).toEqual([`row:${made}`, `row:${copy.id}`]);
+    const again = await dbs.copyRow(james, id, made, true);
+    expect((await dbs.templates(maria, id)).map((x) => x.name)).toEqual(["Wedding", "Smiths"]);
+    await dbs.removeRow(james, id, again.id);
+    expect(await dbs.templates(maria, id)).toHaveLength(1);
+    await expect(dbs.copyRow(lena, id, made)).rejects.toThrow();
   });
 
   it("holds files, shown only to people who may see them", async () => {

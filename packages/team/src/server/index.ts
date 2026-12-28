@@ -20,7 +20,7 @@ import { createGitHub } from "./github";
 import { createGuests } from "./guests";
 import { createInbox } from "./inbox";
 import { createMail, type MailDeps, type OAuthOptions } from "./mail/index";
-import { createCanvases, createNotes } from "./notes";
+import { createCanvases, createNotes, createPages } from "./notes";
 import { createNotices, type NoticeDeps } from "./notices";
 import { createShares } from "./shares";
 import { createTasks } from "./tasks";
@@ -53,12 +53,14 @@ export function createTeam({ db, auth, mail, calendars, calls: callServer, model
   const chat = createChat(core);
   const calls = createCalls(core, chat, callServer);
   const { service: events, desk } = createEvents(core, invitations, notices?.baseUrl);
-  const databases = createDatabases(core, comments);
+  const pages = createPages(core, comments);
+  const databases = createDatabases(core, comments, pages);
   const notes = createNotes(core, comments);
   const canvases = createCanvases(core, comments);
   const team = {
     tasks: createTasks(core, comments),
     notes,
+    pages,
     canvases,
     trash: createTrash({ notes, canvases, databases }),
     favourites: createFavourites(core),

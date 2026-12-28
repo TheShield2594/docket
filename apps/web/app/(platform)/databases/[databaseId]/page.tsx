@@ -10,7 +10,7 @@ import { orNotFound, requireSession } from "@/lib/guard";
 import { auth, team } from "@/lib/platform";
 import { timeZone } from "@/lib/time";
 import { first, viewFrom, viewQuery, type Search } from "@/lib/view";
-import { addRow, deleteDatabase, deleteView, renameDatabase, saveView } from "../actions";
+import { addRow, deleteDatabase, deleteView, newTemplate, renameDatabase, saveView } from "../actions";
 import { Board } from "../board";
 import { MonthOf } from "../month";
 import { ImportCsv } from "../import";
@@ -41,6 +41,7 @@ export default async function DatabasePage({ params, searchParams }: Props) {
   const canEdit = role !== "viewer";
   const all = canEdit ? (await team().databases.choices(session)).map((d) => ({ id: d.id, name: d.name })) : [];
   const targets = canEdit ? await team().databases.targets(session, id) : {};
+  const templates = canEdit ? await team().databases.templates(session, id) : [];
   const filled = canEdit ? await team().databases.filled(session, id) : {};
   const people = auth().listWorkspaceMembers(session.workspaceId).map((m) => ({ id: m.user.id, name: m.user.name }));
   const { fields } = database;
@@ -154,6 +155,16 @@ export default async function DatabasePage({ params, searchParams }: Props) {
       {canEdit && (
         <ActionForm action={addRow.bind(null, id)} reset className="quick under" aria-label="Add a row">
           <input name="name" required maxLength={200} placeholder="Add a row…" aria-label="Name of the new row" autoComplete="off" />
+          {templates.length > 0 && (
+            <select name="template" aria-label="Start from" defaultValue="">
+              <option value="">Empty</option>
+              {templates.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                </option>
+              ))}
+            </select>
+          )}
           <button>Add</button>
           {config.filters.length > 0 && <span className="note">A new row only shows here once it matches the filters.</span>}
         </ActionForm>
@@ -192,6 +203,28 @@ export default async function DatabasePage({ params, searchParams }: Props) {
         <aside className="record__side" aria-label="Details">
           <Favourite session={session} about={{ kind: "database", id }} />
           <Linked items={linked} />
+          {canEdit && (
+            <section className="block" aria-labelledby="templates-h">
+              <h2 id="templates-h">Templates</h2>
+              {templates.length === 0 ? (
+                <p className="note">New rows can start with what a template says, its page too.</p>
+              ) : (
+                <ul className="linked">
+                  {templates.map((t) => (
+                    <li key={t.id}>
+                      <Link href={`/databases/${id}/${t.id}`}>
+                        <span>{t.name}</span>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <ActionForm action={newTemplate.bind(null, id)} className="quick" aria-label="Make a template">
+                <input name="name" required maxLength={200} placeholder="New template…" aria-label="Name of the new template" autoComplete="off" />
+                <button>Make</button>
+              </ActionForm>
+            </section>
+          )}
           {canEdit && (
             <details className="edit">
               <summary>Rename</summary>

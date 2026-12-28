@@ -230,7 +230,7 @@ const look = syntaxHighlighting(
     { tag: tags.quote, color: "var(--muted)" },
   ]),
 );
-export function NoteEditor({ id, start, user, canEdit, isPrivate }: { id: string; isPrivate: boolean; start: { seq: number; update: string | null }; user: { id: string; name: string }; canEdit: boolean }) {
+export function NoteEditor({ app = "notes", id, start, user, canEdit, isPrivate }: { /** A note, or the page of a database row. */ app?: "notes" | "rows"; id: string; isPrivate: boolean; start: { seq: number; update: string | null }; user: { id: string; name: string }; canEdit: boolean }) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView>(null);
   // Only what was loaded first matters: from then on the document keeps itself up to date.
@@ -249,7 +249,7 @@ export function NoteEditor({ id, start, user, canEdit, isPrivate }: { id: string
   const enter = useRef<(v: EditorView) => boolean>(() => false);
 
   useEffect(() => {
-    const sync = new DocSync("notes", id, first.current, (s, message) => setState({ s, message }), canEdit ? user.id : null);
+    const sync = new DocSync(app, id, first.current, (s, message) => setState({ s, message }), canEdit ? user.id : null);
     const body = sync.doc.getText("body");
     const color = colourOf(user.id);
     if (canEdit) sync.awareness.setLocalStateField("user", { name: user.name, color, colorLight: `${color}33`, id: user.id });
@@ -270,7 +270,7 @@ export function NoteEditor({ id, start, user, canEdit, isPrivate }: { id: string
           pasting,
           autocompletion({ override: [mentions, commands], icons: false }),
           EditorView.lineWrapping,
-          EditorView.contentAttributes.of({ "aria-label": "Note", spellcheck: "true" }),
+          EditorView.contentAttributes.of({ "aria-label": app === "rows" ? "Page" : "Note", spellcheck: "true" }),
           EditorState.readOnly.of(!canEdit),
           EditorView.editable.of(canEdit),
           placeholder("Write. Markdown works, @ links people, tasks, mail and more, /task makes a task and /database shows one."),
@@ -300,7 +300,7 @@ export function NoteEditor({ id, start, user, canEdit, isPrivate }: { id: string
       undo.destroy();
       sync.doc.destroy();
     };
-  }, [id, user.id, user.name, canEdit]);
+  }, [app, id, user.id, user.name, canEdit]);
 
   /** Makes the line the cursor is on a task, and puts a link to it in the line's place. */
   async function makeTask(v: EditorView, then = "") {
@@ -311,7 +311,7 @@ export function NoteEditor({ id, start, user, canEdit, isPrivate }: { id: string
     if (making.current.has(line)) return;
     if (isPrivate && !window.confirm("Everyone in the workspace can see tasks, but only you can see this note. Make this line a task anyway?")) return;
     making.current.add(line);
-    const result = await taskFromLine(id, title.replace(/@\[([^\]]+)\]\([^)]*\)/g, "$1"), /x/i.test(m[2] ?? "")).catch(() => ({ error: "Couldn't reach the server. Try again once you're back online." }) as { error?: string; token?: string });
+    const result = await taskFromLine({ kind: app === "rows" ? "row" : "note", id }, title.replace(/@\[([^\]]+)\]\([^)]*\)/g, "$1"), /x/i.test(m[2] ?? "")).catch(() => ({ error: "Couldn't reach the server. Try again once you're back online." }) as { error?: string; token?: string });
     making.current.delete(line);
     setError(result.error);
     if (!result.token) return;
@@ -335,7 +335,7 @@ export function NoteEditor({ id, start, user, canEdit, isPrivate }: { id: string
   };
 
   async function attachFile(f: File) {
-    const file = await sendFile(uploadUrl(f.name, { note: id }), f);
+    const file = await sendFile(uploadUrl(f.name, app === "rows" ? { home: "shared" } : { note: id }), f);
     const v = view.current!;
     const at = v.state.selection.main.head;
     const insert = `${mentionToken({ label: file.name, kind: "file", id: file.id })} `;
@@ -394,7 +394,7 @@ export function NoteEditor({ id, start, user, canEdit, isPrivate }: { id: string
           ))}
         </span>
         <span className={state.s === "saved" || state.s === "saving" ? "note" : "is-late"} role="status">
-          {canEdit || state.s === "refused" ? `${STATE[state.s]}${state.message ? `: ${state.message}` : ""}` : "You can read this note"}
+          {canEdit || state.s === "refused" ? `${STATE[state.s]}${state.message ? `: ${state.message}` : ""}` : app === "rows" ? "You can read this" : "You can read this note"}
         </span>
       </div>
       {error && (
@@ -413,7 +413,7 @@ export function NoteEditor({ id, start, user, canEdit, isPrivate }: { id: string
       )}
       <div ref={host} hidden={reading} className="editor__write" />
       {!reading && places.map((p, i) => createPortal(<DatabaseEmbed {...p.embed} />, p.el, String(i)))}
-      {reading && (text.trim() ? <Rich text={text} base={1} refs={refs} embed={(e) => <DatabaseEmbed {...e} />} /> : <p className="note">This note is empty.</p>)}
+      {reading && (text.trim() ? <Rich text={text} base={1} refs={refs} embed={(e) => <DatabaseEmbed {...e} />} /> : <p className="note">{app === "rows" ? "Nothing is written here." : "This note is empty."}</p>)}
     </div>
   );
 }

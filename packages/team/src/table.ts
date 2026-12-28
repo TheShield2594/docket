@@ -90,7 +90,8 @@ export const sameValue = (a: CellValue | undefined, b: CellValue | undefined): b
 
 /** The column every row has: its name, which is what mentions and search show. */
 export const NAME = "name";
-export const TABLE_LIMITS = { rows: 5000, fields: 50, options: 200, chosen: 50, files: 50, linked: 1000, views: 50, text: 5000, option: 80, csv: 5_000_000, page: 100 } as const;
+export const TABLE_LIMITS = {
+  templates: 50, rows: 5000, fields: 50, options: 200, chosen: 50, files: 50, linked: 1000, views: 50, text: 5000, option: 80, csv: 5_000_000, page: 100 } as const;
 
 export const OPS = { has: "contains", hasnt: "doesn't contain", is: "is", isnt: "isn't", less: "is less than", more: "is more than", before: "is before", after: "is after", empty: "is empty", filled: "isn't empty" } as const;
 export type Op = keyof typeof OPS;

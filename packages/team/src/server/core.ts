@@ -179,8 +179,8 @@ export function createCore({ db, auth }: { db: Database; auth: Auth }) {
    * Records what a text points at, replacing what an earlier version of it
    * did, and notifies people newly mentioned, unless `quiet`. Returns who that was.
    */
-  async function recordText(tx: Tx, s: Session, from: Pointer, body: string, about: Pointer = from, quiet = false): Promise<string[]> {
-    const mine = and(eq(links.fromKind, from.kind), eq(links.fromId, from.id), eq(links.source, "mention"));
+  async function recordText(tx: Tx, s: Session, from: Pointer, body: string, about: Pointer = from, quiet = false, source: "mention" | "body" = "mention"): Promise<string[]> {
+    const mine = and(eq(links.fromKind, from.kind), eq(links.fromId, from.id), eq(links.source, source));
     const before = await tx.select().from(links).where(mine);
     const had = new Set(before.map((l) => `${l.toKind}:${l.toId}`));
     const named = findMentions(body).filter((m) => !(m.kind === from.kind && m.id === from.id) && (m.kind === "user" || (providers.has(m.kind) && !providers.get(m.kind)!.find)));
@@ -192,7 +192,7 @@ export function createCore({ db, auth }: { db: Database; auth: Auth }) {
     if (added.length)
       await tx
         .insert(links)
-        .values(added.map((m) => ({ workspaceId: s.workspaceId, fromKind: from.kind, fromId: from.id, toKind: m.kind, toId: m.id, source: "mention" as const })))
+        .values(added.map((m) => ({ workspaceId: s.workspaceId, fromKind: from.kind, fromId: from.id, toKind: m.kind, toId: m.id, source })))
         .onConflictDoNothing();
     for (const p of providers.values()) {
       const ids = p.found ? added.filter((m) => m.kind === p.kind).map((m) => m.id) : [];

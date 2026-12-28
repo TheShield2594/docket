@@ -13,12 +13,13 @@ import { and, asc, count, desc, eq, ilike, inArray, isNotNull, isNull, lt, max, 
 import type { PgColumn } from "drizzle-orm/pg-core";
 import { kindLabel, type EntityRef } from "../model";
 import { canGroup, cleanView, daysIn, display, each, FIELD_TYPES, fromText, hasOptions, inList, isComputed, isDated, isDay, isFixed, isPointing, kindOf, matches, NAME, PLAIN_VIEW, pointer, sameValue, sorted, TABLE_LIMITS, toText, type CellValue, type FieldType, type Reader, type RowData, type TableField, type ViewConfig, type Words } from "../table";
-import { findMentions, mentionToken, plainText } from "../text/index";
+import { findMentions, mentionToken, outsideText, plainText } from "../text/index";
 import { FormulaError, prepare, toIds, toNames } from "../formula";
 import { DAY } from "../time";
 import type { Comments } from "./comments";
+import type { Pages } from "./notes";
 import { like, optional, required, TeamError, type Core, type Pointer, type Tx } from "./core";
-import { databases, rowLinks, tableRows, tableViews, type DatabaseRow, type TableRow, type TableViewRow } from "./db/schema";
+import { databases, notes, rowLinks, tableRows, tableViews, type DatabaseRow, type TableRow, type TableViewRow } from "./db/schema";
 import type { Trashed } from "./trash";
 
 export interface DatabaseItem extends DatabaseRow {
@@ -34,7 +35,7 @@ type Row = Pick<TableRow, "id" | "name" | "data">;
 /** Things everyone in the workspace can see, so their names can go in shared text. */
 const OPEN_KINDS = ["task", "contact", "company", "event", "database", "row"];
 
-export function createDatabases(core: Core, comments: Comments) {
+export function createDatabases(core: Core, comments: Comments, pages: Pages) {
   const { db } = core;
   const notFound = () => new TeamError("not_found", "That database doesn't exist, or it's in another workspace.");
   const noRow = () => new TeamError("not_found", "That row doesn't exist, or it was deleted.");
@@ -44,9 +45,12 @@ export function createDatabases(core: Core, comments: Comments) {
   const ourRows = (s: Session) => and(ours(s), isNull(tableRows.deletedAt));
   const mine = (s: Session, id: string) => and(eq(databases.id, id), ours(s));
   const liveRow = (id: string, rowId: string) => and(eq(tableRows.id, rowId), eq(tableRows.databaseId, id), isNull(tableRows.deletedAt));
+  /** Rows whose cells or page have this in them. Two lookups, so each can use its index. */
+  const saying = (q: string) => sql`${tableRows.id} IN (SELECT id FROM team_rows WHERE search ILIKE ${like(q)} UNION ALL SELECT row_id FROM ${notes} WHERE type = 'row' AND text ILIKE ${like(q)})`;
+  const notTemplate = eq(tableRows.isTemplate, false);
   const titled = (name: string) => name || "Untitled";
-  const rowRef = (r: { id: string; name: string; databaseId: string; database: string }): EntityRef => ({ kind: "row", id: r.id, title: titled(r.name), detail: r.database, href: `/databases/${r.databaseId}/${r.id}` });
-  const findRows = (tx: Tx) => tx.select({ id: tableRows.id, name: tableRows.name, databaseId: tableRows.databaseId, database: databases.name }).from(tableRows).innerJoin(databases, eq(databases.id, tableRows.databaseId));
+  const rowRef = (r: { id: string; name: string; databaseId: string; database: string; isTemplate: boolean }): EntityRef => ({ kind: "row", id: r.id, title: titled(r.name), detail: r.isTemplate ? `Template in ${r.database}` : r.database, href: `/databases/${r.databaseId}/${r.id}` });
+  const findRows = (tx: Tx) => tx.select({ id: tableRows.id, name: tableRows.name, databaseId: tableRows.databaseId, database: databases.name, isTemplate: tableRows.isTemplate }).from(tableRows).innerJoin(databases, eq(databases.id, tableRows.databaseId));
 
   core.register({
     kind: "database",
@@ -56,18 +60,19 @@ export function createDatabases(core: Core, comments: Comments) {
   core.register({
     kind: "row",
     resolve: async (tx, s, ids) => (await findRows(tx).where(and(ourRows(s), inArray(tableRows.id, ids)))).map(rowRef),
-    search: async (s, q, limit) => (await findRows(db).where(and(ourRows(s), ilike(tableRows.search, like(q)))).orderBy(desc(tableRows.updatedAt)).limit(limit)).map(rowRef),
+    search: async (s, q, limit) => (await findRows(db).where(and(ourRows(s), notTemplate, saying(q))).orderBy(desc(tableRows.updatedAt)).limit(limit)).map(rowRef),
     async read(tx, s, id) {
       const [r] = await tx.select({ row: tableRows, d: databases }).from(tableRows).innerJoin(databases, eq(databases.id, tableRows.databaseId)).where(and(ourRows(s), eq(tableRows.id, id)));
       if (!r) return null;
       const d = await ready(tx, r.d);
       const [row] = await d.fill(tx, s, [r.row]);
+      const [body] = await tx.select({ text: notes.text }).from(notes).where(eq(notes.rowId, id));
       // Not what it links to by name: that may be more private than the row is.
       const words = { person: (x: string) => core.nameOf(s, x) ?? "", link: (x: string) => `link to ${kindLabel(pointer(x).kind)}` };
       // Rows can be seen by everyone who sees this one.
       const linked = await core.resolve(s, r.d.fields.flatMap((f) => (f.type === "rows" ? each(row!.data[f.id]).map(pointer) : [])), tx);
       const titles = (v: CellValue | undefined) => each(v).map((p) => linked.get(p)?.title ?? "").join(", ");
-      return { text: [`${titled(r.row.name)}, a row in ${r.d.name}`, ...d.fields.flatMap((f) => (row!.data[f.id] === undefined ? [] : [`${f.name}: ${f.type === "rows" ? titles(row!.data[f.id]) : display(row!.data[f.id], f, words)}`]))].join("\n") };
+      return { text: [`${titled(r.row.name)}, a row in ${r.d.name}`, ...d.fields.flatMap((f) => (row!.data[f.id] === undefined ? [] : [`${f.name}: ${f.type === "rows" ? titles(row!.data[f.id]) : display(row!.data[f.id], f, words)}`])), ...(body?.text.trim() ? ["", outsideText(body.text)] : [])].join("\n") };
     },
   });
 
@@ -102,7 +107,7 @@ export function createDatabases(core: Core, comments: Comments) {
         .from(rowLinks)
         .innerJoin(tableRows, eq(tableRows.id, other))
         .innerJoin(databases, eq(databases.id, tableRows.databaseId))
-        .where(and(inArray(rowLinks.relation, some.map((p) => p.r.id)), rows.length <= 500 ? inArray(own, rows.map((r) => r.id)) : undefined, isNull(tableRows.deletedAt), isNull(databases.deletedAt)))
+        .where(and(inArray(rowLinks.relation, some.map((p) => p.r.id)), rows.length <= 500 ? inArray(own, rows.map((r) => r.id)) : undefined, isNull(tableRows.deletedAt), isNull(databases.deletedAt), notTemplate))
         .orderBy(asc(rowLinks.number));
       const byRelation = new Map(some.map((p) => [p.r.id, p.f.id]));
       for (const l of links) {
@@ -232,7 +237,7 @@ export function createDatabases(core: Core, comments: Comments) {
 
   /** The rows a view shows, in its order. */
   async function look(s: Session, d: Ready, config: ViewConfig, today?: string): Promise<TableRow[]> {
-    const live = (await rowsOf(db, d.id)).filter((r) => !r.deletedAt);
+    const live = (await rowsOf(db, d.id)).filter((r) => !r.deletedAt && !r.isTemplate);
     const rows = (await d.fill(db, s, live, today)).filter((r) => matches(r, d.fields, config.filters, s.user.id));
     // By date where that's what places them, for when they're shown or exported as a list.
     const sort = config.sort ?? (isDated(config.layout) ? { field: config.dateBy!, desc: false } : undefined);
@@ -290,18 +295,18 @@ export function createDatabases(core: Core, comments: Comments) {
   }
 
   /** Adds rows after the last one. The database is held. */
-  async function insert(tx: Tx, s: Session, d: DatabaseRow, items: { name: string; data: RowData }[]): Promise<TableRow[]> {
-    const [now] = await tx.select({ n: count(sql`CASE WHEN ${tableRows.deletedAt} IS NULL THEN 1 END`), last: max(tableRows.number) }).from(tableRows).where(eq(tableRows.databaseId, d.id));
+  async function insert(tx: Tx, s: Session, d: DatabaseRow, items: { name: string; data: RowData }[], o: { isTemplate?: boolean; quiet?: boolean } = {}): Promise<TableRow[]> {
+    const [now] = await tx.select({ n: count(sql`CASE WHEN ${tableRows.deletedAt} IS NULL AND NOT ${tableRows.isTemplate} THEN 1 END`), last: max(tableRows.number) }).from(tableRows).where(eq(tableRows.databaseId, d.id));
     if (now!.n + items.length > TABLE_LIMITS.rows) throw new TeamError("invalid", `A database can have ${TABLE_LIMITS.rows.toLocaleString("en-GB")} rows at most.`);
     const made: TableRow[] = [];
     for (let i = 0; i < items.length; i += 500)
       made.push(
         ...(await tx
           .insert(tableRows)
-          .values(items.slice(i, i + 500).map((r, j) => ({ id: newId("row"), databaseId: d.id, number: (now!.last ?? 0) + i + j + 1, name: r.name, data: r.data, search: searchText(r.name, r.data, d.fields), createdBy: s.user.id })))
+          .values(items.slice(i, i + 500).map((r, j) => ({ id: newId("row"), databaseId: d.id, number: (now!.last ?? 0) + i + j + 1, name: r.name, data: r.data, search: searchText(r.name, r.data, d.fields), createdBy: s.user.id, isTemplate: o.isTemplate ?? false })))
           .returning()),
       );
-    for (const r of made) if (d.fields.some((f) => pointsAt(r.data[f.id], f)) || findMentions(r.name).length) await record(tx, s, d.fields, r);
+    for (const r of made) if (d.fields.some((f) => pointsAt(r.data[f.id], f)) || findMentions(r.name).length) await record(tx, s, d.fields, r, o.quiet);
     return made;
   }
 
@@ -357,8 +362,28 @@ export function createDatabases(core: Core, comments: Comments) {
       const say = f.type === "files" ? (next === null ? null : each(next).length === 1 ? "1 file" : `${each(next).length} files`) : f.type === "link" ? (next === null ? null : "a link") : next === null ? null : display(next, f, { person: person(s), link: () => undefined }).slice(0, 200);
       await core.log(tx, s, about, "cell", { from: f.name, to: say });
       const told = pointsAt(old, f) || pointsAt(next ?? undefined, f) ? await record(tx, s, d.fields, { ...r, data }) : [];
-      if (f.type === "person" && next && !told.includes(String(next))) await core.notify(tx, s, String(next), "assigned", about, titled(r.name));
+      if (f.type === "person" && next && !r.isTemplate && !told.includes(String(next))) await core.notify(tx, s, String(next), "assigned", about, titled(r.name));
     }
+  }
+
+  /** Gives a row the links and the page of another. Rows that are linked to as many as they can be are left out. */
+  async function copyRest(tx: Tx, s: Session, d: DatabaseRow, from: string, to: string): Promise<void> {
+    for (const f of d.fields) {
+      if (!f.relation) continue;
+      const [own, other] = f.relation.side === "a" ? (["a", "b"] as const) : (["b", "a"] as const);
+      const all = (await tx.select().from(rowLinks).where(and(eq(rowLinks.relation, f.relation.id), eq(rowLinks[own], from))).orderBy(asc(rowLinks.number))).map((l) => l[other]);
+      if (!all.length) continue;
+      const full = new Set((await tx.select({ id: rowLinks[other], n: count() }).from(rowLinks).where(and(eq(rowLinks.relation, f.relation.id), inArray(rowLinks[other], all))).groupBy(rowLinks[other])).filter((x) => x.n >= TABLE_LIMITS.linked).map((x) => x.id));
+      const left = all.filter((x) => !full.has(x));
+      if (left.length) await tx.insert(rowLinks).values(left.map((x) => ({ relation: f.relation!.id, ...(own === "a" ? { a: to, b: x } : { a: x, b: to }) }))).onConflictDoNothing();
+      if (f.relation.database !== d.id) await core.emit(tx, s, "databases", f.relation.database);
+    }
+    const [page] = await tx.select({ text: notes.text }).from(notes).where(eq(notes.rowId, from));
+    if (page) await pages.write(tx, s, to, page.text, true);
+  }
+  async function roomForTemplate(tx: Tx, id: string): Promise<void> {
+    const [now] = await tx.select({ n: count() }).from(tableRows).where(and(eq(tableRows.databaseId, id), eq(tableRows.isTemplate, true), isNull(tableRows.deletedAt)));
+    if (now!.n >= TABLE_LIMITS.templates) throw new TeamError("invalid", `A database can have ${TABLE_LIMITS.templates} templates at most.`);
   }
 
   type TotalInput = { via: string; of?: string | undefined; how: string };
@@ -393,7 +418,7 @@ export function createDatabases(core: Core, comments: Comments) {
   return {
     async list(session: Session | null): Promise<DatabaseItem[]> {
       const s = core.allow(session, "viewer");
-      const rows = await db.select({ d: databases, n: count(tableRows.id) }).from(databases).leftJoin(tableRows, and(eq(tableRows.databaseId, databases.id), isNull(tableRows.deletedAt))).where(ours(s)).groupBy(databases.id).orderBy(asc(databases.name));
+      const rows = await db.select({ d: databases, n: count(tableRows.id) }).from(databases).leftJoin(tableRows, and(eq(tableRows.databaseId, databases.id), isNull(tableRows.deletedAt), notTemplate)).where(ours(s)).groupBy(databases.id).orderBy(asc(databases.name));
       return rows.map((r) => ({ ...r.d, count: r.n }));
     },
 
@@ -431,6 +456,13 @@ export function createDatabases(core: Core, comments: Comments) {
       const shown: TableRow[] = whole ? (isDated(config.layout) && span ? all.filter(inSpan) : all) : all.slice((page - 1) * TABLE_LIMITS.page, page * TABLE_LIMITS.page);
       const { refs } = await wordsFor(s, d.fields, shown);
       return { database: d, views, view, config, rows: shown.map((r): RowView => ({ id: r.id, name: r.name, data: r.data })), refs: Object.fromEntries(refs), total: all.length, undated: isDated(config.layout) ? all.filter((r) => !daysIn(r, config)).length : 0, page, pages, linked: await core.linked(s, { kind: "database", id }) };
+    },
+
+    /** Rows that others can be started from. */
+    async templates(session: Session | null, id: string): Promise<{ id: string; name: string }[]> {
+      const s = core.allow(session, "viewer");
+      await one(s, id);
+      return (await db.select({ id: tableRows.id, name: tableRows.name }).from(tableRows).where(and(eq(tableRows.databaseId, id), isNull(tableRows.deletedAt), eq(tableRows.isTemplate, true))).orderBy(asc(tableRows.number))).map((r) => ({ ...r, name: titled(r.name) }));
     },
 
     async create(session: Session | null, name: string): Promise<DatabaseRow> {
@@ -485,7 +517,7 @@ export function createDatabases(core: Core, comments: Comments) {
         const at = await fromTrash(tx, s, kind, id);
         const back = { deletedAt: null, deletedBy: null };
         if (kind === "row") {
-          const [now] = await tx.select({ n: count() }).from(tableRows).where(and(eq(tableRows.databaseId, at), isNull(tableRows.deletedAt)));
+          const [now] = await tx.select({ n: count() }).from(tableRows).where(and(eq(tableRows.databaseId, at), isNull(tableRows.deletedAt), notTemplate));
           if (now!.n >= TABLE_LIMITS.rows) throw new TeamError("invalid", `That database is full: it can have ${TABLE_LIMITS.rows.toLocaleString("en-GB")} rows at most.`);
           await tx.update(tableRows).set(back).where(eq(tableRows.id, id));
         } else {
@@ -726,7 +758,7 @@ export function createDatabases(core: Core, comments: Comments) {
     async facts(session: Session | null, rowIds: string[], leaveOut: Pointer): Promise<{ id: string; title: string; database: { id: string; name: string }; facts: { name: string; value: string }[] }[]> {
       const s = core.allow(session, "viewer");
       if (!rowIds.length) return [];
-      const found = await db.select({ r: tableRows, d: databases }).from(tableRows).innerJoin(databases, eq(databases.id, tableRows.databaseId)).where(and(ourRows(s), inArray(tableRows.id, rowIds))).orderBy(asc(databases.name), desc(tableRows.updatedAt));
+      const found = await db.select({ r: tableRows, d: databases }).from(tableRows).innerJoin(databases, eq(databases.id, tableRows.databaseId)).where(and(ourRows(s), notTemplate, inArray(tableRows.id, rowIds))).orderBy(asc(databases.name), desc(tableRows.updatedAt));
       const kinds = new Map<string, Ready>();
       for (const { d } of found) if (!kinds.has(d.id)) kinds.set(d.id, await ready(db, d));
       const all = await Promise.all(found.map(async (x) => ({ d: kinds.get(x.d.id)!, r: (await kinds.get(x.d.id)!.fill(db, s, [x.r]))[0]! })));
@@ -760,20 +792,41 @@ export function createDatabases(core: Core, comments: Comments) {
       });
     },
 
-    async addRow(session: Session | null, id: string, input: { name: string; data?: Record<string, CellValue | null> | undefined; /** Something the row is about, for the first field that takes links. */ about?: Pointer | undefined }): Promise<TableRow> {
+    async addRow(session: Session | null, id: string, input: { name: string; data?: Record<string, CellValue | null> | undefined; /** Something the row is about, for the first field that takes links. */ about?: Pointer | undefined; /** Starts with everything this says, apart from its name. */ templateId?: string | undefined; /** Makes a template to start others from. */ isTemplate?: boolean | undefined }): Promise<TableRow> {
       const s = core.allow(session, "editor");
       return db.transaction(async (tx) => {
         const d = await hold(tx, s, id);
-        const data: RowData = {};
+        const [template] = input.templateId ? await tx.select().from(tableRows).where(and(liveRow(id, input.templateId), eq(tableRows.isTemplate, true))) : [];
+        if (input.templateId && !template) throw new TeamError("not_found", "That template doesn't exist any more.");
+        const data: RowData = { ...template?.data };
         const link = input.about && d.fields.find((f) => f.type === "link");
         if (input.about && !link) throw new TeamError("invalid", "That database has no field for links any more.");
         for (const [k, v] of Object.entries({ ...input.data, ...(link ? { [link.id]: `${input.about!.kind}:${input.about!.id}` } : {}) })) {
           const value = await check(tx, s, fieldOf(d, k), v, undefined);
           if (value !== null) data[k] = value;
+          else delete data[k];
         }
-        const [row] = await insert(tx, s, d, [{ name: optional(input.name, "The name", 200), data }]);
+        if (input.isTemplate) await roomForTemplate(tx, id);
+        const [row] = await insert(tx, s, d, [{ name: optional(input.name, "The name", 200), data }], { isTemplate: !!input.isTemplate, quiet: !!template });
+        if (template) await copyRest(tx, s, d, template.id, row!.id);
         await core.log(tx, s, { kind: "row", id: row!.id }, "created");
-        for (const f of d.fields) if (f.type === "person" && data[f.id]) await core.notify(tx, s, String(data[f.id]), "assigned", { kind: "row", id: row!.id }, titled(row!.name));
+        if (!input.isTemplate) for (const f of d.fields) if (f.type === "person" && data[f.id]) await core.notify(tx, s, String(data[f.id]), "assigned", { kind: "row", id: row!.id }, titled(row!.name));
+        await core.emit(tx, s, "databases", id);
+        return row!;
+      });
+    },
+
+    /** Another row with all this one says, its page and links too, but not its discussion. Or a template made from it. Tells nobody. */
+    async copyRow(session: Session | null, id: string, rowId: string, isTemplate = false): Promise<TableRow> {
+      const s = core.allow(session, "editor");
+      return db.transaction(async (tx) => {
+        const d = await hold(tx, s, id);
+        const [r] = await tx.select().from(tableRows).where(liveRow(id, rowId));
+        if (!r) throw noRow();
+        if (isTemplate) await roomForTemplate(tx, id);
+        const [row] = await insert(tx, s, d, [{ name: isTemplate ? r.name : `${titled(r.name).slice(0, 193)} (copy)`, data: r.data }], { isTemplate, quiet: true });
+        await copyRest(tx, s, d, rowId, row!.id);
+        await core.log(tx, s, { kind: "row", id: row!.id }, "created");
         await core.emit(tx, s, "databases", id);
         return row!;
       });
@@ -823,7 +876,7 @@ export function createDatabases(core: Core, comments: Comments) {
       const s = core.allow(session, "viewer");
       const [own, other] = not?.side === "b" ? [rowLinks.b, rowLinks.a] : [rowLinks.a, rowLinks.b];
       const linked = not && notInArray(tableRows.id, db.select({ id: other }).from(rowLinks).where(and(eq(rowLinks.relation, not.relation), eq(own, not.row))));
-      return (await findRows(db).where(and(ourRows(s), eq(tableRows.databaseId, id), q.trim() ? ilike(tableRows.name, like(q.trim())) : undefined, linked)).orderBy(desc(tableRows.number)).limit(20)).map(rowRef);
+      return (await findRows(db).where(and(ourRows(s), notTemplate, eq(tableRows.databaseId, id), q.trim() ? ilike(tableRows.name, like(q.trim())) : undefined, linked)).orderBy(desc(tableRows.number)).limit(20)).map(rowRef);
     },
 
     /**
@@ -842,7 +895,7 @@ export function createDatabases(core: Core, comments: Comments) {
           const now = each(r.data[fieldId]);
           await change(tx, s, d, rowId, fieldId, on ? [...now, to] : now.filter((x) => x !== to));
         } else if (f.relation && p.kind === "row") {
-          const [other] = await tx.select({ id: tableRows.id, name: tableRows.name, fields: databases.fields }).from(tableRows).innerJoin(databases, eq(databases.id, tableRows.databaseId)).where(and(ourRows(s), eq(tableRows.id, p.id), eq(tableRows.databaseId, f.relation.database)));
+          const [other] = await tx.select({ id: tableRows.id, name: tableRows.name, fields: databases.fields }).from(tableRows).innerJoin(databases, eq(databases.id, tableRows.databaseId)).where(and(ourRows(s), notTemplate, eq(tableRows.id, p.id), eq(tableRows.databaseId, f.relation.database)));
           if (!other) throw noRow();
           const link = f.relation.side === "a" ? { a: rowId, b: other.id } : { a: other.id, b: rowId };
           if (on)
@@ -989,7 +1042,7 @@ export function createDatabases(core: Core, comments: Comments) {
         const targets = new Map<string, { byName: Map<string, string | undefined>; ids: Set<string> }>();
         for (const c of columns) {
           if (!c?.f.relation) continue;
-          const all = await findRows(tx).where(and(ourRows(s), eq(tableRows.databaseId, c.f.relation.database)));
+          const all = await findRows(tx).where(and(ourRows(s), notTemplate, eq(tableRows.databaseId, c.f.relation.database)));
           const byName = new Map<string, string | undefined>();
           for (const r of all) byName.set(r.name.trim().toLowerCase(), byName.has(r.name.trim().toLowerCase()) ? undefined : `row:${r.id}`);
           targets.set(c.f.id, { byName, ids: new Set(all.map((r) => `row:${r.id}`)) });
