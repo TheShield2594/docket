@@ -274,6 +274,22 @@ dialog::backdrop { background: rgb(0 0 0 / 0.6); }
 .cal__event:is(.is-grey, .is-blue, .is-green, .is-pink, .is-coral, .is-violet, .is-teal) { border-left-color: var(--tint); background: color-mix(in srgb, var(--tint) 12%, var(--bg)); }
 .cal__event.is-declined { background: none; color: var(--muted); text-decoration: line-through !important; }
 .cal__event.is-unanswered { outline: 1px dashed var(--line); outline-offset: -1px; }
+.cal li.can-move { cursor: grab; user-select: none; }
+.cal li.is-dragged { opacity: 0.5; }
+.cal td.is-over { box-shadow: inset 0 0 0 1px var(--text); }
+.dot--tint.is-off { background: none; border: 1px solid var(--tint); }
+.quick-event { margin: 0 0 16px; }
+.quick-event > input { width: 100%; max-width: 640px; }
+.quick-event__is { max-width: 640px; padding: 14px 16px; border: 1px solid var(--line); border-top: 0; background: var(--surface); }
+.quick-event__is .facts { margin: 0 0 14px; }
+.quick-event__note { display: block; font-size: 14px; color: var(--accent); }
+.cal-show h2 { margin: 0 0 6px; font-size: 13px; color: var(--muted); }
+.cal-show ul { list-style: none; margin: 0 0 12px; padding: 0; }
+.cal-show a { display: block; padding: 6px 11px; text-decoration: none; }
+.cal-show a[aria-current] { background: var(--raise); }
+.templates { margin: 0 0 20px; }
+.templates [aria-current] { border-color: var(--text); }
+.reminders li { display: flex; align-items: center; justify-content: space-between; }
 
 /* Days with hours down the side */
 .grid--hours { position: relative; height: calc(100dvh - 200px); min-height: 420px; overflow: auto; border: 1px solid var(--hair); }

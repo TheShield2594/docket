@@ -59,6 +59,8 @@ export async function saveEvent(id: string | null, at: string | null, data: Form
       guests: maybe(data, "guests"),
       mailboxId: text(data, "mailbox") || undefined,
       isPrivate: visible === undefined ? undefined : visible === "me",
+      teamCalendarId: visible === undefined ? undefined : visible.startsWith("team:") ? visible.slice(5) : null,
+      category: maybe(data, "category"),
       calendarId: text(data, "calendar") || undefined,
       uploads: data.getAll("uploaded").map(String),
     };
@@ -105,6 +107,19 @@ export async function moveEvent(id: string, at: string | null, starts: string, e
 export async function addQuickly(title: string, starts: string, ends: string, tz: string) {
   return attempt((s) => team().events.create(s, { title, ...timesOf(starts, ends), tz: validZone(tz), attendees: [s.user.id] }));
 }
+/** An event written in words, once whoever wrote it has seen what was understood. */
+export async function addParsed(e: { title: string; startsAt: string; endsAt: string; allDay: boolean; tz: string; attendees: string[]; guests: string[]; mailboxId: string | undefined; repeat: Repeat | null; location: string }): Promise<{ error?: string; id?: string }> {
+  let id = "";
+  const result = await attempt(async (s) => {
+    id = (await team().events.create(s, { title: e.title, startsAt: new Date(e.startsAt), endsAt: new Date(e.endsAt), allDay: e.allDay, tz: validZone(e.tz), attendees: e.attendees, guests: e.guests.join(), mailboxId: e.mailboxId, repeat: e.repeat, location: e.location })).id;
+    sendSoon(s);
+  });
+  return result.error ? result : { id };
+}
+/** Undo, for an event that was only just added. */
+export async function takeBack(id: string) {
+  return attempt((s) => team().events.remove(s, id));
+}
 /** Time kept for a task. Private, as it's one person's own plan. */
 export async function planTask(taskId: string, starts: string, ends: string, tz: string) {
   return attempt(async (s) => {
@@ -118,9 +133,9 @@ export async function planTask(taskId: string, starts: string, ends: string, tz:
 export async function answerEvent(id: string, at: string | null, status: Answer, all: boolean) {
   return attempt((s) => team().events.answer(s, id, status, { at: at ? new Date(at) : undefined, all }));
 }
-/** `usual` is whatever they have for every event, and `none` is no reminder. */
-export async function remindMe(id: string, minutes: string) {
-  return attempt((s) => team().events.setReminder(s, id, minutes === "usual" ? undefined : minutes === "none" ? null : Number(minutes)));
+/** `usual` is whatever they have for every event, and an empty list is no reminder. */
+export async function remindMe(id: string, minutes: number[] | "usual") {
+  return attempt((s) => team().events.setReminder(s, id, minutes === "usual" ? undefined : minutes.map(Number)));
 }
 export async function saveSettings(data: FormData) {
   const tz = await timeZone();
@@ -237,4 +252,23 @@ export async function syncCalendars() {
 }
 export async function disconnectCalendar(id: string) {
   return attempt((s) => team().calendars.disconnect(s, id));
+}
+
+// ---- Team calendars and templates
+
+export async function saveTeamCalendar(id: string | null, data: FormData) {
+  return attempt(async (s) => void (await team().teamCalendars.save(s, id, { name: text(data, "name"), colour: text(data, "colour"), everyone: text(data, "for") === "everyone", members: data.getAll("member").map(String) })));
+}
+export async function showTeamCalendar(id: string, shown: boolean) {
+  return attempt((s) => team().teamCalendars.setShown(s, id, shown));
+}
+export async function removeTeamCalendar(id: string) {
+  return attempt((s) => team().teamCalendars.remove(s, id));
+}
+export async function saveTemplate(eventId: string, data: FormData) {
+  const tz = await timeZone();
+  return attempt(async (s) => void (await team().events.saveTemplate(s, eventId, text(data, "name"), tz)));
+}
+export async function removeTemplate(id: string) {
+  return attempt((s) => team().events.removeTemplate(s, id));
 }

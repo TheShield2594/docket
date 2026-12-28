@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { cookies } from "next/headers";
+import { ActionButton } from "@/components/forms";
 import Link from "@/components/link";
 import { daysOf, isView, VIEWS, type View } from "@/lib/calendar-grid";
 import { addDays, addMonths, dayOf, fromLocal, monthWeeks } from "@/lib/dates";
@@ -10,6 +11,8 @@ import { Agenda } from "./agenda";
 import { Grid } from "./grid";
 import { Month } from "./month";
 import { Remember, ZoneNotice } from "./notices";
+import { showTeamCalendar } from "./actions";
+import { QuickEvent } from "./quick";
 import { shownTo } from "./shown";
 
 export const metadata: Metadata = { title: "Calendar" };
@@ -31,14 +34,21 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
   const [first, end] = [days[0]!, addDays(days.at(-1)!, 1)];
   const canEdit = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role !== "viewer";
   const timed = view === "day" || view === "three" || view === "week";
-  const [found, due, settings, hours, mine] = await Promise.all([
+  const [teams, categories, mailboxes, found, due, settings, hours, mine] = await Promise.all([
+    orNotFound(team().teamCalendars.list(session)),
+    team().events.categories(session),
+    canEdit ? team().mail.mailboxes(session) : [],
     orNotFound(team().events.between(session, fromLocal(`${first}T00:00`, tz), fromLocal(`${end}T00:00`, tz))),
     team().tasks.due(session, first, end),
     team().events.settings(session),
     team().bookings.availability(session),
     timed && canEdit ? team().tasks.list(session, { assignee: "me" }) : [],
   ]);
-  const events = found.map(shownTo(session.user.id, canEdit));
+  // Links to other dates and views keep it.
+  const category = q.category && categories.includes(q.category) ? q.category : undefined;
+  const keep = category ? `&category=${encodeURIComponent(category)}` : "";
+  const here = `/calendar?view=${view}&day=${day}`;
+  const events = found.filter((e) => !category || e.category === category).map(shownTo(session.user.id, canEdit));
   const tasks = due.map((t) => ({ id: t.id, title: t.title, dueOn: t.dueOn! }));
   const by = view === "month" ? 0 : view === "agenda" ? 30 : days.length;
   const to = (n: number) => (view === "month" ? `${addMonths(day.slice(0, 7), n)}-01` : addDays(day, n * by));
@@ -56,13 +66,13 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
       <header className="bar">
         <h1>{name}</h1>
         <nav aria-label="Dates" className="tabs">
-          <Link href={`/calendar?view=${view}&day=${to(-1)}`} data-hotkey="p">
+          <Link href={`/calendar?view=${view}&day=${to(-1)}${keep}`} data-hotkey="p">
             Earlier
           </Link>
-          <Link href={`/calendar?view=${view}`} data-hotkey="t" aria-current={isNow ? "page" : undefined}>
+          <Link href={`/calendar?view=${view}${keep}`} data-hotkey="t" aria-current={isNow ? "page" : undefined}>
             Today
           </Link>
-          <Link href={`/calendar?view=${view}&day=${to(1)}`} data-hotkey="n">
+          <Link href={`/calendar?view=${view}&day=${to(1)}${keep}`} data-hotkey="n">
             Later
           </Link>
         </nav>
@@ -72,15 +82,57 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
           </Link>
         )}
       </header>
+      {canEdit && <QuickEvent people={auth().listWorkspaceMembers(session.workspaceId).map((m) => ({ id: m.user.id, name: m.user.name }))} me={session.user.id} boxes={mailboxes.filter((b) => b.transport === "imap").map((b) => ({ id: b.id, address: b.address }))} tz={tz} />}
       <div className="bar bar--under">
         <nav aria-label="Views" className="tabs">
           {(Object.keys(VIEWS) as View[]).map((v) => (
-            <Link key={v} href={`/calendar?view=${v}&day=${view === "month" && isNow ? today : day}`} data-hotkey={HOTKEYS[v]} aria-current={v === view ? "page" : undefined}>
+            <Link key={v} href={`/calendar?view=${v}&day=${view === "month" && isNow ? today : day}${keep}`} data-hotkey={HOTKEYS[v]} aria-current={v === view ? "page" : undefined}>
               {VIEWS[v]}
             </Link>
           ))}
         </nav>
-        <Link href="/calendar/settings" className="push">
+        {(teams.length > 0 || categories.length > 0) && (
+          <details className="pop push">
+            <summary>{category ? `Showing ${category}` : "Show"}</summary>
+            <div className="pop__body cal-show">
+              {teams.length > 0 && (
+                <>
+                  <h2>Team calendars</h2>
+                  <ul>
+                    {teams.map((c) => (
+                      <li key={c.id}>
+                        <ActionButton action={showTeamCalendar.bind(null, c.id, !c.shown)} className="quiet" aria-pressed={c.shown}>
+                          <span className={c.shown ? `dot dot--tint is-${c.colour}` : `dot dot--tint is-off is-${c.colour}`} aria-hidden="true" /> {c.name}
+                          {!c.shown && <span className="kind">hidden</span>}
+                        </ActionButton>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
+              {categories.length > 0 && (
+                <>
+                  <h2>Category</h2>
+                  <ul>
+                    <li>
+                      <Link href={here} aria-current={category ? undefined : "page"}>
+                        All
+                      </Link>
+                    </li>
+                    {categories.map((c) => (
+                      <li key={c}>
+                        <Link href={`${here}&category=${encodeURIComponent(c)}`} aria-current={c === category ? "page" : undefined}>
+                          {c}
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
+            </div>
+          </details>
+        )}
+        <Link href="/calendar/settings" className={teams.length || categories.length ? undefined : "push"}>
           Settings
         </Link>
         {canEdit && <Link href="/calendar/booking">Booking pages</Link>}

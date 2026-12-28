@@ -8,6 +8,7 @@ import Link from "@/components/link";
 import { drawn, isOn, moment, moved, place, snap, stretched, type GridEvent } from "@/lib/calendar-grid";
 import { dayLabel, dayOf, localInput, timeOnly } from "@/lib/dates";
 import { addQuickly, moveEvent, planTask } from "./actions";
+import { AskMove, type Change, type Scope } from "./ask";
 import { EventLine, eventClass, Said, TaskLine, type DueTask } from "./item";
 
 /** How tall an hour is. */
@@ -31,9 +32,6 @@ interface Props {
   from?: number | undefined;
 }
 type Drawn = { day: string; from: number; to: number };
-type Change = { event: GridEvent; starts: string; ends: string };
-type Scope = "this" | "following" | "all";
-const SCOPES: Record<Scope, string> = { this: "This time only", following: "This and later times", all: "All times" };
 
 /** Days side by side with hours down the side. Draw to add an event, drag one to move it, or its lower edge to change when it ends. */
 export function Grid({ days, events, tasks, plan, tz, today, canEdit, keep = planTask, from: opensAt = 450 }: Props) {
@@ -48,7 +46,6 @@ export function Grid({ days, events, tasks, plan, tz, today, canEdit, keep = pla
   const [now, setNow] = useState<Date>();
   const scroller = useRef<HTMLDivElement>(null);
   const columns = useRef<HTMLDivElement>(null);
-  const dialog = useRef<HTMLDialogElement>(null);
   /** Stops whatever is being dragged, if something is. */
   const stop = useRef<(() => void) | null>(null);
   /** A drag ends in a click, which mustn't open what was dragged. */
@@ -70,9 +67,6 @@ export function Grid({ days, events, tasks, plan, tz, today, canEdit, keep = pla
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => () => stop.current?.(), []);
-  useEffect(() => {
-    if (ask) dialog.current?.showModal();
-  }, [ask]);
 
   /** The day and minute under the pointer. */
   const under = (x: number, y: number) => {
@@ -174,7 +168,7 @@ export function Grid({ days, events, tasks, plan, tz, today, canEdit, keep = pla
   };
   const answer = (scope?: Scope) => {
     if (ask && scope) save(ask, scope);
-    dialog.current?.close();
+    setAsk(null);
   };
 
   const add = (e: FormEvent<HTMLFormElement>) => {
@@ -362,32 +356,7 @@ export function Grid({ days, events, tasks, plan, tz, today, canEdit, keep = pla
           </ul>
         </details>
       )}
-      <dialog ref={dialog} className="help" aria-labelledby="move-h" onClose={() => setAsk(null)}>
-        {ask && (
-          <>
-            <h2 id="move-h">Move “{ask.event.title}”?</h2>
-            <p>
-              {head(dayOf(new Date(ask.starts), tz), { weekday: "short", day: "numeric", month: "short" })}, {timeOnly(new Date(ask.starts), tz)} to {timeOnly(new Date(ask.ends), tz)}.{ask.event.told && " Guests will be told."}
-            </p>
-            <div className="inline">
-              {ask.event.at ? (
-                (Object.keys(SCOPES) as Scope[]).map((x) => (
-                  <button key={x} type="button" onClick={() => answer(x)}>
-                    {SCOPES[x]}
-                  </button>
-                ))
-              ) : (
-                <button type="button" className="button--primary" onClick={() => answer("this")}>
-                  Move it
-                </button>
-              )}
-              <button type="button" className="quiet" onClick={() => answer()}>
-                Cancel
-              </button>
-            </div>
-          </>
-        )}
-      </dialog>
+      <AskMove change={ask} tz={tz} onAnswer={answer} />
     </>
   );
 }

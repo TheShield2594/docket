@@ -25,6 +25,8 @@ export interface EntityRef {
   status?: TaskStatus | undefined;
   /** For pull requests, how it's going, once that's known. */
   pull?: { state: PullState; checks: PullChecks } | undefined;
+  /** For an event held online, where to join it. */
+  join?: string | undefined;
   /** Set when not everyone in the workspace can see it. */
   isPrivate?: boolean | undefined;
 }

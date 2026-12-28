@@ -44,7 +44,7 @@ const MONTHS: Record<string, number> = {
   nov: 11, november: 11,
   dec: 12, december: 12,
 };
-const WEEKDAYS: Record<string, number> = {
+export const WEEKDAYS: Record<string, number> = {
   mon: 0, monday: 0,
   tue: 1, tues: 1, tuesday: 1,
   wed: 2, weds: 2, wednesday: 2,
@@ -53,8 +53,8 @@ const WEEKDAYS: Record<string, number> = {
   sat: 5, saturday: 5,
   sun: 6, sunday: 6,
 };
-const MONTH_NAMES = "jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?";
-const DAY_NAMES = "mon(?:day)?|tue(?:s(?:day)?)?|wed(?:s|n(?:esday)?)?|thu(?:r(?:s(?:day)?)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?";
+export const MONTH_NAMES = "jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?";
+export const DAY_NAMES = "mon(?:day)?|tue(?:s(?:day)?)?|wed(?:s|n(?:esday)?)?|thu(?:r(?:s(?:day)?)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?";
 
 const TOKEN_RE = new RegExp(
   [
@@ -78,7 +78,7 @@ interface DateParts {
   d: number;
 }
 
-function readDate(value: string | undefined): DateParts | null {
+export function readDate(value: string | undefined): DateParts | null {
   if (!value) return null;
   const match = DATE_RE.exec(value);
   if (!match) return null;
@@ -123,7 +123,7 @@ function parseMonthDay(text: string): { month: number; day: number } | null {
 }
 
 /** "Oct 5" means the next 5 October on or after today. */
-function namedDate(text: string, today: DateParts): string | null {
+export function namedDate(text: string, today: DateParts): string | null {
   const parsed = parseMonthDay(text);
   if (!parsed) return null;
   // Nine years covers a 29 February after any non-leap year.

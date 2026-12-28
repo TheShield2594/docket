@@ -23,6 +23,8 @@ optional assistant, in one package
 |---|---|
 | Tasks, contacts, companies, events, databases, notes, public channels | Everyone in the workspace |
 | Events marked "Only me", and events from a connected calendar until they're shared | Only their owner. Not even an admin |
+| Events in a team calendar | The people in that calendar, in every view, in search and by link. An admin who isn't in it can't. One for everyone is seen by the whole workspace |
+| Event templates | Only whoever saved them |
 | When someone can be booked | Anyone with a booking page's address: which times are open, and nothing else |
 | Whether a colleague is busy, when choosing a time | Everyone in the workspace, from events they can see anyway. Private ones count only if that person turns it on in calendar settings, and only as "busy" |
 | A booking, by the link in the guest's invitation | Whoever has the link: its time, title, place and who it's with. They can move or cancel it |
@@ -175,7 +177,20 @@ is still deleted at once.
 
 - It shows a day, three days, a week, a month, or a list of the next 30 days, and opens the way it
   was last looked at. With a mouse, drawing on the hours adds an event, dragging one moves it, and
-  dragging its lower edge changes when it ends. Everything can also be done from the event's page.
+  dragging its lower edge changes when it ends. In the month, dragging moves it to another day at
+  the same time. Everything can also be done from the event's page.
+- **An event in words**, such as "lunch with Sam tomorrow 1pm for 45 min" or "stand-up every weekday
+  9:30", shows its title, date, time, length, people and repeat before it's added, and says what was
+  assumed. Without a time it lasts all day. Without a day it's the next time the clock says that. A
+  first name counts only if one person has it. Email addresses are invited as guests, which needs a
+  connected mailbox.
+- **Team calendars** have a name, a colour and people. An event in one can only ask people who are in
+  it. Taking someone out also takes them off its events. Only whoever made an event chooses its
+  calendar, and each person can hide a calendar from their own view. It can't be deleted while it
+  has events still to come.
+- **Categories** are words people type, and the calendar can be narrowed to one.
+- **Templates** keep everything about an event but its day and guests. Duplicating opens a new event
+  with everything filled in, and nothing is saved or sent until that's confirmed.
 - A task dragged to a time makes an hour-long event for it that only that person sees.
 - A repeating event is one event with a rule: daily, weekly on any days, monthly by date or by
   weekday, or yearly. It ends after at most 730 times or 50 years, or goes on, which is worked out
@@ -185,7 +200,9 @@ is still deleted at once.
 - People in the workspace who are asked say yes, maybe or no, to one time or to all. Someone who
   said no isn't busy then. Moving an event clears its answers.
 - **Reminders** come 10 minutes before unless someone chooses otherwise, for everything or for one
-  event, in the inbox and as a notification. The worker gives them, once each. There are none for
+  event, in the inbox and as a notification. One event can have up to five. The worker gives them,
+  once each, and several that are due together come as one. If the event has a call or a link to one, the
+  reminder has a "Join" button. There are none for
   all-day events, events people said no to, or cancelled bookings. What a connected calendar shows as
   free has none either, unless someone chose one for that event.
 - **Finding a time** looks at two weeks, in the hours people have set for bookings or else office
@@ -499,7 +516,7 @@ those in its description and comments, and ones added by hand.
 
 - Comments that stay with a part of a note, resolving discussions, and editing or deleting a comment
 - A trash for tasks, files, events and contacts
-- Guests at all-day events, and dragging events in the month view
+- Guests at all-day events
 - Statistics about bookings, tracking time, and a view of who's away
 - Guests in more than one channel at once with one link, files from guests, and mail to invite them
 - Pull requests on GitHub Enterprise servers, or on other sites

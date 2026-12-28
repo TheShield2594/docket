@@ -71,6 +71,11 @@ export function InboxRow({
       <time dateTime={n.createdAt.toISOString()} title={fullDate(n.createdAt, tz)}>
         {brief(n.createdAt, tz)}
       </time>
+      {n.type === "reminder" && n.about.join && !done && (
+        <a href={n.about.join} target="_blank" rel="noopener" className="button" aria-label={`Join: ${n.about.title} (opens in a new tab)`}>
+          Join
+        </a>
+      )}
       {act && !done && (
         <ActionButton action={undoable(act === "complete" ? "Task finished" : "Mail archived", () => actOnInbox(n.id, act))} className="quiet" aria-label={`${INBOX_ACT_LABEL[act]}: ${n.about.title}`}>
           {INBOX_ACT_LABEL[act]}

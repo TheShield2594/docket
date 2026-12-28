@@ -224,7 +224,7 @@ export interface Meeting {
   allDay: boolean;
 }
 /** The meeting that's on or comes next, kept current while the page is open. */
-export function Next({ meetings, tz, now: first, calls }: { meetings: Meeting[]; tz: string; now: Date; calls: boolean }) {
+export function Next({ meetings, tz, now: first, calls }: { meetings: (Meeting & { meeting: string | null })[]; tz: string; now: Date; calls: boolean }) {
   const [now, setNow] = useState(first);
   useEffect(() => {
     setNow(new Date());
@@ -238,7 +238,14 @@ export function Next({ meetings, tz, now: first, calls }: { meetings: Meeting[];
     <p className="next">
       <span className="next__when">{minutes <= 0 ? `Until ${timeOnly(e.endsAt, tz)}` : minutes < 60 ? `Next, ${untilText(minutes)}` : `Next, at ${timeOnly(e.startsAt, tz)}`}</span>
       <Link href={e.href}>{e.title}</Link>
-      {calls && minutes <= 15 && <CallLink id={e.id} underWay={minutes <= 0} />}
+      {minutes <= 15 &&
+        (e.meeting ? (
+          <a href={e.meeting} target="_blank" rel="noopener noreferrer" className="button">
+            Join<span className="sr-only"> (opens in a new tab)</span>
+          </a>
+        ) : (
+          calls && <CallLink id={e.id} underWay={minutes <= 0} />
+        ))}
     </p>
   );
 }

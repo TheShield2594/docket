@@ -32,14 +32,14 @@ self.addEventListener("push", (e) => {
       if (on === false) return stop();
       // Without an answer someone else may be here by now, so it doesn't say what it's about.
       const body = (on && said.body) || GENERIC;
-      await self.registration.showNotification("Docket", { body, tag: said.tag || "waiting", data: { url: said.url || "/inbox" } });
+      await self.registration.showNotification("Docket", { body, tag: said.tag || "waiting", data: { url: said.url || "/inbox", join: said.join }, ...(on && said.join ? { actions: [{ action: "join", title: "Join" }] } : {}) });
     })(),
   );
 });
 
 self.addEventListener("notificationclick", (e) => {
   e.notification.close();
-  const url = new URL(e.notification.data?.url || "/inbox", self.location.origin);
+  const url = new URL((e.action === "join" && e.notification.data?.join) || e.notification.data?.url || "/inbox", self.location.origin);
   if (url.origin !== self.location.origin) return;
   e.waitUntil(
     (async () => {

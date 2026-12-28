@@ -11,6 +11,7 @@
     "./model": "./src/model.ts",
     "./tasks": "./src/tasks.ts",
     "./day": "./src/day.ts",
+    "./event-input": "./src/event-input.ts",
     "./snooze": "./src/snooze.ts",
     "./mail-search": "./src/mail-search.ts",
     "./mail-rules": "./src/mail-rules.ts",

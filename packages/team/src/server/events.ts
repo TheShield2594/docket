@@ -10,16 +10,17 @@ import type { Session } from "@platform/auth";
 import { newId } from "@platform/core";
 import { and, asc, desc, eq, gt, ilike, inArray, isNotNull, isNull, lt, ne, notExists, notInArray, or, sql, type SQL } from "drizzle-orm";
 import type { Busy } from "../booking";
-import { DEFAULT_REMINDER, isAnswer, REMINDERS, type Answer, type CalendarColour } from "../calendar";
+import { DEFAULT_REMINDER, isAnswer, meetingLink, MOST_REMINDERS, REMINDERS, type Answer, type CalendarColour, type EventTemplate } from "../calendar";
 import { LIMITS, type EntityRef } from "../model";
 import { describeRule, firstTime, fromRule, monthlyShift, repeatProblem, times, toRule, wallTimes, weekdayOf, type Repeat } from "../repeat";
 import { outsideText } from "../text/index";
-import { DAY, dayOf, fromWallClock, validZone, wallClock } from "../time";
+import { DAY, dayOf, fromWallClock, localInput, validZone, wallClock } from "../time";
 import { like, optional, required, TeamError, type Core, type Tx } from "./core";
-import { bookings, calendarDeletions, calendarPrefs, calendars, eventAnswers, eventGuests, eventReminders, events, files, noticeSettings, remindersGiven, type EventAnswerRow, mailboxes, mailMessages, type CalendarRow, type EventGuestRow, type EventRow, type GuestStatus, type MailboxRow } from "./db/schema";
+import { bookings, calendarDeletions, calendarPrefs, calendars, eventAnswers, eventGuests, eventReminders, events, eventTemplates, files, noticeSettings, remindersGiven, teamCalendars, type EventAnswerRow, mailboxes, mailMessages, type CalendarRow, type EventGuestRow, type EventRow, type EventTemplateRow, type GuestStatus, type MailboxRow } from "./db/schema";
 import { PROVIDER_NAME } from "./calendars/index";
 import { readAnswers, writeInvitation, type IcsEvent, type IcsMethod } from "./ics";
 import { parseAddresses, type Invitations } from "./mail/index";
+import { closedOnes, holdTeamCalendar, keepOnly, openTo, peopleIn } from "./team-calendars";
 
 export interface EventInput {
   title: string;
@@ -44,6 +45,9 @@ export interface EventInput {
   calendarId?: string | undefined;
   /** Private files added while writing this. Those its text mentions are seen by whoever sees the event. */
   uploads?: string[] | undefined;
+  /** The team calendar it's in, or null for none. Leave out to keep it as it is. */
+  teamCalendarId?: string | null | undefined;
+  category?: string | undefined;
 }
 /** Which times of a repeating event a change is for. */
 export type EventScope = "this" | "following" | "all";
@@ -61,10 +65,12 @@ export interface EventItem extends EventRow {
   href: string;
   /** What this person said about coming, if they're asked. */
   answer?: GuestStatus | null | undefined;
-  /** Of this person's own connected calendar. */
+  /** Of this person's own connected calendar, or the team calendar it's in. */
   colour?: CalendarColour | undefined;
   /** Whether people outside are invited, who'd be told of a change. */
   outside?: boolean | undefined;
+  /** The team calendar it's in. */
+  teamCalendar?: string | undefined;
 }
 export interface PersonView {
   id: string;
@@ -116,17 +122,20 @@ const MAX_GUESTS = 100;
 const ANSWERS: Record<GuestStatus, string> = { asked: "hasn't answered", accepted: "accepted", tentative: "might come", declined: "declined" };
 const iso = (d: Date) => d.toISOString();
 
-export function createEvents(core: Core, mail: Invitations, /** Where this platform is, for links in mail. */ baseUrl?: string | undefined) {
+export function createEvents(core: Core, mail: Invitations, /** Where this platform is, for links in mail. */ baseUrl?: string | undefined, /** Whether every event has a call to join. */ hasCalls = false) {
   const { db } = core;
   const notFound = () => new TeamError("not_found", "That event doesn't exist, or it's in another workspace.");
-  /** Everyone's events and this person's own private ones. Not even an admin sees another person's. */
-  const visible = (s: Session) => and(eq(events.workspaceId, s.workspaceId), or(isNull(events.ownerId), eq(events.ownerId, s.user.id)));
+  /** Everyone's events, those of team calendars this person is in, and their own private ones. Not even an admin sees another person's. */
+  const visible = (s: Session) => and(eq(events.workspaceId, s.workspaceId), or(isNull(events.ownerId), eq(events.ownerId, s.user.id)), openTo(db, s, events.teamCalendarId));
   const mine = (s: Session, id: string) => and(eq(events.id, id), visible(s));
-  const ref = (e: EventRow): EntityRef => ({ kind: "event", id: e.id, title: e.title, detail: e.rule ? "repeats" : dayOf(e.startsAt, e.tz), isPrivate: e.ownerId !== null, href: `/calendar/${e.id}` });
+  async function refs(tx: Tx, rows: EventRow[]): Promise<EntityRef[]> {
+    const closed = await closedOnes(tx, rows.map((e) => e.teamCalendarId));
+    return rows.map((e) => ({ kind: "event", id: e.id, title: e.title, detail: e.rule ? "repeats" : dayOf(e.startsAt, e.tz), isPrivate: e.ownerId !== null || closed.has(e.teamCalendarId ?? ""), href: `/calendar/${e.id}`, ...(!e.allDay && (hasCalls || meetingLink(e)) ? { join: `/calendar/${e.id}/join` } : {}) }));
+  }
 
   core.register({
     kind: "event",
-    resolve: async (tx, s, ids) => (await tx.select().from(events).where(and(visible(s), inArray(events.id, ids)))).map(ref),
+    resolve: async (tx, s, ids) => refs(tx, await tx.select().from(events).where(and(visible(s), inArray(events.id, ids)))),
     async read(tx, s, id) {
       const [e] = await tx.select().from(events).where(mine(s, id));
       if (!e) return null;
@@ -135,17 +144,19 @@ export function createEvents(core: Core, mail: Invitations, /** Where this platf
     },
     // A time changed on its own is only worth finding separately if it's called something else.
     search: async (s, q, limit) =>
-      (
+      refs(
+        db,
         await db
           .select()
           .from(events)
           .where(and(visible(s), ilike(events.title, like(q)), or(isNull(events.seriesId), sql`${events.title} <> (SELECT m.title FROM team_events m WHERE m.id = ${events.seriesId})`)))
           .orderBy(desc(events.startsAt))
-          .limit(limit)
-      ).map(ref),
+          .limit(limit),
+      ),
   });
 
-  const hears = (e: { ownerId: string | null }) => (e.ownerId ? [e.ownerId] : undefined);
+  /** Who may know that something about an event changed. Undefined is everyone. */
+  const hears = async (tx: Tx, e: Pick<EventRow, "ownerId" | "teamCalendarId">): Promise<string[] | undefined> => (e.ownerId ? [e.ownerId] : e.teamCalendarId ? peopleIn(tx, e.teamCalendarId) : undefined);
   const noGuests = (input: EventInput, had: EventGuestRow[] = []) => (input.guests === undefined ? !had.length : !input.guests.trim());
 
   /** Checks what's asked. `was` is the event being changed, or the one it's a time of. */
@@ -157,7 +168,16 @@ export function createEvents(core: Core, mail: Invitations, /** Where this platf
     if (isPrivate && was && was.createdBy !== s.user.id) throw new TeamError("invalid", "Only the person who made this event can make it private.");
     const attendees = isPrivate ? [s.user.id] : [...new Set(input.attendees ?? [])];
     for (const id of attendees) core.mustBeMember(s, id);
-    return { title, body: optional(input.body, "The description", LIMITS.body), location: optional(input.location, "The place", LIMITS.title), startsAt: input.startsAt, endsAt: input.endsAt, allDay: input.allDay ?? was?.allDay ?? false, attendees, ownerId: isPrivate ? s.user.id : null };
+    return { title, body: optional(input.body, "The description", LIMITS.body), location: optional(input.location, "The place", LIMITS.title), startsAt: input.startsAt, endsAt: input.endsAt, allDay: input.allDay ?? was?.allDay ?? false, attendees, ownerId: isPrivate ? s.user.id : null, teamCalendarId: isPrivate ? null : input.teamCalendarId === undefined ? (was?.teamCalendarId ?? null) : input.teamCalendarId || null, category: input.category === undefined ? (was?.category ?? "") : optional(input.category, "The category", 40) };
+  }
+
+  /** Checks the team calendar an event is for: this person has to be in it, and so does everyone who's asked, or they couldn't see the event. */
+  async function fitCalendar(tx: Tx, s: Session, set: ReturnType<typeof clean>, was?: EventRow): Promise<void> {
+    if (was && set.teamCalendarId !== was.teamCalendarId && was.createdBy !== s.user.id) throw new TeamError("invalid", "Only the person who made this event can change who sees it.");
+    if (!set.teamCalendarId) return;
+    const c = await holdTeamCalendar(tx, s, set.teamCalendarId);
+    const out = c.everyone ? [] : set.attendees.filter((a) => !c.members.includes(a)).map((a) => core.nameOf(s, a));
+    if (out.length) throw new TeamError("invalid", `${new Intl.ListFormat("en-GB").format(out.map((n) => n ?? "someone who left"))} ${out.length === 1 ? "isn't" : "aren't"} in the calendar “${c.name}”, so they couldn't see this event. Add them to it, or take them off.`);
   }
 
   /** The rule to store, and when the last time ends. Refuses one that makes no sense. */
@@ -213,12 +233,13 @@ export function createEvents(core: Core, mail: Invitations, /** Where this platf
   const holdCalendar = async (tx: Tx, id: string, s: Session): Promise<CalendarRow | undefined> => (await tx.select().from(calendars).where(and(eq(calendars.id, id), eq(calendars.workspaceId, s.workspaceId))).for("key share"))[0];
 
   /** Refuses what an event that's private, all day or in a connected calendar can't have. */
-  function mustFit(e: { calendarId: string | null; ownerId: string | null; allDay: boolean }, input: EventInput, had: EventGuestRow[] = []) {
+  function mustFit(e: { calendarId: string | null; ownerId: string | null; teamCalendarId: string | null; allDay: boolean }, input: EventInput, had: EventGuestRow[] = []) {
     if (!noGuests(input, had)) {
       if (e.calendarId) throw new TeamError("invalid", "Guests can't be invited from here to an event in a connected calendar. Invite them in that calendar.");
       if (e.ownerId) throw new TeamError("invalid", "An event only you can see can't have guests. Let everyone see it, or take the guests off.");
       if (e.allDay) throw new TeamError("invalid", "Guests can't be invited to an all-day event yet.");
     }
+    if (e.teamCalendarId && e.calendarId) throw new TeamError("invalid", "An event in a connected calendar can't be in a team calendar too.");
     if (input.repeat && e.calendarId) throw new TeamError("invalid", "An event in a connected calendar can't be made to repeat from here. Make it repeat in that calendar.");
     if (e.allDay && [input.startsAt, input.endsAt].some((d) => d.getTime() % DAY !== 0)) throw new TeamError("invalid", "An all-day event starts and ends at midnight.");
   }
@@ -359,14 +380,18 @@ export function createEvents(core: Core, mail: Invitations, /** Where this platf
     const used = all.filter((f) => texts.some((t) => t.body.includes(f)));
     await tx.update(events).set({ uploads: used }).where(eq(events.id, id));
     const loose = (ids: string[]) => and(inArray(files.id, ids), eq(files.workspaceId, s.workspaceId), isNull(files.folderId), isNull(files.channelId), isNull(files.noteId));
-    let moved: { id: string }[] = [];
-    if (e.ownerId) {
-      // Unless another event everyone can see has it too, such as the earlier times of one that was split.
-      const elsewhere = tx.select({ x: sql`1` }).from(events).where(and(eq(events.workspaceId, s.workspaceId), isNull(events.ownerId), sql`${events.uploads} @> to_jsonb(${files.id})`));
-      if (was && !was.ownerId) moved = await tx.update(files).set({ ownerId: e.ownerId }).where(and(loose(all), isNull(files.ownerId), notExists(elsewhere))).returning({ id: files.id });
-    } else {
+    const to = { ownerId: e.ownerId, teamCalendarId: e.teamCalendarId };
+    const moves = !was || was.ownerId !== to.ownerId || was.teamCalendarId !== to.teamCalendarId;
+    const moved: { id: string }[] = [];
+    if (was && moves && !was.ownerId) {
+      // They were seen by everyone, or by a team calendar's people. Unless another event those can see has it too, such as the earlier times of one that was split.
+      const [file, event] = was.teamCalendarId ? [eq(files.teamCalendarId, was.teamCalendarId), eq(events.teamCalendarId, was.teamCalendarId)] : [isNull(files.teamCalendarId), isNull(events.teamCalendarId)];
+      const elsewhere = tx.select({ x: sql`1` }).from(events).where(and(eq(events.workspaceId, s.workspaceId), isNull(events.ownerId), event, sql`${events.uploads} @> to_jsonb(${files.id})`));
+      moved.push(...(await tx.update(files).set(to).where(and(loose(all), isNull(files.ownerId), file, notExists(elsewhere))).returning({ id: files.id })));
+    }
+    if (!to.ownerId) {
       const now = used.filter((f) => !was || was.ownerId || added.includes(f));
-      if (now.length) moved = await tx.update(files).set({ ownerId: null }).where(and(loose(now), eq(files.ownerId, s.user.id))).returning({ id: files.id });
+      if (now.length) moved.push(...(await tx.update(files).set(to).where(and(loose(now), eq(files.ownerId, s.user.id))).returning({ id: files.id })));
     }
     for (const f of moved) await core.emit(tx, s, "files", f.id);
   }
@@ -389,10 +414,10 @@ export function createEvents(core: Core, mail: Invitations, /** Where this platf
     for (const o of kept) {
       const slot = shift(o.slot!);
       const inPlace = iso(o.startsAt) === iso(o.slot!) && length(o) === length(from);
-      const follow = <K extends "title" | "body" | "location" | "attendees">(k: K) => (JSON.stringify(o[k]) === JSON.stringify(from[k]) ? { [k]: to[k] } : {});
+      const follow = <K extends "title" | "body" | "location" | "attendees" | "category">(k: K) => (JSON.stringify(o[k]) === JSON.stringify(from[k]) ? { [k]: to[k] } : {});
       await tx
         .update(events)
-        .set({ seriesId: to.id, slot, tz: to.tz, uid: to.uid, ...(to.uid === from.uid ? {} : { sequence: 0, movedSequence: 0 }), ...(inPlace ? { startsAt: slot, endsAt: new Date(slot.getTime() + length(to)) } : {}), ...follow("title"), ...follow("body"), ...follow("location"), ...follow("attendees") })
+        .set({ seriesId: to.id, slot, tz: to.tz, uid: to.uid, ...(to.uid === from.uid ? {} : { sequence: 0, movedSequence: 0 }), ...(inPlace ? { startsAt: slot, endsAt: new Date(slot.getTime() + length(to)) } : {}), ...follow("title"), ...follow("body"), ...follow("location"), ...follow("attendees"), ...follow("category") })
         .where(eq(events.id, o.id));
     }
   }
@@ -460,7 +485,11 @@ export function createEvents(core: Core, mail: Invitations, /** Where this platf
       .returning();
     await carry(tx, row, now!, await changedOnes(tx, row.id), shift);
     if (moved) await askAgain(tx, now!);
-    if (set.ownerId !== row.ownerId) await tx.update(events).set({ ownerId: set.ownerId, ...(set.ownerId ? { attendees: set.attendees } : {}) }).where(eq(events.seriesId, row.id));
+    if (set.ownerId !== row.ownerId || set.teamCalendarId !== row.teamCalendarId) {
+      await tx.update(events).set({ ownerId: set.ownerId, teamCalendarId: set.teamCalendarId, ...(set.ownerId ? { attendees: set.attendees } : {}) }).where(eq(events.seriesId, row.id));
+      const people = set.teamCalendarId ? await peopleIn(tx, set.teamCalendarId) : undefined;
+      if (people) await keepOnly(tx, eq(events.seriesId, row.id), people);
+    }
     const told = await core.recordText(tx, s, { kind: "event", id: row.id }, set.body);
     await notifyChange(tx, s, now!, row, moved, told);
     await invite(tx, s, now!, had, box, input, { changed, moved, was: row });
@@ -476,7 +505,7 @@ export function createEvents(core: Core, mail: Invitations, /** Where this platf
     const was = one ?? at(main, slot);
     const moved = iso(set.startsAt) !== iso(was.startsAt) || iso(set.endsAt) !== iso(was.endsAt);
     const changed = moved || set.title !== was.title || set.body !== was.body || set.location !== was.location;
-    if (!one && !changed && JSON.stringify([...set.attendees].sort()) === JSON.stringify([...main.attendees].sort())) return main;
+    if (!one && !changed && set.category === main.category && JSON.stringify([...set.attendees].sort()) === JSON.stringify([...main.attendees].sort())) return main;
     const sequence = changed ? main.sequence + 1 : main.sequence;
     if (changed) await tx.update(events).set({ sequence }).where(eq(events.id, main.id));
     const its = { ...set, sequence, ...(moved ? { movedSequence: sequence } : {}) };
@@ -586,13 +615,13 @@ export function createEvents(core: Core, mail: Invitations, /** Where this platf
         const kept = Object.fromEntries(Object.entries(g.slots).filter(([k, v]) => v.status !== "asked" || a.sequence < (ones.find((o) => iso(o.slot!) === k)?.movedSequence ?? 0)));
         await tx.update(eventGuests).set({ status: a.status, answeredAt, slots: kept }).where(mineOnly);
         if (g.status === a.status) {
-          if (Object.keys(kept).length !== Object.keys(g.slots).length) await core.emit(tx, { workspaceId: box.workspaceId }, "events", main.id);
+          if (Object.keys(kept).length !== Object.keys(g.slots).length) await core.emit(tx, { workspaceId: box.workspaceId }, "events", main.id, await hears(tx, main));
           continue;
         }
       }
       const system = { workspaceId: box.workspaceId };
       await core.notify(tx, system, main.createdBy, "answered", { kind: "event", id: about.id }, `${g.name || g.email} ${ANSWERS[a.status]}: ${about.title}`);
-      await core.emit(tx, system, "events", main.id);
+      await core.emit(tx, system, "events", main.id, await hears(tx, main));
     }
     return known;
   });
@@ -617,7 +646,8 @@ export function createEvents(core: Core, mail: Invitations, /** Where this platf
     const given = clean(s, input);
     const tz = given.allDay ? "UTC" : validZone(input.tz);
     const calendarId = input.calendarId ?? null;
-    mustFit({ calendarId, ownerId: given.ownerId, allDay: given.allDay }, input);
+    mustFit({ calendarId, ownerId: given.ownerId, teamCalendarId: given.teamCalendarId, allDay: given.allDay }, input);
+    await fitCalendar(tx, s, given);
     const { repeat, set } = settle(input.repeat ?? null, given, tz);
     const id = newId("evt");
     if (calendarId) {
@@ -631,7 +661,7 @@ export function createEvents(core: Core, mail: Invitations, /** Where this platf
     if (!quiet) await notifyChange(tx, s, row!, null, true, told);
     await then?.(row!);
     await invite(tx, s, row!, [], null, input, { changed: false, moved: false });
-    await core.emit(tx, s, "events", id, hears(row!));
+    await core.emit(tx, s, "events", id, await hears(tx, row!));
     return row!;
   }
 
@@ -652,9 +682,10 @@ export function createEvents(core: Core, mail: Invitations, /** Where this platf
     const input = typeof wanted === "function" ? wanted(await asItIs(), had) : wanted;
     const set = clean(s, input, main);
     if (set.allDay !== main.allDay && main.rule) throw new TeamError("invalid", "A repeating event can't be changed to all day, or back. Make a new one instead.");
-    mustFit({ ...main, ownerId: set.ownerId, allDay: set.allDay }, input, had);
+    mustFit({ ...main, ownerId: set.ownerId, teamCalendarId: set.teamCalendarId, allDay: set.allDay }, input, had);
     mustBeAllowed(row, set);
-    if (set.ownerId !== main.ownerId && (row.seriesId || (main.rule && (which.scope ?? "all") !== "all"))) throw new TeamError("invalid", "Every time of a repeating event is seen by the same people. To change who sees it, choose to change all of them.");
+    await fitCalendar(tx, s, set, main);
+    if ((set.ownerId !== main.ownerId || set.teamCalendarId !== main.teamCalendarId) && (row.seriesId || (main.rule && (which.scope ?? "all") !== "all"))) throw new TeamError("invalid", "Every time of a repeating event is seen by the same people. To change who sees it, choose to change all of them.");
     const box = await boxFor(tx, s, main, had);
     let now: EventRow;
     let to: Date | null = null;
@@ -669,7 +700,8 @@ export function createEvents(core: Core, mail: Invitations, /** Where this platf
       if (now.rule) to = slots(now, set.startsAt, set.startsAt)[0] ?? null;
     }
     await shareFiles(tx, s, now, main, input.uploads);
-    await core.emit(tx, s, "events", now.id, main.ownerId && now.ownerId ? [now.ownerId] : undefined);
+    const [before, after] = [await hears(tx, main), await hears(tx, now)];
+    await core.emit(tx, s, "events", now.id, before && after ? [...new Set([...before, ...after])] : undefined);
     return { id: now.id, at: to };
   }
 
@@ -679,13 +711,13 @@ export function createEvents(core: Core, mail: Invitations, /** Where this platf
      * When each of these people is taken: events they're in, events only they can see, and
      * everything in their connected calendars. An all-day event takes the whole day by `zoneOf` their clock.
      */
-    async busy(tx: Tx, workspaceId: string, people: string[], from: Date, to: Date, zoneOf: (id: string) => string, o: { /** Leaves this event out. */ except?: string | undefined; /** Only counts what everyone can see. */ openly?: ((id: string) => boolean) | undefined } = {}): Promise<Map<string, Busy[]>> {
+    async busy(tx: Tx, workspaceId: string, people: string[], from: Date, to: Date, zoneOf: (id: string) => string, o: { /** Leaves this event out. */ except?: string | undefined; /** Only counts what everyone can see. */ openly?: ((id: string) => boolean) | undefined; /** Whose question it is: what they can see themselves counts too. */ asker?: Session | undefined } = {}): Promise<Map<string, Busy[]>> {
       const out = new Map(people.map((p) => [p, [] as Busy[]]));
       for (const who of people) {
         const theirs = tx.select({ id: calendars.id }).from(calendars).where(eq(calendars.ownerId, who));
         const ignored = new Set((await tx.select({ id: calendars.id }).from(calendars).where(and(eq(calendars.ownerId, who), eq(calendars.busy, false)))).map((c) => c.id));
         const said = new Map((await tx.select({ a: eventAnswers }).from(eventAnswers).innerJoin(events, eq(events.id, eventAnswers.eventId)).where(and(eq(events.workspaceId, workspaceId), eq(eventAnswers.userId, who)))).map(({ a }) => [a.eventId, a]));
-        const which = and(eq(events.workspaceId, workspaceId), o.except ? ne(events.id, o.except) : undefined, o.openly?.(who) ? isNull(events.ownerId) : undefined, or(eq(events.ownerId, who), sql`${events.attendees} @> ${JSON.stringify([who])}::jsonb`, inArray(events.calendarId, theirs)));
+        const which = and(eq(events.workspaceId, workspaceId), o.except ? ne(events.id, o.except) : undefined, o.openly?.(who) ? and(isNull(events.ownerId), o.asker ? openTo(tx, o.asker, events.teamCalendarId) : isNull(events.teamCalendarId)) : undefined, or(eq(events.ownerId, who), sql`${events.attendees} @> ${JSON.stringify([who])}::jsonb`, inArray(events.calendarId, theirs)));
         // A repeating event someone was added to, or taken off, for one time: that time has its own row, and `spread` leaves it out of the rest.
         for (const e of await spread(tx, which, new Date(from.getTime() - DAY), new Date(to.getTime() + DAY))) {
           // What their own calendar says is free, or was declined there. Others in it may still be going.
@@ -709,7 +741,7 @@ export function createEvents(core: Core, mail: Invitations, /** Where this platf
       await tx.delete(eventGuests).where(eq(eventGuests.eventId, id));
       await tx.delete(eventAnswers).where(eq(eventAnswers.eventId, id));
       if (main.attendees.length) await tx.insert(eventAnswers).values(main.attendees.map((userId) => ({ eventId: id, userId, status: "declined" as const })));
-      await core.emit(tx, s, "events", id);
+      await core.emit(tx, s, "events", id, await hears(tx, main));
       return now!;
     },
   };
@@ -723,12 +755,14 @@ export function createEvents(core: Core, mail: Invitations, /** Where this platf
       const s = core.allow(session, "viewer");
       const own = new Map((await db.select().from(calendars).where(and(eq(calendars.workspaceId, s.workspaceId), eq(calendars.ownerId, s.user.id)))).map((c) => [c.id, c]));
       const hidden = [...own.values()].filter((c) => !c.shown).map((c) => c.id);
-      const all = await spread(db, and(visible(s), hidden.length ? or(isNull(events.calendarId), notInArray(events.calendarId, hidden)) : undefined), from, to, 1000);
+      const teams = new Map((await db.select().from(teamCalendars).where(and(eq(teamCalendars.workspaceId, s.workspaceId), openTo(db, s, teamCalendars.id)))).map((c) => [c.id, c]));
+      const out = [...teams.values()].filter((c) => c.hiddenBy.includes(s.user.id)).map((c) => c.id);
+      const all = await spread(db, and(visible(s), hidden.length ? or(isNull(events.calendarId), notInArray(events.calendarId, hidden)) : undefined, out.length ? or(isNull(events.teamCalendarId), notInArray(events.teamCalendarId, out)) : undefined), from, to, 1000);
       const ids = [...new Set(all.map(mainOf))];
       const said = new Map((ids.length ? await db.select().from(eventAnswers).where(and(eq(eventAnswers.userId, s.user.id), inArray(eventAnswers.eventId, ids))) : []).map((a) => [a.eventId, a]));
       const invited = new Set((ids.length ? await db.selectDistinct({ id: eventGuests.eventId }).from(eventGuests).where(inArray(eventGuests.eventId, ids)) : []).map((g) => g.id));
       return all
-        .map((e) => ({ ...redact(s, e), outside: invited.has(mainOf(e)) || (e.createdBy === s.user.id && !!e.remote?.guests?.length), answer: e.createdBy === s.user.id && e.remote?.answer ? e.remote.answer : e.attendees.includes(s.user.id) ? answerOf(said.get(mainOf(e)), e, s.user.id) : null, colour: e.calendarId ? own.get(e.calendarId)?.colour : undefined }))
+        .map((e) => ({ ...redact(s, e), outside: invited.has(mainOf(e)) || (e.createdBy === s.user.id && !!e.remote?.guests?.length), answer: e.createdBy === s.user.id && e.remote?.answer ? e.remote.answer : e.attendees.includes(s.user.id) ? answerOf(said.get(mainOf(e)), e, s.user.id) : null, colour: e.teamCalendarId ? teams.get(e.teamCalendarId)?.colour : e.calendarId ? own.get(e.calendarId)?.colour : undefined, teamCalendar: e.teamCalendarId ? teams.get(e.teamCalendarId)?.name : undefined }))
         .sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime());
     },
 
@@ -760,13 +794,18 @@ export function createEvents(core: Core, mail: Invitations, /** Where this platf
       const said = await db.select().from(eventAnswers).where(eq(eventAnswers.eventId, main!.id));
       const people = event.attendees.map((id): PersonView => ({ id, name: core.nameOf(s, id)!, status: answerOf(said.find((a) => a.userId === id), event, id) }));
       const [reminder] = await db.select().from(eventReminders).where(and(eq(eventReminders.eventId, main!.id), eq(eventReminders.userId, s.user.id)));
+      const [team] = main!.teamCalendarId ? await db.select({ id: teamCalendars.id, name: teamCalendars.name, colour: teamCalendars.colour, everyone: teamCalendars.everyone }).from(teamCalendars).where(eq(teamCalendars.id, main!.teamCalendarId)) : [];
       return {
         event: redact(s, event),
         people,
         /** This person's own answer, if they're asked. */
         answer: people.find((p) => p.id === s.user.id)?.status ?? null,
         /** Minutes before, or null for none, if they chose something for this event. */
-        reminder: reminder ? { minutes: reminder.minutes } : null,
+        reminder: reminder ? { minutes: reminder.minutes, more: reminder.more.length ? reminder.more : undefined } : null,
+        /** The team calendar it's in. */
+        team: team ?? null,
+        /** Where it's held online, if it says so. */
+        meeting: meetingLink(event),
         /** The repeating event it's a time of, or is itself. */
         series: main!.rule ? { id: main!.id, tz: main!.tz, repeat: fromRule(main!.rule, main!.tz), text: describeRule(main!.rule, main!.startsAt, main!.tz) } : null,
         guests: guests.map((g): GuestView => ({ email: g.email, name: g.name, status: (event.at && g.slots[iso(event.at)]?.status) || g.status, problem: sent.find((m) => m.threadId === g.threadId && m.state === "failed")?.error ?? null, threadId: g.threadId && visible.has(`thread:${g.threadId}`) ? g.threadId : null })),
@@ -824,7 +863,7 @@ export function createEvents(core: Core, mail: Invitations, /** Where this platf
         await tx.insert(eventAnswers).values({ eventId: main.id, userId: s.user.id, ...set }).onConflictDoUpdate({ target: [eventAnswers.eventId, eventAnswers.userId], set });
         // From nobody, so it reads as an answer rather than as something they did to the event.
         if (before !== said && main.createdBy !== s.user.id) await core.notify(tx, { workspaceId: s.workspaceId }, main.createdBy, "answered", { kind: "event", id: row.id }, `${s.user.name} ${ANSWERS[said]}: ${row.title}`);
-        await core.emit(tx, s, "events", main.id, hears(main));
+        await core.emit(tx, s, "events", main.id, await hears(tx, main));
       });
     },
 
@@ -840,18 +879,22 @@ export function createEvents(core: Core, mail: Invitations, /** Where this platf
       const set = { remind: minutesOf(input.remind), remindSynced: input.remindSynced, shareBusy: input.shareBusy, tz: validZone(input.tz) };
       await db.insert(calendarPrefs).values({ workspaceId: s.workspaceId, userId: s.user.id, ...set }).onConflictDoUpdate({ target: [calendarPrefs.workspaceId, calendarPrefs.userId], set });
     },
-    /** This person's own reminder for one event and all its times. Undefined goes back to their usual one. */
-    async setReminder(session: Session | null, id: string, minutes: number | null | undefined): Promise<void> {
+    /** This person's own reminders for one event and all its times. Null or none at all is no reminder, and undefined goes back to their usual one. */
+    async setReminder(session: Session | null, id: string, minutes: number | number[] | null | undefined): Promise<void> {
       const s = core.allow(session, "viewer");
       const [e] = await db.select().from(events).where(mine(s, id));
       if (!e) throw notFound();
       const key = { eventId: mainOf(e), userId: s.user.id };
-      if (minutes === undefined) await db.delete(eventReminders).where(and(eq(eventReminders.eventId, key.eventId), eq(eventReminders.userId, key.userId)));
-      else await db.insert(eventReminders).values({ ...key, minutes: minutesOf(minutes) }).onConflictDoUpdate({ target: [eventReminders.eventId, eventReminders.userId], set: { minutes: minutesOf(minutes) } });
+      if (minutes === undefined) return void (await db.delete(eventReminders).where(and(eq(eventReminders.eventId, key.eventId), eq(eventReminders.userId, key.userId))));
+      const all = [...new Set([minutes ?? []].flat())].sort((a, b) => a - b);
+      for (const m of all) minutesOf(m);
+      if (all.length > MOST_REMINDERS) throw new TeamError("invalid", `Choose ${MOST_REMINDERS} reminders at most.`);
+      const set = { minutes: all[0] ?? null, more: all.slice(1) };
+      await db.insert(eventReminders).values({ ...key, ...set }).onConflictDoUpdate({ target: [eventReminders.eventId, eventReminders.userId], set });
     },
 
     /**
-     * Worker: reminds people of what's about to start, once each. Those who come to an event are reminded,
+     * Worker: reminds people of what's about to start, once for each reminder they want. Those who come to an event are reminded,
      * or whoever made it when it names nobody. Not of all-day events, which have no time to be ready for.
      */
     async remind(now = new Date()): Promise<number> {
@@ -883,12 +926,18 @@ export function createEvents(core: Core, mail: Invitations, /** Where this platf
           const own = chosenBy.get(key(mainOf(e), who));
           const theirs = cal?.ownerId === who;
           if (!own && theirs && (!p.remindSynced || !cal.busy || e.remote?.free)) continue;
-          const minutes = own ? own.minutes : p.remind;
-          if (minutes === null || e.startsAt.getTime() - minutes * 60_000 > now.getTime()) continue;
+          // Of those that are due, the last. If several are at once, such as for an event made only just before it, one is enough.
+          const due = (own ? [own.minutes, ...own.more] : [p.remind]).filter((m): m is number => m !== null && e.startsAt.getTime() - m * 60_000 <= now.getTime());
+          if (!due.length) continue;
+          const minutes = Math.min(...due);
           if (answerOf(saidBy.get(key(mainOf(e), who)), e, who) === "declined" || (theirs && e.remote?.answer === "declined")) continue;
           given += await db.transaction(async (tx) => {
             // By the event it's a time of: a time that gets its own title is still the same one.
-            const [first] = await tx.insert(remindersGiven).values({ eventId: mainOf(e), userId: who, startsAt: e.startsAt, clearAt: new Date(e.startsAt.getTime() + DAY) }).onConflictDoNothing().returning({ id: remindersGiven.eventId });
+            const it = { eventId: mainOf(e), userId: who, startsAt: e.startsAt };
+            // One for later on may have been given already. Then this one was chosen since, and its moment is over.
+            const [later] = await tx.select({ m: remindersGiven.minutes }).from(remindersGiven).where(and(eq(remindersGiven.eventId, it.eventId), eq(remindersGiven.userId, who), eq(remindersGiven.startsAt, e.startsAt), lt(remindersGiven.minutes, minutes))).limit(1);
+            if (later) return 0;
+            const [first] = await tx.insert(remindersGiven).values({ ...it, minutes, clearAt: new Date(e.startsAt.getTime() + DAY) }).onConflictDoNothing().returning({ id: remindersGiven.eventId });
             if (!first) return 0;
             const tz = p.tz ?? zoneOf.get(key(e.workspaceId, who)) ?? e.tz;
             const time = new Intl.DateTimeFormat("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit", timeZone: tz }).format(e.startsAt);
@@ -898,6 +947,36 @@ export function createEvents(core: Core, mail: Invitations, /** Where this platf
         }
       }
       return given;
+    },
+
+    // ---- Starting from another event
+
+    /** Keeps what an event is, without its day, for new ones to start from. The time of day is by the clock in `tz`. */
+    async saveTemplate(session: Session | null, id: string, name: string, tz: string): Promise<string> {
+      const s = core.allow(session, "editor");
+      const [e] = await db.select().from(events).where(mine(s, id));
+      if (!e) throw notFound();
+      const [main] = e.seriesId ? await db.select().from(events).where(eq(events.id, e.seriesId)) : [e];
+      if ((await service.templates(s)).length >= 100) throw new TeamError("invalid", "Keep 100 templates at most. Remove one first.");
+      const event: EventTemplate = { title: e.title, body: e.body, location: e.location, category: e.category, allDay: e.allDay, time: e.allDay ? "00:00" : localInput(e.startsAt, validZone(tz)).slice(11), minutes: Math.round(length(e) / 60_000), attendees: e.attendees, repeat: main?.rule ? fromRule(main.rule, main.tz) : null, isPrivate: e.ownerId !== null, teamCalendarId: e.teamCalendarId };
+      // The day it stops belongs to that event, not to the next.
+      if (event.repeat?.until) delete event.repeat.until;
+      const made = newId("evp");
+      await db.insert(eventTemplates).values({ id: made, workspaceId: s.workspaceId, ownerId: s.user.id, name: required(name, "The name", 60), event });
+      return made;
+    },
+    async templates(session: Session | null): Promise<EventTemplateRow[]> {
+      const s = core.allow(session, "viewer");
+      return db.select().from(eventTemplates).where(and(eq(eventTemplates.workspaceId, s.workspaceId), eq(eventTemplates.ownerId, s.user.id))).orderBy(sql`lower(${eventTemplates.name})`);
+    },
+    async removeTemplate(session: Session | null, id: string): Promise<void> {
+      const s = core.allow(session, "viewer");
+      await db.delete(eventTemplates).where(and(eq(eventTemplates.id, id), eq(eventTemplates.workspaceId, s.workspaceId), eq(eventTemplates.ownerId, s.user.id)));
+    },
+    /** The categories used in events this person can see. */
+    async categories(session: Session | null): Promise<string[]> {
+      const s = core.allow(session, "viewer");
+      return (await db.selectDistinct({ c: events.category }).from(events).where(and(visible(s), ne(events.category, ""))).orderBy(events.category).limit(100)).map((r) => r.c);
     },
 
     /** Deletes an event, or some of its times, and tells its guests. */
@@ -945,7 +1024,7 @@ export function createEvents(core: Core, mail: Invitations, /** Where this platf
           }
           if (box) await tell(tx, s, box, stopped, had, "REQUEST", [stopped, ...ones.filter((o) => o.slot! < slot!)], false);
         }
-        await core.emit(tx, s, "events", main.id, hears(main));
+        await core.emit(tx, s, "events", main.id, await hears(tx, main));
       });
     },
   };

@@ -10,7 +10,7 @@ import { sql, type SQL } from "drizzle-orm";
 import { bigint, bigserial, boolean, check, customType, date, foreignKey, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, type AnyPgColumn } from "drizzle-orm/pg-core";
 import type { PullChecks, PullState } from "../../model";
 import type { BookingMode, BookingQuestion, SpecialHours, WeekHours } from "../../booking";
-import { DEFAULT_REMINDER, type CalendarColour } from "../../calendar";
+import { DEFAULT_REMINDER, type CalendarColour, type EventTemplate } from "../../calendar";
 import { CONTACT_STAGES, TASK_STATUSES } from "../../model";
 import { NOTIFICATION_TYPES, type InboxSource, type NoticeKind, type NotificationType } from "../../notices";
 import type { PlanKind } from "../../day";
@@ -328,6 +328,8 @@ export const files = pgTable(
     channelId: text("channel_id").references(() => channels.id),
     /** Added in this note while everyone could see it. Making the note private takes the file with it. */
     noteId: text("note_id").references((): AnyPgColumn => notes.id, { onDelete: "set null" }),
+    /** Added in an event of this team calendar: only the people in it can see the file. */
+    teamCalendarId: text("team_calendar_id").references((): AnyPgColumn => teamCalendars.id),
     name: text("name").notNull(),
     /** Of the newest version, as its content shows, not as its name or sender claims. */
     mimeType: text("mime_type").notNull(),
@@ -338,7 +340,7 @@ export const files = pgTable(
     updatedBy: text("updated_by").notNull(),
     updatedAt: at("updated_at").notNull().defaultNow(),
   },
-  (t) => [index("team_files_folder_idx").on(t.workspaceId, t.folderId), index("team_files_channel_idx").on(t.channelId), index("team_files_note_idx").on(t.noteId), searchable("team_files_name_search", t.name), check("team_files_place", sql`${t.channelId} IS NULL OR (${t.folderId} IS NULL AND ${t.ownerId} IS NULL)`)],
+  (t) => [index("team_files_folder_idx").on(t.workspaceId, t.folderId), index("team_files_channel_idx").on(t.channelId), index("team_files_note_idx").on(t.noteId), searchable("team_files_name_search", t.name), check("team_files_place", sql`${t.channelId} IS NULL OR (${t.folderId} IS NULL AND ${t.ownerId} IS NULL)`), check("team_files_calendar", sql`${t.teamCalendarId} IS NULL OR (${t.folderId} IS NULL AND ${t.ownerId} IS NULL AND ${t.channelId} IS NULL)`)],
 );
 
 /** Every version kept, the newest included. Each counts towards storage. */
@@ -859,6 +861,32 @@ export const calendarDeletions = pgTable(
   (t) => [index("team_calendar_deletions_calendar_idx").on(t.calendarId)],
 );
 
+/** A calendar some of the team share. Only the people in it see its events. */
+export const teamCalendars = pgTable(
+  "team_team_calendars",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: workspace(),
+    name: text("name").notNull(),
+    colour: text("colour").$type<CalendarColour>().notNull(),
+    /** For everyone in the workspace, whoever that is at the time. `members` is empty then. */
+    everyone: boolean("everyone").notNull().default(false),
+    members: jsonb("members").$type<string[]>().notNull().default([]),
+    /** Who has its events out of their own view. */
+    hiddenBy: jsonb("hidden_by").$type<string[]>().notNull().default([]),
+    createdBy: text("created_by").notNull(),
+    createdAt: created(),
+  },
+  (t) => [index("team_team_calendars_workspace_idx").on(t.workspaceId)],
+);
+
+/** What someone's new events can start from. Only they see it. */
+export const eventTemplates = pgTable(
+  "team_event_templates",
+  { id: text("id").primaryKey(), workspaceId: workspace(), ownerId: text("owner_id").notNull(), name: text("name").notNull(), event: jsonb("event").$type<EventTemplate>().notNull(), createdAt: created() },
+  (t) => [index("team_event_templates_owner_idx").on(t.workspaceId, t.ownerId)],
+);
+
 export const events = pgTable(
   "team_events",
   {
@@ -874,6 +902,10 @@ export const events = pgTable(
     uploads: jsonb("uploads").$type<string[]>().notNull().default([]),
     /** Null when everyone in the workspace can see it; otherwise only this person can. The same for every time of a repeating event. */
     ownerId: text("owner_id"),
+    /** The team calendar it's in: only the people in that see it. The same for every time too. Deleting a calendar mustn't show its events to everyone. */
+    teamCalendarId: text("team_calendar_id").references(() => teamCalendars.id, { onDelete: "cascade" }),
+    /** One of the workspace's own words for kinds of events. Empty for none. */
+    category: text("category").notNull().default(""),
     /** From midnight to midnight UTC, whatever anyone's time zone. */
     allDay: boolean("all_day").notNull().default(false),
     /** The connected calendar it's also in, and what it's called there once it is. */
@@ -916,6 +948,8 @@ export const events = pgTable(
     uniqueIndex("team_events_slot_key").on(t.seriesId, t.slot),
     index("team_events_uid_idx").on(t.uid),
     uniqueIndex("team_events_external_key").on(t.calendarId, t.externalId),
+    index("team_events_team_calendar_idx").on(t.teamCalendarId),
+    check("team_events_seen_by", sql`${t.teamCalendarId} IS NULL OR (${t.ownerId} IS NULL AND ${t.calendarId} IS NULL)`),
     check("team_events_calendar", sql`${t.calendarId} IS NULL OR (${t.rule} IS NULL AND ${t.seriesId} IS NULL)`),
     searchable("team_events_title_search", t.title),
     check("team_events_order", sql`${t.endsAt} > ${t.startsAt}`),
@@ -991,6 +1025,8 @@ export const eventReminders = pgTable(
     userId: text("user_id").notNull(),
     /** Null for none. */
     minutes: integer("minutes"),
+    /** Others they want besides that one. */
+    more: jsonb("more").$type<number[]>().notNull().default([]),
   },
   (t) => [primaryKey({ columns: [t.eventId, t.userId] })],
 );
@@ -1002,9 +1038,11 @@ export const remindersGiven = pgTable(
     eventId: text("event_id").notNull().references(() => events.id, { onDelete: "cascade" }),
     userId: text("user_id").notNull(),
     startsAt: at("starts_at").notNull(),
+    /** Which one: how many minutes before. Those given before there could be several have -1, and count as the last. */
+    minutes: integer("minutes").notNull().default(-1),
     clearAt: at("clear_at").notNull(),
   },
-  (t) => [primaryKey({ columns: [t.eventId, t.userId, t.startsAt] }), index("team_reminders_given_clear_idx").on(t.clearAt)],
+  (t) => [primaryKey({ columns: [t.eventId, t.userId, t.startsAt, t.minutes] }), index("team_reminders_given_clear_idx").on(t.clearAt)],
 );
 
 /** When someone can be booked by people outside. Nobody can be until they've set this themselves. */
@@ -1415,6 +1453,8 @@ export type ContactRow = typeof contacts.$inferSelect;
 export type CompanyRow = typeof companies.$inferSelect;
 export type NoticeSettingsRow = typeof noticeSettings.$inferSelect;
 export type PushDeviceRow = typeof pushDevices.$inferSelect;
+export type TeamCalendarRow = typeof teamCalendars.$inferSelect;
+export type EventTemplateRow = typeof eventTemplates.$inferSelect;
 export type EventRow = typeof events.$inferSelect;
 export type CalendarRow = typeof calendars.$inferSelect;
 export type GuestRow = typeof guests.$inferSelect;

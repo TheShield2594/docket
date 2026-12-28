@@ -27,6 +27,7 @@ export function Agenda({ days, events, tasks, tz, today }: { days: string[]; eve
                     <span>
                       {e.title}
                       {e.location && <span className="agenda__where"> {e.location}</span>}
+                      {e.category && <span className="tag"> {e.category}</span>}
                       <Said e={e} />
                     </span>
                   </Link>

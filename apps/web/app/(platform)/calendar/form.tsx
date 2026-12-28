@@ -43,10 +43,21 @@ interface Props {
   calendars?: { id: string; name: string; address: string }[];
   /** What the calendar it's in doesn't let us change. */
   fixed?: "all" | "body" | undefined;
+  /** The team calendars this person is in, and the one it's in now. */
+  teams?: { id: string; name: string; everyone: boolean; members: string[] }[];
+  team?: string | null;
+  category?: string;
+  /** Those used already, to choose from. */
+  categories?: string[];
 }
 
-export function EventForm({ id, at = null, value, allDay: wasAllDay = false, canSwitch = false, exact, isPrivate = false, canHide = true, series = { repeat: null, guests: "", mailbox: null }, members, tz, boxes, calendars = [], fixed }: Props) {
-  const [hidden, setHidden] = useState(isPrivate);
+export function EventForm({ id, at = null, value, allDay: wasAllDay = false, canSwitch = false, exact, isPrivate = false, canHide = true, series = { repeat: null, guests: "", mailbox: null }, members, tz, boxes, calendars = [], fixed, teams = [], team = null, category = "", categories = [] }: Props) {
+  /** `everyone`, `me`, or `team:` and which. */
+  const [seenBy, setSeenBy] = useState(isPrivate ? "me" : team ? `team:${team}` : "everyone");
+  const hidden = seenBy === "me";
+  const group = teams.find((t) => `team:${t.id}` === seenBy);
+  // Nobody else could see it, so they can't be asked.
+  const askable = group && !group.everyone ? members.filter((m) => group.members.includes(m.user.id)) : members;
   const [calendar, setCalendar] = useState("");
   const still = fixed === "all";
   const [allDay, setAllDay] = useState(wasAllDay);
@@ -108,6 +119,15 @@ export function EventForm({ id, at = null, value, allDay: wasAllDay = false, can
               <input name="location" maxLength={200} defaultValue={value.location} autoComplete="off" />
             </label>
           </div>
+          <label>
+            Category
+            <input name="category" list="categories" maxLength={40} defaultValue={category} placeholder="None" autoComplete="off" />
+            <datalist id="categories">
+              {categories.map((c) => (
+                <option key={c} value={c} />
+              ))}
+            </datalist>
+          </label>
           {!allDay && <p className="note">Times are in {tz.replaceAll("_", " ")}.</p>}
         </>
       )}
@@ -120,7 +140,7 @@ export function EventForm({ id, at = null, value, allDay: wasAllDay = false, can
             onChange={(e) => {
               setCalendar(e.target.value);
               // What's in someone's own calendar is their own business until they say otherwise.
-              setHidden(!!e.target.value);
+              setSeenBy(e.target.value ? "me" : "everyone");
             }}
           >
             <option value="">This workspace only</option>
@@ -136,10 +156,16 @@ export function EventForm({ id, at = null, value, allDay: wasAllDay = false, can
         <fieldset className="options">
           <legend>Who can see it</legend>
           <label className="check">
-            <input type="radio" name="visible" value="everyone" checked={!hidden} onChange={() => setHidden(false)} /> Everyone in the workspace
+            <input type="radio" name="visible" value="everyone" checked={seenBy === "everyone"} onChange={() => setSeenBy("everyone")} /> Everyone in the workspace
           </label>
+          {!calendar &&
+            teams.map((t) => (
+              <label key={t.id} className="check">
+                <input type="radio" name="visible" value={`team:${t.id}`} checked={group === t} onChange={() => setSeenBy(`team:${t.id}`)} /> {t.name}, a calendar for {t.everyone ? "everyone" : t.members.length === 1 ? "1 person" : `${t.members.length} people`}
+              </label>
+            ))}
           <label className="check">
-            <input type="radio" name="visible" value="me" checked={hidden} onChange={() => setHidden(true)} /> Only me
+            <input type="radio" name="visible" value="me" checked={hidden} onChange={() => setSeenBy("me")} /> Only me
           </label>
         </fieldset>
       )}
@@ -151,7 +177,7 @@ export function EventForm({ id, at = null, value, allDay: wasAllDay = false, can
         </fieldset>
       )}
       {!hidden && (
-        <People members={members.map((m) => ({ id: m.user.id, name: m.user.name }))} chosen={value.attendees} when={allDay || still ? null : when} tz={tz} except={id ?? undefined} onPick={pick} />
+        <People members={askable.map((m) => ({ id: m.user.id, name: m.user.name }))} chosen={value.attendees} when={allDay || still ? null : when} tz={tz} except={id ?? undefined} onPick={pick} />
       )}
       {fixed ? <input type="hidden" name="body" value={value.body} /> : <MentionInput name="body" label="Details" showLabel defaultValue={value.body} rows={4} placeholder="Agenda, links. @ links a note or task." attach="staged" />}
       <button className="button--primary">{id ? "Save" : "Create event"}</button>

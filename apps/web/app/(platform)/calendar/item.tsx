@@ -13,6 +13,8 @@ export const eventClass = (e: GridEvent, more = "") => ["cal__event", e.isMine &
 export const Said = ({ e }: { e: GridEvent }) => (
   <span className="sr-only">
     {e.isPrivate && " (only you can see this)"}
+    {e.calendar && ` (in ${e.calendar})`}
+    {e.category && ` (${e.category})`}
     {e.declined && " (you said no)"}
     {e.unanswered && " (you haven't answered)"}
   </span>

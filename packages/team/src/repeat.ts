@@ -192,3 +192,5 @@ export function describeRule(rule: string, start: Date, tz: string): string {
   const end = r.until ? `, until ${say({ day: "numeric", month: "long", year: "numeric" }, fromLocal(`${r.until}T12:00`, tz))}` : r.count ? `, ${r.count === 1 ? "once" : `${r.count} times`}` : "";
   return every + on + end;
 }
+/** The same, before there's a rule. */
+export const describeRepeat = (r: Repeat, start: Date, tz: string): string => describeRule(toRule(r, tz, start), start, tz);

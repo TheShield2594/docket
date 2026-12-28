@@ -1,4 +1,4 @@
-import { isAnswer, REMINDERS, remindText } from "@platform/team/calendar";
+import { isAnswer } from "@platform/team/calendar";
 import type { EventScope, GuestView } from "@platform/team/server";
 import type { Metadata } from "next";
 import Link from "@/components/link";
@@ -15,7 +15,7 @@ import { timeZone } from "@/lib/time";
 import { markSeen } from "../../inbox/actions";
 import { PlanButton } from "../../today/plan";
 import { missedBooking } from "../booking/actions";
-import { answerEvent, answerInvitation, changeEvery, deleteEvent, deleteEvery, inviteThere } from "../actions";
+import { answerEvent, answerInvitation, changeEvery, deleteEvent, deleteEvery, inviteThere, saveTemplate } from "../actions";
 import { EventForm } from "../form";
 import { AnswerChoice, ReminderChoice } from "./choices";
 
@@ -35,14 +35,14 @@ export async function generateMetadata(props: Props): Promise<Metadata> {
 }
 
 export default async function EventPage(props: Props) {
-  const [{ session, event: e, people, answer, reminder, series, guests, mailbox, locked, calendar, linked }, tz] = await Promise.all([load(props), timeZone()]);
+  const [{ session, event: e, people, answer, reminder, series, guests, mailbox, locked, calendar, linked, team: inTeam, meeting }, tz] = await Promise.all([load(props), timeZone()]);
   const today = dayOf(new Date(), tz);
   const main = { kind: "event", id: series?.id ?? e.id };
   const isToday = e.allDay ? dayOf(e.startsAt, "UTC") <= today && today < dayOf(e.endsAt, "UTC") : dayOf(e.startsAt, tz) <= today && today <= dayOf(new Date(e.endsAt.getTime() - 1), tz);
   const onPlan = isToday && (await team().day.has(session, main, today));
-  const [calling, booked, settings] = await Promise.all([team().calls.underWay(session, e.id), team().bookings.of(session, series?.id ?? e.id), team().events.settings(session)]);
-  const members = auth().listWorkspaceMembers(session.workspaceId);
   const role = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role;
+  const [teams, categories, calling, booked, settings] = await Promise.all([team().teamCalendars.list(session), role === "viewer" ? [] : team().events.categories(session), team().calls.underWay(session, e.id), team().bookings.of(session, series?.id ?? e.id), team().events.settings(session)]);
+  const members = auth().listWorkspaceMembers(session.workspaceId);
   const boxes = role === "viewer" ? [] : (await team().mail.mailboxes(session)).filter((b) => b.transport === "imap");
   const isPrivate = e.ownerId !== null;
   // The last day of an all-day event is the one before it ends.
@@ -123,8 +123,26 @@ export default async function EventPage(props: Props) {
             </div>
             <div>
               <dt>Seen by</dt>
-              <dd>{isPrivate ? "Only you" : "Everyone in the workspace"}</dd>
+              <dd>{isPrivate ? "Only you" : inTeam ? <><span className={`dot dot--tint is-${inTeam.colour}`} aria-hidden="true" /> {inTeam.name}, a calendar for {inTeam.everyone ? "everyone in the workspace" : "the people in it"}</> : "Everyone in the workspace"}</dd>
             </div>
+            {e.category && (
+              <div>
+                <dt>Category</dt>
+                <dd>
+                  <Link href={`/calendar?category=${encodeURIComponent(e.category)}`}>{e.category}</Link>
+                </dd>
+              </div>
+            )}
+            {meeting && !e.allDay && (
+              <div>
+                <dt>Online</dt>
+                <dd>
+                  <a href={meeting} target="_blank" rel="noopener noreferrer" className="button">
+                    Join<span className="sr-only"> (opens in a new tab)</span>
+                  </a>
+                </dd>
+              </div>
+            )}
             {booked && (
               <div>
                 <dt>Booked</dt>
@@ -184,6 +202,10 @@ export default async function EventPage(props: Props) {
                 at={at}
                 tz={zone}
                 boxes={boxes}
+                teams={calendar ? [] : teams}
+                team={e.teamCalendarId}
+                category={e.category}
+                categories={categories}
                 members={members}
                 value={{ title: e.title, location: e.location, body: e.body, starts: e.allDay ? firstDay : localInput(e.startsAt, zone), ends: e.allDay ? lastDay : localInput(e.endsAt, zone), attendees: e.attendees }}
                 allDay={e.allDay}
@@ -242,7 +264,7 @@ export default async function EventPage(props: Props) {
         </div>
         <aside className="record__side" aria-label="Details">
           {!over && (e.attendees.includes(session.user.id) || (e.attendees.length === 0 && e.createdBy === session.user.id)) && !e.allDay && (
-            <ReminderChoice id={e.id} now={reminder ? (reminder.minutes === null ? "none" : String(reminder.minutes)) : "usual"} choices={[{ value: "usual", text: `As usual: ${remindText(settings.remind).toLowerCase()}` }, { value: "none", text: "No reminder" }, ...REMINDERS.map((m) => ({ value: String(m), text: remindText(m) }))]} />
+            <ReminderChoice id={e.id} now={reminder && (reminder.minutes === null ? [] : [reminder.minutes, ...(reminder.more ?? [])])} usual={settings.remind} />
           )}
           {calendar?.mine && (calendar.guests.length > 0 || (!calendar.locked && role !== "viewer")) && (
             <section className="block" aria-labelledby="there-h">
@@ -290,6 +312,25 @@ export default async function EventPage(props: Props) {
                   </li>
                 ))}
               </ul>
+            </section>
+          )}
+          {role !== "viewer" && (
+            <section className="block" aria-labelledby="again-h">
+              <h2 id="again-h">Use it again</h2>
+              <Link href={`/calendar/new?${new URLSearchParams({ from: e.id, ...(at ? { at } : {}) })}`} className="button">
+                Duplicate
+              </Link>
+              <details className="edit">
+                <summary>Save as a template</summary>
+                <ActionForm action={saveTemplate.bind(null, e.id)} reset className="fields">
+                  <label>
+                    Name
+                    <input name="name" required maxLength={60} defaultValue={e.title.slice(0, 60)} autoComplete="off" />
+                  </label>
+                  <p className="note">Everything but the day and any guests. Only you see it, when you make a new event.</p>
+                  <button>Save template</button>
+                </ActionForm>
+              </details>
             </section>
           )}
           {isToday && <PlanButton about={`event:${main.id}`} on={onPlan} />}

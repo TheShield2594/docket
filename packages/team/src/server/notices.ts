@@ -140,7 +140,7 @@ export function createNotices(core: Core, deps?: NoticeDeps) {
   // ---- Pushes
 
   /** `gone` when the browser no longer takes them, and `later` when it's worth trying again. */
-  async function sendTo(d: PushDeviceRow, payload: { body: string; url: string; tag: string }, ttl: number): Promise<"sent" | "gone" | "later" | "refused"> {
+  async function sendTo(d: PushDeviceRow, payload: { body: string; url: string; tag: string; join?: string | undefined }, ttl: number): Promise<"sent" | "gone" | "later" | "refused"> {
     try {
       const { generateRequestDetails } = await import("web-push");
       const r = generateRequestDetails({ endpoint: d.endpoint, keys: { p256dh: d.p256dh, auth: d.auth } }, JSON.stringify(payload), {
@@ -186,7 +186,7 @@ export function createNotices(core: Core, deps?: NoticeDeps) {
     const say = (mine: typeof items) => {
       const [{ row, about }] = mine as [(typeof items)[number]];
       if (mine.length > 1) return { body: `${waiting(mine.length)}.`, url: "/inbox", tag: "waiting" };
-      return { body: settings.details ? sentence({ type: row.type, actorName: core.nameOf(s, row.actorId), title: about.title }) : GENERIC[row.type], url: about.href, tag: `${row.kind}:${row.entityId}` };
+      return { body: settings.details ? sentence({ type: row.type, actorName: core.nameOf(s, row.actorId), title: about.title }) : GENERIC[row.type], url: about.href, tag: `${row.kind}:${row.entityId}`, ...(row.type === "reminder" && about.join ? { join: about.join } : {}) };
     };
     // A device that's off now mustn't be told once quiet hours have begun.
     const ttl = Math.min(DAY, (quietStarts(settings, at)?.getTime() ?? Infinity) - at.getTime());

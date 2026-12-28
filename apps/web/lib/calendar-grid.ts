@@ -28,6 +28,11 @@ export interface GridEvent {
   unanswered: boolean;
   colour?: CalendarColour | undefined;
   canMove: boolean;
+  /** To another day in the month. All-day events too. */
+  canMoveDay: boolean;
+  category: string;
+  /** The team calendar it's in. */
+  calendar?: string | undefined;
   /** People outside are told when it changes. */
   told: boolean;
 }
@@ -104,6 +109,10 @@ export function moved(e: Pick<GridEvent, "starts" | "ends">, days: number, minut
   const at = minutes ? Math.max(0, Math.min(1440 - SNAP, was + minutes)) : was;
   const start = near(midnight + days * DAY + at * MINUTE, tz, Date.parse(e.starts));
   return { starts: new Date(start).toISOString(), ends: new Date(start + Date.parse(e.ends) - Date.parse(e.starts)).toISOString() };
+}
+/** The new times of an event dragged from one day of a month to another. It keeps its time by the clock. */
+export function daysMoved(e: Pick<GridEvent, "starts" | "ends" | "allDay">, from: string, to: string, tz: string): { starts: string; ends: string } {
+  return moved(e, Math.round((Date.parse(to) - Date.parse(from)) / DAY), 0, e.allDay ? "UTC" : tz);
 }
 /** The new end of an event dragged by its lower edge. */
 export function stretched(e: Pick<GridEvent, "starts" | "ends">, minutes: number, tz: string): { starts: string; ends: string } {

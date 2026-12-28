@@ -7,7 +7,9 @@ const say = (local: string, o: Intl.DateTimeFormatOptions) => new Intl.DateTimeF
 
 /** Who's coming, and whether they can. Only ever says that someone's busy, never with what. */
 export function People({ members, chosen, when, tz, except, onPick }: { members: { id: string; name: string }[]; chosen: string[]; /** Null when there's no time to look at. */ when: { starts: string; ends: string } | null; tz: string; except?: string | undefined; onPick: (starts: string) => void }) {
-  const [who, setWho] = useState(chosen);
+  const [picked, setWho] = useState(chosen);
+  // Who can be asked depends on who can see the event. Those who can't are kept in mind, in case that changes back.
+  const who = picked.filter((id) => members.some((m) => m.id === id));
   const [found, setFound] = useState<Found | { error: string }>();
   const [finding, setFinding] = useState(false);
   const [again, setAgain] = useState(0);
@@ -38,7 +40,7 @@ export function People({ members, chosen, when, tz, except, onPick }: { members:
         const on = who.includes(m.id);
         return (
           <label key={m.id} className="check">
-            <input type="checkbox" name="attendee" value={m.id} checked={on} onChange={(e) => setWho(e.target.checked ? [...who, m.id] : who.filter((x) => x !== m.id))} /> {m.name}
+            <input type="checkbox" name="attendee" value={m.id} checked={on} onChange={(e) => setWho(e.target.checked ? [...picked, m.id] : picked.filter((x) => x !== m.id))} /> {m.name}
             {on && p && <span className={p.busy ? "tag is-late" : "tag"}>{p.busy ? "busy then" : "free"}</span>}
           </label>
         );

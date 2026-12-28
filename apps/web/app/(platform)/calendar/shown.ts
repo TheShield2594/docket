@@ -4,7 +4,9 @@ import type { GridEvent } from "@/lib/calendar-grid";
 /** An event as the calendar draws it for this person. */
 export const shownTo =
   (me: string, canEdit: boolean) =>
-  (e: EventItem): GridEvent => ({
+  (e: EventItem): GridEvent => {
+    const mayMove = canEdit && (e.calendarId === null || (e.createdBy === me && !e.remote?.locked));
+    return {
     id: e.id,
     at: e.rule ? e.at!.toISOString() : null,
     href: e.href,
@@ -18,6 +20,10 @@ export const shownTo =
     declined: e.answer === "declined",
     unanswered: e.answer === "asked",
     colour: e.colour,
-    canMove: canEdit && !e.allDay && (e.calendarId === null || (e.createdBy === me && !e.remote?.locked)),
+    canMove: mayMove && !e.allDay,
+    canMoveDay: mayMove,
+    category: e.category,
+    calendar: e.teamCalendar,
     told: !!e.outside,
-  });
+    };
+  };

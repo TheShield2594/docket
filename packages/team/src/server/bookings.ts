@@ -15,6 +15,7 @@ import { LIMITS } from "../model";
 import { addDays, DAY, dayOf, fromLocal, validZone } from "../time";
 import { optional, required, TeamError, type Core, type Tx } from "./core";
 import { availability, bookingPages, bookings, calendarPrefs, eventGuests, events, type AvailabilityRow, type BookingPageRow, type BookingRow, type EventRow, mailboxes } from "./db/schema";
+import { openTo } from "./team-calendars";
 import type { BookingDesk, ForGuest } from "./events";
 import { parseAddresses } from "./mail/index";
 
@@ -346,7 +347,7 @@ export function createBookings(core: Core, desk: BookingDesk) {
         .from(bookings)
         .innerJoin(events, eq(events.id, bookings.eventId))
         .leftJoin(bookingPages, eq(bookingPages.id, bookings.pageId))
-        .where(and(eq(events.workspaceId, s.workspaceId), or(isNull(events.ownerId), eq(events.ownerId, s.user.id)), or(eq(events.createdBy, s.user.id), sql`${events.attendees} @> ${JSON.stringify([s.user.id])}::jsonb`), past ? lte(events.endsAt, now) : gt(events.endsAt, now)))
+        .where(and(eq(events.workspaceId, s.workspaceId), or(isNull(events.ownerId), eq(events.ownerId, s.user.id)), openTo(db, s, events.teamCalendarId), or(eq(events.createdBy, s.user.id), sql`${events.attendees} @> ${JSON.stringify([s.user.id])}::jsonb`), past ? lte(events.endsAt, now) : gt(events.endsAt, now)))
         .orderBy(past ? desc(events.startsAt) : asc(events.startsAt))
         .limit(200);
       return rows.map(({ b, e, page }) => ({ id: e.id, page, name: b.name || e.title, email: b.email, startsAt: e.startsAt, endsAt: e.endsAt, with: e.attendees.map((a) => core.nameOf(s, a)!), note: b.note, answers: b.answers, cancelled: b.cancelledAt !== null, missed: b.missed }));
@@ -383,7 +384,7 @@ export function createBookings(core: Core, desk: BookingDesk) {
       const zoneOf = (id: string) => by.get(id)?.tz ?? tz;
       const partly = (id: string) => id !== s.user.id && !prefs.find((p) => p.userId === id)?.shareBusy;
       const [from, to] = [fromLocal(`${o.from}T00:00`, tz), fromLocal(`${addDays(o.from, days)}T00:00`, tz)];
-      const busy = await desk.busy(db, s.workspaceId, people, from, to, zoneOf, { openly: partly, except: o.except });
+      const busy = await desk.busy(db, s.workspaceId, people, from, to, zoneOf, { openly: partly, asker: s, except: o.except });
       const hosts = people.map((id): HostHours => ({ id, tz: zoneOf(id), hours: by.get(id)?.hours ?? OFFICE_HOURS, special: by.get(id)?.special, before: 0, after: 0, noticeHours: 0, busy: busy.get(id)! }));
       return {
         people: people.map((id) => ({ id, name: core.nameOf(s, id)!, busy: busy.get(id)!.filter((b) => b.start < to.getTime() && b.end > from.getTime()).sort((a, b) => a.start - b.start), partly: partly(id) })),

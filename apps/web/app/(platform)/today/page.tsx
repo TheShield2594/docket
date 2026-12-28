@@ -1,3 +1,4 @@
+import { meetingLink } from "@platform/team/calendar";
 import { isLate, planKey } from "@platform/team/day";
 import { isFinished } from "@platform/team/model";
 import type { PlanItem, TaskListItem } from "@platform/team/server";
@@ -94,7 +95,7 @@ export default async function TodayPage() {
     };
   };
   const rows = planned.map(row);
-  const upcoming = meetings.filter((e) => e.answer !== "asked" || !isOver(e, now)).map(({ id, title, href, startsAt, endsAt, allDay }) => ({ id, title, href, startsAt, endsAt, allDay }));
+  const upcoming = meetings.filter((e) => e.answer !== "asked" || !isOver(e, now)).map(({ id, title, href, startsAt, endsAt, allDay, location, body }) => ({ id, title, href, startsAt, endsAt, allDay, meeting: meetingLink({ location, body }) }));
   const late = isLate(now, tz);
   const left = events.filter((e) => !isOver(e, now)).length + rows.filter((r) => !r.done).length + tasks.length + waiting.length + responseCount;
 

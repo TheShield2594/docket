@@ -138,7 +138,7 @@ export async function useTool(core: Core, team: Services, s: Session, settings: 
       const to = new Date(`${day(input.to, "to")}T23:59:59Z`);
       if (to < from || to.getTime() - from.getTime() > 61 * 86_400_000) throw bad("Ask for at most 60 days, with the earlier date first.");
       const all = await team.events.between(s, from, to);
-      return JSON.stringify(all.filter((e) => !hidden({ kind: "event", isPrivate: e.ownerId !== null }, settings)).slice(0, 100).map((e) => ({ kind: "event", id: e.id, title: e.title, starts: e.startsAt.toISOString(), ends: e.endsAt.toISOString(), ...(e.allDay ? {} : { starts_local: localInput(e.startsAt, tz) }), all_day: e.allDay, at: e.rule ? e.at?.toISOString() : undefined, answer: e.answer ?? undefined, where: e.location || undefined, link: mentionToken({ kind: "event", id: e.id, label: e.title }) })));
+      return JSON.stringify(all.filter((e) => !hidden({ kind: "event", isPrivate: e.ownerId !== null || e.teamCalendarId !== null }, settings)).slice(0, 100).map((e) => ({ kind: "event", id: e.id, title: e.title, starts: e.startsAt.toISOString(), ends: e.endsAt.toISOString(), ...(e.allDay ? {} : { starts_local: localInput(e.startsAt, tz) }), all_day: e.allDay, at: e.rule ? e.at?.toISOString() : undefined, answer: e.answer ?? undefined, where: e.location || undefined, link: mentionToken({ kind: "event", id: e.id, label: e.title }) })));
     }
     case "create_task":
       core.allow(s, "editor");
