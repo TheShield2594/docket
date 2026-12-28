@@ -18,7 +18,7 @@ export function useDays(databaseId: string, rows: RowView[], dateBy: string, end
         const from = String(data[dateBy] ?? data[endBy!]);
         const now = String(data[endBy!] ?? from);
         const to = addDays(now < from ? from : now, m.days);
-        data[endBy!] = to < from ? from : to;
+        data[endBy!] = data[dateBy] !== undefined && to < from ? from : to;
       } else for (const f of [dateBy, ...(endBy ? [endBy] : [])]) if (data[f] !== undefined) data[f] = addDays(String(data[f]), m.days);
       return { ...r, data };
     }),

@@ -1,11 +1,17 @@
-import { eq } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 import * as Y from "yjs";
+import { asc, eq } from "drizzle-orm";
 import { toNames } from "../src/formula";
+import * as tables from "../src/server/db/schema";
 import { mentionToken } from "../src/text/index";
-import { FIELD_TYPES, isFixed, NAME, type CellValue, type FieldType, type TableField, type ViewConfig } from "../src/table";
 import { notes } from "../src/server/db/schema";
+import { FIELD_TYPES, fromList, isFixed, NAME, TABLE_LIMITS, type CellValue, type FieldType, type TableField, type ViewConfig } from "../src/table";
 import { setup, type Setup } from "./helpers";
+
+it("reads names with commas between them", () => {
+  expect(fromList('Good, "a, ""b""" ,c')).toEqual(["Good", 'a, "b"', "c"]);
+  for (const bad of ['Good, "never closed', 'Good, "closed" more', '"never closed']) expect(fromList(bad)).toBeUndefined();
+});
 
 const h = (await setup()) as Setup;
 describe.skipIf(!h)("databases", () => {
@@ -225,10 +231,27 @@ describe.skipIf(!h)("databases", () => {
     expect(await dates()).toEqual(["2027-01-29", "2027-01-29"]);
     await expect(dbs.moveDays(lena, d, long, { ...o, days: 1 })).rejects.toThrow();
     await expect(dbs.moveDays(maria, d, long, { dateBy: from.id, days: 1, end: true })).rejects.toThrow("no field");
+    // With only an end, that's what moves, back too.
+    const ending = await add("Ending", undefined, "2027-04-10");
+    await dbs.moveDays(maria, d, ending, { ...o, days: -3, end: true });
+    expect((await dbs.row(maria, d, ending)).row.data).toEqual({ [to.id]: "2027-04-07" });
     // Without its date field, the view is a table.
     await dbs.removeField(maria, d, from.id);
     await dbs.removeField(maria, d, to.id);
     expect((await dbs.open(maria, d, { config })).config.layout).toBe("table");
+  });
+
+  it("keeps to the most rows one can be linked to, from both sides at once", async () => {
+    const list = (n: string) => ["Name", ...Array.from({ length: TABLE_LIMITS.linked + 1 }, (_, i) => `${n}${i}`)].join("\n");
+    const [a, b] = [await dbs.importCsv(maria, { name: "Left", bytes: Buffer.from(list("l")) }), await dbs.importCsv(maria, { name: "Right", bytes: Buffer.from(list("r")) })];
+    const f = await dbs.addField(maria, a.id, { name: "R", type: "rows", database: b.id });
+    const ids = async (d: string) => (await db.select({ id: tables.tableRows.id }).from(tables.tableRows).where(eq(tables.tableRows.databaseId, d)).orderBy(asc(tables.tableRows.number))).map((r) => r.id);
+    const [left, right] = [await ids(a.id), await ids(b.id)];
+    await db.insert(tables.rowLinks).values(right.slice(0, TABLE_LIMITS.linked - 1).map((x) => ({ relation: f.relation!.id, ...(f.relation!.side === "a" ? { a: left[0]!, b: x } : { a: x, b: left[0]! }) })));
+    const both = await Promise.allSettled([dbs.point(maria, a.id, left[0]!, f.id, `row:${right.at(-1)}`, true), dbs.point(james, b.id, right.at(-2)!, f.relation!.field, `row:${left[0]}`, true)]);
+    expect(both.map((x) => x.status).sort()).toEqual(["fulfilled", "rejected"]);
+    // One that's linked already is no trouble.
+    await dbs.point(maria, a.id, left[0]!, f.id, `row:${right[0]}`, true);
   });
 
   it("links rows of two databases from both sides", async () => {

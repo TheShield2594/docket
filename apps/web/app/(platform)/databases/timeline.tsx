@@ -2,7 +2,7 @@
 
 import type { RowView } from "@platform/team/server";
 import { daysIn } from "@platform/team/table";
-import { useRef, useState, type PointerEvent } from "react";
+import { useEffect, useRef, useState, type PointerEvent } from "react";
 import Link from "@/components/link";
 import { addDays, dayLabel } from "@/lib/dates";
 import { useDays } from "./use-days";
@@ -17,6 +17,8 @@ export function Timeline({ databaseId, rows, dateBy, endBy, from, to, today, can
   const [drag, setDrag] = useState<{ id: string; x: number; days: number; end: boolean } | null>(null);
   /** A click that ends a drag shouldn't open the row. */
   const dragged = useRef(false);
+  const drop = useRef<() => void>(undefined);
+  useEffect(() => () => drop.current?.(), []);
   const total = daysBetween(from, to) + 1;
   const days = Array.from({ length: total }, (_, i) => addDays(from, i));
   const at = (day: string) => (daysBetween(from, day) / total) * 100;
@@ -26,7 +28,8 @@ export function Timeline({ databaseId, rows, dateBy, endBy, from, to, today, can
     const its = daysIn(r, { dateBy, endBy });
     if (!its) return [];
     const mine = drag?.id === r.id ? drag : null;
-    const start = mine && !mine.end ? addDays(its.from, mine.days) : its.from;
+    // One with only an end moves whole, whichever way it's taken.
+    const start = mine && (!mine.end || r.data[dateBy] === undefined) ? addDays(its.from, mine.days) : its.from;
     const pulled = mine ? addDays(its.to, mine.days) : its.to;
     const end = pulled < start ? start : pulled;
     // One being dragged stays, wherever it goes, or it couldn't be dragged back.
@@ -46,6 +49,7 @@ export function Timeline({ databaseId, rows, dateBy, endBy, from, to, today, can
       setDrag({ id, x, days: moved, end });
     };
     const stop = (save: boolean) => {
+      drop.current = undefined;
       window.removeEventListener("pointermove", go);
       window.removeEventListener("pointerup", up);
       window.removeEventListener("pointercancel", cancel);
@@ -62,6 +66,7 @@ export function Timeline({ databaseId, rows, dateBy, endBy, from, to, today, can
       ev.stopPropagation();
       stop(false);
     };
+    drop.current = cancel;
     window.addEventListener("pointermove", go);
     window.addEventListener("pointerup", up);
     window.addEventListener("pointercancel", cancel);

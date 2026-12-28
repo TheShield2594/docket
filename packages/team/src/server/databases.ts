@@ -551,7 +551,8 @@ export function createDatabases(core: Core, comments: Comments, pages: Pages) {
         if (kind === "row") {
           const [now] = await tx.select({ n: count() }).from(tableRows).where(and(eq(tableRows.databaseId, at), isNull(tableRows.deletedAt), notTemplate));
           if (now!.n >= TABLE_LIMITS.rows) throw new TeamError("invalid", `That database is full: it can have ${TABLE_LIMITS.rows.toLocaleString("en-GB")} rows at most.`);
-          await tx.update(tableRows).set(back).where(eq(tableRows.id, id));
+          // The trash may have been emptied of it a moment ago.
+          if (!(await tx.update(tableRows).set(back).where(and(eq(tableRows.id, id), isNotNull(tableRows.deletedAt))).returning({ id: tableRows.id })).length) throw new TeamError("not_found", "That row isn't in the trash any more.");
         } else {
           await tx.update(databases).set(back).where(eq(databases.id, id));
           await core.tellFavourites(tx, s, "database", [id]);
@@ -897,7 +898,8 @@ export function createDatabases(core: Core, comments: Comments, pages: Pages) {
         if (o.end) {
           if (!ends.length) throw new TeamError("invalid", "This view has no field for the day a row ends.");
           const to = moved(now.to);
-          await change(tx, s, d, rowId, ends[0]!, to < now.from ? now.from : to);
+          // With no start to stay after, the end can go anywhere.
+          await change(tx, s, d, rowId, ends[0]!, r.data[o.dateBy] !== undefined && to < now.from ? now.from : to);
         } else for (const f of [o.dateBy, ...ends]) if (r.data[f] !== undefined) await change(tx, s, d, rowId, f, moved(String(r.data[f])));
         await tell(tx, s, id);
       });
@@ -930,11 +932,15 @@ export function createDatabases(core: Core, comments: Comments, pages: Pages) {
           const [other] = await tx.select({ id: tableRows.id, name: tableRows.name, fields: databases.fields, everyone: databases.everyone }).from(tableRows).innerJoin(databases, eq(databases.id, tableRows.databaseId)).where(and(ourRows(s), notTemplate, eq(tableRows.id, p.id), eq(tableRows.databaseId, f.relation.database)));
           if (!other) throw noRow();
           const link = f.relation.side === "a" ? { a: rowId, b: other.id } : { a: other.id, b: rowId };
-          if (on)
+          if (on) {
+            // The same can be done from the other database at once. In one order, so two of these never wait for each other.
+            await tx.select({ id: tableRows.id }).from(tableRows).where(inArray(tableRows.id, [link.a, link.b])).orderBy(asc(tableRows.id)).for("update");
+            if ((await tx.select({ a: rowLinks.a }).from(rowLinks).where(and(eq(rowLinks.relation, f.relation.id), eq(rowLinks.a, link.a), eq(rowLinks.b, link.b)))).length) return;
             for (const [at, who, name] of [[rowLinks.a, link.a, f.relation.side === "a" ? r.name : other.name], [rowLinks.b, link.b, f.relation.side === "a" ? other.name : r.name]] as const) {
               const [n] = await tx.select({ n: count() }).from(rowLinks).where(and(eq(rowLinks.relation, f.relation.id), eq(at, who)));
               if (n!.n >= TABLE_LIMITS.linked) throw new TeamError("invalid", `“${titled(name)}” is linked to ${TABLE_LIMITS.linked.toLocaleString("en-GB")} rows already, which is the most it can be.`);
             }
+          }
           const done = on
             ? await tx.insert(rowLinks).values({ relation: f.relation.id, ...link }).onConflictDoNothing().returning()
             : await tx.delete(rowLinks).where(and(eq(rowLinks.relation, f.relation.id), eq(rowLinks.a, link.a), eq(rowLinks.b, link.b))).returning();
@@ -1112,7 +1118,8 @@ export function createDatabases(core: Core, comments: Comments, pages: Pages) {
         await changeFields(tx, s, d, fields);
         const made = await insert(tx, s, { ...d, fields }, rows);
         const joined = joins.flatMap((j) => j.to.map((x) => ({ relation: j.f.relation!.id, ...(j.f.relation!.side === "a" ? { a: made[j.row]!.id, b: pointer(x).id } : { a: pointer(x).id, b: made[j.row]!.id }) })));
-        // The rows at the other end have the same limit.
+        // The rows at the other end have the same limit, and may be getting links from their own side.
+        if (joined.length) await tx.select({ id: tableRows.id }).from(tableRows).where(inArray(tableRows.id, [...new Set(joins.flatMap((j) => j.to.map((x) => pointer(x).id)))])).orderBy(asc(tableRows.id)).for("update");
         for (const f of new Set(joins.map((j) => j.f))) {
           const far = f.relation!.side === "a" ? "b" : "a";
           const more = new Map<string, number>();

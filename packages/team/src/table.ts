@@ -279,7 +279,7 @@ export const inList = (name: string): string => (/^["\s]|,|\s$/.test(name) ? `"$
 /** The names in a list like that. Undefined if a quote is never closed, or has more after it. */
 export function fromList(text: string): string[] | undefined {
   const names: string[] = [];
-  const next = /\s*(?:"((?:[^"]|"")*)"|([^",][^,]*)|)\s*(,|$)/y;
+  const next = /\s*(?:"((?:[^"]|"")*)"|([^",\s][^,]*)|)\s*(,|$)/y;
   for (let at = 0; ; at = next.lastIndex) {
     next.lastIndex = at;
     const m = next.exec(text);

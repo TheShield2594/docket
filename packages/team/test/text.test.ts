@@ -13,6 +13,8 @@ describe("shorten", () => {
   it("never cuts a mention in two", () => {
     const token = mentionToken({ label: "James", kind: "user", id: "usr_1" });
     expect(shorten(`ask ${token} now`, 12)).toBe("ask…");
+    expect(shorten(`${"a".repeat(8)}😀 and more`, 10)).toBe(`${"a".repeat(8)}…`);
+    expect(plainText(`${"a".repeat(8)}😀 and more`, 10)).toBe(`${"a".repeat(8)}…`);
     expect(shorten(`ask ${token} now, or later`, token.length + 9)).toBe(`ask ${token} now…`);
     expect(shorten("short", 12)).toBe("short");
   });

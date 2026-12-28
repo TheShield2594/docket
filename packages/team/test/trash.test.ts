@@ -135,6 +135,25 @@ describe.skipIf(!h)("trash, nested notes, templates, favourites and comments on 
       await expect(team.trash.putBack(james, "note", third.id)).rejects.toMatchObject(missing);
     });
 
+    it("hides one's own notes further in, past what one can't see or has thrown away", async () => {
+      const top = await team.notes.create(maria, { title: "Top" });
+      const mid = await team.notes.create(james, { title: "Middle", parentId: top.id });
+      const low = await team.notes.create(maria, { title: "Low", parentId: mid.id });
+      const { file } = await team.files.upload(maria, { name: "low.txt", bytes: new TextEncoder().encode("x"), noteId: low.id });
+      const binned = await team.notes.create(maria, { title: "Binned", parentId: top.id });
+      const theirs = await team.notes.create(james, { title: "Theirs", parentId: binned.id });
+      await team.notes.remove(maria, binned.id);
+      await team.notes.setPrivate(james, mid.id, true);
+      expect((await team.notes.get(maria, low.id)).note.isPrivate).toBe(false);
+      expect((await team.notes.get(maria, top.id)).along).toEqual({ removed: 0, hidden: 2 });
+      await team.notes.setPrivate(maria, top.id, true);
+      await expect(team.notes.get(lena, low.id)).rejects.toMatchObject(missing);
+      await expect(team.files.content(lena, file.id)).rejects.toMatchObject(missing);
+      await team.trash.putBack(maria, "note", binned.id);
+      await expect(team.notes.get(lena, binned.id)).rejects.toMatchObject(missing);
+      expect((await team.notes.get(lena, theirs.id)).note.isPrivate).toBe(false);
+    });
+
     it("won't delete someone else's note for good along with one's own", async () => {
       const top = await team.notes.create(james, { title: "James's top" });
       const hers = await team.notes.create(maria, { title: "Maria's inside", parentId: top.id });
@@ -251,6 +270,12 @@ describe.skipIf(!h)("trash, nested notes, templates, favourites and comments on 
     const about = { kind: "note", id: n.id };
     await team.favourites.set(lena, about, true);
     await team.favourites.set(lena, about, true);
+    // With as many as there can be, one that's there already is still no trouble.
+    const many = await Promise.all(Array.from({ length: 49 }, (_, i) => team.notes.create(maria, { title: `Fav ${i}` })));
+    for (const m of many) await team.favourites.set(lena, { kind: "note", id: m.id }, true);
+    await team.favourites.set(lena, about, true);
+    await expect(team.favourites.set(lena, { kind: "note", id: (await team.notes.create(maria, { title: "One more" })).id }, true)).rejects.toThrow("at most");
+    for (const m of many) await team.favourites.set(lena, { kind: "note", id: m.id }, false);
     expect((await team.favourites.list(lena)).map((f) => f.title)).toEqual(["Rota"]);
     expect(await team.favourites.list(maria)).toEqual([]);
     await team.notes.remove(maria, n.id);

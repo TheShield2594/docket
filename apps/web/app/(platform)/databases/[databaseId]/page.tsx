@@ -34,6 +34,8 @@ export default async function DatabasePage({ params, searchParams }: Props) {
   const today = dayOf(new Date(), await timeZone());
   // The month a calendar shows, and the first of the three on a timeline.
   const month = /^(19|20)\d{2}-(0[1-9]|1[0-2])$/.test(first(p.at) ?? "") ? first(p.at)! : today.slice(0, 7);
+  /** Kept from one layout to the next, once someone has turned to it. */
+  const asked = first(p.at) === month ? month : undefined;
   const weeks = monthWeeks(month);
   const last = addDays(`${addMonths(month, 3)}-01`, -1);
   const span = { from: weeks[0]![0]!, to: last };
@@ -93,7 +95,7 @@ export default async function DatabasePage({ params, searchParams }: Props) {
           {layouts
             .filter((l) => l.when)
             .map((l) => (
-              <Link key={l.id} href={at(viewQuery({ ...config, layout: l.id }, viewId))} aria-current={config.layout === l.id ? "page" : undefined}>
+              <Link key={l.id} href={at(viewQuery({ ...config, layout: l.id }, viewId, asked))} aria-current={config.layout === l.id ? "page" : undefined}>
                 {l.name}
               </Link>
             ))}
@@ -175,7 +177,7 @@ export default async function DatabasePage({ params, searchParams }: Props) {
           {total === 1 ? "1 row" : `${total.toLocaleString("en-GB")} rows`}
           {pages > 1 && `, page ${page} of ${pages}`}
         </span>
-        {undated > 0 && <Link href={at(viewQuery({ ...config, layout: "table", filters: [...config.filters, ...[config.dateBy!, ...(config.endBy ? [config.endBy] : [])].map((f) => ({ field: f, op: "empty" as const }))] }, viewId))}>{undated === 1 ? "1 has no date" : `${undated.toLocaleString("en-GB")} have no date`}</Link>}
+        {undated > 0 && <Link href={at(viewQuery({ ...config, layout: "table", filters: [...config.filters, ...[config.dateBy!, ...(config.endBy ? [config.endBy] : [])].map((f) => ({ field: f, op: "empty" as const }))] }, viewId, asked))}>{undated === 1 ? "1 has no date" : `${undated.toLocaleString("en-GB")} have no date`}</Link>}
         {page > 1 && <Link href={turn(page - 1)}>Previous</Link>}
         {page < pages && <Link href={turn(page + 1)}>Next</Link>}
         {total > 0 && (

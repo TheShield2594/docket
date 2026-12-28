@@ -35,6 +35,7 @@ export function createFavourites(core: Core) {
       }
       if (!(FAVOURITE_KINDS as readonly string[]).includes(p.kind)) throw new TeamError("invalid", "That can't be a favourite.");
       await core.mustSee(s, p);
+      if ((await db.select({ kind: favourites.kind }).from(favourites).where(one(s, p))).length) return;
       // Only ones they could remove count.
       if ((await shown(s)).length >= MOST) throw new TeamError("invalid", `You can have ${MOST} favourites at most. Remove one first.`);
       await db.insert(favourites).values({ workspaceId: s.workspaceId, userId: s.user.id, kind: p.kind, entityId: p.id }).onConflictDoNothing();
