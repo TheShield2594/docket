@@ -10,6 +10,7 @@
     "./text": "./src/text/index.ts",
     "./model": "./src/model.ts",
     "./tasks": "./src/tasks.ts",
+    "./day": "./src/day.ts",
     "./canvas": "./src/canvas.ts",
     "./diff": "./src/diff.ts",
     "./pulls": "./src/pulls.ts",

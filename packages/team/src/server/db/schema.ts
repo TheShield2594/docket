@@ -13,6 +13,7 @@ import type { BookingMode, BookingQuestion, SpecialHours, WeekHours } from "../.
 import { DEFAULT_REMINDER, type CalendarColour } from "../../calendar";
 import { CONTACT_STAGES, TASK_STATUSES } from "../../model";
 import { NOTIFICATION_TYPES, type InboxSource, type NoticeKind, type NotificationType } from "../../notices";
+import type { PlanKind } from "../../day";
 import type { TaskView } from "../../tasks";
 import type { RowData, TableField, ViewConfig } from "../../table";
 
@@ -890,6 +891,32 @@ export const events = pgTable(
 export const GUEST_STATUSES = ["asked", "accepted", "tentative", "declined"] as const;
 export type GuestStatus = (typeof GUEST_STATUSES)[number];
 
+/** What someone means to do on a day, in their own order. It says nothing about when a task is due, and nobody else sees it. */
+export const dayPlans = pgTable(
+  "team_day_plans",
+  {
+    workspaceId: workspace(),
+    userId: text("user_id").notNull(),
+    kind: text("kind").$type<PlanKind>().notNull(),
+    entityId: text("entity_id").notNull(),
+    /** On that person's own clock. */
+    plannedOn: date("planned_on", { mode: "string" }).notNull(),
+    plannedOrder: integer("planned_order").notNull(),
+    evening: boolean("evening").notNull().default(false),
+    /** The private event that keeps time for a task. */
+    blockId: text("block_id").references(() => events.id, { onDelete: "set null" }),
+  },
+  // One thing is planned for one day at a time.
+  (t) => [primaryKey({ columns: [t.workspaceId, t.userId, t.kind, t.entityId] }), index("team_day_plans_day_idx").on(t.workspaceId, t.userId, t.plannedOn), index("team_day_plans_block_idx").on(t.blockId)],
+);
+
+/** What someone wrote about a day, and whether they've planned it and looked back on it. */
+export const dayNotes = pgTable(
+  "team_day_notes",
+  { workspaceId: workspace(), userId: text("user_id").notNull(), day: date("day", { mode: "string" }).notNull(), body: text("body").notNull().default(""), plannedAt: at("planned_at"), reviewedAt: at("reviewed_at") },
+  (t) => [primaryKey({ columns: [t.workspaceId, t.userId, t.day] })],
+);
+
 /** What people here said about coming to an event and all its times. No row until they answer. */
 export const eventAnswers = pgTable(
   "team_event_answers",
@@ -1358,6 +1385,7 @@ export type AvailabilityRow = typeof availability.$inferSelect;
 export type BookingPageRow = typeof bookingPages.$inferSelect;
 export type EventGuestRow = typeof eventGuests.$inferSelect;
 export type EventAnswerRow = typeof eventAnswers.$inferSelect;
+export type DayPlanRow = typeof dayPlans.$inferSelect;
 export type CalendarPrefsRow = typeof calendarPrefs.$inferSelect;
 export type EventCopyRow = typeof eventCopies.$inferSelect;
 export type BookingRow = typeof bookings.$inferSelect;

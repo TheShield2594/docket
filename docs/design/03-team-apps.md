@@ -84,7 +84,16 @@ stopping sharing ends that at once. Each page says who can see it.
 
 - Today is the first page after signing in: today's meetings, tasks due by today, what's in the
   inbox, and undecided form responses that are the person's or nobody's. A meeting or task it already
-  shows isn't repeated from the inbox. Nothing is stored for it; it's read from the other apps.
+  shows isn't repeated from the inbox. All of that is read from the other apps.
+- Today also has My Day: tasks and events someone puts there themselves, in an order they choose,
+  with some kept for the evening. It's stored apart from the tasks (`team_day_plans`), so planning
+  one changes nothing about it, due date included, and nobody else sees it. What wasn't finished is
+  offered the next day, for a month. Days turn over at midnight on the person's own clock.
+- Dropping a task on Today's hours keeps time for it as an event only they see. The plan remembers
+  which event that is, so dropping it again moves it. Time kept on a day gone by stays there, and a
+  new event is made. On the calendar itself, dropping a task always adds one.
+- At the end of a day there's a page to look back: what's finished, what to do with the rest, what
+  tomorrow holds, and a note that's shown when the next day is planned.
 - The window can be split in two, by keyboard or by opening something beside. The second
   half is an ordinary page in a frame from this site; other sites still can't frame it.
 - The inbox can show only one kind of thing, or only what's unread, and works by keyboard.

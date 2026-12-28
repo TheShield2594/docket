@@ -25,6 +25,10 @@ interface Props {
   tz: string;
   today: string;
   canEdit: boolean;
+  /** Keeps time for a task that's dropped on an hour. */
+  keep?: ((taskId: string, starts: string, ends: string, tz: string) => Promise<{ error?: string }>) | undefined;
+  /** The minute it opens at. Half past seven unless told. */
+  from?: number | undefined;
 }
 type Drawn = { day: string; from: number; to: number };
 type Change = { event: GridEvent; starts: string; ends: string };
@@ -32,7 +36,7 @@ type Scope = "this" | "following" | "all";
 const SCOPES: Record<Scope, string> = { this: "This time only", following: "This and later times", all: "All times" };
 
 /** Days side by side with hours down the side. Draw to add an event, drag one to move it, or its lower edge to change when it ends. */
-export function Grid({ days, events, tasks, plan, tz, today, canEdit }: Props) {
+export function Grid({ days, events, tasks, plan, tz, today, canEdit, keep = planTask, from: opensAt = 450 }: Props) {
   const router = useRouter();
   const [shown, shift] = useOptimistic(events, (all: GridEvent[], c: Change) => all.map((e) => (e.href === c.event.href ? { ...e, starts: c.starts, ends: c.ends } : e)));
   const [pending, start] = useTransition();
@@ -59,7 +63,7 @@ export function Grid({ days, events, tasks, plan, tz, today, canEdit }: Props) {
   }, []);
   useLayoutEffect(() => {
     if (!scroller.current || !columns.current) return;
-    scroller.current.scrollTop = px(7.5 * 60);
+    scroller.current.scrollTop = px(opensAt);
     // On a narrow screen not every day fits, so today's comes first.
     scroller.current.scrollLeft = (Math.max(0, days.indexOf(today)) * columns.current.offsetWidth) / days.length;
     // Only when it's opened: after that it stays where it was scrolled to.
@@ -200,7 +204,7 @@ export function Grid({ days, events, tasks, plan, tz, today, canEdit }: Props) {
     e.preventDefault();
     const at = under(e.clientX, e.clientY);
     const from = Math.min(1380, snap(at.minute));
-    start(async () => setError((await reach(() => planTask(id, moment(days[at.day]!, from, tz).toISOString(), moment(days[at.day]!, from + 60, tz).toISOString(), tz)))?.error));
+    start(async () => setError((await reach(() => keep(id, moment(days[at.day]!, from, tz).toISOString(), moment(days[at.day]!, from + 60, tz).toISOString(), tz)))?.error));
   };
 
   // While it's dragged it's drawn where it would go.

@@ -18,6 +18,7 @@ import { createFavourites } from "./favourites";
 import { createFiles } from "./files";
 import { createGitHub } from "./github";
 import { createGuests } from "./guests";
+import { createDay } from "./day";
 import { createInbox } from "./inbox";
 import { createMail, type MailDeps, type OAuthOptions } from "./mail/index";
 import { createCanvases, createNotes } from "./notes";
@@ -79,6 +80,7 @@ export function createTeam({ db, auth, mail, calendars, calls: callServer, model
     companies: createCompanies(core, comments, { mail: mailService, databases }),
     databases,
     events,
+    day: createDay(core, events),
     bookings: createBookings(core, desk),
     calendars: createCalendars(core, { secrets: mail.secrets, oauth: calendars }),
     inbox: createInbox(core),
@@ -112,6 +114,7 @@ export type { ChannelView, MessageView } from "./chat";
 export type { GuestPage, GuestSaid, GuestView as ChannelGuest } from "./guests";
 export type { GitHubSettings, TaskPull } from "./github";
 export type { HistoryItem } from "./comments";
+export type { DayView, PlanItem } from "./day";
 export { INBOX_SHOW, type InboxItem, type InboxQuery, type InboxShow, type InboxState } from "./inbox";
 export type { AssistantSettings, DraftView, OwnSettings, RunView } from "./assistant/index";
 export { CHATGPT_MINUTES } from "./assistant/chatgpt";

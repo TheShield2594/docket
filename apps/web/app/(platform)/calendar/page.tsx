@@ -1,8 +1,7 @@
-import type { EventItem } from "@platform/team/server";
 import type { Metadata } from "next";
 import { cookies } from "next/headers";
 import Link from "@/components/link";
-import { daysOf, isView, VIEWS, type GridEvent, type View } from "@/lib/calendar-grid";
+import { daysOf, isView, VIEWS, type View } from "@/lib/calendar-grid";
 import { addDays, addMonths, dayOf, fromLocal, monthWeeks } from "@/lib/dates";
 import { orNotFound, requireSession } from "@/lib/guard";
 import { auth, team } from "@/lib/platform";
@@ -11,6 +10,7 @@ import { Agenda } from "./agenda";
 import { Grid } from "./grid";
 import { Month } from "./month";
 import { Remember, ZoneNotice } from "./notices";
+import { shownTo } from "./shown";
 
 export const metadata: Metadata = { title: "Calendar" };
 const say = (day: string, o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("en-GB", { ...o, timeZone: "UTC" }).format(new Date(`${day}T12:00:00Z`));
@@ -38,24 +38,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
     team().bookings.availability(session),
     timed && canEdit ? team().tasks.list(session, { assignee: "me" }) : [],
   ]);
-  const me = session.user.id;
-  const events = found.map((e: EventItem): GridEvent => ({
-    id: e.id,
-    at: e.rule ? e.at!.toISOString() : null,
-    href: e.href,
-    title: e.title,
-    location: e.location,
-    starts: e.startsAt.toISOString(),
-    ends: e.endsAt.toISOString(),
-    allDay: e.allDay,
-    isMine: e.attendees.includes(me),
-    isPrivate: e.ownerId !== null,
-    declined: e.answer === "declined",
-    unanswered: e.answer === "asked",
-    colour: e.colour,
-    canMove: canEdit && !e.allDay && (e.calendarId === null || (e.createdBy === me && !e.remote?.locked)),
-    told: !!e.outside,
-  }));
+  const events = found.map(shownTo(session.user.id, canEdit));
   const tasks = due.map((t) => ({ id: t.id, title: t.title, dueOn: t.dueOn! }));
   const by = view === "month" ? 0 : view === "agenda" ? 30 : days.length;
   const to = (n: number) => (view === "month" ? `${addMonths(day.slice(0, 7), n)}-01` : addDays(day, n * by));

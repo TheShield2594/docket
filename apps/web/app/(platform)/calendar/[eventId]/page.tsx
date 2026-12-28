@@ -13,6 +13,7 @@ import { orNotFound, requireSession } from "@/lib/guard";
 import { auth, team } from "@/lib/platform";
 import { timeZone } from "@/lib/time";
 import { markSeen } from "../../inbox/actions";
+import { PlanButton } from "../../today/plan";
 import { missedBooking } from "../booking/actions";
 import { answerEvent, answerInvitation, changeEvery, deleteEvent, deleteEvery, inviteThere } from "../actions";
 import { EventForm } from "../form";
@@ -35,6 +36,10 @@ export async function generateMetadata(props: Props): Promise<Metadata> {
 
 export default async function EventPage(props: Props) {
   const [{ session, event: e, people, answer, reminder, series, guests, mailbox, locked, calendar, linked }, tz] = await Promise.all([load(props), timeZone()]);
+  const today = dayOf(new Date(), tz);
+  const main = { kind: "event", id: series?.id ?? e.id };
+  const isToday = e.allDay ? dayOf(e.startsAt, "UTC") <= today && today < dayOf(e.endsAt, "UTC") : dayOf(e.startsAt, tz) <= today && today <= dayOf(new Date(e.endsAt.getTime() - 1), tz);
+  const onPlan = isToday && (await team().day.has(session, main, today));
   const [calling, booked, settings] = await Promise.all([team().calls.underWay(session, e.id), team().bookings.of(session, series?.id ?? e.id), team().events.settings(session)]);
   const members = auth().listWorkspaceMembers(session.workspaceId);
   const role = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role;
@@ -287,6 +292,7 @@ export default async function EventPage(props: Props) {
               </ul>
             </section>
           )}
+          {isToday && <PlanButton about={`event:${main.id}`} on={onPlan} />}
           <Linked items={linked} />
           <Mute session={session} about={{ kind: "event", id: e.id }} />
           {!theirs && !calendar?.locked && (role === "admin" || (role === "editor" && e.createdBy === session.user.id && !locked)) && (

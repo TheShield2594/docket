@@ -796,3 +796,27 @@ html[data-pane] .side > :not(dialog), html[data-pane] .skip { display: none; }
 /* What was just done, and the way back */
 .toast { position: fixed; z-index: 20; left: 50%; bottom: 24px; translate: -50% 0; display: none; flex-wrap: wrap; align-items: center; gap: 4px 12px; max-width: calc(100vw - 32px); padding: 8px 8px 8px 16px; border: 1px solid var(--line); border-radius: 2px; background: var(--raise); box-shadow: 0 8px 24px rgb(0 0 0 / 0.5); }
 .toast[data-open] { display: flex; }
+
+/* A plan for the day, with the hours beside it where there's room */
+.today__cols { display: grid; gap: 32px; }
+.today__time { min-width: 0; }
+.today__time h2, .today__plan h2 { margin: 0 0 4px; font-size: 14px; font-weight: 500; }
+.today__time .note { margin: 0 0 8px; }
+.today__main { min-width: 0; }
+@media (min-width: 1200px) {
+  .shell:not(:has(> .pane)) .today__cols { grid-template-columns: minmax(0, 1fr) 340px; align-items: start; }
+  .shell:not(:has(> .pane)) .today__time { position: sticky; top: 24px; }
+}
+@media (max-width: 1199px) { .today__time .grid--hours { height: 480px; } }
+.today__plan { margin: 0 0 24px; padding: 16px; border: 1px solid var(--line); border-radius: 2px; background: var(--surface); }
+.today__said { margin: 4px 0 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.next { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 0 0 16px; }
+.next__when { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+.my-day__row { cursor: grab; }
+.my-day__row.is-over { box-shadow: 0 -2px 0 var(--text); }
+.my-day__none { padding: 14px 10px; font-size: 14px; color: var(--muted); }
+.my-day__none.is-over { outline: 1px dashed var(--line); outline-offset: -1px; }
+.my-day__end { height: 0; box-shadow: 0 -2px 0 var(--text); }
+.my-day .row > select, .row > select { position: relative; z-index: 1; }
+.today .row__read { display: none; }
+.today .plan > .rows { display: block; }

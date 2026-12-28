@@ -12,7 +12,7 @@ import { and, desc, eq, exists, inArray, isNull, or, sql, type SQL, type SQLWrap
 import type { EntityRef, LiveTopic } from "../model";
 import { NO_RULES, reachesInbox, type InboxRules } from "../notices";
 import { findMentions, plainText } from "../text/index";
-import { activity, channelMembers, counters, favourites, inboxRules, links, mutes, notifications, pushDevices, shares, type NotificationType } from "./db/schema";
+import { activity, channelMembers, counters, dayPlans, favourites, inboxRules, links, mutes, notifications, pushDevices, shares, type NotificationType } from "./db/schema";
 import { LIVE_CHANNEL } from "./live";
 
 export type TeamErrorCode = "not_found" | "invalid" | "conflict";
@@ -268,13 +268,14 @@ export function createCore({ db, auth }: { db: Database; auth: Auth }) {
     if (told.length) await emit(tx, s, "inbox", undefined, [...new Set(told.map((n) => n.userId))]);
   }
 
-  /** Removes a deleted thing's links, notifications, shares, mutes and places among favourites. */
+  /** Removes a deleted thing's links, notifications, shares, mutes, and places among favourites and in people's days. */
   async function forget(tx: Tx, kind: string, ids: string[]): Promise<void> {
     if (!ids.length) return;
     await tx.delete(links).where(or(and(eq(links.fromKind, kind), inArray(links.fromId, ids)), and(eq(links.toKind, kind), inArray(links.toId, ids))));
     await tx.delete(notifications).where(and(eq(notifications.kind, kind), inArray(notifications.entityId, ids)));
     await tx.delete(mutes).where(and(eq(mutes.kind, kind), inArray(mutes.entityId, ids)));
     await tx.delete(favourites).where(and(eq(favourites.kind, kind), inArray(favourites.entityId, ids)));
+    if (kind === "task" || kind === "event") await tx.delete(dayPlans).where(and(eq(dayPlans.kind, kind), inArray(dayPlans.entityId, ids)));
     await unshareAll(tx, kind, ids);
   }
 
