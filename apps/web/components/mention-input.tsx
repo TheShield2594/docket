@@ -51,8 +51,8 @@ interface Props {
    * "staged" keeps them private and sends their IDs as `uploaded`, for whoever saves the form to share. */
   attach?: Attach | undefined;
 }
-/** Where attached files go. In a note, whoever can see the note can see them, also once that changes. */
-export type Attach = string | { note: string };
+/** Where attached files go. In a note or a database, whoever can see that can see them. */
+export type Attach = string | { note: string } | { database: string };
 
 export function MentionInput({ name, label, showLabel, defaultValue = "", placeholder, rows = 3, required, autoFocus, enterSends, attach }: Props) {
   const id = useId();

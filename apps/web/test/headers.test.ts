@@ -30,6 +30,6 @@ describe("respondent privacy headers", () => {
 
   it("let only this site frame its pages, and nobody frame the respondent view or a call", async () => {
     const framed = (await config.headers!()).flatMap((r) => r.headers.filter((h) => h.key === "X-Frame-Options").map((h) => [r.source, h.value]));
-    expect(framed).toEqual([["/:path*", "SAMEORIGIN"], ["/f/:path*", "DENY"], ["/book/:path*", "DENY"], ["/guest/:path*", "DENY"], ["/call/:path*", "DENY"]]);
+    expect(framed).toEqual([["/:path*", "SAMEORIGIN"], ["/f/:path*", "DENY"], ["/book/:path*", "DENY"], ["/guest/:path*", "DENY"], ["/p/:path*", "DENY"], ["/call/:path*", "DENY"]]);
   });
 });

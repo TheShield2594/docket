@@ -48,6 +48,8 @@ const config: NextConfig = {
           { key: "X-Robots-Tag", value: "noindex, nofollow" },
         ],
       },
+      // Notes published to the web. Their address is all it takes to read them.
+      { source: "/p/:path*", headers: [{ key: "Content-Security-Policy", value: respondentCsp }, { key: "X-Frame-Options", value: "DENY" }, { key: "Cache-Control", value: "private, no-store" }, { key: "X-Robots-Tag", value: "noindex, nofollow" }] },
       // The one place a camera, microphone or screen can be used. Nothing may frame it.
       { source: "/call/:path*", headers: [{ key: "Permissions-Policy", value: "camera=(self), microphone=(self), display-capture=(self), geolocation=(), interest-cohort=(), browsing-topics=()" }, { key: "X-Frame-Options", value: "DENY" }] },
       // Resume links carry a private token: never cache the page or let search engines keep it.

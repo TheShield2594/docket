@@ -50,12 +50,12 @@ describe.skipIf(!h)("sharing with a conversation", () => {
   it("says who can see something, without naming private channels to people outside them", async () => {
     const n = await team.notes.create(maria, { title: "Both", isPrivate: true });
     const p = { kind: "note", id: n.id };
-    expect(await team.shares.seenBy(maria, p)).toEqual({ everyone: false, owner: "Maria Okonkwo", mine: true, with: [], more: false });
+    expect(await team.shares.seenBy(maria, p)).toEqual({ everyone: false, owner: "Maria Okonkwo", mine: true, with: [], more: false, people: [] });
     const [a, b] = [await room("room-a", james), await room("room-b", lena)];
     await team.shares.share(maria, p, a.id);
     await team.shares.share(maria, p, b.id);
     expect(await team.shares.seenBy(james, p)).toMatchObject({ mine: false, with: [{ label: "#room-a", people: ["James Reyes", "Maria Okonkwo"], open: false }], more: true });
-    expect(await team.shares.seenBy(maria, p)).toMatchObject({ mine: true, with: [{ label: "#room-a" }, { label: "#room-b" }], more: false });
+    expect(await team.shares.seenBy(maria, p)).toMatchObject({ mine: true, with: [{ label: "#room-a" }, { label: "#room-b" }], more: false, people: [] });
     await expect(team.shares.seenBy(other, p)).rejects.toMatchObject(missing);
 
     // Shared with everyone and then private again: the old conversations don't come back.

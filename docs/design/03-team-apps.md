@@ -22,6 +22,8 @@ optional assistant, in one package
 | Thing | Who can see it |
 |---|---|
 | Tasks, contacts, companies, events, databases, notes, public channels | Everyone in the workspace |
+| Private databases, with their rows, pages, files and discussions | The person who made them, and people they give them to. Not even an admin |
+| Notes published to the web | Anyone with the address, which can't be guessed |
 | Events marked "Only me", and events from a connected calendar until they're shared | Only their owner. Not even an admin |
 | When someone can be booked | Anyone with a booking page's address: which times are open, and nothing else |
 | Whether a colleague is busy, when choosing a time | Everyone in the workspace, from events they can see anyway. Private ones count only if that person turns it on in calendar settings, and only as "busy" |
@@ -49,6 +51,19 @@ is left out.
 people in a channel or direct message. They can read it, not change it. Who can see it
 follows who is in the conversation now, so leaving it, being taken out or the owner
 stopping sharing ends that at once. Each page says who can see it.
+
+**Giving things to people.** A private note or canvas can also be given to people one by one, to read or to change
+(`access.ts`). Changing doesn't include deleting it, or deciding who else sees it. A note started inside a private one is for
+the same people. Files added in it are read by whoever can read it; opening it to everyone leaves those files private.
+
+**Databases** can be for everyone to change (as they start), for everyone to see and some to change, or private. Whoever made
+one decides, and admins too unless it's private. Rows have no rules of their own. Where another database links to a private
+one, people who can't see it see that there's something there but not what, and totals of it can't be worked out for them.
+Adding or deleting linked fields takes being able to change both databases.
+
+**On the web.** A note can be published at an address of its own. It shows the note as it is now, in place of anything it links to
+only what kind of thing that is, and its images if everyone here can see them or they were added in it. Making the note
+private or putting it in the trash ends that. Search engines are asked to leave it out.
 
 ## Notes
 

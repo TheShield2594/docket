@@ -92,6 +92,28 @@ export const shares = pgTable(
   (t) => [primaryKey({ columns: [t.kind, t.entityId, t.channelId] }), index("team_shares_channel_idx").on(t.channelId)],
 );
 
+/** Private things, and databases not everyone can change, given to people one by one. */
+export const access = pgTable(
+  "team_access",
+  {
+    workspaceId: workspace(),
+    kind: text("kind").notNull(),
+    entityId: text("entity_id").notNull(),
+    userId: text("user_id").notNull(),
+    canEdit: boolean("can_edit").notNull(),
+    createdAt: created(),
+  },
+  (t) => [primaryKey({ columns: [t.kind, t.entityId, t.userId] }), index("team_access_user_idx").on(t.workspaceId, t.userId)],
+);
+
+/** Notes anyone on the web can read, by an address nobody could guess. */
+export const published = pgTable("team_published", {
+  id: text("id").primaryKey(),
+  noteId: text("note_id").notNull().unique().references((): AnyPgColumn => notes.id, { onDelete: "cascade" }),
+  createdBy: text("created_by").notNull(),
+  createdAt: created(),
+});
+
 /** Calls under way. One is held in a channel or event, and has its ID. */
 export const calls = pgTable("team_calls", {
   id: text("id").primaryKey(),
@@ -322,6 +344,8 @@ export const files = pgTable(
     channelId: text("channel_id").references(() => channels.id),
     /** Added in this note while everyone could see it. Making the note private takes the file with it. */
     noteId: text("note_id").references((): AnyPgColumn => notes.id, { onDelete: "set null" }),
+    /** The same for a database. */
+    databaseId: text("database_id").references((): AnyPgColumn => databases.id, { onDelete: "set null" }),
     name: text("name").notNull(),
     /** Of the newest version, as its content shows, not as its name or sender claims. */
     mimeType: text("mime_type").notNull(),
@@ -332,7 +356,7 @@ export const files = pgTable(
     updatedBy: text("updated_by").notNull(),
     updatedAt: at("updated_at").notNull().defaultNow(),
   },
-  (t) => [index("team_files_folder_idx").on(t.workspaceId, t.folderId), index("team_files_channel_idx").on(t.channelId), index("team_files_note_idx").on(t.noteId), searchable("team_files_name_search", t.name), check("team_files_place", sql`${t.channelId} IS NULL OR (${t.folderId} IS NULL AND ${t.ownerId} IS NULL)`)],
+  (t) => [index("team_files_folder_idx").on(t.workspaceId, t.folderId), index("team_files_channel_idx").on(t.channelId), index("team_files_note_idx").on(t.noteId), index("team_files_database_idx").on(t.databaseId), searchable("team_files_name_search", t.name), check("team_files_place", sql`${t.channelId} IS NULL OR (${t.folderId} IS NULL AND ${t.ownerId} IS NULL)`)],
 );
 
 /** Every version kept, the newest included. Each counts towards storage. */
@@ -1011,6 +1035,8 @@ export const databases = pgTable(
     name: text("name").notNull(),
     /** In the order they're shown. Every row also has a name. */
     fields: jsonb("fields").$type<TableField[]>().notNull().default([]),
+    /** What everyone in the workspace can do with it. With "none" it's only for whoever made it, and people it's been given to (`access`). */
+    everyone: text("everyone", { enum: ["edit", "view", "none"] }).notNull().default("edit"),
     createdBy: text("created_by").notNull(),
     createdAt: created(),
     ...trash,

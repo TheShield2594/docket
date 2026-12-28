@@ -2,7 +2,8 @@
  * Files: a place for the team's documents, in folders, with earlier versions kept.
  *
  * A file is seen by the whole workspace, by one person, or by the people in the
- * private conversation it was added in. Folders pass on who sees them to
+ * private conversation it was added in. One added in a private note or database
+ * is its owner's, and seen by whoever they give that to. Folders pass on who sees them to
  * everything inside.
  */
 import type { Session } from "@platform/auth";
@@ -12,7 +13,7 @@ import { cleanFileName, sniffType, type Storage } from "@platform/storage";
 import { and, asc, desc, eq, exists, ilike, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { LIMITS, type EntityRef } from "../model";
 import { like, required, TeamError, type Core, type Tx } from "./core";
-import { channelMembers, channels, fileLeftovers, files, fileVersions, folders, notes, type FileRow, type FileVersionRow, type FolderRow } from "./db/schema";
+import { channelMembers, channels, databases, fileLeftovers, files, fileVersions, folders, notes, type FileRow, type FileVersionRow, type FolderRow } from "./db/schema";
 import type { createMail } from "./mail/index";
 
 export type FileSpace = "shared" | "private" | "chats";
@@ -27,6 +28,8 @@ export interface Upload {
   home?: string | undefined;
   /** The note it's added in, instead: the same people can see it. */
   noteId?: string | undefined;
+  /** Or the database. */
+  databaseId?: string | undefined;
 }
 
 export interface FilesDeps {
@@ -40,9 +43,15 @@ export function createFiles(core: Core, { storage, billing, mail }: FilesDeps) {
   const notFound = () => new TeamError("not_found", "That file doesn't exist, or you can't see it.");
   const noFolder = () => new TeamError("not_found", "That folder doesn't exist, or you can't see it.");
   const inChannel = (s: Session) => exists(db.select({ x: sql`1` }).from(channelMembers).where(and(eq(channelMembers.channelId, files.channelId), eq(channelMembers.userId, s.user.id))));
-  const visible = (s: Session) => and(eq(files.workspaceId, s.workspaceId), or(and(isNull(files.ownerId), isNull(files.channelId)), eq(files.ownerId, s.user.id), inChannel(s)));
+  /** Files in a private note or database that this person was given, or may change. */
+  const inGiven = (s: Session, edit = false) =>
+    or(
+      exists(db.select({ x: sql`1` }).from(notes).where(and(eq(notes.id, files.noteId), isNull(notes.deletedAt), edit ? core.givenTo(s, "note", notes.id, true) : or(core.givenTo(s, "note", notes.id), core.sharedWith(s, "note", notes.id))))),
+      exists(db.select({ x: sql`1` }).from(databases).where(and(eq(databases.id, files.databaseId), isNull(databases.deletedAt), core.givenTo(s, "database", databases.id, edit)))),
+    );
+  const visible = (s: Session) => and(eq(files.workspaceId, s.workspaceId), or(and(isNull(files.ownerId), isNull(files.channelId)), eq(files.ownerId, s.user.id), inChannel(s), and(isNotNull(files.ownerId), inGiven(s))));
   const visibleFolder = (s: Session) => and(eq(folders.workspaceId, s.workspaceId), or(isNull(folders.ownerId), eq(folders.ownerId, s.user.id)));
-  const ref = (f: FileRow): EntityRef => ({ kind: "file", id: f.id, title: f.name, detail: f.ownerId ? "Only you" : f.channelId ? "From a private conversation" : undefined, isPrivate: f.ownerId !== null || f.channelId !== null, href: `/files/${f.id}` });
+  const ref = (f: FileRow): EntityRef => ({ kind: "file", id: f.id, title: f.name, detail: f.ownerId ? (f.noteId || f.databaseId ? "From something private" : "Only you") : f.channelId ? "From a private conversation" : undefined, isPrivate: f.ownerId !== null || f.channelId !== null, href: `/files/${f.id}` });
 
   core.register({
     kind: "file",
@@ -50,14 +59,15 @@ export function createFiles(core: Core, { storage, billing, mail }: FilesDeps) {
     search: async (s, q, limit) => (await db.select().from(files).where(and(visible(s), ilike(files.name, like(q)))).orderBy(desc(files.updatedAt)).limit(limit)).map(ref),
   });
 
-  async function audience(tx: Tx, f: Pick<FileRow, "ownerId" | "channelId">): Promise<string[] | undefined> {
-    if (f.ownerId) return [f.ownerId];
+  async function audience(tx: Tx, f: Pick<FileRow, "ownerId" | "channelId" | "noteId" | "databaseId">): Promise<string[] | undefined> {
+    if (f.ownerId) return [f.ownerId, ...(f.noteId ? await core.shareAudience(tx, "note", f.noteId) : []), ...(f.databaseId ? await core.shareAudience(tx, "database", f.databaseId) : [])];
     if (f.channelId) return (await tx.select({ id: channelMembers.userId }).from(channelMembers).where(eq(channelMembers.channelId, f.channelId))).map((m) => m.id);
     return undefined;
   }
   async function lock(tx: Tx, s: Session, id: string): Promise<FileRow> {
     const [f] = await tx.select().from(files).where(and(eq(files.id, id), visible(s))).for("update");
     if (!f) throw notFound();
+    if (f.ownerId && f.ownerId !== s.user.id && !(await tx.select({ id: files.id }).from(files).where(and(eq(files.id, id), inGiven(s, true)))).length) throw new TeamError("invalid", `This file was shared with you to read. Only ${core.nameOf(s, f.ownerId)} can change it.`);
     return f;
   }
   /** Moving and deleting folders happen one at a time, so no folder can end up inside itself. */
@@ -133,23 +143,29 @@ export function createFiles(core: Core, { storage, billing, mail }: FilesDeps) {
     return Buffer.concat(parts);
   }
 
-  async function place(tx: Tx, s: Session, to: Pick<Upload, "folderId" | "home" | "noteId">): Promise<Pick<FileRow, "folderId" | "ownerId" | "channelId" | "noteId">> {
+  async function place(tx: Tx, s: Session, to: Pick<Upload, "folderId" | "home" | "noteId" | "databaseId">): Promise<Pick<FileRow, "folderId" | "ownerId" | "channelId" | "noteId" | "databaseId">> {
+    const nowhere = { folderId: null, ownerId: null, channelId: null, noteId: null, databaseId: null };
+    if (to.databaseId) {
+      const [d] = await tx.select().from(databases).where(and(eq(databases.id, to.databaseId), eq(databases.workspaceId, s.workspaceId), isNull(databases.deletedAt), core.seesDatabase(s), core.editsDatabase(s))).for("share");
+      if (!d) throw new TeamError("not_found", "That database doesn't exist, or you can't change it.");
+      return { ...nowhere, ownerId: d.everyone === "none" ? d.createdBy : null, databaseId: d.id };
+    }
     if (to.noteId) {
       // Held, so it can't be made private at the same moment and leave this file behind.
-      const [n] = await tx.select().from(notes).where(and(eq(notes.id, to.noteId), eq(notes.workspaceId, s.workspaceId), isNull(notes.deletedAt), or(eq(notes.isPrivate, false), eq(notes.createdBy, s.user.id)))).for("share");
+      const [n] = await tx.select().from(notes).where(and(eq(notes.id, to.noteId), eq(notes.workspaceId, s.workspaceId), isNull(notes.deletedAt), or(eq(notes.isPrivate, false), eq(notes.createdBy, s.user.id), core.givenTo(s, "note", notes.id, true)))).for("share");
       if (!n) throw new TeamError("not_found", "That note doesn't exist, or you can't see it.");
-      return { folderId: null, ownerId: n.isPrivate ? n.createdBy : null, channelId: null, noteId: n.isPrivate ? null : n.id };
+      return { ...nowhere, ownerId: n.isPrivate ? n.createdBy : null, noteId: n.id };
     }
-    if (to.folderId) return { folderId: to.folderId, ownerId: (await mustSeeFolder(tx, s, to.folderId, "share")).ownerId, channelId: null, noteId: null };
-    if (!to.home || to.home === "shared") return { folderId: null, ownerId: null, channelId: null, noteId: null };
-    if (to.home === "private") return { folderId: null, ownerId: s.user.id, channelId: null, noteId: null };
+    if (to.folderId) return { ...nowhere, folderId: to.folderId, ownerId: (await mustSeeFolder(tx, s, to.folderId, "share")).ownerId };
+    if (!to.home || to.home === "shared") return nowhere;
+    if (to.home === "private") return { ...nowhere, ownerId: s.user.id };
     const [c] = await tx
       .select()
       .from(channels)
       .where(and(eq(channels.id, to.home), eq(channels.workspaceId, s.workspaceId), or(eq(channels.type, "public"), exists(db.select({ x: sql`1` }).from(channelMembers).where(and(eq(channelMembers.channelId, channels.id), eq(channelMembers.userId, s.user.id)))))));
     if (!c) throw new TeamError("not_found", "That conversation doesn't exist, or you're not in it.");
     // Everyone can read a public channel, so its files are everyone's too.
-    return { folderId: null, ownerId: null, channelId: c.type === "public" ? null : c.id, noteId: null };
+    return { ...nowhere, channelId: c.type === "public" ? null : c.id };
   }
 
   async function addVersion(s: Session, id: string, bytes: Uint8Array): Promise<{ overLimit: boolean }> {
@@ -301,7 +317,7 @@ export function createFiles(core: Core, { storage, billing, mail }: FilesDeps) {
         const next = await place(tx, s, to);
         const f = await lock(tx, s, id);
         // Out of a private conversation counts too: it wasn't only this person's to share.
-        if (f.channelId || (!f.ownerId && next.ownerId)) mayHide(s, [f]);
+        if (f.channelId || (!f.ownerId && next.ownerId) || (f.ownerId && f.ownerId !== s.user.id)) mayHide(s, [f]);
         const before = await audience(tx, f);
         await tx.update(files).set(next).where(eq(files.id, id));
         await core.emit(tx, s, "files", id, next.ownerId ? before : undefined);

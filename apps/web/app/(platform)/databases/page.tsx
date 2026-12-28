@@ -35,7 +35,9 @@ export default async function DatabasesPage() {
           {all.map((d) => (
             <li key={d.id} data-row className="row">
               <Link href={`/databases/${d.id}`} className="row__main">
-                <span className="row__line">{d.name}</span>
+                <span className="row__line">
+                  {d.name} {d.everyone === "none" && <span className="kind">private</span>}
+                </span>
               </Link>
               <span className="count">{d.count === 1 ? "1 row" : `${d.count.toLocaleString("en-GB")} rows`}</span>
             </li>

@@ -43,6 +43,8 @@ function inline(nodes: Inline[], outside = false): ReactNode {
   });
 }
 
+type Outside = boolean | { files: string };
+
 /** Things looked up as whoever is reading, by `kind:id`. */
 type Refs = ReadonlyMap<string, EntityRef | null>;
 
@@ -52,7 +54,8 @@ function taskOn(children: Inline[], refs: Refs | undefined): EntityRef | undefin
   return first?.type === "mention" && first.kind === "task" ? (refs?.get(`task:${first.id}`) ?? undefined) : undefined;
 }
 
-function block(b: Block, i: number, base: number, refs?: Refs, show?: (e: Embed) => ReactNode, outside = false): ReactNode {
+function block(b: Block, i: number, base: number, refs?: Refs, show?: (e: Embed) => ReactNode, out: Outside = false): ReactNode {
+  const outside = !!out;
   switch (b.type) {
     case "heading": {
       const H = `h${Math.min(6, b.level + base)}` as "h2";
@@ -75,19 +78,27 @@ function block(b: Block, i: number, base: number, refs?: Refs, show?: (e: Embed)
     case "embed":
       return show ? <Fragment key={i}>{show(b)}</Fragment> : <p key={i}>{inline([{ type: "mention", kind: "database", id: b.id, label: b.label }])}</p>;
     case "picture":
-      return outside ? <p key={i}>{b.label}</p> : <Picture key={i} id={b.id} label={b.label} />;
+      return typeof out === "object" ? (
+        <p key={i} className="picture">
+          <img src={`${out.files}/${b.id}`} alt={b.label} loading="lazy" />
+        </p>
+      ) : out ? (
+        <p key={i}>{b.label}</p>
+      ) : (
+        <Picture key={i} id={b.id} label={b.label} />
+      );
     case "callout":
       return (
         <div key={i} className={`callout callout--${b.kind}`} role="note">
           <p className="callout__title">{b.title.length ? inline(b.title, outside) : CALLOUTS[b.kind]}</p>
-          {b.blocks.map((x, j) => block(x, j, base, refs, show, outside))}
+          {b.blocks.map((x, j) => block(x, j, base, refs, show, out))}
         </div>
       );
     case "toggle":
       return (
         <details key={i} className="toggle">
           <summary>{inline(b.title, outside)}</summary>
-          {b.blocks.map((x, j) => block(x, j, base, refs, show, outside))}
+          {b.blocks.map((x, j) => block(x, j, base, refs, show, out))}
         </details>
       );
     case "table":
@@ -153,7 +164,7 @@ function unlink(b: Block): Block {
 }
 
 /** What someone wrote, formatted. Never HTML: everything is built as elements. `base` is how deep its headings start. */
-export function Rich({ text, base = 2, refs, plainLinks = false, outside = false, embed }: { text: string; base?: number; refs?: Refs; /** Shows links to other sites as text, for words nobody here wrote. */ plainLinks?: boolean; /** For someone who isn't signed in: looks nothing up. */ outside?: boolean; /** Shows a database in place. Without it, there's a link. */ embed?: (e: Embed) => ReactNode }) {
+export function Rich({ text, base = 2, refs, plainLinks = false, outside = false, embed }: { text: string; base?: number; refs?: Refs; /** Shows links to other sites as text, for words nobody here wrote. */ plainLinks?: boolean; /** For someone who isn't signed in: looks nothing up. With `files`, images are read from there. */ outside?: Outside; /** Shows a database in place. Without it, there's a link. */ embed?: (e: Embed) => ReactNode }) {
   return (
     <div className="rich">
       {parse(text).map((b, i) => block(plainLinks ? unlink(b) : b, i, base, refs, embed, outside))}

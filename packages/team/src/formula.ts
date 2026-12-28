@@ -363,7 +363,7 @@ export function prepare(fields: TableField[], targets: Map<string, TableField[]>
       return "number";
     }
     const there = targets.get(link.relation!.database);
-    if (!there) return fail("The database it adds up is gone.");
+    if (!there) return fail("The database it adds up is gone, or you can't see it.");
     const other = others.get(link.relation!.database) ?? prepare(there, null);
     others.set(link.relation!.database, other);
     const source = of === NAME ? ({ id: NAME, name: "Name", type: "text" } satisfies TableField) : other.fields.find((x) => x.id === of);

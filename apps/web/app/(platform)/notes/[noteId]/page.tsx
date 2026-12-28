@@ -15,6 +15,7 @@ import { timeZone } from "@/lib/time";
 import { markSeen } from "../../inbox/actions";
 import { commentOnNote, createNote, deleteNote, duplicateNote, renameNote, setPrivate, setTemplate } from "../actions";
 import { NoteEditor } from "./editor";
+import { Published } from "./published";
 import { MoveNote } from "./move";
 
 type Props = { params: Promise<{ noteId: string }> };
@@ -30,6 +31,7 @@ export default async function NotePage({ params }: Props) {
   const role = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role;
   const canEdit = role !== "viewer" && canChange;
   const own = note.createdBy === session.user.id;
+  const page = await team().publishing.of(session, id);
   const approvals = await team().assistant.approvals(session, "note", [id]);
   return (
     <div className="page">
@@ -88,7 +90,8 @@ export default async function NotePage({ params }: Props) {
               )}
             </section>
           )}
-          <Sharing session={session} about={{ kind: "note", id }} seen={seen} note="Files attached to it stay private." />
+          <Sharing session={session} about={{ kind: "note", id }} seen={seen} note="Files added in it can be read too." />
+          <Published noteId={id} page={page} canChange={canEdit && (own || !note.isPrivate)} />
           <Linked items={linked} />
           <Mute session={session} about={{ kind: "note", id }} />
           {canChange && (

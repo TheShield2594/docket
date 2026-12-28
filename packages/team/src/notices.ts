@@ -1,13 +1,13 @@
 /** Notifications in words, and when someone wants them outside the app. Shared by server and browser. */
 import { addDays, fromLocal } from "./time";
 
-export const NOTIFICATION_TYPES = ["mention", "assigned", "comment", "reply", "dm", "mail", "invited", "answered", "booked", "reminder"] as const;
+export const NOTIFICATION_TYPES = ["mention", "assigned", "shared", "comment", "reply", "dm", "mail", "invited", "answered", "booked", "reminder"] as const;
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
 
 /** What people choose between, and which notifications each covers. */
 export const NOTICE_KINDS = {
   mentions: ["mention"],
-  assigned: ["assigned"],
+  assigned: ["assigned", "shared"],
   replies: ["comment", "reply"],
   direct: ["dm"],
   events: ["invited", "answered", "booked", "reminder"],
@@ -30,6 +30,7 @@ export const kindOf = (type: NotificationType): NoticeKind => (Object.keys(NOTIC
 export const HAPPENED: Record<NotificationType, string> = {
   mention: "mentioned you in",
   assigned: "gave you",
+  shared: "shared with you",
   comment: "commented on",
   reply: "replied to",
   dm: "sent you a message",
@@ -43,6 +44,7 @@ export const HAPPENED: Record<NotificationType, string> = {
 export const GENERIC: Record<NotificationType, string> = {
   mention: "Someone mentioned you.",
   assigned: "Something was given to you.",
+  shared: "Something was shared with you.",
   comment: "There's a new comment for you.",
   reply: "Someone replied to you.",
   dm: "You have a new direct message.",

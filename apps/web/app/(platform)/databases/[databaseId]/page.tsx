@@ -11,6 +11,7 @@ import { auth, team } from "@/lib/platform";
 import { timeZone } from "@/lib/time";
 import { first, viewFrom, viewQuery, type Search } from "@/lib/view";
 import { addRow, deleteDatabase, deleteView, newTemplate, renameDatabase, saveView } from "../actions";
+import { Access } from "../access";
 import { Board } from "../board";
 import { MonthOf } from "../month";
 import { ImportCsv } from "../import";
@@ -36,9 +37,9 @@ export default async function DatabasePage({ params, searchParams }: Props) {
   const weeks = monthWeeks(month);
   const last = addDays(`${addMonths(month, 3)}-01`, -1);
   const span = { from: weeks[0]![0]!, to: last };
-  const { database, views, view, config, rows, refs, total, undated, page, pages, linked } = await orNotFound(team().databases.open(session, id, { viewId: first(p.view), config: viewFrom(p), page: Number(first(p.page) ?? 1), span, today }));
+  const { database, canChange, canManage, views, view, config, rows, refs, total, undated, page, pages, linked } = await orNotFound(team().databases.open(session, id, { viewId: first(p.view), config: viewFrom(p), page: Number(first(p.page) ?? 1), span, today }));
   const role = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role;
-  const canEdit = role !== "viewer";
+  const canEdit = role !== "viewer" && canChange;
   const all = canEdit ? (await team().databases.choices(session)).map((d) => ({ id: d.id, name: d.name })) : [];
   const targets = canEdit ? await team().databases.targets(session, id) : {};
   const templates = canEdit ? await team().databases.templates(session, id) : [];
@@ -202,6 +203,7 @@ export default async function DatabasePage({ params, searchParams }: Props) {
         </div>
         <aside className="record__side" aria-label="Details">
           <Favourite session={session} about={{ kind: "database", id }} />
+          <Access session={session} id={id} everyone={database.everyone} mine={database.createdBy === session.user.id} manage={role !== "viewer" && canManage} />
           <Linked items={linked} />
           {canEdit && (
             <section className="block" aria-labelledby="templates-h">
@@ -243,7 +245,7 @@ export default async function DatabasePage({ params, searchParams }: Props) {
                 Delete this view
               </ActionButton>
             )}
-            {(role === "admin" || (canEdit && database.createdBy === session.user.id)) && (
+            {role !== "viewer" && canManage && (
               <ActionButton action={deleteDatabase.bind(null, id)} className="quiet danger" confirm={`Delete “${database.name}” with all its rows and their discussions? You can put it back from the trash for ${TRASH_DAYS} days.`}>
                 Delete database
               </ActionButton>

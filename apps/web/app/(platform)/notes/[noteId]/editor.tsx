@@ -357,7 +357,8 @@ const look = syntaxHighlighting(
     { tag: tags.quote, color: "var(--muted)" },
   ]),
 );
-export function NoteEditor({ app = "notes", id, start, user, canEdit, isPrivate }: { /** A note, or the page of a database row. */ app?: "notes" | "rows"; id: string; isPrivate: boolean; start: { seq: number; update: string | null }; user: { id: string; name: string }; canEdit: boolean }) {
+export function NoteEditor({ databaseId, id, start, user, canEdit, isPrivate }: { /** For the page of one of its rows, not a note. */ databaseId?: string; id: string; isPrivate: boolean; start: { seq: number; update: string | null }; user: { id: string; name: string }; canEdit: boolean }) {
+  const app = databaseId ? "rows" : "notes";
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView>(null);
   // Only what was loaded first matters: from then on the document keeps itself up to date.
@@ -443,7 +444,7 @@ export function NoteEditor({ app = "notes", id, start, user, canEdit, isPrivate 
     const title = m[3]!.trim();
     if (!title || title.includes("](task:")) return setError(title ? "That line is already a task." : "Put the cursor on a line with some text first.");
     if (making.current.has(line)) return;
-    if (isPrivate && !window.confirm("Everyone in the workspace can see tasks, but only you can see this note. Make this line a task anyway?")) return;
+    if (isPrivate && !window.confirm("Everyone in the workspace can see tasks, but not this. Make this line a task anyway?")) return;
     making.current.add(line);
     const result = await taskFromLine({ kind: app === "rows" ? "row" : "note", id }, title.replace(/@\[([^\]]+)\]\([^)]*\)/g, "$1"), /x/i.test(m[2] ?? "")).catch(() => ({ error: "Couldn't reach the server. Try again once you're back online." }) as { error?: string; token?: string });
     making.current.delete(line);
@@ -469,7 +470,7 @@ export function NoteEditor({ app = "notes", id, start, user, canEdit, isPrivate 
   };
 
   async function attachFile(f: File) {
-    const file = await sendFile(uploadUrl(f.name, app === "rows" ? { home: "shared" } : { note: id }), f);
+    const file = await sendFile(uploadUrl(f.name, databaseId ? { database: databaseId } : { note: id }), f);
     const v = view.current!;
     if (["image/png", "image/jpeg", "image/gif", "image/webp"].includes(f.type)) {
       insertLines(v, pictureToken({ label: file.name, id: file.id }));

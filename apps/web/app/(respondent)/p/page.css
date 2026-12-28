@@ -1,0 +1,19 @@
+/* Published notes. Colours come from the forms people outside fill in. */
+.pub .rich { overflow-wrap: anywhere; line-height: 1.6; }
+.pub .rich pre { overflow-x: auto; padding: 12px; background: var(--dk-surface); }
+.pub .rich blockquote { margin-left: 0; padding-left: 14px; border-left: 3px solid #d5d8d4; }
+.pub .todo { list-style: none; }
+.pub .todo__box { display: inline-block; width: 13px; height: 13px; margin: 0 6px 0 -20px; border: 1px solid currentColor; vertical-align: -2px; }
+.pub .todo__box[data-checked="true"] { background: currentColor; }
+.pub .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.pub .rich__table { overflow-x: auto; margin: 0 0 16px; }
+.pub .rich__table table { border-collapse: collapse; }
+.pub .rich__table :is(th, td) { padding: 6px 12px; border: 1px solid #d5d8d4; text-align: left; vertical-align: top; }
+.pub .callout { margin: 0 0 16px; padding: 12px 16px; border: 1px solid #d5d8d4; background: var(--dk-surface); }
+.pub .callout > * { margin: 0 0 8px; }
+.pub .callout > :last-child { margin-bottom: 0; }
+.pub .callout__title { font-weight: 600; }
+.pub .toggle { margin: 0 0 16px; }
+.pub .toggle > summary { cursor: pointer; }
+.pub .toggle > :not(summary) { margin-left: 18px; }
+.pub .picture img { max-width: 100%; height: auto; }

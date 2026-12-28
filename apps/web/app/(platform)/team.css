@@ -129,7 +129,7 @@ a.row__main:focus-visible::after { outline: 2px solid var(--text); outline-offse
 
 /* One thing, with its details beside it */
 .record { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 48px; align-items: start; }
-.record__side { display: grid; gap: 28px; justify-items: start; }
+.record__side { display: grid; grid-template-columns: minmax(0, 1fr); gap: 28px; justify-items: start; }
 .record__side > .block { width: 100%; }
 .record__main > section { margin-top: 40px; }
 .block h2, .talk h2 { font-size: 15px; }
@@ -617,6 +617,7 @@ textarea.formula { width: 100%; font-family: var(--mono); font-size: 14px; }
 /* Who can see something */
 .seen { margin-left: 8px; padding: 2px 8px; border: 1px solid var(--hair); border-radius: 2px; color: var(--muted); white-space: nowrap; }
 .seen--private { border-color: var(--line); color: var(--text); }
+.block select { max-width: 100%; }
 .seen__list { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 6px; font-size: 14px; }
 .seen__list li { display: flex; align-items: start; justify-content: space-between; gap: 8px; }
 .seen__list .linked__detail { display: block; }

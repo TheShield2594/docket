@@ -13,7 +13,7 @@ import { LIMITS, NOTE_DEPTH, type EntityRef, type LiveTopic } from "../model";
 import { outsideText } from "../text/index";
 import type { Comments } from "./comments";
 import { like, required, TeamError, type Core, type Tx } from "./core";
-import { databases, files, notes, noteUpdates, noteVersions, tableRows, type NoteRow } from "./db/schema";
+import { access, databases, files, notes, noteUpdates, noteVersions, published, tableRows, type NoteRow } from "./db/schema";
 import type { Trashed } from "./trash";
 
 /** The Yjs text both ends edit. */
@@ -45,16 +45,17 @@ function createDocuments(core: Core, comments: Comments, kind: "note" | "canvas"
   const textIn = (doc: Y.Doc) => (kind === "canvas" ? canvasText(readItems(doc)) : doc.getText(NOTE_FIELD).toString());
   const notFound = () => new TeamError("not_found", `That ${kind} doesn't exist, or it's private.`);
   /** Rows this person can see. */
-  const row = (s: Session, id: SQL | string) => and(eq(tableRows.id, id), eq(databases.workspaceId, s.workspaceId), isNull(tableRows.deletedAt), isNull(databases.deletedAt));
+  const row = (s: Session, id: SQL | string) => and(eq(tableRows.id, id), eq(databases.workspaceId, s.workspaceId), isNull(tableRows.deletedAt), isNull(databases.deletedAt), core.seesDatabase(s));
+  const rowAudience = async (tx: Tx, id: string) => core.databaseAudience(tx, (await tx.select({ d: tableRows.databaseId }).from(tableRows).where(eq(tableRows.id, id)))[0]?.d ?? "");
   const findRow = (tx: Tx, s: Session, id: SQL | string) => tx.select({ id: tableRows.id }).from(tableRows).innerJoin(databases, eq(databases.id, tableRows.databaseId)).where(row(s, id));
   const visible = (s: Session) => (kind === "row" ? and(eq(notes.type, kind), exists(findRow(db, s, sql`${notes.rowId}`))) : seen(s));
-  const seen = (s: Session) => and(eq(notes.workspaceId, s.workspaceId), eq(notes.type, kind), isNull(notes.deletedAt), or(eq(notes.isPrivate, false), eq(notes.createdBy, s.user.id), core.sharedWith(s, kind, notes.id)));
-  /** A private one that's been shared can be read, but is still only its owner's to change. */
-  const canChange = (s: Session, n: NoteRow) => !n.isPrivate || n.createdBy === s.user.id;
+  const seen = (s: Session) => and(eq(notes.workspaceId, s.workspaceId), eq(notes.type, kind), isNull(notes.deletedAt), or(eq(notes.isPrivate, false), eq(notes.createdBy, s.user.id), core.sharedWith(s, kind, notes.id), core.givenTo(s, kind, notes.id)));
+  /** A private one is its owner's to change, and theirs who were given it to change. Sharing it in a conversation only lets people read it. */
+  const canChange = async (tx: Tx, s: Session, n: Pick<NoteRow, "id" | "isPrivate" | "createdBy">): Promise<boolean> => !n.isPrivate || n.createdBy === s.user.id || (await tx.select({ id: notes.id }).from(notes).where(and(eq(notes.id, n.id), core.givenTo(s, kind, notes.id, true)))).length > 0;
   /** Its maker can delete it, and admins what everyone can see. */
   const canRemove = (s: Session, n: Pick<NoteRow, "createdBy" | "isPrivate">) => n.createdBy === s.user.id || (!n.isPrivate && core.isAdmin(s));
   const ref = (n: Pick<NoteRow, "id" | "title" | "isPrivate" | "isTemplate">): EntityRef => ({ kind, id: n.id, title: n.title, detail: [n.isTemplate && "Template", n.isPrivate && "Private"].filter(Boolean).join(", ") || undefined, isPrivate: n.isPrivate, href: `/${topic}/${n.id}` });
-  const audience = async (tx: Tx, n: Pick<NoteRow, "id" | "isPrivate" | "createdBy">) => (n.isPrivate ? [n.createdBy, ...(await core.shareAudience(tx, kind, n.id))] : undefined);
+  const audience = async (tx: Tx, n: Pick<NoteRow, "id" | "isPrivate" | "createdBy">) => (kind === "row" ? rowAudience(tx, n.id) : n.isPrivate ? [n.createdBy, ...(await core.shareAudience(tx, kind, n.id))] : undefined);
 
   // A row stands for its page everywhere else.
   if (kind !== "row") core.register({
@@ -75,7 +76,8 @@ function createDocuments(core: Core, comments: Comments, kind: "note" | "canvas"
     if (kind === "row" && (await findRow(tx, s, id)).length) await tx.insert(notes).values({ id, rowId: id, type: kind, workspaceId: s.workspaceId, title: "", createdBy: s.user.id, updatedBy: s.user.id }).onConflictDoNothing();
     const [row] = await tx.select().from(notes).where(and(eq(notes.id, id), visible(s))).for("update");
     if (!row) throw notFound();
-    if (!canChange(s, row)) throw new TeamError("invalid", `This ${kind} was shared with you to read. Only ${core.nameOf(s, row.createdBy)} can change it.`);
+    if (kind === "row" && !(await tx.select({ id: databases.id }).from(databases).innerJoin(tableRows, eq(tableRows.databaseId, databases.id)).where(and(eq(tableRows.id, id), core.editsDatabase(s)))).length) throw new TeamError("invalid", "You can look at this database, but not change it.");
+    if (!(await canChange(tx, s, row))) throw new TeamError("invalid", `This ${kind} was shared with you to read. Only ${core.nameOf(s, row.createdBy)} can change it.`);
     return row;
   }
 
@@ -196,8 +198,8 @@ function createDocuments(core: Core, comments: Comments, kind: "note" | "canvas"
     return note;
   }
 
-  /** What a private note used to say wasn't what its owner shared. */
-  const past = (s: Session, id: string) => and(eq(notes.id, id), visible(s), or(eq(notes.isPrivate, false), eq(notes.createdBy, s.user.id)));
+  /** What a private note used to say wasn't what its owner shared, unless it was to be changed. */
+  const past = (s: Session, id: string) => and(eq(notes.id, id), visible(s), or(eq(notes.isPrivate, false), eq(notes.createdBy, s.user.id), core.givenTo(s, kind, notes.id, true)));
 
   return {
     /** The ones changed last, and whatever they're inside, so each has its place. `parentId` is only given for a note that's in the list. */
@@ -233,7 +235,14 @@ function createDocuments(core: Core, comments: Comments, kind: "note" | "canvas"
         if (parent) await fits(tx, parent.id, 1);
         const [template] = input.templateId ? await tx.select({ text: notes.text }).from(notes).where(and(past(s, input.templateId), eq(notes.isTemplate, true))) : [];
         if (input.templateId && !template) throw new TeamError("not_found", "That template doesn't exist any more, or you can't use it.");
-        return make(tx, s, { title: input.title, text: template?.text ?? input.text, isPrivate: input.isPrivate ?? parent?.isPrivate, parentId: parent?.id }, !!template);
+        const made = await make(tx, s, { title: input.title, text: template?.text ?? input.text, isPrivate: input.isPrivate ?? parent?.isPrivate, parentId: parent?.id }, !!template);
+        // Inside a private note, it's for the same people. Its owner may be someone else.
+        if (parent?.isPrivate && made.isPrivate) {
+          const given = await tx.select({ userId: access.userId, canEdit: access.canEdit }).from(access).where(and(eq(access.kind, kind), eq(access.entityId, parent.id)));
+          const people = [...given, { userId: parent.createdBy, canEdit: true }].filter((p) => p.userId !== s.user.id);
+          if (people.length) await tx.insert(access).values(people.map((p) => ({ workspaceId: s.workspaceId, kind, entityId: made.id, ...p })));
+        }
+        return made;
       });
     },
 
@@ -299,7 +308,7 @@ function createDocuments(core: Core, comments: Comments, kind: "note" | "canvas"
         inside(db, s, id),
       ]);
       // Being inside a note that someone can't see isn't theirs to know.
-      return { note: { ...note, parentId: path.at(-1)?.id ?? null }, canChange: canChange(s, note), canRemove: canChange(s, note) && canRemove(s, note), linked, history, path, children, /** How many notes inside it, templates too, are deleted or made private with it. */ along: { removed: within.filter((n) => canRemove(s, n)).length, hidden: hideWith(s, within).length } };
+      return { note: { ...note, parentId: path.at(-1)?.id ?? null }, canChange: await canChange(db, s, note), canRemove: canRemove(s, note), linked, history, path, children, /** How many notes inside it, templates too, are deleted or made private with it. */ along: { removed: within.filter((n) => canRemove(s, n)).length, hidden: hideWith(s, within).length } };
     },
 
     /** Whoever can read it can say something about it. */
@@ -333,8 +342,9 @@ function createDocuments(core: Core, comments: Comments, kind: "note" | "canvas"
         if (note.createdBy !== s.user.id) throw new TeamError("invalid", `Only the person who started a ${kind} can change who sees it.`);
         const ids = [id, ...(isPrivate ? hideWith(s, await inside(tx, s, id, { lock: true, binned: true })).map((n) => n.id) : [])];
         await tx.update(notes).set({ isPrivate }).where(inArray(notes.id, ids));
-        // Files added in it go too, unless someone has since put them in a place of their own.
-        if (isPrivate && (await tx.update(files).set({ ownerId: s.user.id, noteId: null }).where(inArray(files.noteId, ids)).returning({ id: files.id })).length) await core.emit(tx, s, "files");
+        // Files added in it go too, but aren't opened with it again: that's for their owner to decide. Not if someone has since put them in a place of their own.
+        if (isPrivate && (await tx.update(files).set({ ownerId: s.user.id }).where(inArray(files.noteId, ids)).returning({ id: files.id })).length) await core.emit(tx, s, "files");
+        if (isPrivate) await tx.delete(published).where(inArray(published.noteId, ids));
         // Everyone can see it now, or nobody else can: either way it's not shared with anyone in particular.
         await core.unshareAll(tx, kind, ids);
         for (const x of ids) await core.emit(tx, s, topic, x);
@@ -348,7 +358,10 @@ function createDocuments(core: Core, comments: Comments, kind: "note" | "canvas"
       await db.transaction(async (tx) => {
         await oneAtATime(tx, s);
         const note = await lock(tx, s, id);
-        if (note.createdBy !== s.user.id) core.allow(s, "admin");
+        if (!canRemove(s, note)) {
+          if (note.isPrivate) throw new TeamError("invalid", `Only ${core.nameOf(s, note.createdBy)} can delete this ${kind}.`);
+          core.allow(s, "admin");
+        }
         const along = (await inside(tx, s, id, { lock: true })).filter((n) => canRemove(s, n));
         const gone = { deletedAt: new Date(), deletedBy: s.user.id };
         await tx.update(notes).set({ ...gone, deletedWith: null }).where(eq(notes.id, id));
@@ -464,7 +477,7 @@ function createDocuments(core: Core, comments: Comments, kind: "note" | "canvas"
         if (!version) throw new TeamError("not_found", "That version doesn't exist.");
         // Beside the original, if that's somewhere this person can put things.
         const [parent] = note.parentId ? await tx.select().from(notes).where(and(eq(notes.id, note.parentId), visible(s))).for("update") : [];
-        const beside = parent && canChange(s, parent) && !parent.isTemplate ? parent : undefined;
+        const beside = parent && (await canChange(tx, s, parent)) && !parent.isTemplate ? parent : undefined;
         return make(tx, s, { title: `${note.title.slice(0, LIMITS.title - 7)} (copy)`, text: version.text, isPrivate: note.isPrivate, parentId: beside?.id }, true);
       });
     },

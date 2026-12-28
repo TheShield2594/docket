@@ -25,11 +25,11 @@ export default async function RowPage({ params }: Props) {
   const session = await requireSession();
   const { databaseId: id, rowId } = await params;
   const tz = await timeZone();
-  const { database, row, title, history, linked, refs } = await orNotFound(team().databases.row(session, id, rowId, dayOf(new Date(), tz)));
+  const { database, canChange, row, title, history, linked, refs } = await orNotFound(team().databases.row(session, id, rowId, dayOf(new Date(), tz)));
   const [start, versions] = await Promise.all([orNotFound(team().pages.pull(session, rowId, 0)), team().pages.versions(session, rowId, 5)]);
   const members = auth().listWorkspaceMembers(session.workspaceId);
   const role = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role;
-  const canEdit = role !== "viewer";
+  const canEdit = role !== "viewer" && canChange;
   return (
     <div className="page">
       <Seen action={markSeen.bind(null, [{ kind: "row", id: rowId }])} on={String(history.length)} />
@@ -44,8 +44,8 @@ export default async function RowPage({ params }: Props) {
       <div className="record">
         <div className="record__main">
           <Facts databaseId={id} rowId={rowId} name={row.name} fields={database.fields} data={row.data} refs={refs} people={members.map((m) => ({ id: m.user.id, name: m.user.name }))} canEdit={canEdit} />
-          <NoteEditor key={rowId} app="rows" id={rowId} start={{ seq: start.seq, update: start.update && Buffer.from(start.update).toString("base64") }} user={{ id: session.user.id, name: session.user.name }} canEdit={canEdit} isPrivate={false} />
-          <Discussion items={history} tz={tz} members={members} comment={commentOnRow.bind(null, id, rowId)} attach={canEdit ? "shared" : undefined} />
+          <NoteEditor key={rowId} databaseId={id} id={rowId} start={{ seq: start.seq, update: start.update && Buffer.from(start.update).toString("base64") }} user={{ id: session.user.id, name: session.user.name }} canEdit={canEdit} isPrivate={database.everyone === "none"} />
+          <Discussion items={history} tz={tz} members={members} comment={commentOnRow.bind(null, id, rowId)} attach={canEdit ? { database: id } : undefined} />
         </div>
         <aside className="record__side" aria-label="Details">
           <Linked items={linked} />
@@ -76,7 +76,7 @@ export default async function RowPage({ params }: Props) {
               Make a template from this
             </ActionButton>
           )}
-          {(role === "admin" || (canEdit && row.createdBy === session.user.id)) && (
+          {canEdit && (role === "admin" || row.createdBy === session.user.id) && (
             <ActionButton action={deleteRow.bind(null, id, rowId)} className="quiet danger" confirm={`Delete this ${row.isTemplate ? "template" : "row"} and its discussion? You can put it back from the trash for ${TRASH_DAYS} days.`}>
               Delete {row.isTemplate ? "template" : "row"}
             </ActionButton>

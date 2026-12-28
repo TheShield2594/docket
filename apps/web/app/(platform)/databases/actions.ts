@@ -19,6 +19,9 @@ export async function createDatabase(data: FormData) {
 export async function renameDatabase(id: string, data: FormData) {
   return attempt((s) => team().databases.rename(s, id, text(data, "name")));
 }
+export async function setEveryone(id: string, data: FormData) {
+  return attempt((s) => team().databases.setEveryone(s, id, text(data, "everyone")));
+}
 export async function deleteDatabase(id: string) {
   const result = await attempt((s) => team().databases.remove(s, id));
   if (result.error) return result;

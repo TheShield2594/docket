@@ -333,7 +333,7 @@ function Pointers({ label, field, databaseId, rowId, value, refs, long, onError 
           multiple
           className="quiet cell__add"
           onFile={async (f) => {
-            const file = await sendFile(uploadUrl(f.name, { home: "shared" }), f);
+            const file = await sendFile(uploadUrl(f.name, { database: databaseId }), f);
             const error = (await reach(() => point(databaseId, rowId, field.id, `file:${file.id}`, true)))?.error;
             if (error) throw new Error(error);
           }}

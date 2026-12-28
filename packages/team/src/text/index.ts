@@ -120,9 +120,11 @@ export function plainText(text: string, max = 160): string {
 export const outsideText = (text: string): string => unembed(text).replace(new RegExp(MENTION, "g"), (_, label: string) => label).trim();
 
 /** The text for a guest, who mustn't learn what things here are called: people by name, anything else only by what it is. */
-export const guestText = (text: string): string =>
-  unembed(text)
-    .replace(new RegExp(MENTION, "g"), (_, label: string, kind: string) => (kind === "user" ? `@${label}` : `(${kindLabel(kind)} only members can see)`))
+export const guestText = (text: string, /** Leaves images as they are, for somewhere that shows them. */ pictures = false): string =>
+  text
+    .split("\n")
+    .map((line) => (pictures && readPicture(line) ? line : unembed(line).replace(new RegExp(MENTION, "g"), (_, label: string, kind: string) => (kind === "user" ? `@${label}` : `(${kindLabel(kind)} only members can see)`))))
+    .join("\n")
     .trim();
 
 export type Inline =

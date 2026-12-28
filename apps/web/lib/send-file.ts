@@ -35,5 +35,5 @@ export function sendFileSlowly<T>(url: string, file: File, onProgress: (done: nu
     x.send(file);
   });
 }
-/** `where` is `folder=<id>` or `home=<shared, private or a channel's ID>` or `note=<id>`. */
+/** `where` is `folder=<id>` or `home=<shared, private or a channel's ID>` or `note=<id>` or `database=<id>`. */
 export const uploadUrl = (name: string, where: Record<string, string>): string => `/api/files?${new URLSearchParams({ name, ...where })}`;

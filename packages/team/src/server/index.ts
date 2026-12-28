@@ -10,6 +10,7 @@ import { createCalls, type CallServer } from "./calls";
 import { createChat } from "./chat";
 import { createComments } from "./comments";
 import { createCompanies } from "./companies";
+import { createAccess } from "./access";
 import { createContacts } from "./contacts";
 import { createCore, type EntityProvider } from "./core";
 import { createDatabases } from "./databases";
@@ -22,6 +23,7 @@ import { createInbox } from "./inbox";
 import { createMail, type MailDeps, type OAuthOptions } from "./mail/index";
 import { createCanvases, createNotes, createPages } from "./notes";
 import { createNotices, type NoticeDeps } from "./notices";
+import { createPublishing } from "./publish";
 import { createShares } from "./shares";
 import { createTasks } from "./tasks";
 import { createTrash } from "./trash";
@@ -61,6 +63,8 @@ export function createTeam({ db, auth, mail, calendars, calls: callServer, model
     tasks: createTasks(core, comments),
     notes,
     pages,
+    access: createAccess(core),
+    publishing: createPublishing(core),
     canvases,
     trash: createTrash({ notes, canvases, databases }),
     favourites: createFavourites(core),

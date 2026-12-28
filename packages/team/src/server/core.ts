@@ -8,10 +8,10 @@
 import type { Auth, Member, Role, Session } from "@platform/auth";
 import { newId } from "@platform/core";
 import type { Database } from "@platform/db";
-import { and, desc, eq, exists, inArray, isNull, or, sql, type SQL, type SQLWrapper } from "drizzle-orm";
+import { and, desc, eq, exists, inArray, isNull, ne, or, sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import type { EntityRef, LiveTopic } from "../model";
 import { findMentions, plainText } from "../text/index";
-import { activity, channelMembers, counters, favourites, links, mutes, notifications, pushDevices, shares, type NotificationType } from "./db/schema";
+import { access, activity, channelMembers, counters, databases, favourites, links, mutes, notifications, pushDevices, shares, type NotificationType } from "./db/schema";
 import { LIVE_CHANNEL } from "./live";
 
 export type TeamErrorCode = "not_found" | "invalid" | "conflict";
@@ -142,15 +142,35 @@ export function createCore({ db, auth }: { db: Database; auth: Auth }) {
         .where(and(eq(shares.workspaceId, s.workspaceId), eq(shares.kind, kind), eq(shares.entityId, sql`${id}`))),
     );
 
+  /** True for things given to this person by name. */
+  const givenTo = (s: Session, kind: string, id: SQLWrapper, edit = false): SQL =>
+    exists(db.select({ x: sql`1` }).from(access).where(and(eq(access.kind, kind), eq(access.entityId, sql`${id}`), eq(access.userId, s.user.id), edit ? eq(access.canEdit, true) : undefined)));
+
+  /** Databases this person can see, and those they can change. */
+  const seesDatabase = (s: Session): SQL => or(ne(databases.everyone, "none"), eq(databases.createdBy, s.user.id), givenTo(s, "database", databases.id))!;
+  const editsDatabase = (s: Session): SQL => or(eq(databases.everyone, "edit"), eq(databases.createdBy, s.user.id), isAdmin(s) ? eq(databases.everyone, "view") : undefined, givenTo(s, "database", databases.id, true))!;
+  /** Who to tell about a database, or undefined for everyone. */
+  async function databaseAudience(tx: Tx, id: string): Promise<string[] | undefined> {
+    const [d] = await tx.select({ everyone: databases.everyone, createdBy: databases.createdBy }).from(databases).where(eq(databases.id, id));
+    return d?.everyone === "none" ? [d.createdBy, ...(await shareAudience(tx, "database", id))] : undefined;
+  }
+
   /** Everyone a thing is shared with. */
-  const shareAudience = async (tx: Tx, kind: string, id: string): Promise<string[]> =>
+  const shareAudience = async (tx: Tx, kind: string, id: string): Promise<string[]> => [
+    ...new Set([
+      ...(await tx.select({ id: access.userId }).from(access).where(and(eq(access.kind, kind), eq(access.entityId, id)))).map((a) => a.id),
+      ...(await inShares(tx, kind, id)),
+    ]),
+  ];
+  const inShares = async (tx: Tx, kind: string, id: string): Promise<string[]> =>
     (await tx.selectDistinct({ id: channelMembers.userId }).from(shares).innerJoin(channelMembers, eq(channelMembers.channelId, shares.channelId)).where(and(eq(shares.kind, kind), eq(shares.entityId, id)))).map((m) => m.id);
 
   /** Which of these are shared with anyone. */
   const sharedOnes = async (kind: string, ids: string[]): Promise<Set<string>> =>
-    new Set(ids.length ? (await db.selectDistinct({ id: shares.entityId }).from(shares).where(and(eq(shares.kind, kind), inArray(shares.entityId, ids)))).map((r) => r.id) : []);
+    new Set(ids.length ? (await db.select({ id: shares.entityId }).from(shares).where(and(eq(shares.kind, kind), inArray(shares.entityId, ids))).union(db.select({ id: access.entityId }).from(access).where(and(eq(access.kind, kind), inArray(access.entityId, ids))))).map((r) => r.id) : []);
 
   const unshareAll = async (tx: Tx, kind: string, ids: string[]): Promise<void> => {
+    if (ids.length) await tx.delete(access).where(and(eq(access.kind, kind), inArray(access.entityId, ids)));
     if (ids.length) await tx.delete(shares).where(and(eq(shares.kind, kind), inArray(shares.entityId, ids)));
   };
 
@@ -298,6 +318,10 @@ export function createCore({ db, auth }: { db: Database; auth: Auth }) {
     /** Whose a thing is, null if it's everyone's, or undefined if its kind can't be shared. */
     ownerOf: async (tx: Tx, s: Session, p: Pointer): Promise<string | null | undefined> => providers.get(p.kind)?.owner?.(tx, s, p.id),
     sharedWith,
+    givenTo,
+    seesDatabase,
+    editsDatabase,
+    databaseAudience,
     shareAudience,
     sharedOnes,
     unshareAll,

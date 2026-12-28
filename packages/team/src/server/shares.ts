@@ -10,7 +10,7 @@ import type { LiveTopic } from "../model";
 import { mentionToken } from "../text/index";
 import type { createChat } from "./chat";
 import { TeamError, type Core, type Pointer, type Tx } from "./core";
-import { channelMembers, channels, shares } from "./db/schema";
+import { access, channelMembers, channels, shares } from "./db/schema";
 
 const TOPIC: Record<string, LiveTopic> = { note: "notes", canvas: "canvas", thread: "mail", task: "tasks" };
 
@@ -23,6 +23,8 @@ export type SeenBy =
       /** It's the asker's own, so they can share it. */
       mine: boolean;
       with: { channelId: string; label: string; people: string[]; /** Anyone in the workspace can join, and see it. */ open: boolean }[];
+      /** Given to by name. */
+      people: { id: string; name: string; canEdit: boolean }[];
       /** Also shared in conversations the asker isn't in. */
       more: boolean;
     };
@@ -78,6 +80,7 @@ export function createShares(core: Core, chat: ReturnType<typeof createChat>) {
       const ownerId = await owner(db, s, p);
       if (!ownerId) return { everyone: true };
       const rows = await db.select({ c: channels, userId: channelMembers.userId }).from(shares).innerJoin(channels, eq(channels.id, shares.channelId)).leftJoin(channelMembers, eq(channelMembers.channelId, channels.id)).where(and(eq(shares.kind, p.kind), eq(shares.entityId, p.id))).orderBy(asc(shares.createdAt));
+      const given = await db.select().from(access).where(and(eq(access.kind, p.kind), eq(access.entityId, p.id))).orderBy(asc(access.createdAt), asc(access.userId));
       const byChannel = new Map<string, { c: (typeof rows)[number]["c"]; people: string[] }>();
       for (const r of rows) {
         const e = byChannel.get(r.c.id) ?? { c: r.c, people: [] };
@@ -93,6 +96,7 @@ export function createShares(core: Core, chat: ReturnType<typeof createChat>) {
         owner: core.nameOf(s, ownerId)!,
         mine,
         with: shown.map(({ c, people }) => ({ channelId: c.id, label: chat.label(s, c), people: people.map((id) => core.nameOf(s, id)!).sort(), open: c.type === "public" })),
+        people: given.filter((g) => core.members(s).some((m) => m.user.id === g.userId)).map((g) => ({ id: g.userId, name: core.nameOf(s, g.userId)!, canEdit: g.canEdit })),
         more: shown.length < all.length,
       };
     },
