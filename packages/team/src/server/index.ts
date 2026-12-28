@@ -112,7 +112,7 @@ export type { ChannelView, MessageView } from "./chat";
 export type { GuestPage, GuestSaid, GuestView as ChannelGuest } from "./guests";
 export type { GitHubSettings, TaskPull } from "./github";
 export type { HistoryItem } from "./comments";
-export { INBOX_SHOW, type InboxItem, type InboxQuery, type InboxShow } from "./inbox";
+export { INBOX_SHOW, type InboxItem, type InboxQuery, type InboxShow, type InboxState } from "./inbox";
 export type { AssistantSettings, DraftView, OwnSettings, RunView } from "./assistant/index";
 export { CHATGPT_MINUTES } from "./assistant/chatgpt";
 export type { SeenBy } from "./shares";

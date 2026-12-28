@@ -232,6 +232,13 @@
       "when": 1798498689454,
       "tag": "0032_mail_parity",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1798499417824,
+      "tag": "0033_inbox_rules",
+      "breakpoints": true
     }
   ]
 }

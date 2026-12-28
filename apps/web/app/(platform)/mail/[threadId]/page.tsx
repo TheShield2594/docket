@@ -23,7 +23,7 @@ import { Original } from "../original";
 import { addLabel, archiveAndLeave, assignThread, clearFollowUp, forward, markUnread, openThread, retry, setArchived, setFlagged, setFollowUp, setLabel, setTrashed, snooze, trashAndLeave, unsnooze } from "../actions";
 import { Reply } from "./reply";
 
-type Props = { params: Promise<{ threadId: string }> };
+type Props = { params: Promise<{ threadId: string }>; searchParams: Promise<Record<string, string | undefined>> };
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   return { title: (await orNotFound(team().mail.thread(await requireSession(), (await params).threadId))).thread.subject };
@@ -37,8 +37,9 @@ function Laid({ out, id, from, children }: { out: { rich: boolean; remote: boole
   return out ? <Original id={id} from={from} rich={out.rich} remote={out.remote}>{children}</Original> : children;
 }
 
-export default async function ThreadPage({ params }: Props) {
+export default async function ThreadPage({ params, searchParams }: Props) {
   const session = await requireSession();
+  const { reply } = await searchParams;
   const { threadId: id } = await params;
   const [{ thread, mailbox, messages, linked, labels }, seen, draft, tz, usable, snippets] = await Promise.all([orNotFound(team().mail.thread(session, id)), orNotFound(team().shares.seenBy(session, { kind: "thread", id })), team().mail.draft(session, { threadId: id }), timeZone(), team().mail.labels(session), team().mail.snippets(session)]);
   const choices = usable.filter((l) => l.shared === mailbox.shared);
@@ -171,7 +172,7 @@ export default async function ThreadPage({ params }: Props) {
               );
             })}
           </ol>
-          {canAct && <Reply threadId={id} mailboxId={mailbox.id} newest={messages.at(-1)!.id} to={to.map(quoted).join(", ")} cc={everyone.map(quoted).join(", ")} draft={draft ?? undefined} signature={mailbox.signature} snippets={snippets} />}
+          {canAct && <Reply writing={reply !== undefined} threadId={id} mailboxId={mailbox.id} newest={messages.at(-1)!.id} to={to.map(quoted).join(", ")} cc={everyone.map(quoted).join(", ")} draft={draft ?? undefined} signature={mailbox.signature} snippets={snippets} />}
         </div>
         <aside className="record__side" aria-label="Details">
           {canAct && !thread.trashedAt && (

@@ -12,7 +12,7 @@ import type { PullChecks, PullState } from "../../model";
 import type { BookingMode, BookingQuestion, SpecialHours, WeekHours } from "../../booking";
 import { DEFAULT_REMINDER, type CalendarColour } from "../../calendar";
 import { CONTACT_STAGES, TASK_STATUSES } from "../../model";
-import { NOTIFICATION_TYPES, type NoticeKind, type NotificationType } from "../../notices";
+import { NOTIFICATION_TYPES, type InboxSource, type NoticeKind, type NotificationType } from "../../notices";
 import type { TaskView } from "../../tasks";
 import type { RowData, TableField, ViewConfig } from "../../table";
 
@@ -1175,6 +1175,19 @@ export const noticeSettings = pgTable(
     digestHeldUntil: at("digest_held_until"),
   },
   (t) => [primaryKey({ columns: [t.workspaceId, t.userId] }), check("team_notice_settings_quiet", sql`(${t.quietFrom} IS NULL) = (${t.quietTo} IS NULL)`)],
+);
+
+/** What someone keeps out of their inbox, and what comes first in it. No row means everything arrives, newest first. */
+export const inboxRules = pgTable(
+  "team_inbox_rules",
+  {
+    workspaceId: workspace(),
+    userId: text("user_id").notNull(),
+    offTypes: jsonb("off_types").$type<NotificationType[]>().notNull(),
+    offSources: jsonb("off_sources").$type<InboxSource[]>().notNull(),
+    pinned: jsonb("pinned").$type<NotificationType[]>().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.workspaceId, t.userId] })],
 );
 
 /** Browsers someone has turned pushes on in. */

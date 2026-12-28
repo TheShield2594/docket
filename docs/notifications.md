@@ -4,6 +4,13 @@ The inbox is where everything arrives. People can also hear about it while the a
 their browser, by a daily email, or both. Everything is off until each person turns it on for
 themselves, from the inbox under **Notifications**. The app never asks for permission by itself.
 
+## What reaches the inbox
+
+Each person chooses that too, on the same page, for every type of notification: in the inbox, at the
+top of it, or kept out. They can also keep out everything from one part of the app, such as mail.
+What's kept out isn't stored, isn't pushed and isn't in the daily email. What was already in the
+inbox is only hidden, and comes back if they change their mind.
+
 ## Turning it on for a server
 
 **In browsers.** Make a pair of keys once, and keep them: new ones turn it off for everyone.

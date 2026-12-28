@@ -106,7 +106,7 @@ export default async function TodayPage() {
       {waiting.length > 0 && (
         <Part id="today-waiting" title="Waiting for you" count={waiting.length} more={waiting.length > MOST ? { href: "/inbox", label: "Everything in your inbox" } : undefined}>
           {waiting.slice(0, MOST).map((n) => (
-            <InboxRow key={n.id} n={n} tz={tz} />
+            <InboxRow key={n.id} n={n} tz={tz} canEdit={canEdit} />
           ))}
         </Part>
       )}

@@ -10,8 +10,9 @@ import { newId } from "@platform/core";
 import type { Database } from "@platform/db";
 import { and, desc, eq, exists, inArray, isNull, or, sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import type { EntityRef, LiveTopic } from "../model";
+import { NO_RULES, reachesInbox, type InboxRules } from "../notices";
 import { findMentions, plainText } from "../text/index";
-import { activity, channelMembers, counters, favourites, links, mutes, notifications, pushDevices, shares, type NotificationType } from "./db/schema";
+import { activity, channelMembers, counters, favourites, inboxRules, links, mutes, notifications, pushDevices, shares, type NotificationType } from "./db/schema";
 import { LIVE_CHANNEL } from "./live";
 
 export type TeamErrorCode = "not_found" | "invalid" | "conflict";
@@ -154,10 +155,17 @@ export function createCore({ db, auth }: { db: Database; auth: Auth }) {
     if (ids.length) await tx.delete(shares).where(and(eq(shares.kind, kind), inArray(shares.entityId, ids)));
   };
 
+  /** What someone has chosen to keep out of their inbox. */
+  async function rulesOf(tx: Tx, workspaceId: string, userId: string): Promise<InboxRules> {
+    const [row] = await tx.select().from(inboxRules).where(and(eq(inboxRules.workspaceId, workspaceId), eq(inboxRules.userId, userId)));
+    return row ? { offTypes: row.offTypes, offSources: row.offSources, pinned: row.pinned } : NO_RULES;
+  }
+
   async function notify(tx: Tx, s: { workspaceId: string; user?: Session["user"] }, userId: string, type: NotificationType, about: Pointer, excerpt: string): Promise<void> {
     if (userId === s.user?.id) return;
     const member = auth.listWorkspaceMembers(s.workspaceId).find((m) => m.user.id === userId);
     if (!member) return;
+    if (!reachesInbox(await rulesOf(tx, s.workspaceId, userId), type, about.kind)) return;
     const visible = await providers.get(about.kind)?.resolve(tx, { user: member.user, workspaceId: s.workspaceId }, [about.id]);
     if (!visible?.length) return;
     const now = new Date();
@@ -302,6 +310,7 @@ export function createCore({ db, auth }: { db: Database; auth: Auth }) {
     sharedOnes,
     unshareAll,
     notify,
+    rulesOf,
     recordText,
     linkSource,
     linked,

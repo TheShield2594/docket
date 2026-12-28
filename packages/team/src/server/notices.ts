@@ -14,7 +14,7 @@ import { newId } from "@platform/core";
 import { MailError, writeNotice, type PlatformMail } from "@platform/mail";
 import { and, asc, desc, eq, inArray, isNotNull, isNull, lte, ne, or } from "drizzle-orm";
 import type { EntityRef } from "../model";
-import { digestDay, FIRST_KINDS, GENERIC, kindOf, NOTICE_KIND_LABEL, NOTICE_KINDS, quietEnds, quietStarts, sentence, waiting, type NoticeKind } from "../notices";
+import { digestDay, FIRST_KINDS, GENERIC, kindOf, NOTICE_KIND_LABEL, NOTICE_KINDS, quietEnds, quietStarts, reachesInbox, sentence, waiting, type NoticeKind } from "../notices";
 import { validZone } from "../time";
 import { TeamError, type Core, type Pointer } from "./core";
 import { messages, mutes, noticeSettings, notifications, pushDevices, type NoticeSettingsRow, type NotificationRow, type PushDeviceRow } from "./db/schema";
@@ -116,7 +116,9 @@ export function createNotices(core: Core, deps?: NoticeDeps) {
 
   /** Those of these this person asked to hear about, hasn't dealt with, and may still see. */
   async function wanted(s: Session, settings: Pick<NoticeSettings, "kinds">, rows: NotificationRow[]): Promise<{ row: NotificationRow; about: EntityRef }[]> {
-    const open = rows.filter((r) => !r.readAt && !r.doneAt && settings.kinds.includes(kindOf(r.type)));
+    // What they've since kept out of their inbox isn't waiting for them.
+    const rules = await core.rulesOf(db, s.workspaceId, s.user.id);
+    const open = rows.filter((r) => !r.readAt && !r.doneAt && settings.kinds.includes(kindOf(r.type)) && reachesInbox(rules, r.type, r.kind));
     if (!open.length) return [];
     const said = open.flatMap((r) => (r.kind === "message" ? [r.entityId] : []));
     const [muted, where, refs] = await Promise.all([

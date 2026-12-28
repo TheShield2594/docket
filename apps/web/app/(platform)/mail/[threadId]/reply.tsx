@@ -16,6 +16,7 @@ export function Reply({
   draft,
   signature,
   snippets,
+  writing = false,
 }: {
   threadId: string;
   mailboxId: string;
@@ -23,13 +24,15 @@ export function Reply({
   to: string;
   cc: string;
   draft: Started | undefined;
+  /** Opens ready to answer. */
+  writing?: boolean;
   signature?: string | null;
   snippets?: Pick<MailSnippet, "id" | "title" | "shortcut" | "subject" | "body" | "shared">[];
 }) {
   // The page can still have a draft that has just been sent or thrown away, but a newer version from another window stays.
   const [gone, setGone] = useState<{ id: string; revs: string[] }>();
   const kept = draft && gone?.id === draft.id && gone.revs.includes(draft.rev) ? undefined : draft;
-  const [open, setOpen] = useState<"one" | "all" | null>(kept ? "one" : null);
+  const [open, setOpen] = useState<"one" | "all" | null>(kept || writing ? "one" : null);
   if (open)
     return (
       <Write

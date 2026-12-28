@@ -772,3 +772,27 @@ html[data-pane] .side > :not(dialog), html[data-pane] .skip { display: none; }
 .bar > time { color: var(--muted); }
 .today__left { margin-block: 0; color: var(--muted); }
 .today__when { width: 84px; flex: none; font-family: var(--mono); font-size: 12px; }
+
+/* The inbox, with the chosen one's record beside it where there's room */
+.inbox .group h2 { margin: 20px 0 4px; padding: 0 10px; font-size: 13px; font-weight: 500; color: var(--muted); }
+.inbox__side { display: none; }
+.bar [role="search"] input { width: 190px; min-height: 36px; }
+@media (min-width: 1200px) {
+  .shell:not(:has(> .pane)) > main:has(.inbox) { max-width: 1560px; }
+  .shell:not(:has(> .pane)) .inbox { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 32px; align-items: start; }
+  .shell:not(:has(> .pane)) .inbox__side { display: block; position: sticky; top: 24px; max-height: calc(100dvh - 48px); overflow-y: auto; border-left: 1px solid var(--hair); padding-left: 32px; }
+  /* The preview has these. */
+  .shell:not(:has(> .pane)) .inbox .row > :is(select, .row__read, .kind) { display: none; }
+}
+.inbox__beside > header { padding-bottom: 12px; margin-bottom: 16px; border-bottom: 1px solid var(--hair); }
+.inbox__beside h2 { margin: 0 0 12px; font-size: 20px; font-weight: 500; overflow-wrap: anywhere; }
+.inbox__beside .mails__body { max-width: none; margin: 0; }
+.inbox__beside .talk__form { margin-top: 16px; }
+.inbox__beside header select { width: auto; border-color: transparent; background: none; color: var(--muted); font-size: 14px; }
+.inbox__body .talk li:first-child { border-top: 0; padding-top: 0; }
+.inbox__body[aria-busy="true"] { color: var(--muted); }
+.rules { width: 100%; display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px 24px; }
+
+/* What was just done, and the way back */
+.toast { position: fixed; z-index: 20; left: 50%; bottom: 24px; translate: -50% 0; display: none; flex-wrap: wrap; align-items: center; gap: 4px 12px; max-width: calc(100vw - 32px); padding: 8px 8px 8px 16px; border: 1px solid var(--line); border-radius: 2px; background: var(--raise); box-shadow: 0 8px 24px rgb(0 0 0 / 0.5); }
+.toast[data-open] { display: flex; }
