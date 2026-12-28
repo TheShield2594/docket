@@ -1,6 +1,94 @@
 /** Ways of looking at tasks. Used by the server, the page and saved views. No Node or database imports. */
 import { isFinished, PRIORITIES, TASK_STATUS_LABEL, TASK_STATUSES, type TaskStatus } from "./model";
 
+export { parseQuickTask, type ParsedQuickTask, type QuickTaskOptions, type QuickTaskProject } from "./task-input";
+export {
+  formatRepeatRule,
+  nextDueOn,
+  normalizeRepeatRule,
+  parseRepeatRule,
+  REPEAT_FREQUENCIES,
+  type RepeatFrequency,
+  type RepeatRule,
+} from "./task-repeat";
+
+/** Tasks can be nested this many levels deep, root included. */
+export const TASK_DEPTH = 3;
+
+export interface TaskParentLink {
+  id: string;
+  parentId: string | null;
+}
+
+/**
+ * Whether `taskId` can be put under `parentId` without making a cycle or going
+ * deeper than `maxDepth` levels (the root counts as one). A missing task is
+ * treated as a new one with no children yet; a missing parent is refused.
+ */
+export function canParentTask(taskId: string | null | undefined, parentId: string | null | undefined, tasks: readonly TaskParentLink[], maxDepth = TASK_DEPTH): boolean {
+  if (!parentId) return true;
+  if (taskId && taskId === parentId) return false;
+  const byId = new Map(tasks.map((t) => [t.id, t]));
+  if (!byId.has(parentId)) return false;
+
+  // Depth of the new parent, counting the root as one. Walking up also catches
+  // putting a task under one of its own descendants.
+  let parentDepth = 0;
+  const seen = new Set<string>();
+  for (let at: string | null = parentId; at; ) {
+    if (seen.has(at)) return false;
+    seen.add(at);
+    if (taskId && at === taskId) return false;
+    const row = byId.get(at);
+    if (!row) return false;
+    parentDepth++;
+    if (parentDepth > maxDepth) return false;
+    at = row.parentId;
+  }
+
+  // Height of the moved task's own subtree, counting the task as one.
+  let height = 1;
+  if (taskId) {
+    const children = new Map<string, string[]>();
+    for (const row of tasks) {
+      if (!row.parentId) continue;
+      const list = children.get(row.parentId);
+      if (list) list.push(row.id);
+      else children.set(row.parentId, [row.id]);
+    }
+    let level = [taskId];
+    const visited = new Set(level);
+    while (level.length) {
+      const next: string[] = [];
+      for (const id of level) for (const child of children.get(id) ?? []) if (!visited.has(child)) { visited.add(child); next.push(child); }
+      if (!next.length) break;
+      height++;
+      if (height > maxDepth) return false;
+      level = next;
+    }
+  }
+  return parentDepth + height <= maxDepth;
+}
+
+export interface TaskProgress {
+  total: number;
+  done: number;
+  open: number;
+  percent: number;
+}
+
+/** How many checklist items are finished, accepting either task rows or simple flags. */
+export function taskProgress(items: readonly ({ status?: TaskStatus | undefined; done?: boolean | undefined } | null | undefined)[]): TaskProgress {
+  let total = 0;
+  let done = 0;
+  for (const item of items) {
+    if (!item) continue;
+    total++;
+    if (typeof item.done === "boolean" ? item.done : item.status ? isFinished(item.status) : false) done++;
+  }
+  return { total, done, open: total - done, percent: total ? Math.round((done / total) * 100) : 0 };
+}
+
 export const TASK_SORTS = { priority: "Priority", due: "Due date", updated: "Last changed", created: "Newest", title: "Title" } as const;
 export type TaskSort = keyof typeof TASK_SORTS;
 export const TASK_GROUPS = { none: "Nothing", status: "Status", project: "Project", assignee: "Person", priority: "Priority" } as const;

@@ -1,4 +1,5 @@
 import { kindLabel, PRIORITIES } from "@platform/team/model";
+import { REPEAT_FREQUENCIES, formatRepeatRule } from "@platform/team/tasks";
 import type { Metadata } from "next";
 import { ActionForm } from "@/components/forms";
 import { MentionInput } from "@/components/mention-input";
@@ -25,10 +26,14 @@ export default async function NewTask({ searchParams }: { searchParams: Promise<
       )}
       <ActionForm action={createTask} className="fields">
         {source && <input type="hidden" name="from" value={`${kind}:${id}`} />}
+        {p.parent && <input type="hidden" name="parent" value={p.parent} />}
         <label>
           Title
-          <input name="title" required maxLength={200} defaultValue={(p.title ?? source?.title ?? "").slice(0, 200)} autoFocus autoComplete="off" />
+          <input name="title" required maxLength={200} defaultValue={(p.title ?? source?.title ?? "").slice(0, 200)} placeholder="e.g. Review budget tomorrow !1 #Finance every month" autoFocus autoComplete="off" />
         </label>
+        <p className="under hint">
+          Quick add works here too: <code>today</code>, <code>tomorrow</code>, <code>next fri</code>, <code>Jan 15</code>, <code>in 3 days</code>, <code>!1</code>–<code>!3</code>, <code>#Project</code>, <code>every weekday</code>.
+        </p>
         <MentionInput name="body" label="Description" showLabel rows={6} attach="shared" placeholder="Optional. Markdown works, and @ links things." />
         <div className="fields__row">
           <label>
@@ -61,6 +66,17 @@ export default async function NewTask({ searchParams }: { searchParams: Promise<
           <label>
             Due
             <input name="due" type="date" />
+          </label>
+          <label>
+            Repeat
+            <select name="repeat" defaultValue="">
+              <option value="">Never</option>
+              {REPEAT_FREQUENCIES.map((rule) => (
+                <option key={rule} value={rule}>
+                  {formatRepeatRule(rule)}
+                </option>
+              ))}
+            </select>
           </label>
         </div>
         <button className="button--primary">Create task</button>

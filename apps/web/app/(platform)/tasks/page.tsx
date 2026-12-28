@@ -1,5 +1,5 @@
 import { isFinished, PRIORITIES, type TaskStatus } from "@platform/team/model";
-import { cleanTaskView, groupTasks, isLate, sameTaskView, taskHref, taskViewFrom, type TaskView } from "@platform/team/tasks";
+import { cleanTaskView, formatRepeatRule, groupTasks, isLate, sameTaskView, taskHref, taskViewFrom, type TaskView } from "@platform/team/tasks";
 import type { TaskListItem } from "@platform/team/server";
 import type { Metadata } from "next";
 import Link from "@/components/link";
@@ -52,6 +52,8 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
           <span className={isFinished(t.status) ? "row__line is-done" : "row__line"}>{t.title}</span>
         </Link>
         {t.priority > 0 && view.group !== "priority" && <span className={t.priority === 3 ? "kind is-urgent" : "kind"}>{PRIORITIES[t.priority]}</span>}
+        {t.repeatRule && <span className="kind" title={formatRepeatRule(t.repeatRule)}>↻ {formatRepeatRule(t.repeatRule)}</span>}
+        {t.subtaskTotal > 0 && <span className="kind" title="Subtasks">☑ {t.subtaskDone}/{t.subtaskTotal}</span>}
         {t.projectName && !project && view.group !== "project" && <span className="kind hide-s">{t.projectName}</span>}
         {t.dueOn && <span className={late ? "row__due is-late" : "row__due"}>{late ? "Overdue " : ""}{dayLabel(t.dueOn)}</span>}
         {view.group !== "assignee" && <span className="row__who">{t.assigneeName ?? "Nobody"}</span>}
@@ -140,22 +142,27 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
         <div>
           <Filters view={view} saved={saved && { id: saved.id, name: saved.name, config: saved.config, canRemove: role === "admin" || (canEdit && saved.createdBy === session.user.id) }} people={people} canEdit={canEdit} />
           {canEdit && !board && (
-            <ActionForm action={addTask} reset className="quick" aria-label="Add a task">
-              <input name="title" required maxLength={200} placeholder="Add a task…" aria-label="Title" autoComplete="off" />
-              {project && <input type="hidden" name="project" value={project.id} />}
-              <select name="assignee" aria-label="Assign to" defaultValue={view.assignee === "me" ? session.user.id : ""}>
-                <PeopleOptions members={members} />
-              </select>
-              <input name="due" type="date" aria-label="Due" />
-              <button>Add</button>
-            </ActionForm>
+            <>
+              <ActionForm action={addTask} reset className="quick" aria-label="Add a task">
+                <input name="title" required maxLength={200} placeholder="Add a task… e.g. “Call Sam tomorrow !1 #Work every week”" aria-label="Title" autoComplete="off" />
+                {project && <input type="hidden" name="project" value={project.id} />}
+                <select name="assignee" aria-label="Assign to" defaultValue={view.assignee === "me" ? session.user.id : ""}>
+                  <PeopleOptions members={members} />
+                </select>
+                <input name="due" type="date" aria-label="Due" />
+                <button>Add</button>
+              </ActionForm>
+              <p className="under hint">
+                Quick add: <code>today</code> <code>tomorrow</code> <code>next mon</code> <code>Jan 15</code> <code>in 3 days</code> · <code>!1</code>–<code>!3</code> · <code>#Project</code> · <code>every week</code>
+              </p>
+            </>
           )}
           {board ? (
             <Board
               group={view.group}
               columns={groups.map(({ key, label }) => ({ key, label }))}
               canEdit={canEdit}
-              cards={groups.flatMap((g) => g.items.map((t) => ({ id: t.id, ref: t.ref, title: t.title, at: g.key, status: t.status, done: isFinished(t.status), priority: t.priority, dueOn: t.dueOn, late: isLate(t, today), assigneeName: t.assigneeName, projectName: t.projectName })))}
+              cards={groups.flatMap((g) => g.items.map((t) => ({ id: t.id, ref: t.ref, title: t.title, at: g.key, status: t.status, done: isFinished(t.status), priority: t.priority, dueOn: t.dueOn, late: isLate(t, today), assigneeName: t.assigneeName, projectName: t.projectName, repeatRule: t.repeatRule, subtaskTotal: t.subtaskTotal, subtaskDone: t.subtaskDone })))}
             />
           ) : tasks.length === 0 ? (
             <div className="empty">

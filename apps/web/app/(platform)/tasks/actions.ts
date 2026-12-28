@@ -1,9 +1,12 @@
 "use server";
 
-import { taskHref, type TaskGroup, type TaskView } from "@platform/team/tasks";
+import { parseQuickTask, taskHref, type TaskGroup, type TaskView } from "@platform/team/tasks";
+import type { Session } from "@platform/auth";
 import { redirect } from "next/navigation";
 import { attempt, maybe, text } from "@/lib/actions";
+import { dayOf } from "@/lib/dates";
 import { team } from "@/lib/platform";
+import { timeZone } from "@/lib/time";
 
 const fields = (data: FormData) => ({
   title: maybe(data, "title"),
@@ -12,8 +15,26 @@ const fields = (data: FormData) => ({
   priority: data.has("priority") ? Number(text(data, "priority")) : undefined,
   assigneeId: maybe(data, "assignee"),
   projectId: maybe(data, "project"),
+  parentId: maybe(data, "parent"),
   dueOn: maybe(data, "due"),
+  repeatRule: maybe(data, "repeat"),
 });
+
+/** Reads natural-language dates, priorities, projects and repeats from the title box. */
+async function parsed(data: FormData, s: Session) {
+  const base = fields(data);
+  const raw = text(data, "title");
+  const [projects, tz] = await Promise.all([team().tasks.projects(s), timeZone()]);
+  const quick = parseQuickTask(raw, { today: dayOf(new Date(), tz), projects: projects.map((p) => ({ id: p.id, name: p.name })) });
+  return {
+    ...base,
+    title: quick.title || raw,
+    dueOn: quick.dueOn ?? base.dueOn,
+    priority: quick.priority ?? base.priority,
+    projectId: quick.projectId ?? base.projectId,
+    repeatRule: quick.repeatRule ?? base.repeatRule,
+  };
+}
 
 /** `kind:id`, from a page that offers "make a task". */
 function source(value: string) {
@@ -22,16 +43,20 @@ function source(value: string) {
 }
 
 export async function addTask(data: FormData) {
-  return attempt((s) => team().tasks.create(s, { ...fields(data), title: text(data, "title") }));
+  return attempt(async (s) => team().tasks.create(s, await parsed(data, s)));
 }
 
 export async function createTask(data: FormData) {
   let id = "";
   const result = await attempt(async (s) => {
-    id = (await team().tasks.create(s, { ...fields(data), title: text(data, "title"), from: source(text(data, "from")) })).id;
+    id = (await team().tasks.create(s, { ...(await parsed(data, s)), from: source(text(data, "from")) })).id;
   });
   if (result.error) return result;
   redirect(`/tasks/${id}`);
+}
+
+export async function addSubtask(parentId: string, data: FormData) {
+  return attempt((s) => team().tasks.create(s, { title: text(data, "title"), parentId }));
 }
 
 export async function updateTask(id: string, data: FormData) {

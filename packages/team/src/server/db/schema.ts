@@ -58,7 +58,11 @@ export const tasks = pgTable(
     priority: integer("priority").notNull().default(0),
     assigneeId: text("assignee_id"),
     projectId: text("project_id").references(() => projects.id, { onDelete: "set null" }),
+    /** Another task this one is a checklist item of. */
+    parentTaskId: text("parent_task_id").references((): AnyPgColumn => tasks.id, { onDelete: "set null" }),
     dueOn: date("due_on", { mode: "string" }),
+    /** Canonical recurrence such as `weekly`, `weekdays` or `weekly:2`. */
+    repeatRule: text("repeat_rule"),
     createdBy: text("created_by").notNull(),
     createdAt: created(),
     updatedAt: at("updated_at").notNull().defaultNow(),
@@ -68,6 +72,7 @@ export const tasks = pgTable(
     uniqueIndex("team_tasks_number_key").on(t.workspaceId, t.number),
     index("team_tasks_list_idx").on(t.workspaceId, t.status, t.assigneeId),
     index("team_tasks_due_idx").on(t.workspaceId, t.dueOn),
+    index("team_tasks_parent_idx").on(t.workspaceId, t.parentTaskId),
     searchable("team_tasks_title_search", t.title),
     searchable("team_tasks_body_search", t.body),
     check("team_tasks_status", sql`${t.status} IN ('backlog', 'todo', 'doing', 'done', 'cancelled')`),
@@ -1099,6 +1104,8 @@ export const notifications = pgTable(
     createdAt: created(),
     readAt: at("read_at"),
     doneAt: at("done_at"),
+    /** Hidden from the open inbox until then. Null when it isn't snoozed. */
+    snoozedUntilAt: at("snoozed_until_at"),
     /** When to push it to its person's devices, if it's still unread then. Null when there's nothing to push. */
     pushAt: at("push_at"),
     /** Devices it still has to reach, when it has reached the others. Null means all of them. */
@@ -1107,6 +1114,7 @@ export const notifications = pgTable(
   (t) => [
     index("team_notifications_push_idx").on(t.pushAt).where(sql`${t.pushAt} IS NOT NULL`),
     index("team_notifications_list_idx").on(t.workspaceId, t.userId, t.doneAt, t.createdAt),
+    index("team_notifications_snoozed_idx").on(t.workspaceId, t.userId, t.snoozedUntilAt),
     // Repeats about the same thing update one row until it's dealt with.
     uniqueIndex("team_notifications_open_key").on(t.workspaceId, t.userId, t.type, t.kind, t.entityId).where(sql`${t.doneAt} IS NULL`),
   ],
