@@ -40,8 +40,48 @@ export function readEmbed(line: string): Embed | null {
   const m = EMBED.exec(line);
   return m && { label: m[2]!, id: m[3]!, query: m[4] ?? "" };
 }
-/** The same text with a plain link where a database is shown. */
-const unembed = (text: string): string => text.replace(new RegExp(EMBED, "gm"), "$1");
+/** An image from the files here, on a line of its own: `!@[Name](file:id)`. */
+const PICTURE = /^[ \t]*!(@\[([^\]\n]{1,200})\]\(file:([A-Za-z0-9_]{1,64})\))[ \t]*$/;
+export const pictureToken = (p: { label: string; id: string }): string => `!${mentionToken({ ...p, kind: "file" })}`;
+export function readPicture(line: string): { label: string; id: string } | null {
+  const m = PICTURE.exec(line);
+  return m && { label: m[2]!, id: m[3]! };
+}
+
+/** The kinds of callout, written as `> [!tip] A title` with the rest in the quote. */
+export const CALLOUTS = { note: "Note", tip: "Tip", important: "Important", warning: "Warning", caution: "Caution" } as const;
+export type Callout = keyof typeof CALLOUTS;
+const CALLOUT = /^>\s?\[!(note|tip|important|warning|caution)\][ \t]*(.*)$/i;
+/** Something to open and close: `+++ A title`, what's in it, then `+++`. */
+const TOGGLE = /^\+\+\+(?:[ \t]+(.*))?$/;
+
+const EDGE = /^[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
+/** Whether this is the line under a table's column names. */
+export const isTableEdge = (line: string): boolean => line.includes("|") && EDGE.test(line);
+/** The cells of a line of a table. A bar in a cell is written `\|`, and one in the name of a mention is part of it. */
+export function tableCells(line: string): string[] {
+  const cells = [""];
+  let at = 0;
+  const text = line.trim().replace(/^\|/, "");
+  for (const m of text.matchAll(/\\\||@\[[^\]\n]{1,200}\]\([a-z]{2,16}:\w{1,64}\)|\|/g)) {
+    cells[cells.length - 1] += text.slice(at, m.index) + (m[0] === "|" ? "" : m[0] === "\\|" ? "|" : m[0]);
+    if (m[0] === "|") cells.push("");
+    at = m.index + m[0].length;
+  }
+  cells[cells.length - 1] += text.slice(at);
+  if (cells.length > 1 && !cells.at(-1)!.trim()) cells.pop();
+  return cells.map((c) => c.trim());
+}
+export const tableLine = (cells: string[]): string => `| ${cells.map((c) => c.replace(/\s+/g, " ").trim().replace(/(@\[[^\]]*\]\([^)]*\))|\|/g, (_, token?: string) => token ?? "\\|")).join(" | ")} |`;
+/** A table to write in a note. The first row has the names of the columns. */
+export function tableText(rows: string[][]): string {
+  const width = Math.max(...rows.map((r) => r.length));
+  const full = rows.map((r) => tableLine(Array.from({ length: width }, (_, i) => r[i] ?? "")));
+  return [full[0]!, `|${" --- |".repeat(width)}`, ...full.slice(1)].join("\n");
+}
+
+/** The same text with a plain link where a database or an image is shown. */
+const unembed = (text: string): string => text.replace(new RegExp(EMBED, "gm"), "$1").replace(new RegExp(PICTURE, "gm"), "$1");
 
 /** Every distinct thing a text mentions, in order. */
 export function findMentions(text: string): Mention[] {
@@ -64,6 +104,10 @@ export function shorten(text: string, max: number): string {
 /** The text as one plain line, for previews and notifications. */
 export function plainText(text: string, max = 160): string {
   const flat = unembed(text)
+    .replace(/^>\s?\[!\w+\]|^\+\+\+(?=[ \t]|$)/gm, "")
+    .split("\n")
+    .flatMap((line) => (isTableEdge(line) ? [] : [/^\s*\|/.test(line) ? tableCells(line).filter(Boolean).join(", ") : line]))
+    .join("\n")
     .replace(new RegExp(MENTION, "g"), (_, label: string, kind: string) => (kind === "user" ? `@${label}` : label))
     .replace(/^\s*(?:#{1,4}|>|[-*]|\d+\.)\s+(?:\[[ xX]\]\s+)?/gm, "")
     .replace(/[*`]+/g, "")
@@ -94,6 +138,10 @@ export type Block =
   | { type: "code"; text: string }
   | { type: "rule" }
   | ({ type: "embed" } & Embed)
+  | { type: "picture"; label: string; id: string }
+  | { type: "callout"; kind: Callout; title: Inline[]; blocks: Block[] }
+  | { type: "toggle"; title: Inline[]; blocks: Block[] }
+  | { type: "table"; align: ("left" | "center" | "right" | null)[]; head: Inline[][]; rows: Inline[][][] }
   | { type: "list"; ordered: boolean; items: { checked: boolean | null; depth: number; children: Inline[] }[] };
 
 const RULES: { re: RegExp; make: (m: RegExpExecArray) => Inline }[] = [
@@ -126,7 +174,10 @@ export function parseInline(text: string): Inline[] {
   return out;
 }
 
-export function parse(source: string): Block[] {
+/** How deep callouts and toggles go inside each other. Past that they're text. */
+const DEEPEST = 5;
+
+export function parse(source: string, depth = 0): Block[] {
   const lines = source.replace(/\r\n?/g, "\n").split("\n");
   const blocks: Block[] = [];
   let para: string[] = [];
@@ -158,6 +209,49 @@ export function parse(source: string): Block[] {
     if (embed) {
       flush();
       blocks.push({ type: "embed", ...embed });
+      continue;
+    }
+    const picture = readPicture(line);
+    if (picture) {
+      flush();
+      blocks.push({ type: "picture", ...picture });
+      continue;
+    }
+    if (line.includes("|") && isTableEdge(lines[i + 1] ?? "") && tableCells(line).length === tableCells(lines[i + 1]!).length) {
+      flush();
+      const head = tableCells(line);
+      const align = tableCells(lines[++i]!).map((c) => (/^:.*:$/.test(c) ? "center" : c.endsWith(":") ? "right" : c.startsWith(":") ? "left" : null));
+      const rows: Inline[][][] = [];
+      // Rows have as many cells as there are columns, whatever was written.
+      while (lines[i + 1]?.includes("|")) {
+        const cells = tableCells(lines[++i]!);
+        rows.push(head.map((_, c) => parseInline(cells[c] ?? "")));
+      }
+      blocks.push({ type: "table", align, head: head.map(parseInline), rows });
+      continue;
+    }
+    const callout = depth < DEEPEST ? CALLOUT.exec(line) : null;
+    if (callout) {
+      flush();
+      const text: string[] = [];
+      while (i + 1 < lines.length && /^>/.test(lines[i + 1]!)) text.push(lines[++i]!.replace(/^>\s?/, ""));
+      blocks.push({ type: "callout", kind: callout[1]!.toLowerCase() as Callout, title: parseInline(callout[2]!.trim()), blocks: parse(text.join("\n"), depth + 1) });
+      continue;
+    }
+    const toggle = depth < DEEPEST ? TOGGLE.exec(line)?.[1]?.trim() : undefined;
+    if (toggle) {
+      flush();
+      const text: string[] = [];
+      // One that's never closed has everything after it.
+      for (let open = 1, code = false; i + 1 < lines.length; ) {
+        const next = lines[++i]!;
+        if (/^```/.test(next)) code = !code;
+        const mark = code ? null : TOGGLE.exec(next);
+        if (mark) open += mark[1]?.trim() ? 1 : -1;
+        if (!open) break;
+        text.push(next);
+      }
+      blocks.push({ type: "toggle", title: parseInline(toggle), blocks: parse(text.join("\n"), depth + 1) });
       continue;
     }
     const quote = /^>\s?(.*)$/.exec(line);

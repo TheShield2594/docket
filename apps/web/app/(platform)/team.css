@@ -167,6 +167,23 @@ a.row__main:focus-visible::after { outline: 2px solid var(--text); outline-offse
 .rich blockquote { margin-left: 0; padding-left: 14px; border-left: 2px solid var(--line); color: var(--muted); }
 .rich hr { border: 0; border-top: 1px solid var(--hair); }
 .rich pre { padding: 12px; background: var(--surface); overflow-x: auto; }
+.rich__table { overflow-x: auto; }
+.rich__table table { border-collapse: collapse; }
+.rich__table :is(th, td) { padding: 6px 12px; border: 1px solid var(--hair); text-align: left; vertical-align: top; }
+.rich__table th { font-weight: 600; background: var(--surface); }
+.callout { padding: 12px 16px; border: 1px solid var(--line); background: var(--surface); }
+.callout > * { margin: 0 0 8px; }
+.callout > :last-child { margin-bottom: 0; }
+.callout__title { font-weight: 600; }
+.callout--warning .callout__title { color: var(--accent); }
+.callout--caution .callout__title { color: var(--bad); }
+.toggle > summary { cursor: pointer; padding: 4px 0; }
+.toggle > :not(summary) { margin: 0 0 12px 18px; }
+.picture img, .editor__picture img { display: block; max-width: 100%; max-height: 70vh; }
+.editor__picture { padding: 4px 0 8px; }
+.cm-editor .cm-line.cm-table { font-family: var(--mono); font-size: 14px; }
+.cm-editor .cm-line.cm-quote { padding-left: 12px; border-left: 2px solid var(--line); }
+.cm-editor .cm-line.cm-toggle { font-weight: 600; }
 .rich code { font-family: var(--mono); font-size: 0.9em; }
 .rich :not(pre) > code { background: var(--raise); padding: 1px 4px; }
 .todo { list-style: none; position: relative; }

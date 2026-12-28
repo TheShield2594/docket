@@ -1,6 +1,6 @@
 "use client";
 
-import { autocompletion, type CompletionContext, type CompletionResult } from "@codemirror/autocomplete";
+import { autocompletion, completionStatus, type CompletionContext, type CompletionResult } from "@codemirror/autocomplete";
 import { defaultKeymap, indentWithTab } from "@codemirror/commands";
 import { markdown, markdownKeymap } from "@codemirror/lang-markdown";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
@@ -8,7 +8,7 @@ import { EditorState, Prec, StateEffect, StateField, type Text } from "@codemirr
 import { Decoration, EditorView, keymap, MatchDecorator, placeholder, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 import { kindLabel, TASK_STATUS_LABEL, type EntityRef } from "@platform/team/model";
-import { embedToken, findMentions, mentionToken, readEmbed, shorten, type Embed } from "@platform/team/text";
+import { embedToken, findMentions, isTableEdge, mentionToken, pictureToken, readEmbed, readPicture, shorten, tableCells, tableLine, tableText, type Embed } from "@platform/team/text";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { yCollab, yUndoManagerKeymap } from "y-codemirror.next";
@@ -26,6 +26,8 @@ import { Rich } from "@/components/rich";
 import { moveTask } from "../../tasks/actions";
 import { taskFromLine } from "../actions";
 import { chooseDatabases, PickDatabase } from "./pick-database";
+
+const OVER = "Attached. The workspace is now over its storage allowance.";
 
 class Chip extends WidgetType {
   constructor(
@@ -76,7 +78,7 @@ class Chip extends WidgetType {
 const matcher = new MatchDecorator({
   // A database shown in place is one chip, with the filters written after it. The rows themselves are drawn below the line.
   // With the box before it, if it's a checklist line that is a task: the task's own status takes the box's place.
-  regexp: /(?:[-*] \[[ xX]\] (?=@\[[^\]\n]{1,200}\]\(task:)|(?<!\S)!(?=@\[[^\]\n]{1,200}\]\(database:))?@\[([^\]\n]{1,200})\]\(([a-z]{2,16}):([A-Za-z0-9_]{1,64})\)(?:(?<=\(database:\w{1,64}\))\{[^{}\n]*\})?/g,
+  regexp: /(?:[-*] \[[ xX]\] (?=@\[[^\]\n]{1,200}\]\(task:)|(?<!\S)!(?=@\[[^\]\n]{1,200}\]\((?:database|file):))?@\[([^\]\n]{1,200})\]\(([a-z]{2,16}):([A-Za-z0-9_]{1,64})\)(?:(?<=\(database:\w{1,64}\))\{[^{}\n]*\})?/g,
   decoration: (m, view) => Decoration.replace({ widget: new Chip(m[1]!, m[2]!, m[3]!, m[0].startsWith("@") ? undefined : (currentRefs().get(`task:${m[3]!}`) ?? undefined), !view.state.readOnly) }),
 });
 /** Says that what's known about the things mentioned has changed. */
@@ -132,6 +134,90 @@ const pullStates = ViewPlugin.fromClass(
   { decorations: (p) => p.set },
 );
 
+/** An image under the line it's written on. */
+class Shot extends WidgetType {
+  constructor(
+    readonly id: string,
+    readonly label: string,
+  ) {
+    super();
+  }
+  override eq(o: Shot) {
+    return o.id === this.id && o.label === this.label;
+  }
+  toDOM(view: EditorView) {
+    const el = document.createElement("div");
+    el.className = "editor__picture";
+    const img = document.createElement("img");
+    img.alt = this.label;
+    // The editor has to know how high it became for clicks to land right.
+    img.onload = () => view.requestMeasure();
+    img.onerror = () => {
+      el.remove();
+      view.requestMeasure();
+    };
+    img.src = `/api/files/${this.id}?view`;
+    el.append(img);
+    return el;
+  }
+}
+
+/** Tells tables, callouts and toggles apart from the rest while writing. */
+const shapes = ViewPlugin.fromClass(
+  class {
+    set: DecorationSet;
+    constructor(view: EditorView) {
+      this.set = this.find(view);
+    }
+    update(u: ViewUpdate) {
+      if (u.docChanged || u.viewportChanged) this.set = this.find(u.view);
+    }
+    find(view: EditorView): DecorationSet {
+      const found = [];
+      for (const { from, to } of view.visibleRanges)
+        for (let line = view.state.doc.lineAt(from); ; line = view.state.doc.line(line.number + 1)) {
+          const kind = /^\s*\|/.test(line.text) ? "table" : /^>/.test(line.text) ? "quote" : /^\+\+\+(?:\s|$)/.test(line.text) ? "toggle" : null;
+          if (kind) found.push(Decoration.line({ class: `cm-${kind}` }).range(line.from));
+          if (line.to >= to || line.number === view.state.doc.lines) break;
+        }
+      return Decoration.set(found, true);
+    }
+  },
+  { decorations: (p) => p.set },
+);
+
+/** Goes to the next cell of a table, or the one before. After the last there's a new row. */
+const inTable =
+  (by: 1 | -1) =>
+  (v: EditorView): boolean => {
+    const { doc, selection, readOnly } = v.state;
+    const line = doc.lineAt(selection.main.head);
+    if (readOnly || !/^\s*\|/.test(line.text)) return false;
+    // Where each cell of a line starts and ends, without the space around it.
+    const cells = (n: number) => {
+      const l = doc.line(n);
+      const bars = [...l.text.matchAll(/\\\||@\[[^\]\n]*\]\([^)\n]*\)|\|/g)].filter((m) => m[0] === "|").map((m) => m.index);
+      return isTableEdge(l.text) ? [] : bars.slice(0, -1).map((b, i) => {
+        const text = l.text.slice(b + 1, bars[i + 1]);
+        const start = l.from + b + 1 + (text.trim() ? text.length - text.trimStart().length : Math.min(1, text.length));
+        return { from: start, to: start + text.trim().length };
+      });
+    };
+    let first = line.number;
+    let last = line.number;
+    while (first > 1 && /^\s*\|/.test(doc.line(first - 1).text)) first--;
+    while (last < doc.lines && /^\s*\|/.test(doc.line(last + 1).text)) last++;
+    const all = Array.from({ length: last - first + 1 }, (_, i) => cells(first + i)).flat();
+    const head = selection.main.head;
+    const next = by === 1 ? all.find((c) => c.from > head) : all.filter((c) => c.to < head).at(-1);
+    if (next) v.dispatch({ selection: { anchor: next.from, head: next.to }, scrollIntoView: true });
+    else if (by === 1) {
+      const end = doc.line(last).to;
+      v.dispatch({ changes: { from: end, insert: `\n${tableLine(tableCells(doc.line(first).text).map(() => ""))}` }, selection: { anchor: end + 3 }, scrollIntoView: true });
+    }
+    return true;
+  };
+
 /** Somewhere React can draw a database, inside the editor. */
 interface Place {
   el: HTMLElement;
@@ -170,6 +256,8 @@ function databases(onPlaces: (change: (was: Place[]) => Place[]) => void) {
     for (let n = 1; n <= doc.lines; n++) {
       const line = doc.line(n);
       const embed = line.text.includes("](database:") ? readEmbed(line.text) : null;
+      const picture = line.text.includes("](file:") ? readPicture(line.text) : null;
+      if (picture) found.push(Decoration.widget({ widget: new Shot(picture.id, picture.label), block: true, side: 1 }).range(line.to));
       if (embed) found.push(Decoration.widget({ widget: new Shown(embed), block: true, side: 1 }).range(line.to));
     }
     return Decoration.set(found);
@@ -179,17 +267,43 @@ function databases(onPlaces: (change: (was: Place[]) => Place[]) => void) {
 }
 
 /** Puts a database on a line of its own where the cursor is. */
-function insertEmbed(v: EditorView, embed: Embed) {
+const insertEmbed = (v: EditorView, embed: Embed) => insertLines(v, embedToken(embed));
+/** Puts something on lines of its own where the cursor is. With `select`, that part of it is selected after. */
+function insertLines(v: EditorView, text: string, select?: string) {
   const { main } = v.state.selection;
   const line = v.state.doc.lineAt(main.from);
   const before = v.state.sliceDoc(line.from, main.from).trim() ? "\n" : "";
-  const insert = `${before}${embedToken(embed)}\n`;
-  v.dispatch({ changes: { from: main.from, to: main.to, insert }, selection: { anchor: main.from + insert.length } });
+  const insert = `${before}${text}\n`;
+  const at = select ? insert.indexOf(select) : -1;
+  v.dispatch({ changes: { from: main.from, to: main.to, insert }, selection: at < 0 ? { anchor: main.from + insert.length } : { anchor: main.from + at, head: main.from + at + select!.length } });
   v.focus();
 }
 /** Pasting the address of a database's page shows it, with whatever filters the address has. */
 const pasting = EditorView.domEventHandlers({
+  drop(e, v) {
+    const all = [...(e.dataTransfer?.files ?? [])];
+    if (!all.length || v.state.readOnly) return false;
+    e.preventDefault();
+    const at = v.posAtCoords({ x: e.clientX, y: e.clientY });
+    if (at !== null) v.dispatch({ selection: { anchor: at } });
+    v.dom.dispatchEvent(new CustomEvent("add-files", { detail: all }));
+    return true;
+  },
   paste(e, v) {
+    const all = [...(e.clipboardData?.files ?? [])];
+    const plain = e.clipboardData?.getData("text/plain") ?? "";
+    // A spreadsheet puts a picture of the cells beside their text.
+    if (all.length && !plain && !v.state.readOnly) {
+      e.preventDefault();
+      v.dom.dispatchEvent(new CustomEvent("add-files", { detail: all }));
+      return true;
+    }
+    const grid = plain.replace(/\r\n?/g, "\n").replace(/\n$/, "").split("\n").map((l) => l.split("\t"));
+    if (!v.state.readOnly && grid.length > 1 && grid[0]!.length > 1 && grid.every((r) => r.length === grid[0]!.length) && !v.state.doc.lineAt(v.state.selection.main.from).text.trim()) {
+      e.preventDefault();
+      insertLines(v, tableText(grid));
+      return true;
+    }
     const found = v.state.readOnly ? null : embedFrom(e.clipboardData?.getData("text/plain") ?? "", location.origin);
     const line = v.state.doc.lineAt(v.state.selection.main.from);
     // In the middle of a sentence it's a link.
@@ -215,7 +329,20 @@ function commands(c: CompletionContext): CompletionResult | null {
   const m = c.matchBefore(/^\s*(?:[-*]\s+(?:\[[ xX]\]\s+)?)?\/[a-z]*$/);
   if (!m) return null;
   const database = { label: "/database", detail: "show its rows here", apply: (v: EditorView, _: unknown, from: number, to: number) => (v.dispatch({ changes: { from, to } }), v.dom.dispatchEvent(new Event("pick-database"))) };
-  return { from: m.to - (m.text.length - m.text.indexOf("/")), options: [{ label: "/task", detail: "write the task, then press Enter", apply: "/task " }, database] };
+  const put = (label: string, detail: string, text: string, select?: string) => ({ label, detail, apply: (v: EditorView, _: unknown, from: number, to: number) => (v.dispatch({ changes: { from, to } }), insertLines(v, text, select)) });
+  const image = { label: "/image", detail: "from your computer", apply: (v: EditorView, _: unknown, from: number, to: number) => (v.dispatch({ changes: { from, to } }), v.dom.dispatchEvent(new Event("pick-image"))) };
+  return {
+    from: m.to - (m.text.length - m.text.indexOf("/")),
+    options: [
+      { label: "/task", detail: "write the task, then press Enter", apply: "/task " },
+      database,
+      image,
+      put("/table", "Tab goes from cell to cell", tableText([["Column 1", "Column 2"], ["", ""]]), "Column 1"),
+      put("/toggle", "a title that opens to show more", "+++ Title\nWhat's inside\n+++", "Title"),
+      put("/callout", "stands out: note, tip, important, warning or caution", "> [!note] Title\n> What to say", "Title"),
+      put("/divider", "a line across", "---"),
+    ],
+  };
 }
 
 const look = syntaxHighlighting(
@@ -241,6 +368,8 @@ export function NoteEditor({ app = "notes", id, start, user, canEdit, isPrivate 
   const [text, setText] = useState("");
   const [error, setError] = useState<string>();
   const [places, setPlaces] = useState<Place[]>([]);
+  /** The file being added. */
+  const [sending, setSending] = useState("");
   const [picking, setPicking] = useState(false);
   const keys = useMemo(() => [...findMentions(text).flatMap((m) => (m.kind === "task" ? [`task:${m.id}`] : [])), ...findPulls(text).map((id) => `pull:${id}`)], [text]);
   const refs = useRefs(keys);
@@ -260,11 +389,12 @@ export function NoteEditor({ app = "notes", id, start, user, canEdit, isPrivate 
       state: EditorState.create({
         doc: body.toString(),
         extensions: [
-          Prec.high(keymap.of([{ key: "Enter", run: (v) => enter.current(v) }])),
+          Prec.high(keymap.of([{ key: "Enter", run: (v) => enter.current(v) }, { key: "Tab", run: (v) => completionStatus(v.state) !== "active" && inTable(1)(v), shift: inTable(-1) }])),
           keymap.of([...yUndoManagerKeymap, ...markdownKeymap, ...defaultKeymap, indentWithTab]),
           markdown(),
           look,
           chips,
+          shapes,
           pullStates,
           databases(setPlaces),
           pasting,
@@ -273,7 +403,7 @@ export function NoteEditor({ app = "notes", id, start, user, canEdit, isPrivate 
           EditorView.contentAttributes.of({ "aria-label": app === "rows" ? "Page" : "Note", spellcheck: "true" }),
           EditorState.readOnly.of(!canEdit),
           EditorView.editable.of(canEdit),
-          placeholder("Write. Markdown works, @ links people, tasks, mail and more, /task makes a task and /database shows one."),
+          placeholder("Write. Markdown works, @ links people, tasks, mail and more, and / adds a task, a table, an image and more."),
           yCollab(body, sync.awareness, { undoManager: undo }),
         ],
       }),
@@ -292,6 +422,10 @@ export function NoteEditor({ app = "notes", id, start, user, canEdit, isPrivate 
     window.addEventListener("beforeunload", onLeave);
     const onPick = () => setPicking(true);
     view.current.dom.addEventListener("pick-database", onPick);
+    const onImage = () => image.current?.click();
+    view.current.dom.addEventListener("pick-image", onImage);
+    const onFiles = (e: Event) => void add.current((e as CustomEvent<File[]>).detail);
+    view.current.dom.addEventListener("add-files", onFiles);
     sync.start();
     return () => {
       window.removeEventListener("beforeunload", onLeave);
@@ -337,12 +471,27 @@ export function NoteEditor({ app = "notes", id, start, user, canEdit, isPrivate 
   async function attachFile(f: File) {
     const file = await sendFile(uploadUrl(f.name, app === "rows" ? { home: "shared" } : { note: id }), f);
     const v = view.current!;
+    if (["image/png", "image/jpeg", "image/gif", "image/webp"].includes(f.type)) {
+      insertLines(v, pictureToken({ label: file.name, id: file.id }));
+      return file.overLimit ? OVER : undefined;
+    }
     const at = v.state.selection.main.head;
     const insert = `${mentionToken({ label: file.name, kind: "file", id: file.id })} `;
     v.dispatch({ changes: { from: at, insert }, selection: { anchor: at + insert.length } });
     v.focus();
-    return file.overLimit ? "Attached. The workspace is now over its storage allowance." : undefined;
+    return file.overLimit ? OVER : undefined;
   }
+  /** Images and other files that were dropped, pasted or chosen, one after another. */
+  const add = useRef<(all: File[]) => Promise<void>>(async () => {});
+  add.current = async (all) => {
+    setError(undefined);
+    for (const f of all) {
+      setSending(f.name || "the image");
+      await attachFile(f).catch((e: unknown) => setError(e instanceof Error ? e.message : "That couldn't be added. Try again."));
+    }
+    setSending("");
+  };
+  const image = useRef<HTMLInputElement>(null);
 
   /** Puts what's selected in the comment box, to say something about it. */
   function quote() {
@@ -393,6 +542,11 @@ export function NoteEditor({ app = "notes", id, start, user, canEdit, isPrivate 
             </span>
           ))}
         </span>
+        {sending && (
+          <span className="note" role="status">
+            Adding {sending}…
+          </span>
+        )}
         <span className={state.s === "saved" || state.s === "saving" ? "note" : "is-late"} role="status">
           {canEdit || state.s === "refused" ? `${STATE[state.s]}${state.message ? `: ${state.message}` : ""}` : app === "rows" ? "You can read this" : "You can read this note"}
         </span>
@@ -411,6 +565,18 @@ export function NoteEditor({ app = "notes", id, start, user, canEdit, isPrivate 
           }}
         />
       )}
+      <input
+        ref={image}
+        type="file"
+        hidden
+        multiple
+        accept="image/png,image/jpeg,image/gif,image/webp"
+        onChange={(e) => {
+          const all = [...(e.target.files ?? [])];
+          e.target.value = "";
+          void add.current(all);
+        }}
+      />
       <div ref={host} hidden={reading} className="editor__write" />
       {!reading && places.map((p, i) => createPortal(<DatabaseEmbed {...p.embed} />, p.el, String(i)))}
       {reading && (text.trim() ? <Rich text={text} base={1} refs={refs} embed={(e) => <DatabaseEmbed {...e} />} /> : <p className="note">{app === "rows" ? "Nothing is written here." : "This note is empty."}</p>)}

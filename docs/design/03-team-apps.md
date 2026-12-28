@@ -79,6 +79,11 @@ stopping sharing ends that at once. Each page says who can see it.
   are read as whoever is looking and again whenever something changes, up to 100 of them. A link
   to something they may not see says so without naming it, and so does a database that's gone.
   Rows are changed in the database itself.
+- **Images, tables, toggles and callouts** are written as text too, so versions, search and offline editing treat them
+  like the rest. An image is `!@[Name](file:id)` on its own line, from choosing, pasting or dropping one, and shows
+  only to people who may see that file. A table is written as in Markdown, with Tab going from cell to cell; pasting
+  cells from a spreadsheet makes one. A toggle starts with `+++ Title` and ends with `+++`. A callout is a quote that
+  starts with `[!note]`, `[!tip]`, `[!important]`, `[!warning]` or `[!caution]`. They work wherever formatted text does.
 
 ## Getting around
 
