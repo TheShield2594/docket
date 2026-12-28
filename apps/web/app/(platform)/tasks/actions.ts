@@ -29,10 +29,11 @@ async function parsed(data: FormData, s: Session) {
   return {
     ...base,
     title: quick.title || raw,
-    dueOn: quick.dueOn ?? base.dueOn,
-    priority: quick.priority ?? base.priority,
-    projectId: quick.projectId ?? base.projectId,
-    repeatRule: quick.repeatRule ?? base.repeatRule,
+    // An explicit form choice wins; title tokens only fill untouched defaults.
+    dueOn: base.dueOn || quick.dueOn,
+    priority: base.priority ? base.priority : quick.priority,
+    projectId: base.projectId || quick.projectId,
+    repeatRule: base.repeatRule || quick.repeatRule,
   };
 }
 
@@ -60,15 +61,15 @@ export async function addSubtask(parentId: string, data: FormData) {
 }
 
 export async function updateTask(id: string, data: FormData) {
-  return attempt((s) => team().tasks.update(s, id, fields(data)));
+  return attempt(async (s) => team().tasks.update(s, id, fields(data), { today: dayOf(new Date(), await timeZone()) }));
 }
 export async function moveTask(id: string, status: string) {
-  return attempt((s) => team().tasks.update(s, id, { status }));
+  return attempt(async (s) => team().tasks.update(s, id, { status }, { today: dayOf(new Date(), await timeZone()) }));
 }
 /** Moves a card on a board to another column, whatever the columns go by. */
 export async function moveToGroup(id: string, group: TaskGroup, to: string) {
   const patch = group === "project" ? { projectId: to || null } : group === "assignee" ? { assigneeId: to || null } : group === "priority" ? { priority: Number(to) } : { status: to };
-  return attempt((s) => team().tasks.update(s, id, patch));
+  return attempt(async (s) => team().tasks.update(s, id, patch, { today: dayOf(new Date(), await timeZone()) }));
 }
 /** Makes a task from something in one go. `openly` once the person has been told everyone will see it. */
 export async function makeTaskFrom(from: string, openly: boolean) {

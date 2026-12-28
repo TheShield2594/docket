@@ -108,10 +108,12 @@ export function formatRepeatRule(value: string | RepeatRule | null | undefined):
 function occurrence(due: { y: number; m: number; d: number }, rule: RepeatRule, n: number): string | null {
   if (rule.frequency === "daily") {
     const at = new Date(Date.UTC(due.y, due.m - 1, due.d + n * rule.interval));
+    if (Number.isNaN(at.getTime()) || at.getUTCFullYear() < 1 || at.getUTCFullYear() > 9999) return null;
     return format(at.getUTCFullYear(), at.getUTCMonth() + 1, at.getUTCDate());
   }
   if (rule.frequency === "weekly") {
     const at = new Date(Date.UTC(due.y, due.m - 1, due.d + n * 7 * rule.interval));
+    if (Number.isNaN(at.getTime()) || at.getUTCFullYear() < 1 || at.getUTCFullYear() > 9999) return null;
     return format(at.getUTCFullYear(), at.getUTCMonth() + 1, at.getUTCDate());
   }
   if (rule.frequency === "monthly") {
@@ -136,26 +138,46 @@ function nextWeekdayAfter(value: string): string {
   return next;
 }
 
+const dayNumber = (value: string): number => {
+  const { y, m, d } = parseDateParts(value);
+  return Math.floor(Date.UTC(y, m - 1, d) / 86_400_000);
+};
+
 /**
  * The next due date after `dueOn` for `rule`, never landing on or before
  * `today`: a daily task finished a week late goes due tomorrow, not in the
  * past. When `dueOn` is missing the schedule starts from `today`.
+ *
+ * `anchorOn` keeps the original date of a series when `dueOn` is a clamped
+ * occurrence, such as January 31 becoming February 28 for a monthly task.
  */
-export function nextDueOn(dueOn: string | null | undefined, rule: string | RepeatRule | null | undefined, today: string): string | null {
+export function nextDueOn(dueOn: string | null | undefined, rule: string | RepeatRule | null | undefined, today: string, anchorOn?: string | null): string | null {
   const parsed = typeof rule === "string" || rule === null || rule === undefined ? parseRepeatRule(rule) : parseRepeatRule(rule.frequency === "weekdays" ? "weekdays" : `${rule.frequency}:${rule.interval}`);
   const start = validDate(today);
   if (!parsed || !start) return null;
-  const anchor = validDate(dueOn) ?? start;
-  const due = parseDateParts(anchor);
-  if (parsed.frequency === "weekdays") {
-    let next = nextWeekdayAfter(anchor);
-    for (let i = 0; i < 1000 && next <= start; i++) next = nextWeekdayAfter(next);
-    return next;
+  const due = validDate(dueOn);
+  const anchor = validDate(anchorOn) ?? due ?? start;
+  const cutoff = due && due > start ? due : start;
+
+  if (parsed.frequency === "weekdays") return nextWeekdayAfter(anchor > cutoff ? anchor : cutoff);
+
+  if (parsed.frequency === "daily" || parsed.frequency === "weekly") {
+    const step = parsed.frequency === "daily" ? parsed.interval : 7 * parsed.interval;
+    const elapsed = dayNumber(cutoff) - dayNumber(anchor);
+    const n = elapsed < 0 ? 1 : Math.floor(elapsed / step) + 1;
+    const next = occurrence(parseDateParts(anchor), parsed, n);
+    return next && next > cutoff ? next : null;
   }
-  for (let n = 1; n <= 10_000; n++) {
-    const next = occurrence(due, parsed, n);
-    if (!next) return null;
-    if (next > start) return next;
+
+  const anchorParts = parseDateParts(anchor);
+  const cutoffParts = parseDateParts(cutoff);
+  const months = (cutoffParts.y - anchorParts.y) * 12 + (cutoffParts.m - anchorParts.m);
+  const steps = parsed.frequency === "monthly" ? months : cutoffParts.y - anchorParts.y;
+  let n = Math.max(1, Math.floor(steps / parsed.interval));
+  let next = occurrence(anchorParts, parsed, n);
+  while (next && next <= cutoff) {
+    n++;
+    next = occurrence(anchorParts, parsed, n);
   }
-  return null;
+  return next;
 }

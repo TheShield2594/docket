@@ -185,92 +185,109 @@ function createDocuments(core: Core, comments: Comments, kind: "note" | "canvas"
 
   /** Things pointing at this document that this person may see, with context around the mention. */
   async function backlinksFor(s: Session, id: string): Promise<NoteBacklink[]> {
-    const rows = await db
-      .select({ fromKind: links.fromKind, fromId: links.fromId })
-      .from(links)
-      .where(and(eq(links.workspaceId, s.workspaceId), eq(links.toKind, kind), eq(links.toId, id)))
-      .orderBy(desc(links.createdAt))
-      .limit(200);
-    const unique: { key: string; kind: string; id: string }[] = [];
-    const seen = new Set<string>();
-    for (const r of rows) {
-      if (r.fromKind === kind && r.fromId === id) continue;
-      const key = `${r.fromKind}:${r.fromId}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      unique.push({ key, kind: r.fromKind, id: r.fromId });
-    }
-    if (!unique.length) return [];
-
-    const texts = new Map<string, string>();
-    const commentParents = new Map<string, Pointer>();
-    const commentIds = unique.filter((u) => u.kind === "comment").map((u) => u.id);
-    if (commentIds.length) {
-      const found = await db
-        .select({ id: commentsTable.id, body: commentsTable.body, kind: commentsTable.kind, entityId: commentsTable.entityId })
-        .from(commentsTable)
-        .where(and(eq(commentsTable.workspaceId, s.workspaceId), inArray(commentsTable.id, commentIds)));
-      for (const c of found) {
-        texts.set(`comment:${c.id}`, c.body);
-        commentParents.set(`comment:${c.id}`, { kind: c.kind, id: c.entityId });
-      }
-    }
-
-    const idsOf = (fromKind: string) => unique.filter((u) => u.kind === fromKind).map((u) => u.id);
-    const load = async <T extends { id: string }>(fromKind: string, run: (ids: string[]) => Promise<T[]>, textOf: (row: T) => string) => {
-      const ids = idsOf(fromKind);
-      if (!ids.length) return;
-      for (const row of await run(ids)) texts.set(`${fromKind}:${row.id}`, textOf(row));
-    };
-    await Promise.all([
-      load("note", (ids) => db.select({ id: notes.id, title: notes.title, text: notes.text }).from(notes).where(and(eq(notes.workspaceId, s.workspaceId), eq(notes.type, "note"), inArray(notes.id, ids))), (r) => `${r.title}\n${r.text}`),
-      load("canvas", (ids) => db.select({ id: notes.id, title: notes.title, text: notes.text }).from(notes).where(and(eq(notes.workspaceId, s.workspaceId), eq(notes.type, "canvas"), inArray(notes.id, ids))), (r) => `${r.title}\n${r.text}`),
-      load("task", (ids) => db.select({ id: tasks.id, title: tasks.title, body: tasks.body }).from(tasks).where(and(eq(tasks.workspaceId, s.workspaceId), inArray(tasks.id, ids))), (r) => `${r.title}\n${r.body}`),
-      load("message", (ids) => db.select({ id: messages.id, body: messages.body }).from(messages).where(and(eq(messages.workspaceId, s.workspaceId), inArray(messages.id, ids))), (r) => r.body),
-      load("contact", (ids) => db.select({ id: contacts.id, about: contacts.about }).from(contacts).where(and(eq(contacts.workspaceId, s.workspaceId), inArray(contacts.id, ids))), (r) => r.about),
-      load("company", (ids) => db.select({ id: companies.id, about: companies.about }).from(companies).where(and(eq(companies.workspaceId, s.workspaceId), inArray(companies.id, ids))), (r) => r.about),
-      load("event", (ids) => db.select({ id: events.id, body: events.body }).from(events).where(and(eq(events.workspaceId, s.workspaceId), inArray(events.id, ids))), (r) => r.body),
-      load("thread", (ids) => db.select({ id: mailThreads.id, subject: mailThreads.subject }).from(mailThreads).where(and(eq(mailThreads.workspaceId, s.workspaceId), inArray(mailThreads.id, ids))), (r) => r.subject),
-      load("file", (ids) => db.select({ id: files.id, name: files.name }).from(files).where(and(eq(files.workspaceId, s.workspaceId), inArray(files.id, ids))), (r) => r.name),
-      load("database", (ids) => db.select({ id: databases.id, name: databases.name }).from(databases).where(and(eq(databases.workspaceId, s.workspaceId), inArray(databases.id, ids))), (r) => r.name),
-      load(
-        "row",
-        (ids) =>
-          db
-            .select({ id: tableRows.id, name: tableRows.name, search: tableRows.search })
-            .from(tableRows)
-            .innerJoin(databases, eq(databases.id, tableRows.databaseId))
-            .where(and(eq(databases.workspaceId, s.workspaceId), inArray(tableRows.id, ids))),
-        (r) => `${r.name}\n${r.search}`,
-      ),
-    ]);
-
-    const pointers: Pointer[] = [];
-    const lookupOf = new Map<string, string>();
-    for (const u of unique) {
-      const pointer = u.kind === "comment" ? commentParents.get(u.key) : { kind: u.kind, id: u.id };
-      if (!pointer) continue;
-      lookupOf.set(u.key, `${pointer.kind}:${pointer.id}`);
-      pointers.push(pointer);
-    }
-    if (!pointers.length) return [];
-    const resolved = await core.resolve(s, pointers);
+    const LIMIT = 200;
+    const BATCH = 200;
+    const BATCHES = 20;
     const out: NoteBacklink[] = [];
     const byHref = new Map<string, number>();
-    for (const u of unique) {
-      const lookup = lookupOf.get(u.key);
-      if (!lookup) continue;
-      const ref = resolved.get(lookup);
-      if (!ref || (ref.kind === kind && ref.id === id)) continue;
-      const text = texts.get(u.key) ?? "";
-      const excerpt = excerptAroundMention(text, kind, id);
-      const already = byHref.get(ref.href);
-      if (already !== undefined) {
-        if (!out[already]!.excerpt && excerpt) out[already] = { ...out[already]!, excerpt };
-        continue;
+    const seen = new Set<string>();
+
+    async function resolveLinks(unique: { key: string; kind: string; id: string }[]): Promise<{ ref: EntityRef; excerpt: string }[]> {
+      const texts = new Map<string, string>();
+      const commentParents = new Map<string, Pointer>();
+      const commentIds = unique.filter((u) => u.kind === "comment").map((u) => u.id);
+      if (commentIds.length) {
+        const found = await db
+          .select({ id: commentsTable.id, body: commentsTable.body, kind: commentsTable.kind, entityId: commentsTable.entityId })
+          .from(commentsTable)
+          .where(and(eq(commentsTable.workspaceId, s.workspaceId), inArray(commentsTable.id, commentIds)));
+        for (const c of found) {
+          texts.set(`comment:${c.id}`, c.body);
+          commentParents.set(`comment:${c.id}`, { kind: c.kind, id: c.entityId });
+        }
       }
-      byHref.set(ref.href, out.length);
-      out.push(excerpt ? { ...ref, excerpt } : ref);
+
+      const idsOf = (fromKind: string) => unique.filter((u) => u.kind === fromKind).map((u) => u.id);
+      const load = async <T extends { id: string }>(fromKind: string, run: (ids: string[]) => Promise<T[]>, textOf: (row: T) => string) => {
+        const ids = idsOf(fromKind);
+        if (!ids.length) return;
+        for (const row of await run(ids)) texts.set(`${fromKind}:${row.id}`, textOf(row));
+      };
+      await Promise.all([
+        load("note", (ids) => db.select({ id: notes.id, title: notes.title, text: notes.text }).from(notes).where(and(eq(notes.workspaceId, s.workspaceId), eq(notes.type, "note"), inArray(notes.id, ids))), (r) => `${r.title}\n${r.text}`),
+        load("canvas", (ids) => db.select({ id: notes.id, title: notes.title, text: notes.text }).from(notes).where(and(eq(notes.workspaceId, s.workspaceId), eq(notes.type, "canvas"), inArray(notes.id, ids))), (r) => `${r.title}\n${r.text}`),
+        load("task", (ids) => db.select({ id: tasks.id, title: tasks.title, body: tasks.body }).from(tasks).where(and(eq(tasks.workspaceId, s.workspaceId), inArray(tasks.id, ids))), (r) => `${r.title}\n${r.body}`),
+        load("message", (ids) => db.select({ id: messages.id, body: messages.body }).from(messages).where(and(eq(messages.workspaceId, s.workspaceId), inArray(messages.id, ids))), (r) => r.body),
+        load("contact", (ids) => db.select({ id: contacts.id, about: contacts.about }).from(contacts).where(and(eq(contacts.workspaceId, s.workspaceId), inArray(contacts.id, ids))), (r) => r.about),
+        load("company", (ids) => db.select({ id: companies.id, about: companies.about }).from(companies).where(and(eq(companies.workspaceId, s.workspaceId), inArray(companies.id, ids))), (r) => r.about),
+        load("event", (ids) => db.select({ id: events.id, body: events.body }).from(events).where(and(eq(events.workspaceId, s.workspaceId), inArray(events.id, ids))), (r) => r.body),
+        load("thread", (ids) => db.select({ id: mailThreads.id, subject: mailThreads.subject }).from(mailThreads).where(and(eq(mailThreads.workspaceId, s.workspaceId), inArray(mailThreads.id, ids))), (r) => r.subject),
+        load("file", (ids) => db.select({ id: files.id, name: files.name }).from(files).where(and(eq(files.workspaceId, s.workspaceId), inArray(files.id, ids))), (r) => r.name),
+        load("database", (ids) => db.select({ id: databases.id, name: databases.name }).from(databases).where(and(eq(databases.workspaceId, s.workspaceId), inArray(databases.id, ids))), (r) => r.name),
+        load(
+          "row",
+          (ids) =>
+            db
+              .select({ id: tableRows.id, name: tableRows.name, search: tableRows.search })
+              .from(tableRows)
+              .innerJoin(databases, eq(databases.id, tableRows.databaseId))
+              .where(and(eq(databases.workspaceId, s.workspaceId), inArray(tableRows.id, ids))),
+          (r) => `${r.name}\n${r.search}`,
+        ),
+      ]);
+
+      const pointers: Pointer[] = [];
+      const lookupOf = new Map<string, string>();
+      for (const u of unique) {
+        const pointer = u.kind === "comment" ? commentParents.get(u.key) : { kind: u.kind, id: u.id };
+        if (!pointer) continue;
+        lookupOf.set(u.key, `${pointer.kind}:${pointer.id}`);
+        pointers.push(pointer);
+      }
+      if (!pointers.length) return [];
+      const resolved = await core.resolve(s, pointers);
+      const found: { ref: EntityRef; excerpt: string }[] = [];
+      for (const u of unique) {
+        const lookup = lookupOf.get(u.key);
+        if (!lookup) continue;
+        const ref = resolved.get(lookup);
+        if (!ref || (ref.kind === kind && ref.id === id)) continue;
+        const text = texts.get(u.key) ?? "";
+        found.push({ ref, excerpt: excerptAroundMention(text, kind, id) });
+      }
+      return found;
+    }
+
+    for (let batch = 0; batch < BATCHES && out.length < LIMIT; batch++) {
+      const rows = await db
+        .select({ fromKind: links.fromKind, fromId: links.fromId })
+        .from(links)
+        .where(and(eq(links.workspaceId, s.workspaceId), eq(links.toKind, kind), eq(links.toId, id)))
+        .orderBy(desc(links.createdAt), links.fromKind, links.fromId, links.toKind, links.toId, links.source)
+        .limit(BATCH)
+        .offset(batch * BATCH);
+      if (!rows.length) break;
+      const unique: { key: string; kind: string; id: string }[] = [];
+      for (const r of rows) {
+        if (r.fromKind === kind && r.fromId === id) continue;
+        const key = `${r.fromKind}:${r.fromId}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        unique.push({ key, kind: r.fromKind, id: r.fromId });
+      }
+      if (unique.length) {
+        for (const item of await resolveLinks(unique)) {
+          const already = byHref.get(item.ref.href);
+          if (already !== undefined) {
+            if (!out[already]!.excerpt && item.excerpt) out[already] = { ...out[already]!, excerpt: item.excerpt };
+            continue;
+          }
+          if (out.length >= LIMIT) continue;
+          byHref.set(item.ref.href, out.length);
+          out.push(item.excerpt ? { ...item.ref, excerpt: item.excerpt } : item.ref);
+        }
+      }
+      if (rows.length < BATCH) break;
     }
     return out;
   }

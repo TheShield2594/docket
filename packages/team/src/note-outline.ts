@@ -71,6 +71,13 @@ export function excerptAroundMention(markdown: string, kind: string, id: string,
     const space = source.lastIndexOf(" ", end);
     if (space !== -1 && space > found.index + found[0].length) end = space;
   }
+  // Never cut a neighbouring mention in half: an incomplete token can't be shortened.
+  for (const mention of source.matchAll(new RegExp(MENTION_RE.source, "g"))) {
+    const from = mention.index;
+    const to = from + mention[0].length;
+    if (start > from && start < to) start = from;
+    if (end > from && end < to) end = to;
+  }
   const snippet = readable(
     source
       .slice(start, end)

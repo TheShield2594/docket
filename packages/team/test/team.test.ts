@@ -50,6 +50,19 @@ describe.skipIf(!h)("team apps", () => {
       expect((await team.tasks.get(maria, a.id)).linked).toEqual([]);
     });
 
+    it("repeats from the original anchor and keeps subtasks attached", async () => {
+      const parent = await team.tasks.create(maria, { title: "Parent list" });
+      const first = await team.tasks.create(maria, { title: "Month end", parentId: parent.id, dueOn: "2026-01-31", repeatRule: "monthly" });
+      await team.tasks.update(maria, first.id, { status: "done" }, { today: "2026-01-31" });
+      const ids = (await team.tasks.get(maria, parent.id)).subtasks.map((x) => x.id).filter((id) => id !== first.id);
+      expect(ids).toHaveLength(1);
+      const second = (await team.tasks.get(maria, ids[0]!)).task;
+      expect(second).toMatchObject({ dueOn: "2026-02-28", parentTaskId: parent.id, repeatAnchor: "2026-01-31" });
+      await team.tasks.update(maria, second.id, { status: "done" }, { today: "2026-02-28" });
+      const third = (await team.tasks.get(maria, parent.id)).subtasks.find((x) => x.id !== first.id && x.id !== second.id);
+      expect(third).toMatchObject({ dueOn: "2026-03-31", parentTaskId: parent.id, repeatAnchor: "2026-01-31" });
+    });
+
     it("shows a comment's mention as the task it's on", async () => {
       const a = await team.tasks.create(maria, { title: "Target" });
       const b = await team.tasks.create(maria, { title: "Discussed" });
@@ -243,6 +256,15 @@ describe.skipIf(!h)("team apps", () => {
   });
 
   describe("inbox", () => {
+    it("keeps a snoozed completed notification visible in Done", async () => {
+      const t = await team.tasks.create(maria, { title: "Snooze done", assigneeId: lena.user.id });
+      const [n] = (await team.inbox.list(lena, { show: "tasks" })).filter((x) => x.entityId === t.id);
+      await team.inbox.setDone(lena, [n!.id], true);
+      await team.inbox.snooze(lena, [n!.id], new Date(Date.now() + 86_400_000));
+      expect((await team.inbox.list(lena, { done: true, show: "tasks" })).map((x) => x.id)).toContain(n!.id);
+      expect((await team.inbox.list(lena, { show: "tasks" })).map((x) => x.id)).not.toContain(n!.id);
+    });
+
     it("marks done and back, and a repeat brings it back", async () => {
       const t = await team.tasks.create(maria, { title: "Ping" });
       const ping = mentionToken({ label: "Lena", kind: "user", id: lena.user.id });

@@ -64,7 +64,7 @@ export default async function TaskPage({ params }: Props) {
           {task.body ? <Rich text={task.body} /> : <p className="note">No description.</p>}
           <section className="block" aria-labelledby="subtasks-h">
             <h2 id="subtasks-h">
-              Subtasks {subtasks.length > 0 && <span className="count">{subtasks.filter((s) => isFinished(s.status)).length}/{subtasks.length}</span>}
+              Subtasks {task.subtaskTotal > 0 && <span className="count">{task.subtaskDone}/{task.subtaskTotal}</span>}
             </h2>
             {subtasks.length > 0 && (
               <ul className="rows">

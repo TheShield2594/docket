@@ -63,6 +63,8 @@ export const tasks = pgTable(
     dueOn: date("due_on", { mode: "string" }),
     /** Canonical recurrence such as `weekly`, `weekdays` or `weekly:2`. */
     repeatRule: text("repeat_rule"),
+    /** Original due date of the repeating series, kept when an occurrence is clamped. */
+    repeatAnchor: date("repeat_anchor", { mode: "string" }),
     createdBy: text("created_by").notNull(),
     createdAt: created(),
     updatedAt: at("updated_at").notNull().defaultNow(),

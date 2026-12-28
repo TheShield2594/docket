@@ -255,7 +255,17 @@ function commands(c: CompletionContext): CompletionResult | null {
     const name = cmd.label.slice(1).toLowerCase();
     const words = name.split(/\s+/);
     return name.includes(query) || words.some((w) => w.startsWith(query)) || (name.startsWith("heading") && /^h[1-3]$/.test(query));
-  }).map((cmd) => ({ label: cmd.label, detail: cmd.detail, apply: (v: EditorView, _: unknown, a: number, b: number) => cmd.apply(v, a, b) }));
+  }).map((cmd) => ({
+    label: cmd.label,
+    detail: cmd.detail,
+    apply: (v: EditorView, _: unknown, a: number, b: number) => {
+      if (cmd.label === "/task") return cmd.apply(v, a, b);
+      // Block commands replace a list or checkbox prefix too.
+      const at = v.state.doc.lineAt(b);
+      const indent = /^\s*/.exec(at.text)?.[0].length ?? 0;
+      cmd.apply(v, at.from + indent, b);
+    },
+  }));
   return options.length ? { from, options, filter: false } : null;
 }
 
@@ -264,13 +274,14 @@ type BlockFormat = "h1" | "h2" | "quote" | "callout" | "checklist";
 function applyBlock(v: EditorView, kind: BlockFormat) {
   const { from, to } = v.state.selection.main;
   const first = v.state.doc.lineAt(from).number;
-  const last = v.state.doc.lineAt(to).number;
+  // A nonempty selection ending at a line start doesn't include that next line.
+  const end = to > from && v.state.doc.lineAt(to).from === to ? to - 1 : to;
+  const last = v.state.doc.lineAt(end).number;
   const target = kind === "h1" ? "# " : kind === "h2" ? "## " : kind === "quote" ? "> " : kind === "callout" ? "> [!note] " : "- [ ] ";
   const lines = Array.from({ length: last - first + 1 }, (_, i) => v.state.doc.line(first + i));
   const markerLength = (rest: string): number => {
     if (kind === "checklist") return /^- \[[ xX]\] /.exec(rest)?.[0].length ?? 0;
     if (kind === "quote") return /^>\s?(?:\[!(?:note|tip|warning)\]\s*)?/i.exec(rest)?.[0].length ?? 0;
-    if (kind === "callout") return /^>\s?\[!(?:note|tip|warning)\]\s*/i.exec(rest)?.[0].length ?? 0;
     return rest.startsWith(target) ? target.length : 0;
   };
   const parts = lines.map((line) => {
@@ -278,6 +289,22 @@ function applyBlock(v: EditorView, kind: BlockFormat) {
     const rest = line.text.slice(indent.length);
     return { line, indent, rest, marker: markerLength(rest) };
   });
+  if (kind === "callout") {
+    const isCallout = parts.every((p, i) => (i === 0 ? /^>\s?\[!(?:note|tip|warning)\]\s*/i.test(p.rest) : /^>\s?/.test(p.rest)));
+    const changes = parts.map((p, i) => {
+      if (isCallout) {
+        const prefix = i === 0 ? /^>\s?\[!(?:note|tip|warning)\]\s*/i : /^>\s?/;
+        const marker = prefix.exec(p.rest)?.[0].length ?? 0;
+        const at = p.line.from + p.indent.length;
+        return { from: at, to: at + marker, insert: "" };
+      }
+      const content = p.rest.replace(/^>\s?(?:\[!(?:note|tip|warning)\]\s*)?/i, "");
+      return { from: p.line.from, to: p.line.to, insert: `${p.indent}${i === 0 ? "> [!note] " : "> "}${content}` };
+    });
+    v.dispatch({ changes });
+    v.focus();
+    return;
+  }
   const allMarked = parts.every((p) => p.marker > 0);
   const changes: { from: number; to?: number; insert?: string }[] = [];
   for (const p of parts) {
@@ -289,7 +316,6 @@ function applyBlock(v: EditorView, kind: BlockFormat) {
     let rest = p.rest.slice(p.marker);
     if (kind === "h1" || kind === "h2") rest = p.rest.replace(/^#{1,6}\s+/, "");
     else if (kind === "quote") rest = p.rest.replace(/^>\s?/, "");
-    else if (kind === "callout") rest = p.rest.replace(/^>\s?(?:\[!(?:note|tip|warning)\]\s*)?/i, "");
     else if (kind === "checklist") rest = p.rest.replace(/^(?:[-*]\s+(?:\[[ xX]\]\s+)?|\d+\.\s+)/, "");
     changes.push({ from: p.line.from, to: p.line.to, insert: `${p.indent}${target}${rest}` });
   }
@@ -350,6 +376,7 @@ const look = syntaxHighlighting(
 );
 export function NoteEditor({ id, start, user, canEdit, isPrivate, initialText = "" }: { id: string; isPrivate: boolean; start: { seq: number; update: string | null }; user: { id: string; name: string }; canEdit: boolean; initialText?: string }) {
   const host = useRef<HTMLDivElement>(null);
+  const readBody = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView>(null);
   // Only what was loaded first matters: from then on the document keeps itself up to date.
   const first = useRef(start);
@@ -461,8 +488,13 @@ export function NoteEditor({ id, start, user, canEdit, isPrivate, initialText = 
     v.dispatch({ selection: { anchor: target.from }, effects: EditorView.scrollIntoView(target.from, { y: "start" }) });
     v.focus();
   }
-  function jumpToLine(line: number) {
+  function jumpToLine(line: number, heading: number) {
     if (!reading) return scrollToLine(line);
+    if (!canEdit) {
+      const headings = readBody.current?.querySelectorAll<HTMLElement>(".rich :is(h1,h2,h3,h4,h5,h6)");
+      headings?.[heading]?.scrollIntoView({ block: "start" });
+      return;
+    }
     setReading(false);
     requestAnimationFrame(() => requestAnimationFrame(() => scrollToLine(line)));
   }
@@ -576,7 +608,7 @@ export function NoteEditor({ id, start, user, canEdit, isPrivate, initialText = 
         />
       )}
       <div className={outline.length ? "editor__body editor__body--outlined" : "editor__body"}>
-        <div>
+        <div ref={readBody}>
           <div ref={host} hidden={reading} className="editor__write" />
           {!reading && places.map((p, i) => createPortal(<DatabaseEmbed {...p.embed} />, p.el, String(i)))}
           {reading && (text.trim() ? <Rich text={text} base={1} refs={refs} embed={(e) => <DatabaseEmbed {...e} />} /> : <p className="note">This note is empty.</p>)}
@@ -587,7 +619,7 @@ export function NoteEditor({ id, start, user, canEdit, isPrivate, initialText = 
             <ol>
               {outline.map((h, i) => (
                 <li key={`${h.line}-${i}`} data-level={h.level}>
-                  <button type="button" className="quiet" onClick={() => jumpToLine(h.line)}>
+                  <button type="button" className="quiet" onClick={() => jumpToLine(h.line, i)}>
                     {h.text}
                   </button>
                 </li>

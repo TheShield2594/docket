@@ -37,7 +37,8 @@ export function createInbox(core: Core) {
           and(
             mine(s),
             done ? isNotNull(notifications.doneAt) : isNull(notifications.doneAt),
-            snoozed ? gt(notifications.snoozedUntilAt, now) : awake(now),
+            // Completed notifications stay in Done even while snoozed.
+            done ? undefined : snoozed ? gt(notifications.snoozedUntilAt, now) : awake(now),
             unread ? isNull(notifications.readAt) : undefined,
             show ? inArray(notifications.kind, [...INBOX_SHOW[show]]) : undefined,
           ),

@@ -3,7 +3,7 @@
 import type { InboxItem } from "@platform/team/server";
 import { reach } from "@/components/forms";
 import { INBOX_SNOOZE_PRESETS, isInteractiveTarget, matchInboxKey, moveActive, toggleAll, toggleSelected, type InboxSnoozePreset } from "@/lib/inbox-triage";
-import { shortcutsEnabled } from "@/lib/shortcuts";
+import { pendingShortcutPrefix, shortcutsEnabled } from "@/lib/shortcuts";
 import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import { setDone, setRead, snoozeInbox } from "./actions";
 import { InboxRow } from "./row";
@@ -40,6 +40,7 @@ export function InboxList({ items, tz, done, snoozed }: { items: InboxItem[]; tz
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (document.querySelector("dialog[open]")) return;
+      if (pendingShortcutPrefix()) return;
       const target = e.target as HTMLElement | null;
       const action = matchInboxKey({
         key: e.key,

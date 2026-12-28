@@ -23,6 +23,8 @@ export interface TaskInput {
   repeatRule?: string | null | undefined;
   /** What the task was made from, such as a mail thread. */
   from?: Pointer | undefined;
+  /** `YYYY-MM-DD` local date used when completing a recurring task. */
+  today?: string | undefined;
 }
 
 /** Finished tasks are left out unless asked for, by `finished` or by their status. */
@@ -55,6 +57,55 @@ function checkStatus(value: string): TaskStatus {
 function checkPriority(value: number): number {
   if (!Number.isInteger(value) || value < 0 || value > 3) throw new TeamError("invalid", "Choose a priority from the list.");
   return value;
+}
+
+/**
+ * Adds the next occurrence for a recurring task that was just completed.
+ * Shared by the task editor and the GitHub completion worker; the caller
+ * already holds the task's row lock inside its transaction.
+ */
+export async function addNextOccurrence(
+  core: Core,
+  tx: Tx,
+  s: Session,
+  completed: TaskRow,
+  o: { today: string; now?: Date | undefined; createdBy?: string | undefined },
+): Promise<TaskRow | null> {
+  const rule = completed.repeatRule;
+  if (!rule) return null;
+  const anchor = completed.repeatAnchor ?? completed.dueOn;
+  const nextDue = nextDueOn(completed.dueOn, rule, o.today, anchor);
+  if (!nextDue) return null;
+  const now = o.now ?? new Date();
+  const nextId = newId("tsk");
+  const [next] = await tx
+    .insert(tasks)
+    .values({
+      id: nextId,
+      workspaceId: completed.workspaceId,
+      number: await core.nextNumber(tx, s, "task"),
+      title: completed.title,
+      body: completed.body,
+      status: "todo",
+      priority: completed.priority,
+      assigneeId: completed.assigneeId,
+      projectId: completed.projectId,
+      parentTaskId: completed.parentTaskId,
+      dueOn: nextDue,
+      repeatRule: rule,
+      repeatAnchor: anchor,
+      createdBy: o.createdBy ?? s.user.id,
+      createdAt: now,
+      updatedAt: now,
+    })
+    .returning();
+  const about = { kind: "task", id: completed.id };
+  const nextAbout = { kind: "task", id: nextId };
+  await core.log(tx, s, about, "repeated", { from: completed.dueOn, to: nextDue });
+  await core.log(tx, s, nextAbout, "created");
+  await core.recordText(tx, s, nextAbout, completed.body, nextAbout, true);
+  await core.emit(tx, s, "tasks", nextId);
+  return next!;
 }
 
 export function createTasks(core: Core, comments: Comments) {
@@ -134,7 +185,7 @@ export function createTasks(core: Core, comments: Comments) {
       if (seen.has(at)) throw new TeamError("invalid", "That parent is part of a loop.");
       seen.add(at);
       if (taskId && at === taskId) throw new TeamError("invalid", "A task can't go inside itself or one of its subtasks.");
-      const [p] = await tx.select({ parentTaskId: tasks.parentTaskId }).from(tasks).where(mine(s, at));
+      const [p] = await tx.select({ parentTaskId: tasks.parentTaskId }).from(tasks).where(mine(s, at)).for("share");
       if (!p) throw new TeamError("invalid", "That parent task doesn't exist.");
       depth++;
       if (depth > TASK_DEPTH) throw new TeamError("invalid", `Subtasks can be ${TASK_DEPTH} levels deep at most.`);
@@ -226,6 +277,7 @@ export function createTasks(core: Core, comments: Comments) {
       const status = checkStatus(input.status || "todo");
       const assigneeId = core.mustBeMember(s, input.assigneeId || null);
       const repeatRule = checkRepeat(input.repeatRule);
+      const dueOn = checkDate(input.dueOn);
       return db.transaction(async (tx) => {
         const now = new Date();
         const parentTaskId = await checkParent(tx, s, null, input.parentId);
@@ -242,8 +294,9 @@ export function createTasks(core: Core, comments: Comments) {
             assigneeId,
             projectId: await checkProject(tx, s, input.projectId),
             parentTaskId,
-            dueOn: checkDate(input.dueOn),
+            dueOn,
             repeatRule,
+            repeatAnchor: repeatRule && dueOn ? dueOn : null,
             createdBy: s.user.id,
             createdAt: now,
             updatedAt: now,
@@ -277,8 +330,9 @@ export function createTasks(core: Core, comments: Comments) {
     },
 
     /** Changes only the fields given. */
-    async update(session: Session | null, id: string, patch: Partial<Omit<TaskInput, "from">>): Promise<TaskRow> {
+    async update(session: Session | null, id: string, patch: Partial<Omit<TaskInput, "from">>, o: { today?: string | undefined } | string = {}): Promise<TaskRow> {
       const s = core.allow(session, "editor");
+      const localToday = (typeof o === "string" ? o : o.today) ?? patch.today;
       return db.transaction(async (tx) => {
         const [row] = await tx.select().from(tasks).where(mine(s, id)).for("update");
         if (!row) throw notFound();
@@ -292,10 +346,16 @@ export function createTasks(core: Core, comments: Comments) {
         // An unchanged project stays valid even after it's archived.
         if (patch.projectId !== undefined) set.projectId = (patch.projectId || null) === row.projectId ? row.projectId : await checkProject(tx, s, patch.projectId);
         if (patch.parentId !== undefined) set.parentTaskId = (patch.parentId || null) === row.parentTaskId ? row.parentTaskId : await checkParent(tx, s, id, patch.parentId);
-        if (patch.dueOn !== undefined) set.dueOn = checkDate(patch.dueOn);
-        if (patch.repeatRule !== undefined) set.repeatRule = checkRepeat(patch.repeatRule);
+        if (patch.dueOn !== undefined) {
+          set.dueOn = checkDate(patch.dueOn);
+          if ((set.dueOn ?? null) !== row.dueOn) set.repeatAnchor = set.dueOn ?? null;
+        }
+        if (patch.repeatRule !== undefined) {
+          set.repeatRule = checkRepeat(patch.repeatRule);
+          if (!set.repeatRule) set.repeatAnchor = null;
+        }
 
-        const changed = (Object.keys(set) as (keyof typeof set)[]).filter((k) => set[k] !== row[k]);
+        const changed = (Object.keys(set) as (keyof typeof set)[]).filter((k) => k !== "repeatAnchor" && set[k] !== row[k]);
         if (!changed.length) return row;
         if (changed.includes("status")) set.finishedAt = isFinished(set.status!) ? (row.finishedAt ?? new Date()) : null;
         const [updated] = await tx.update(tasks).set({ ...set, updatedAt: new Date() }).where(eq(tasks.id, id)).returning();
@@ -311,35 +371,8 @@ export function createTasks(core: Core, comments: Comments) {
         // Finishing an open recurring task puts the next occurrence in the list.
         const rule = updated!.repeatRule;
         if (changed.includes("status") && updated!.status === "done" && row.status !== "done" && rule) {
-          const today = new Date().toISOString().slice(0, 10);
-          const nextDue = nextDueOn(updated!.dueOn, rule, today);
-          if (nextDue) {
-            const nextId = newId("tsk");
-            const now = new Date();
-            await tx
-              .insert(tasks)
-              .values({
-                id: nextId,
-                workspaceId: s.workspaceId,
-                number: await core.nextNumber(tx, s, "task"),
-                title: updated!.title,
-                body: updated!.body,
-                status: "todo",
-                priority: updated!.priority,
-                assigneeId: updated!.assigneeId,
-                projectId: updated!.projectId,
-                dueOn: nextDue,
-                repeatRule: rule,
-                createdBy: s.user.id,
-                createdAt: now,
-                updatedAt: now,
-              });
-            const nextAbout = { kind: "task", id: nextId };
-            await core.log(tx, s, about, "repeated", { from: updated!.dueOn, to: nextDue });
-            await core.log(tx, s, nextAbout, "created");
-            await core.recordText(tx, s, nextAbout, updated!.body, nextAbout, true);
-            await core.emit(tx, s, "tasks", nextId);
-          }
+          const today = localToday ?? new Date().toISOString().slice(0, 10);
+          await addNextOccurrence(core, tx, s, updated!, { today });
         }
         return updated!;
       });

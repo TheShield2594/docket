@@ -30,6 +30,7 @@ import type { createTasks } from "../tasks";
 import { createChatGpt } from "./chatgpt";
 import { TOOLS, useTool, type Action } from "./tools";
 import { ANSWER_LABEL, type Answer } from "../../calendar";
+import { dayOf } from "../../time";
 import type { createCalendars } from "../calendars/index";
 
 export interface Services {
@@ -215,7 +216,7 @@ export function createAssistant(core: Core, team: Services, deps: { model?: ((co
   }
 
   /** Does what a draft says, as the person approving it. Returns what it made or changed. */
-  async function carryOut(s: Session, d: AssistantDraftRow): Promise<{ kind: string; id: string }> {
+  async function carryOut(s: Session, d: AssistantDraftRow, today?: string): Promise<{ kind: string; id: string }> {
     const a = d.args as Record<string, never>;
     switch (d.action as Action) {
       case "create_task":
@@ -223,7 +224,7 @@ export function createAssistant(core: Core, team: Services, deps: { model?: ((co
       case "update_task": {
         const now = (await team.tasks.get(s, a.id!)).task as unknown as Record<string, unknown>;
         if (Object.entries(a.was as unknown as Record<string, unknown>).some(([k, v]) => now[k] !== v)) throw new TeamError("conflict", "The task has changed since this was drafted. Reject this and ask again.");
-        await team.tasks.update(s, a.id!, a.patch!);
+        await team.tasks.update(s, a.id!, a.patch!, today ? { today } : {});
         return { kind: "task", id: a.id! };
       }
       case "create_note":
@@ -450,7 +451,8 @@ export function createAssistant(core: Core, team: Services, deps: { model?: ((co
       if (!d) throw new TeamError("conflict", "That draft has already been dealt with.");
       let made: { kind: string; id: string };
       try {
-        made = await carryOut(s, d);
+        const [run] = d.runId ? await db.select({ tz: runs.tz }).from(runs).where(eq(runs.id, d.runId)) : [];
+        made = await carryOut(s, d, run ? dayOf(new Date(), run.tz) : undefined);
       } catch (e) {
         // It wasn't done, so it can be tried again.
         await db.update(drafts).set({ status: "pending", decidedBy: null, decidedAt: null }).where(own);

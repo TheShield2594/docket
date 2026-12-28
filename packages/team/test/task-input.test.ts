@@ -20,6 +20,8 @@ describe("quick task parsing", () => {
     expect(parseQuickTask("Standup next mon", { today })).toMatchObject({ title: "Standup", dueOn: "2027-01-04" });
     expect(parseQuickTask("Ship next tue", { today })).toMatchObject({ title: "Ship", dueOn: "2026-12-29" });
     expect(parseQuickTask("Review Friday", { today })).toMatchObject({ title: "Review", dueOn: "2027-01-01" });
+    expect(parseQuickTask("Meet Sam weds", { today })).toMatchObject({ title: "Meet Sam", dueOn: "2026-12-30" });
+    expect(parseQuickTask("Meet Sam next weds", { today })).toMatchObject({ title: "Meet Sam", dueOn: "2026-12-30" });
   });
 
   it("reads ISO and month-name dates, and leaves impossible dates alone", () => {
@@ -39,6 +41,8 @@ describe("quick task parsing", () => {
     expect(parseQuickTask("Do it !!", { today })).toMatchObject({ title: "Do it", priority: 2 });
     expect(parseQuickTask("Do it !3", { today })).toMatchObject({ title: "Do it", priority: 1 });
     expect(parseQuickTask("Check p10 later", { today })).toMatchObject({ title: "Check p10 later" });
+    expect(parseQuickTask("Review p1.pdf", { today })).toEqual({ title: "Review p1.pdf", matchedTokens: [] });
+    expect(parseQuickTask("Review file.p1", { today })).toEqual({ title: "Review file.p1", matchedTokens: [] });
   });
 
   it("matches projects case-insensitively and ignores unmatched hints", () => {
@@ -46,6 +50,9 @@ describe("quick task parsing", () => {
     expect(parseQuickTask("Fix sink #home-renovation", { today, projects })).toMatchObject({ title: "Fix sink", projectId: "prj_home" });
     expect(parseQuickTask('Fix sink #"Home Renovation"', { today, projects })).toMatchObject({ title: "Fix sink", projectId: "prj_home", projectHint: "Home Renovation" });
     expect(parseQuickTask("Call #nobody", { today, projects })).toEqual({ title: "Call #nobody", projectHint: "nobody", matchedTokens: [] });
+    expect(parseQuickTask("Review https://example.org/#Work", { today, projects })).toEqual({ title: "Review https://example.org/#Work", matchedTokens: [] });
+    expect(parseQuickTask("sam#work@example.org", { today, projects })).toEqual({ title: "sam#work@example.org", matchedTokens: [] });
+    expect(parseQuickTask("Email #work now", { today, projects })).toMatchObject({ title: "Email now", projectId: "prj_work" });
   });
 
   it("reads repeat phrases and canonical intervals", () => {

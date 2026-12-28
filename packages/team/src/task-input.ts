@@ -54,7 +54,7 @@ const WEEKDAYS: Record<string, number> = {
   sun: 6, sunday: 6,
 };
 const MONTH_NAMES = "jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?";
-const DAY_NAMES = "mon(?:day)?|tue(?:s(?:day)?)?|wed(?:n(?:esday)?)?|thu(?:r(?:s(?:day)?)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?";
+const DAY_NAMES = "mon(?:day)?|tue(?:s(?:day)?)?|wed(?:s|n(?:esday)?)?|thu(?:r(?:s(?:day)?)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?";
 
 const TOKEN_RE = new RegExp(
   [
@@ -66,8 +66,8 @@ const TOKEN_RE = new RegExp(
     `(?<monthDay>\\b(?:${MONTH_NAMES})\\s+\\d{1,2}(?:st|nd|rd|th)?\\b)`,
     `(?<dayMonth>\\b\\d{1,2}(?:st|nd|rd|th)?\\s+(?:${MONTH_NAMES})\\b)`,
     `(?<named>\\b(?:today|tomorrow|yesterday)\\b)`,
-    `(?<priority>(?<![\\p{L}\\p{N}])(?:!!|![123]|[pP][123])(?![\\p{L}\\p{N}]))`,
-    `(?<project>#(?:"[^"\\n]{1,80}"|[\\p{L}\\p{N}][\\p{L}\\p{N}_-]{0,79}))`,
+    `(?<priority>(?<![\\p{L}\\p{N}._-])(?:!!|![123]|[pP][123])(?![\\p{L}\\p{N}._-]))`,
+    `(?<project>(?<!\\S)#(?:"[^"\\n]{1,80}"|[\\p{L}\\p{N}][\\p{L}\\p{N}_-]{0,79}))`,
   ].join("|"),
   "giu",
 );

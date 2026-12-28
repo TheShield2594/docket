@@ -55,6 +55,14 @@ describe("repeat rules", () => {
     expect(nextDueOn("2024-02-29", "yearly", "2027-02-28")).toBe("2028-02-29");
     expect(nextDueOn("2026-12-28", "bogus", "2026-12-28")).toBeNull();
   });
+
+  it("catches up on old recurrences without caps, keeping the series anchor", () => {
+    expect(nextDueOn("1999-08-12", "daily", "2026-12-28")).toBe("2026-12-29");
+    expect(nextDueOn("2022-01-03", "weekdays", "2026-12-28")).toBe("2026-12-29");
+    expect(nextDueOn("2026-02-28", "monthly", "2026-02-28", "2026-01-31")).toBe("2026-03-31");
+    expect(nextDueOn("2025-02-28", "yearly", "2025-02-28", "2024-02-29")).toBe("2026-02-28");
+    expect(nextDueOn("2027-02-28", "yearly", "2027-02-28", "2024-02-29")).toBe("2028-02-29");
+  });
 });
 
 describe("task hierarchy", () => {

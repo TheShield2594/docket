@@ -17,6 +17,19 @@ describe("note outline", () => {
   it("ignores blank or non-heading lines", () => {
     expect(extractOutline("just text\n\n#\n# Real")).toEqual([{ level: 1, text: "Real", line: 4 }]);
   });
+
+  it("matches the rendered parse for tilde fences and heading levels", () => {
+    const markdown = ["# One", "~~~", "## Hidden", "~~~", "##### Deep"].join("\n");
+    expect(extractOutline(markdown)).toEqual([
+      { level: 1, text: "One", line: 1 },
+      { level: 5, text: "Deep", line: 5 },
+    ]);
+    expect(parse(markdown)).toEqual([
+      { type: "heading", level: 1, children: [{ type: "text", text: "One" }] },
+      { type: "code", text: "## Hidden" },
+      { type: "heading", level: 5, children: [{ type: "text", text: "Deep" }] },
+    ]);
+  });
 });
 
 describe("mention context", () => {
@@ -39,6 +52,18 @@ describe("mention context", () => {
     expect(excerptAroundMention(markdown, "task", "nte_1")).toBe("");
     expect(excerptAroundMention(markdown, "note", "nte_2")).toBe("");
     expect(excerptAroundMention("no mentions here", "note", "nte_1")).toBe("");
+  });
+
+  it("keeps excerpt boundaries outside mentioning tokens", () => {
+    const long = "a long mention label with several words".repeat(3);
+    const before = `@[${long}](note:nte_other)`;
+    const excerpt = excerptAroundMention(`${before} before ${mention}`, "note", "nte_1", 35);
+    expect(excerpt).not.toContain("](note:nte_other)");
+    expect(excerpt).toContain("Plan");
+    const after = `@[${long}](note:nte_other2)`;
+    const excerpt2 = excerptAroundMention(`${mention} after ${after}`, "note", "nte_1", 35);
+    expect(excerpt2).not.toContain("](note:nte_other2)");
+    expect(excerpt2).toContain("Plan");
   });
 });
 
@@ -67,6 +92,8 @@ describe("callouts", () => {
   it("keeps plain text readable without marker tokens", () => {
     expect(plainText("> [!note]\n> Remember **this**")).toBe("Remember this");
     expect(plainText("> [!warning] Careful now")).toBe("Careful now");
+    expect(plainText("[!note] literal notation")).toBe("[!note] literal notation");
+    expect(plainText("> quote\n> [!tip] literal")).toBe("quote [!tip] literal");
   });
 });
 
