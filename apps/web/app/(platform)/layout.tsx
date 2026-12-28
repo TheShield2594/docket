@@ -14,13 +14,18 @@ export const viewport: Viewport = { themeColor: "#0e0f0f" };
 
 export default async function PlatformLayout({ children }: { children: ReactNode }) {
   const session = await currentSession();
+  let favourites: NavEntry[] = [];
+  let canEdit = false;
   let items: NavEntry[] = modules.nav().filter((i) => i.href !== "/assistant");
   if (session) {
-    const [unread, channels, boxes, assistant] = await Promise.all([team().inbox.unread(session), team().chat.channels(session), team().mail.mailboxes(session), team().assistant.status(session)]);
+    const role = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role;
+    canEdit = role !== "viewer";
+    const [kept, unread, channels, boxes, assistant] = await Promise.all([team().favourites.list(session), team().inbox.unread(session), team().chat.channels(session), team().mail.mailboxes(session), team().assistant.status(session)]);
     const counts: Record<string, number> = { "/inbox": unread, "/chat": channels.reduce((n, c) => n + c.unread, 0), "/mail": boxes.reduce((n, b) => n + b.unread, 0) };
     // Until an admin turns it on, only they see it's there.
-    if (assistant.enabled || auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role === "admin") items = modules.nav();
+    if (assistant.enabled || role === "admin") items = modules.nav();
     items = items.map((i) => ({ ...i, count: counts[i.href] ?? 0 }));
+    favourites = kept.map((f) => ({ label: f.title, href: f.href }));
   }
   return (
     <html lang="en" suppressHydrationWarning>
@@ -41,10 +46,19 @@ export default async function PlatformLayout({ children }: { children: ReactNode
               </svg>
               Docket
             </span>
-            {session && <Commands />}
+            {session && <Commands canEdit={canEdit} />}
             {session && <SplitButton />}
             <nav aria-label="Apps">
               <Nav items={items} />
+              {favourites.length > 0 && (
+                <>
+                  <h2 className="side__h" id="favourites-h">
+                    Favourites
+                  </h2>
+                  <Nav items={favourites} labelledBy="favourites-h" />
+                </>
+              )}
+              {canEdit && <Nav items={[{ label: "Trash", href: "/trash" }]} />}
             </nav>
             <span className="side__who">{session ? <a href="/sign-in">{session.user.name}</a> : <a href="/sign-in">Sign in</a>}</span>
           </header>

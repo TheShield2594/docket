@@ -1,7 +1,7 @@
 "use client";
 
 import type { LiveTopic } from "@platform/team/model";
-import { NAME, type TableField } from "@platform/team/table";
+import { kindOf, NAME, type TableField } from "@platform/team/table";
 import type { Embed } from "@platform/team/text";
 import { useEffect, useId, useState } from "react";
 import { Words } from "@/app/(platform)/databases/words";
@@ -19,6 +19,8 @@ function useView(id: string, query: string): State {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let topics = new Set<LiveTopic>(["databases"]);
     const stop = new AbortController();
+    /** Links and totals change with rows of other databases. */
+    let wide = false;
     let turn = 0;
     const load = async () => {
       timer = undefined;
@@ -29,6 +31,7 @@ function useView(id: string, query: string): State {
         if (mine !== turn || stop.signal.aborted) return;
         // What cells link to is shown by name, so a change to one of those matters too.
         topics = new Set(["databases", ...Object.values(next.view?.refs ?? {}).flatMap((r) => TOPIC[r.kind] ?? [])]);
+        wide = !!next.view?.fields.some((f) => f.type === "rows");
         setState(next);
       } catch {
         // Offline: keep showing what's here. Being back asks again.
@@ -38,7 +41,7 @@ function useView(id: string, query: string): State {
     const soon = (ms: number) => (timer ??= setTimeout(() => void load(), ms));
     const onLive = (event: Event) => {
       const e = (event as CustomEvent<LiveDetail>).detail;
-      if (e.data === undefined && topics.has(e.topic) && (e.topic !== "databases" || !e.id || e.id === id)) soon(300);
+      if (e.data === undefined && topics.has(e.topic) && (e.topic !== "databases" || wide || !e.id || e.id === id)) soon(300);
     };
     const onOpen = () => soon(0);
     void load();
@@ -106,8 +109,8 @@ function Rows({ id, v, heading }: { id: string; v: EmbeddedView; heading: string
                 <Link href={`/databases/${id}/${r.id}`}>{titled(r.name)}</Link>
               </th>
               {v.fields.map((f) => (
-                <td key={f.id} className={`is-${f.type}`}>
-                  <Words field={f} value={r.data[f.id]} target={f.type === "link" ? v.refs[String(r.data[f.id])] : undefined} people={v.people} />
+                <td key={f.id} className={`is-${kindOf(f)}`}>
+                  <Words field={f} value={r.data[f.id]} refs={v.refs} people={v.people} />
                 </td>
               ))}
             </tr>
@@ -144,7 +147,7 @@ function Columns({ id, v, by }: { id: string; v: EmbeddedView; by: TableField })
                     .slice(0, 4)
                     .map((f) => (
                       <span key={f.id} title={f.name}>
-                        {f.type === "checkbox" ? f.name : <Words field={f} value={r.data[f.id]} target={v.refs[String(r.data[f.id])]} people={v.people} plain />}
+                        {kindOf(f) === "checkbox" ? f.name : <Words field={f} value={r.data[f.id]} refs={v.refs} people={v.people} plain />}
                       </span>
                     ))}
                 </p>

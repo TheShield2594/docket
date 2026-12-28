@@ -8,8 +8,7 @@ import { sendFile, uploadUrl } from "../lib/send-file";
 import { PickFiles } from "./upload";
 
 /** What people type is `@Label`; what's saved is a token with the ID. This keeps the two in step. */
-export function toVisible(raw: string): { text: string; tokens: Map<string, string> } {
-  const tokens = new Map<string, string>();
+export function toVisible(raw: string, /** Labels already in use. New ones are added. */ tokens = new Map<string, string>()): { text: string; tokens: Map<string, string> } {
   let text = raw;
   for (const m of findMentions(raw)) {
     const token = mentionToken(m);
@@ -50,8 +49,10 @@ interface Props {
   enterSends?: boolean;
   /** Offers to attach files, kept in Files where the same people can see them: "shared", "private" or a channel's ID.
    * "staged" keeps them private and sends their IDs as `uploaded`, for whoever saves the form to share. */
-  attach?: string | undefined;
+  attach?: Attach | undefined;
 }
+/** Where attached files go. In a note, whoever can see the note can see them, also once that changes. */
+export type Attach = string | { note: string };
 
 export function MentionInput({ name, label, showLabel, defaultValue = "", placeholder, rows = 3, required, autoFocus, enterSends, attach }: Props) {
   const id = useId();
@@ -92,9 +93,17 @@ export function MentionInput({ name, label, showLabel, defaultValue = "", placeh
       tokens.current = sent.tokens;
       setText(sent.text);
     };
+    // Something chosen elsewhere on the page, to say something about.
+    const onQuote = (e: Event) => {
+      const quote = toVisible((e as CustomEvent<string>).detail.trim(), tokens.current).text.split("\n").map((l) => `> ${l}`).join("\n");
+      setText((now) => `${now.trim() ? `${now.trimEnd()}\n\n` : ""}${quote}\n\n`);
+      box.current?.focus();
+    };
+    form?.addEventListener("quote", onQuote);
     form?.addEventListener("reset", onReset);
     form?.addEventListener("restore", onRestore);
     return () => {
+      form?.removeEventListener("quote", onQuote);
       form?.removeEventListener("reset", onReset);
       form?.removeEventListener("restore", onRestore);
     };
@@ -132,7 +141,7 @@ export function MentionInput({ name, label, showLabel, defaultValue = "", placeh
   }
 
   async function attachFile(f: File) {
-    const file = await sendFile(uploadUrl(f.name, { home: attach === "staged" ? "private" : attach! }), f);
+    const file = await sendFile(uploadUrl(f.name, typeof attach === "object" ? attach : { home: attach === "staged" ? "private" : attach! }), f);
     if (attach === "staged") setStaged((all) => [...all, file.id]);
     const shown = visible({ kind: "file", id: file.id, title: file.name });
     setText((now) => `${now}${now && !/\s$/.test(now) ? " " : ""}@${shown} `);

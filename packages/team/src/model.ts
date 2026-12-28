@@ -41,6 +41,13 @@ export const CONTACT_STAGES = ["lead", "talking", "active", "past"] as const;
 export type ContactStage = (typeof CONTACT_STAGES)[number];
 export const CONTACT_STAGE_LABEL: Record<ContactStage, string> = { lead: "Lead", talking: "In conversation", active: "Active", past: "Past" };
 
+/** What can be kept at hand in the sidebar. */
+export const FAVOURITE_KINDS = ["note", "canvas", "database"] as const;
+/** How long things stay in the trash. Browsers keep edits made offline for longer, so those can still be sent if it's put back. */
+export const TRASH_DAYS = 30;
+/** How many notes deep a note can be. */
+export const NOTE_DEPTH = 10;
+
 export const REACTIONS = ["👍", "❤️", "🎉", "👀", "✅", "😄"] as const;
 
 export const LIMITS = { title: 200, body: 20_000, note: 500_000, noteUpdate: 1_000_000, attachment: 25_000_000, mailAttachments: 20, file: 100_000_000 } as const;
@@ -50,7 +57,7 @@ export const isPreviewable = (mime: string): boolean => mime === "application/pd
 export const isImage = (mime: string): boolean => ["image/png", "image/jpeg", "image/gif", "image/webp"].includes(mime);
 
 /** What a live event is about. Events carry IDs only; pages re-read what they may see. */
-export type LiveTopic = "tasks" | "notes" | "canvas" | "chat" | "mail" | "events" | "contacts" | "files" | "databases" | "inbox" | "assistant" | "pulls";
+export type LiveTopic = "tasks" | "notes" | "canvas" | "chat" | "mail" | "events" | "contacts" | "files" | "databases" | "inbox" | "assistant" | "pulls" | "favourites";
 export interface LiveEvent {
   topic: LiveTopic;
   id?: string | undefined;

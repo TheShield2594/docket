@@ -34,7 +34,13 @@ export async function seedTeam(h: DbHandle, env: { SESSION_SECRET: string; STORA
     title: "Weekly intake meeting",
     text: `## This week\n\n- Applications are up by a third\n- ${at(james)} is on the letters\n\n## To do\n\n- [ ] ${link("task", letters)}\n- [ ] ${link("task", phones)}\n- [x] Book the big room\n\n## Decisions\n\n> We answer every application within ten working days.\n`,
   });
-  await team.notes.create(james, { title: "How we answer the phone", text: "# How we answer the phone\n\n1. Say your name and the team\n2. Ask for the reference, like **DKT-0042**\n3. Never read personal details back\n" });
+  await team.notes.comment(james, note.id, "> We answer every application within ten working days.\n\nShould we say this on the website too?");
+  await team.favourites.set(maria, { kind: "note", id: note.id }, true);
+  const template = await team.notes.create(maria, { title: "Meeting notes", text: "## Who's here\n\n- \n\n## What we talked about\n\n- \n\n## To do\n\n- [ ] \n" });
+  await team.notes.setTemplate(maria, template.id, true);
+  const phone = await team.notes.create(james, { title: "How we answer the phone", text: "# How we answer the phone\n\n1. Say your name and the team\n2. Ask for the reference, like **DKT-0042**\n3. Never read personal details back\n" });
+
+  await team.notes.create(james, { title: "When someone is upset", text: "Let them finish. Say what you'll do, and by when.\n", parentId: phone.id });
 
   const general = await team.chat.createChannel(maria, { name: "general", topic: "News for everyone", memberIds: devMembers.map((m) => m.user.id) });
   const desk = await team.chat.createChannel(james, { name: "front-desk", topic: "Who's in, and what's come up", memberIds: [maria.user.id] });
@@ -59,6 +65,17 @@ export async function seedTeam(h: DbHandle, env: { SESSION_SECRET: string; STORA
   await team.databases.addRow(maria, kit.id, { name: "Front desk printer", data: { [state.id]: repair!.id, [cost.id]: 249.5, [check.id]: day(4), [about.id]: `task:${phones.id}` } });
   await team.databases.addRow(maria, kit.id, { name: "Laptop 7", data: { [state.id]: working!.id, [holder.id]: james.user.id, [cost.id]: 780, [check.id]: day(90) } });
   await team.databases.addRow(james, kit.id, { name: "Projector", data: { [state.id]: working!.id, [cost.id]: 420 } });
+  const repairs = await team.databases.create(maria, "Repairs");
+  await team.databases.addField(maria, repairs.id, { name: "Fixes", type: "rows", database: kit.id, pairName: "Repairs" });
+  await team.databases.addField(maria, repairs.id, { name: "Invoices", type: "files" });
+  const price = await team.databases.addField(maria, repairs.id, { name: "Price", type: "number" });
+  const drum = await team.databases.addRow(maria, repairs.id, { name: "New printer drum", data: { [price.id]: 85 } });
+  const [fixes] = (await team.databases.open(maria, repairs.id)).database.fields;
+  const printer = (await team.databases.open(maria, kit.id)).rows.find((r) => r.name === "Front desk printer")!;
+  await team.databases.point(maria, repairs.id, drum.id, fixes!.id, `row:${printer.id}`, true);
+  await team.databases.addField(maria, kit.id, { name: "Spent on repairs", type: "total", total: { via: fixes!.relation!.field, of: price.id, how: "sum" } });
+  await team.databases.addField(maria, kit.id, { name: "Worth repairing", type: "formula", formula: "[Spent on repairs] < [Cost] / 2" });
+  await team.databases.saveView(maria, kit.id, { name: "Checks", config: { layout: "calendar", filters: [], dateBy: check.id } });
   await team.databases.saveView(maria, kit.id, { name: "By state", config: { layout: "board", filters: [], groupBy: state.id } });
 
   const box = await team.mail.addMailbox(maria, { name: "Benefits", address: "benefits@docket.internal", shared: true });

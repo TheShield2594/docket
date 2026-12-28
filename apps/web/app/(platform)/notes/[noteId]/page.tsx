@@ -1,9 +1,11 @@
+import { TRASH_DAYS } from "@platform/team/model";
 import type { Metadata } from "next";
 import Link from "@/components/link";
 import { Approved } from "@/components/approved";
+import { Favourite } from "@/components/favourite";
 import { ActionButton, ActionForm } from "@/components/forms";
 import { Mute } from "@/components/mute";
-import { Linked } from "@/components/record";
+import { Discussion, Linked } from "@/components/record";
 import { SeenByBadge, Sharing } from "@/components/seen-by";
 import { Seen } from "@/components/shell";
 import { fullDate } from "@/lib/dates";
@@ -11,8 +13,9 @@ import { orNotFound, requireSession } from "@/lib/guard";
 import { auth, team } from "@/lib/platform";
 import { timeZone } from "@/lib/time";
 import { markSeen } from "../../inbox/actions";
-import { deleteNote, duplicateNote, renameNote, setPrivate } from "../actions";
+import { commentOnNote, createNote, deleteNote, duplicateNote, renameNote, setPrivate, setTemplate } from "../actions";
 import { NoteEditor } from "./editor";
+import { MoveNote } from "./move";
 
 type Props = { params: Promise<{ noteId: string }> };
 
@@ -23,19 +26,27 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 export default async function NotePage({ params }: Props) {
   const session = await requireSession();
   const { noteId: id } = await params;
-  const [{ note, canChange, linked }, start, versions, seen, tz] = await Promise.all([orNotFound(team().notes.get(session, id)), orNotFound(team().notes.pull(session, id, 0)), team().notes.versions(session, id, 5), orNotFound(team().shares.seenBy(session, { kind: "note", id })), timeZone()]);
+  const [{ note, canChange, canRemove, linked, history, path, children, along }, start, versions, seen, tz] = await Promise.all([orNotFound(team().notes.get(session, id)), orNotFound(team().notes.pull(session, id, 0)), team().notes.versions(session, id, 5), orNotFound(team().shares.seenBy(session, { kind: "note", id })), timeZone()]);
   const role = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role;
   const canEdit = role !== "viewer" && canChange;
   const own = note.createdBy === session.user.id;
   const approvals = await team().assistant.approvals(session, "note", [id]);
   return (
     <div className="page">
-      <Seen action={markSeen.bind(null, [{ kind: "note", id }])} on={id} />
+      <Seen action={markSeen.bind(null, [{ kind: "note", id }])} on={String(history.length)} />
       <p className="crumb">
-        <Link href="/notes" data-hotkey="u">
+        <Link href="/notes" data-hotkey={path.length ? undefined : "u"}>
           Notes
         </Link>{" "}
-        <SeenByBadge seen={seen} />
+        {path.map((p, i) => (
+          <span key={p.id}>
+            /{" "}
+            <Link href={`/notes/${p.id}`} data-hotkey={i === path.length - 1 ? "u" : undefined}>
+              {p.title}
+            </Link>{" "}
+          </span>
+        ))}
+        {note.isTemplate && <span className="kind">template</span>} <SeenByBadge seen={seen} />
       </p>
       {canEdit ? (
         <ActionForm action={renameNote.bind(null, id)} auto className="retitle" key={note.title}>
@@ -49,8 +60,34 @@ export default async function NotePage({ params }: Props) {
         <div className="record__main">
           <Approved list={approvals.get(id)} tz={tz} />
           <NoteEditor key={id} id={id} start={{ seq: start.seq, update: start.update && Buffer.from(start.update).toString("base64") }} user={{ id: session.user.id, name: session.user.name }} canEdit={canEdit} isPrivate={note.isPrivate} />
+          <Discussion items={history} tz={tz} members={auth().listWorkspaceMembers(session.workspaceId)} comment={commentOnNote.bind(null, id)} attach={canEdit ? { note: id } : undefined} />
         </div>
         <aside className="record__side" aria-label="Details">
+          <Favourite session={session} about={{ kind: "note", id }} />
+          {(children.length > 0 || (canEdit && !note.isTemplate)) && (
+            <section className="block" aria-labelledby="inside-h">
+              <h2 id="inside-h">Inside this note</h2>
+              {children.length > 0 && (
+                <ul className="linked">
+                  {children.map((c) => (
+                    <li key={c.id}>
+                      <Link href={`/notes/${c.id}`}>
+                        <span>{c.title}</span>
+                        {c.isPrivate && <span className="linked__detail">private</span>}
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {canEdit && !note.isTemplate && (
+                <ActionForm action={createNote} className="quick" aria-label="Start a note inside this one">
+                  <input name="title" required maxLength={200} placeholder="Start a note inside…" aria-label="Title" autoComplete="off" />
+                  <input type="hidden" name="parent" value={id} />
+                  <button>Start</button>
+                </ActionForm>
+              )}
+            </section>
+          )}
           <Sharing session={session} about={{ kind: "note", id }} seen={seen} note="Files attached to it stay private." />
           <Linked items={linked} />
           <Mute session={session} about={{ kind: "note", id }} />
@@ -76,10 +113,16 @@ export default async function NotePage({ params }: Props) {
               )}
             </section>
           )}
+          {canEdit && !note.isTemplate && <MoveNote id={id} parentId={note.parentId} />}
+          {canEdit && (
+            <ActionButton action={setTemplate.bind(null, id, !note.isTemplate)} title={note.isTemplate ? undefined : "New notes can start with what this one says"}>
+              {note.isTemplate ? "Stop using as a template" : "Use as a template"}
+            </ActionButton>
+          )}
           {role !== "viewer" && <ActionButton action={duplicateNote.bind(null, id, undefined)}>Duplicate</ActionButton>}
-          {own && canEdit && <ActionButton action={setPrivate.bind(null, id, !note.isPrivate)}>{note.isPrivate ? "Open to the whole workspace" : "Make private"}</ActionButton>}
-          {canEdit && (own || role === "admin") && (
-            <ActionButton action={deleteNote.bind(null, id)} className="quiet danger" confirm="Delete this note and its earlier versions? This can't be undone.">
+          {own && canEdit && <ActionButton action={setPrivate.bind(null, id, !note.isPrivate)} confirm={!note.isPrivate && along.hidden ? `Make this private, with ${along.hidden === 1 ? "the note" : `the ${along.hidden} notes`} inside it that you started? Other people's stay as they are.` : undefined}>{note.isPrivate ? "Open to the whole workspace" : "Make private"}</ActionButton>}
+          {canEdit && canRemove && (
+            <ActionButton action={deleteNote.bind(null, id)} className="quiet danger" confirm={`Delete this note${along.removed ? ` and ${along.removed === 1 ? "the note" : `${along.removed} notes`} inside it` : ""}? You can put this back from the trash for ${TRASH_DAYS} days.`}>
               Delete note
             </ActionButton>
           )}

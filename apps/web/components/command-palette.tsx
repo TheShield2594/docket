@@ -36,7 +36,7 @@ const KEY_ROWS: readonly [string, string][] = [
 ];
 
 /** Search across the workspace, jump to apps, start things, and run shortcuts. */
-export function Commands() {
+export function Commands({ canEdit }: { canEdit: boolean }) {
   const router = useRouter();
   const path = usePathname();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -114,8 +114,8 @@ export function Commands() {
   }, [q]);
 
   const groups = useMemo(
-    () => buildPaletteGroups(q, found.query === q.trim() ? found.rows : []),
-    [q, found],
+    () => buildPaletteGroups(q, found.query === q.trim() ? found.rows : [], canEdit),
+    [q, found, canEdit],
   );
   const items = useMemo(() => flattenGroups(groups), [groups]);
   const at = items.length === 0 ? -1 : Math.min(Math.max(active, 0), items.length - 1);
@@ -204,7 +204,7 @@ export function Commands() {
 
       if (!/^[a-z#]$/i.test(e.key)) return;
       const key = e.key.toLowerCase();
-      const rows = [...document.querySelectorAll<HTMLElement>("main [data-row]")];
+      const rows = [...document.querySelectorAll<HTMLElement>("main [data-row]")].filter((row) => row.checkVisibility());
       const linkIn = (row: HTMLElement) => (row.matches("a") ? row : row.querySelector<HTMLElement>("a[href]"));
       const here = rows.findIndex((row) => row.contains(document.activeElement));
 

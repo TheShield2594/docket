@@ -10,9 +10,11 @@ export interface PaletteCommand {
   label: string;
   href: string;
   kind: PaletteCommandKind;
-  /** Leader key after `g` or `c`. */
-  key: string;
+  /** Leader key after `g` or `c`, for those that have one. */
+  key?: string | undefined;
   keywords?: readonly string[] | undefined;
+  /** Not for people who can only read. */
+  editors?: boolean | undefined;
 }
 
 export interface PaletteItem {
@@ -43,6 +45,7 @@ export const GO_TO: readonly PaletteCommand[] = [
   { id: "go-calendar", label: "Calendar", href: "/calendar", kind: "go", key: "l", keywords: ["events", "schedule", "meetings"] },
   { id: "go-contacts", label: "Contacts", href: "/contacts", kind: "go", key: "p", keywords: ["people", "crm", "companies"] },
   { id: "go-companies", label: "Companies", href: "/contacts/companies", kind: "go", key: "o", keywords: ["organisations", "crm", "accounts", "contacts"] },
+  { id: "go-trash", label: "Trash", href: "/trash", kind: "go", editors: true, keywords: ["deleted", "bin", "restore", "undelete"] },
   { id: "go-docket", label: "Responses", href: "/docket/responses", kind: "go", key: "d", keywords: ["forms", "submissions"] },
 ];
 
@@ -149,7 +152,7 @@ export function groupResults(query: string, results: readonly EntityHit[]): Pale
 function commandMatches(query: string, command: PaletteCommand): boolean {
   const q = query.trim().toLowerCase();
   if (!q) return true;
-  const haystack = [command.label, command.key, command.href, ...(command.keywords ?? [])].join(" ").toLowerCase();
+  const haystack = [command.label, command.key ?? "", command.href, ...(command.keywords ?? [])].join(" ").toLowerCase();
   return q.split(/\s+/).every((token) => haystack.includes(token));
 }
 
@@ -163,12 +166,12 @@ function commandItem(command: PaletteCommand, query: string, prefix: "g" | "c"):
     kind: command.kind === "create" ? "create" : "go to",
     title: command.label,
     href,
-    shortcut: `${prefix} ${command.key}`,
+    shortcut: command.key && `${prefix} ${command.key}`,
   };
 }
 
 /** Commands and grouped search hits in the order the palette displays them. */
-export function buildPaletteGroups(query: string, results: readonly EntityHit[]): PaletteGroup[] {
+export function buildPaletteGroups(query: string, results: readonly EntityHit[], canEdit = true): PaletteGroup[] {
   const q = query.trim();
   const groups: PaletteGroup[] = [];
 
@@ -188,7 +191,7 @@ export function buildPaletteGroups(query: string, results: readonly EntityHit[])
   }
   if (createMatches.length) groups.push({ label: "Create", items: createMatches });
 
-  const goMatches = GO_TO.filter((command) => commandMatches(q, command)).map((command) => commandItem(command, "", "g"));
+  const goMatches = GO_TO.filter((command) => (canEdit || !command.editors) && commandMatches(q, command)).map((command) => commandItem(command, "", "g"));
   if (goMatches.length) groups.push({ label: "Go to", items: goMatches });
 
   return groups;

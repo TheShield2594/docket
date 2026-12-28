@@ -8,7 +8,7 @@ import { EditorState, Prec, StateEffect, StateField, type Text } from "@codemirr
 import { Decoration, EditorView, keymap, MatchDecorator, placeholder, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 import { kindLabel, TASK_STATUS_LABEL, type EntityRef } from "@platform/team/model";
-import { embedToken, findMentions, mentionToken, readEmbed, type Embed } from "@platform/team/text";
+import { embedToken, findMentions, mentionToken, readEmbed, shorten, type Embed } from "@platform/team/text";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { yCollab, yUndoManagerKeymap } from "y-codemirror.next";
@@ -22,6 +22,7 @@ import { colourOf } from "@/lib/colours";
 import { DocSync, STATE, type SyncState } from "@/lib/doc-sync";
 import { embedFrom } from "@/lib/embed";
 import { sendFile, uploadUrl } from "@/lib/send-file";
+import { selectedText } from "@/lib/selection";
 import { Rich } from "@/components/rich";
 import { moveTask } from "../../tasks/actions";
 import { taskFromLine } from "../actions";
@@ -344,6 +345,16 @@ export function NoteEditor({ id, start, user, canEdit, isPrivate }: { id: string
     return file.overLimit ? "Attached. The workspace is now over its storage allowance." : undefined;
   }
 
+  /** Puts what's selected in the comment box, to say something about it. */
+  function quote() {
+    const v = view.current!;
+    const { from, to } = v.state.selection.main;
+    const chosen = reading ? selectedText() : v.state.sliceDoc(from, to).replace(/^(?:#{1,4}|>)\s+/gm, "");
+    if (!chosen.trim()) return setError("Select what you want to comment on first.");
+    setError(undefined);
+    document.querySelector(".talk__form")?.dispatchEvent(new CustomEvent("quote", { detail: shorten(chosen, 1000) }));
+  }
+
   return (
     <div className="editor">
       <div className="editor__bar">
@@ -372,6 +383,10 @@ export function NoteEditor({ id, start, user, canEdit, isPrivate }: { id: string
             Show a database
           </button>
         )}
+        {/* Pressing it mustn't let go of the selection. */}
+        <button type="button" className="quiet" onMouseDown={(e) => e.preventDefault()} onClick={quote}>
+          Comment on selection
+        </button>
         <span className="editor__who">
           {others.map((o) => (
             <span key={o.name} style={{ borderColor: o.color }}>

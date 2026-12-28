@@ -2,7 +2,7 @@
 
 import type { EntityRef } from "@platform/team/model";
 import type { RowView } from "@platform/team/server";
-import { NAME, type TableField, type ViewConfig } from "@platform/team/table";
+import { kindOf, NAME, type TableField, type ViewConfig } from "@platform/team/table";
 import { useState, type KeyboardEvent } from "react";
 import Link from "@/components/link";
 import { viewQuery } from "@/lib/view";
@@ -70,7 +70,7 @@ export function Table({ databaseId, name, fields, rows, refs, people, config, vi
                 <tr key={r.id} data-row>
                   <th scope="row">
                     <span className="grid__name">
-                      {canEdit ? <Cell databaseId={databaseId} rowId={r.id} field={NAME_FIELD} value={r.name || undefined} people={people} label={`Name of ${title}`} onError={setError} /> : <span>{title}</span>}
+                      {canEdit ? <Cell databaseId={databaseId} rowId={r.id} field={NAME_FIELD} value={r.name || undefined} refs={refs} people={people} label={`Name of ${title}`} onError={setError} /> : <span>{title}</span>}
                       <Link href={`/databases/${databaseId}/${r.id}`} aria-label={`Open ${title}`}>
                         Open
                       </Link>
@@ -78,10 +78,9 @@ export function Table({ databaseId, name, fields, rows, refs, people, config, vi
                   </th>
                   {fields.map((f) => {
                     const v = r.data[f.id];
-                    const target = f.type === "link" ? refs[String(v)] : undefined;
                     return (
-                      <td key={f.id} className={`is-${f.type}`}>
-                        {canEdit ? <Cell databaseId={databaseId} rowId={r.id} field={f} value={v} target={target} people={people} label={`${f.name}, ${title}`} onError={setError} /> : <Words field={f} value={v} target={target} people={people} />}
+                      <td key={f.id} className={`is-${kindOf(f)}`}>
+                        {canEdit ? <Cell databaseId={databaseId} rowId={r.id} field={f} value={v} refs={refs} people={people} label={`${f.name}, ${title}`} onError={setError} /> : <Words field={f} value={v} refs={refs} people={people} />}
                       </td>
                     );
                   })}

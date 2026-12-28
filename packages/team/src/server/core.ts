@@ -11,7 +11,7 @@ import type { Database } from "@platform/db";
 import { and, desc, eq, exists, inArray, isNull, or, sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import type { EntityRef, LiveTopic } from "../model";
 import { findMentions, plainText } from "../text/index";
-import { activity, channelMembers, counters, links, mutes, notifications, pushDevices, shares, type NotificationType } from "./db/schema";
+import { activity, channelMembers, counters, favourites, links, mutes, notifications, pushDevices, shares, type NotificationType } from "./db/schema";
 import { LIVE_CHANNEL } from "./live";
 
 export type TeamErrorCode = "not_found" | "invalid" | "conflict";
@@ -31,6 +31,8 @@ export type Tx = Database | Parameters<Parameters<Database["transaction"]>[0]>[0
 export const PUSH_DELAY_MS = 5_000;
 /** Links read at a time when gathering what's around several things, and how often at most. */
 const LINK_BATCH = 500;
+/** How many a "Linked" list shows. */
+const LINKED = 200;
 const LINK_BATCHES = 20;
 
 /** How a kind of thing is looked up. Other modules (such as Docket) add their own. */
@@ -88,6 +90,7 @@ export function createCore({ db, auth }: { db: Database; auth: Auth }) {
     return session!;
   }
 
+  const isAdmin = (s: Session): boolean => members(s).some((m) => m.user.id === s.user.id && m.role === "admin");
   const members = (s: Session): Member[] => auth.listWorkspaceMembers(s.workspaceId);
   const nameOf = (s: Session, id: string | null): string | null => (id ? (members(s).find((m) => m.user.id === id)?.user.name ?? "Former member") : null);
 
@@ -208,15 +211,21 @@ export function createCore({ db, auth }: { db: Database; auth: Auth }) {
 
   /** Everything linked to or from a thing that this person can see. People aren't listed. */
   async function linked(s: Session, p: Pointer): Promise<EntityRef[]> {
-    const rows = await db
-      .select()
-      .from(links)
-      .where(and(eq(links.workspaceId, s.workspaceId), or(and(eq(links.fromKind, p.kind), eq(links.fromId, p.id)), and(eq(links.toKind, p.kind), eq(links.toId, p.id)))))
-      .orderBy(links.createdAt)
-      .limit(200);
-    const others = rows.map((l) => (l.fromKind === p.kind && l.fromId === p.id ? { kind: l.toKind, id: l.toId } : { kind: l.fromKind, id: l.fromId })).filter((o) => o.kind !== "user");
-    const refs = new Map([...(await resolve(s, others)).values()].map((r) => [r.href, r]));
-    return [...refs.values()].filter((r) => !(r.kind === p.kind && r.id === p.id));
+    const refs = new Map<string, EntityRef>();
+    // Links with things in the trash, or that this person can't see, mustn't crowd out the rest, so it reads on until there's enough.
+    for (let batch = 0; batch < LINK_BATCHES && refs.size < LINKED; batch++) {
+      const rows = await db
+        .select()
+        .from(links)
+        .where(and(eq(links.workspaceId, s.workspaceId), or(and(eq(links.fromKind, p.kind), eq(links.fromId, p.id)), and(eq(links.toKind, p.kind), eq(links.toId, p.id)))))
+        .orderBy(links.createdAt, links.fromKind, links.fromId, links.toKind, links.toId, links.source)
+        .limit(LINK_BATCH)
+        .offset(batch * LINK_BATCH);
+      const others = rows.map((l) => (l.fromKind === p.kind && l.fromId === p.id ? { kind: l.toKind, id: l.toId } : { kind: l.fromKind, id: l.fromId })).filter((o) => o.kind !== "user");
+      for (const r of (await resolve(s, others)).values()) if (!(r.kind === p.kind && r.id === p.id) && refs.size < LINKED) refs.set(r.href, r);
+      if (rows.length < LINK_BATCH) break;
+    }
+    return [...refs.values()];
   }
 
   /** Things pointing at any of these, or pointed at by them, that this person can see, the newest links first. */
@@ -238,12 +247,26 @@ export function createCore({ db, auth }: { db: Database; auth: Auth }) {
     return [...refs.values()];
   }
 
-  /** Removes a deleted thing's links, notifications, shares and mutes. */
+  /** Tells people who have these among their favourites, wherever they are in the app, as their sidebar may be out of date. */
+  async function tellFavourites(tx: Tx, s: { workspaceId: string }, kind: string, ids: string[]): Promise<void> {
+    const who = ids.length ? await tx.selectDistinct({ id: favourites.userId }).from(favourites).where(and(eq(favourites.workspaceId, s.workspaceId), eq(favourites.kind, kind), inArray(favourites.entityId, ids))) : [];
+    if (who.length) await emit(tx, s, "favourites", undefined, who.map((w) => w.id));
+  }
+
+  /** Takes something that went to the trash off everyone's list of things to look at. */
+  async function hush(tx: Tx, s: { workspaceId: string }, kind: string, ids: string[]): Promise<void> {
+    if (!ids.length) return;
+    const told = await tx.delete(notifications).where(and(eq(notifications.kind, kind), inArray(notifications.entityId, ids))).returning({ userId: notifications.userId });
+    if (told.length) await emit(tx, s, "inbox", undefined, [...new Set(told.map((n) => n.userId))]);
+  }
+
+  /** Removes a deleted thing's links, notifications, shares, mutes and places among favourites. */
   async function forget(tx: Tx, kind: string, ids: string[]): Promise<void> {
     if (!ids.length) return;
     await tx.delete(links).where(or(and(eq(links.fromKind, kind), inArray(links.fromId, ids)), and(eq(links.toKind, kind), inArray(links.toId, ids))));
     await tx.delete(notifications).where(and(eq(notifications.kind, kind), inArray(notifications.entityId, ids)));
     await tx.delete(mutes).where(and(eq(mutes.kind, kind), inArray(mutes.entityId, ids)));
+    await tx.delete(favourites).where(and(eq(favourites.kind, kind), inArray(favourites.entityId, ids)));
     await unshareAll(tx, kind, ids);
   }
 
@@ -264,6 +287,7 @@ export function createCore({ db, auth }: { db: Database; auth: Auth }) {
     db,
     auth,
     allow,
+    isAdmin,
     members,
     nameOf,
     mustBeMember,
@@ -282,6 +306,8 @@ export function createCore({ db, auth }: { db: Database; auth: Auth }) {
     linkSource,
     linked,
     linkedToAny,
+    tellFavourites,
+    hush,
     forget,
     log,
     nextNumber,

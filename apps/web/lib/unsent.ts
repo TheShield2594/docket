@@ -4,6 +4,7 @@
  * nothing. Only what's unsent is kept, only until it's sent, and it's only ever
  * sent as the person who wrote it.
  */
+import { TRASH_DAYS } from "@platform/team/model";
 import type { DocApp } from "./doc-sync";
 
 export interface Unsent {
@@ -25,8 +26,8 @@ export interface UnsentStore {
   drop(key: string, stamp?: string): Promise<void>;
 }
 
-/** What the server still refuses after this long belongs to something that's gone, or can't be opened any more. */
-const KEEP_MS = 30 * 86_400_000;
+/** What the server still refuses after this long belongs to something that's gone, or can't be opened any more. Longer than a note can be in the trash and still come back. */
+const KEEP_MS = 2 * TRASH_DAYS * 86_400_000;
 
 let opening: Promise<IDBDatabase> | undefined;
 function open(): Promise<IDBDatabase> {

@@ -30,6 +30,8 @@ optional assistant, in one package
 | Files and folders in Only me | Only the person who put them there |
 | Files attached to something private | Whoever can see that thing |
 | Private notes and canvases | The person who made them, and whoever they share them with |
+| Something in the trash | Whoever could delete it: the person who made it and, unless it was private, admins |
+| Favourites | Only the person whose they are |
 | Private channels and direct messages | Their members, admins included only if added |
 | A channel with guests | Its guests too, from when they were invited unless they're given all of it. Nothing else here |
 | Titles and states of linked GitHub pull requests | Everyone in the workspace, whatever the repository. Never guests |
@@ -50,6 +52,17 @@ stopping sharing ends that at once. Each page says who can see it.
 
 ## Notes
 
+- **Notes inside notes**, up to 10 deep. That only says where a note is shown. Who can see it is its own
+  affair: a note inside one that someone can't see is at the top for them, and nothing says there's more
+  above it. One started inside a private note is private too. Making a note private takes the
+  same person's notes inside it along; opening it opens only that one. Someone else's note can't be moved
+  into a private one.
+- **Templates** are notes marked as such. A new note can start with what one says. The notes inside a
+  template aren't copied, and nobody mentioned in it is told again. People are offered everyone's templates and
+  their own private ones.
+- **Comments** are under the note, for whoever can read it, viewers included. What's selected can be quoted
+  in one. The quote is a copy: it doesn't follow the text, or mark it. Whoever started the note and
+  everyone in the discussion hear of new ones.
 - **Versions.** At most every ten minutes while a note is being changed, what it said before is
   kept. A slider goes through them, showing what changed in each, how it differs from now, or
   how it looked. Any can be put back, which is itself an edit that others' work merges with, or
@@ -58,7 +71,7 @@ stopping sharing ends that at once. Each page says who can see it.
   the page or a crash loses nothing. It's sent the next time the platform is opened here by the
   same person, in whatever app, and deleted from the browser once the server has it. Only unsent
   edits are kept, never whole notes, but they aren't encrypted: on a shared computer, go back
-  online before leaving it. Edits the server still refuses after 30 days are dropped.
+  online before leaving it. Edits the server still refuses after 60 days are dropped.
   Opening a page takes a connection: notes can't be opened while offline yet.
 - **Databases in a note.** `/database`, or pasting the address of a database's page on an empty
   line, shows its rows there as a table or a board. It's written
@@ -80,6 +93,24 @@ stopping sharing ends that at once. Each page says who can see it.
 - Tasks can be made from a mail, a message or a line in a note, with a link back. Everyone
   can see tasks, so making one from something private asks first. Ways of looking at tasks
   can be saved, and are shared by everyone.
+
+- **Favourites** are notes, canvases and databases someone keeps in their own sidebar, up to 50.
+
+## Trash
+
+Deleted notes, canvases, databases and rows go to the trash, and nothing else shows them. Everything else
+is still deleted at once.
+
+- Putting something back brings its links, discussion, sharing and place with it. Notifications about it
+  don't come back.
+- A note takes the notes inside it along, as far as the person may delete them, and they come back together.
+  The others stay, at the top until it's back. Someone whose note was deleted along with an admin's
+  finds it in their own trash.
+- A row in the trash still changes with its database's fields, so it fits when it's put back. If a choice it
+  used is removed, it loses it, and its history says what it was.
+- After 30 days the worker deletes things for good. Browsers keep edits made offline for 60, so
+  those can still be sent if a note is put back.
+- Files added in a note stay in Files.
 
 ## Mail
 
@@ -313,22 +344,47 @@ forms**, and doesn't reuse their field definitions or validation:
 What's shared is what's really the same: reading and writing CSV (`@platform/core`),
 including the escaping of formulas. A response can be linked from a row.
 
-- **Fields:** text, number, date, choice, person, checkbox and a link to anything.
+- **Fields:** text, number, date, one choice, several choices, person, checkbox, a link to anything,
+  files, rows of a database, totals of linked rows and formulas.
   Every row also has a name, which is what mentions and search show.
 - **Changing a field's type loses nothing.** Each value is turned into text and read
   back as the new type. If that doesn't give exactly the same thing, the person is
   told how many won't, and what they were is kept in a new text field beside it. If
   the values change before they agree, they're asked again.
+- **Rows of a database** are fields that come in pairs, one in each database (or both in the same
+  one). They show the same links from either side: linking a project to a job shows the project on the job.
+  A link is kept once, in `team_row_links`, and read from both sides, so the two can't disagree. A row in the
+  trash isn't shown as linked, and is again once it's back. Deleting either field deletes both, and so does deleting
+  a database for good.
+- **Files** in a field are uploaded to shared Files, so everyone can see them. A private file added
+  some other way only shows to people who may see it.
+- **Totals and formulas** are worked out each time a row is read and never stored, so they can't be out of date. They
+  can be filtered, sorted, exported and shown in every view, but search doesn't look through them, and importing a
+  CSV file skips their columns.
+- **A total** goes through the rows linked to a row: how many there are, or one of their fields added up, averaged,
+  its earliest or latest date, the percent ticked, or all of it as text. It can use a formula of theirs, but not one that
+  uses linked rows itself, so databases can't go round in a circle.
+- **A formula** reads fields of its own row, by name in square brackets. It's stored with their IDs, so renaming one changes
+  nothing. Kinds are checked when it's saved. If something it uses is deleted or becomes another kind, its cells say
+  it can't be worked out and the field says why. The language (`formula.ts`) is our own and small: it can only read and
+  calculate, has no loops, and runs no JavaScript. "Today" is the day where the person looking is. On a contact's page
+  and for the assistant it's the day in UTC.
+- Files, rows, totals and formulas can't become another kind of field, or the other way round. In CSV files both are lists with
+  IDs; rows can also be given by name, if only one has it.
 - A choice in use can't be removed until the rows using it are changed.
 - **A link shows its title only to people who may see what it points at**, in the
   table, in exports and in a row's history.
-- **Views** (a table or a board, with filters and sorting) are shared by everyone.
+- **Views** (a table, board, calendar or timeline, with filters and sorting) are shared by everyone.
   Filters live in the page's address until they're saved.
+- **A calendar and a timeline** place rows by a date field, and by a second one for the day they
+  end if there is one. The calendar shows a month and the timeline three. Dragging a row, or
+  Shift with an arrow key, moves both dates by the same number of days. Rows without a date are counted
+  below, with a link to them. In a note, these views show as a table.
 - **Importing** a CSV file adds every row or none, and says which rows don't fit.
   Columns match fields by name; new ones become text fields.
 - Limits: 5,000 rows, 50 fields, 200 choices and 50 views. Rows are filtered and
   sorted in the app, not by PostgreSQL, which is quick enough at that size.
-- No formulas and no automation.
+- No automation.
 
 ## Contacts and companies
 
@@ -420,6 +476,8 @@ those in its description and comments, and ones added by hand.
 
 ## Not done yet
 
+- Comments that stay with a part of a note, resolving discussions, and editing or deleting a comment
+- A trash for tasks, files, events and contacts
 - Guests at all-day events, and dragging events in the month view
 - Statistics about bookings, tracking time, and a view of who's away
 - Guests in more than one channel at once with one link, files from guests, and mail to invite them

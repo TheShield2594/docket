@@ -15,11 +15,10 @@ export function Facts({ databaseId, rowId, name, fields, data, refs, people, can
       <dl className="facts facts--edit">
         {all.map((f) => {
           const value = f.id === NAME ? name || undefined : data[f.id];
-          const target = f.type === "link" ? refs[String(value)] : undefined;
           return (
             <div key={f.id}>
               <dt>{f.name}</dt>
-              <dd>{canEdit ? <Cell databaseId={databaseId} rowId={rowId} field={f} value={value} target={target} people={people} label={f.name} long={f.id !== NAME} onError={setError} /> : <Words field={f} value={value} target={target} people={people} />}</dd>
+              <dd>{canEdit ? <Cell databaseId={databaseId} rowId={rowId} field={f} value={value} refs={refs} people={people} label={f.name} long={f.id !== NAME} onError={setError} /> : <Words field={f} value={value} refs={refs} people={people} long />}</dd>
             </div>
           );
         })}

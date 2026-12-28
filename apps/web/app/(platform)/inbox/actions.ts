@@ -36,6 +36,9 @@ export async function saveNotices(data: FormData) {
 export async function removeDevice(id: string) {
   return attempt((s) => team().notices.removeDevice(s, id));
 }
+export async function setFavourite(about: Pointer, on: boolean) {
+  return attempt((s) => team().favourites.set(s, about, on));
+}
 export async function setMuted(about: Pointer, on: boolean) {
   return attempt((s) => team().notices.mute(s, about, on));
 }

@@ -146,12 +146,12 @@ describe("sendLeftovers", () => {
     expect(text(server)).toContain("left ");
     expect(kept.size).toBe(0);
   });
-  it("gives up on what's still refused after a month, not before", async () => {
+  it("gives up on what's still refused after two months, not while its note could still come back", async () => {
     mode = "refuse";
     leave(0);
-    await sendLeftovers("usr_a", store, 29 * 86_400_000);
+    await sendLeftovers("usr_a", store, 59 * 86_400_000);
     expect(kept.size).toBe(1);
-    await sendLeftovers("usr_a", store, 31 * 86_400_000);
+    await sendLeftovers("usr_a", store, 61 * 86_400_000);
     expect(kept.size).toBe(0);
   });
 });

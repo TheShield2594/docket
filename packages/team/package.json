@@ -16,6 +16,7 @@
     "./booking": "./src/booking.ts",
     "./calendar": "./src/calendar.ts",
     "./table": "./src/table.ts",
+    "./formula": "./src/formula.ts",
     "./time": "./src/time.ts",
     "./repeat": "./src/repeat.ts",
     "./notices": "./src/notices.ts"

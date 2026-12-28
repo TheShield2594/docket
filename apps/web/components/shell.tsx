@@ -13,16 +13,16 @@ export interface NavEntry {
   count?: number;
 }
 
-export function Nav({ items }: { items: NavEntry[] }) {
+export function Nav({ items, labelledBy }: { items: NavEntry[]; labelledBy?: string }) {
   const path = usePathname();
   // The longest match wins, so /docket/responses doesn't also mark /docket.
   const current = items.filter((i) => path === i.href || path.startsWith(`${i.href}/`)).sort((a, b) => b.href.length - a.href.length)[0]?.href;
   return (
-    <ul>
+    <ul aria-labelledby={labelledBy}>
       {items.map((i) => (
         <li key={i.href}>
           <Link href={i.href} aria-current={i.href === current ? "page" : undefined}>
-            {i.label}
+            <span className="side__label">{i.label}</span>
             {i.count ? (
               <span className="side__n">
                 {i.count > 99 ? "99+" : i.count}
@@ -37,9 +37,9 @@ export function Nav({ items }: { items: NavEntry[] }) {
 }
 
 export type LiveDetail = LiveEvent & { data?: string };
-/** Everything but these topics only matters on its own pages; these also change the counts in the sidebar. */
-const EVERYWHERE: LiveTopic[] = ["inbox", "chat", "mail"];
-const PAGES: Record<string, string[]> = { tasks: ["/today", "/tasks", "/calendar", "/chat", "/mail"], notes: ["/notes"], canvas: ["/canvas"], events: ["/today", "/calendar"], contacts: ["/contacts", "/mail"], files: ["/files"], databases: ["/databases"], assistant: ["/assistant"], pulls: ["/tasks"] };
+/** Everything but these topics only matters on its own pages; these also change the sidebar. */
+const EVERYWHERE: LiveTopic[] = ["inbox", "chat", "mail", "favourites"];
+const PAGES: Record<string, string[]> = { tasks: ["/today", "/tasks", "/calendar", "/chat", "/mail"], notes: ["/notes", "/trash"], canvas: ["/canvas", "/trash"], events: ["/today", "/calendar"], contacts: ["/contacts", "/mail"], files: ["/files"], databases: ["/databases", "/trash"], assistant: ["/assistant"], pulls: ["/tasks"] };
 
 /** Keeps the page current. One connection, dropped while the tab is hidden. */
 export function Live() {
@@ -179,7 +179,7 @@ export function Commands() {
   useEffect(() => {
     let prefix: string | null = null;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const rows = () => [...document.querySelectorAll<HTMLElement>("main [data-row]")];
+    const rows = () => [...document.querySelectorAll<HTMLElement>("main [data-row]")].filter((row) => row.checkVisibility());
     const linkIn = (row: HTMLElement) => (row.matches("a") ? row : row.querySelector<HTMLElement>("a[href]"));
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "k") {

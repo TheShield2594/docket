@@ -1,5 +1,7 @@
+import { TRASH_DAYS } from "@platform/team/model";
 import type { Metadata } from "next";
 import Link from "@/components/link";
+import { Favourite } from "@/components/favourite";
 import { ActionButton, ActionForm } from "@/components/forms";
 import { Mute } from "@/components/mute";
 import { Linked } from "@/components/record";
@@ -46,11 +48,12 @@ export default async function CanvasPage({ params }: Props) {
       <aside className="under-board" aria-label="Details">
         <Sharing session={session} about={about} seen={seen} note="Cards for things they can't open don't show a title." />
         <Linked items={linked} />
+        <Favourite session={session} about={about} />
         <Mute session={session} about={about} />
         <div>
           {own && canEdit && <ActionButton action={setPrivate.bind(null, id, !canvas.isPrivate)}>{canvas.isPrivate ? "Open to the whole workspace" : "Make private"}</ActionButton>}
           {canEdit && (own || role === "admin") && (
-            <ActionButton action={deleteCanvas.bind(null, id)} className="quiet danger" confirm="Delete this canvas and everything on it? This can't be undone.">
+            <ActionButton action={deleteCanvas.bind(null, id)} className="quiet danger" confirm={`Delete this canvas and everything on it? You can put it back from the trash for ${TRASH_DAYS} days.`}>
               Delete canvas
             </ActionButton>
           )}
