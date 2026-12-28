@@ -1,5 +1,5 @@
 {
-  "id": "31e3c1b4-0e8c-4ca9-9f9f-9987d005ce44",
+  "id": "0cf6c7be-0925-420e-9836-e8a98a857670",
   "prevId": "36b48afe-885e-47dd-9d93-73ea7421ae5d",
   "version": "7",
   "dialect": "postgresql",
@@ -4300,12 +4300,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "send_at": {
-          "name": "send_at",
-          "type": "timestamp (3) with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
         "author_id": {
           "name": "author_id",
           "type": "text",
@@ -4470,22 +4464,6 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
-        },
-        "team_mail_messages_send_idx": {
-          "name": "team_mail_messages_send_idx",
-          "columns": [
-            {
-              "expression": "send_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"team_mail_messages\".\"send_at\" IS NOT NULL",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
         }
       },
       "foreignKeys": {
@@ -4567,122 +4545,6 @@
           "onUpdate": "no action"
         }
       },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.team_mail_snippets": {
-      "name": "team_mail_snippets",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "workspace_id": {
-          "name": "workspace_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "owner_id": {
-          "name": "owner_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "shared": {
-          "name": "shared",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
-        "title": {
-          "name": "title",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "shortcut": {
-          "name": "shortcut",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "''"
-        },
-        "subject": {
-          "name": "subject",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "''"
-        },
-        "body": {
-          "name": "body",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "''"
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp (3) with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp (3) with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "team_mail_snippets_workspace_idx": {
-          "name": "team_mail_snippets_workspace_idx",
-          "columns": [
-            {
-              "expression": "workspace_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "team_mail_snippets_owner_idx": {
-          "name": "team_mail_snippets_owner_idx",
-          "columns": [
-            {
-              "expression": "workspace_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "owner_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
@@ -4894,18 +4756,6 @@
           "type": "timestamp (3) with time zone",
           "primaryKey": false,
           "notNull": false
-        },
-        "remind_if_no_reply_at": {
-          "name": "remind_if_no_reply_at",
-          "type": "timestamp (3) with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "remind_if_no_reply_set_at": {
-          "name": "remind_if_no_reply_set_at",
-          "type": "timestamp (3) with time zone",
-          "primaryKey": false,
-          "notNull": false
         }
       },
       "indexes": {
@@ -4937,22 +4787,6 @@
           ],
           "isUnique": false,
           "where": "\"team_mail_threads\".\"snoozed_until\" IS NOT NULL",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "team_mail_threads_followup_idx": {
-          "name": "team_mail_threads_followup_idx",
-          "columns": [
-            {
-              "expression": "remind_if_no_reply_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"team_mail_threads\".\"remind_if_no_reply_at\" IS NOT NULL",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -5213,12 +5047,6 @@
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
-        },
-        "signature": {
-          "name": "signature",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
         }
       },
       "indexes": {
@@ -6044,6 +5872,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "snoozed_until_at": {
+          "name": "snoozed_until_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
         "push_at": {
           "name": "push_at",
           "type": "timestamp (3) with time zone",
@@ -6097,6 +5931,33 @@
             },
             {
               "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "team_notifications_snoozed_idx": {
+          "name": "team_notifications_snoozed_idx",
+          "columns": [
+            {
+              "expression": "workspace_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "snoozed_until_at",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -7090,9 +6951,21 @@
           "primaryKey": false,
           "notNull": false
         },
+        "parent_task_id": {
+          "name": "parent_task_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "due_on": {
           "name": "due_on",
           "type": "date",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "repeat_rule": {
+          "name": "repeat_rule",
+          "type": "text",
           "primaryKey": false,
           "notNull": false
         },
@@ -7193,6 +7066,27 @@
           "method": "btree",
           "with": {}
         },
+        "team_tasks_parent_idx": {
+          "name": "team_tasks_parent_idx",
+          "columns": [
+            {
+              "expression": "workspace_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "parent_task_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "team_tasks_title_search": {
           "name": "team_tasks_title_search",
           "columns": [
@@ -7231,6 +7125,19 @@
           "tableTo": "team_projects",
           "columnsFrom": [
             "project_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "team_tasks_parent_task_id_team_tasks_id_fk": {
+          "name": "team_tasks_parent_task_id_team_tasks_id_fk",
+          "tableFrom": "team_tasks",
+          "tableTo": "team_tasks",
+          "columnsFrom": [
+            "parent_task_id"
           ],
           "columnsTo": [
             "id"

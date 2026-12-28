@@ -65,6 +65,13 @@ function block(b: Block, i: number, base: number, refs?: Refs, show?: (e: Embed)
       return <p key={i}>{inline(b.children, outside)}</p>;
     case "quote":
       return <blockquote key={i}>{inline(b.children, outside)}</blockquote>;
+    case "callout":
+      return (
+        <aside key={i} className={`callout callout--${b.tone}`} aria-label={`${b.tone} callout`}>
+          <span className="callout__label">{b.tone}</span>
+          <div className="callout__body">{inline(b.children, outside)}</div>
+        </aside>
+      );
     case "code":
       return (
         <pre key={i} tabIndex={0}>

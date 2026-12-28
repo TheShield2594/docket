@@ -10,11 +10,14 @@ import { and, asc, desc, eq, gt, ilike, inArray, isNotNull, isNull, lt, or, sql,
 import * as Y from "yjs";
 import { CANVAS_LIMITS, canvasText, itemsOf, readItems } from "../canvas";
 import { LIMITS, NOTE_DEPTH, type EntityRef, type LiveTopic } from "../model";
-import { outsideText } from "../text/index";
+import { excerptAroundMention, outsideText } from "../text/index";
 import type { Comments } from "./comments";
-import { like, required, TeamError, type Core, type Tx } from "./core";
-import { files, notes, noteUpdates, noteVersions, type NoteRow } from "./db/schema";
+import { like, required, TeamError, type Core, type Pointer, type Tx } from "./core";
+import { comments as commentsTable, companies, contacts, databases, events, files, links, mailThreads, messages, notes, noteUpdates, noteVersions, tableRows, tasks, type NoteRow } from "./db/schema";
 import type { Trashed } from "./trash";
+
+/** Another thing that mentions or links to a note, with a short quote when its text has the mention. */
+export type NoteBacklink = EntityRef & { excerpt?: string };
 
 /** The Yjs text both ends edit. */
 export const NOTE_FIELD = "body";
@@ -180,6 +183,115 @@ function createDocuments(core: Core, comments: Comments, kind: "note" | "canvas"
   /** What a private note used to say wasn't what its owner shared. */
   const past = (s: Session, id: string) => and(eq(notes.id, id), visible(s), or(eq(notes.isPrivate, false), eq(notes.createdBy, s.user.id)));
 
+  /** Things pointing at this document that this person may see, with context around the mention. */
+  async function backlinksFor(s: Session, id: string): Promise<NoteBacklink[]> {
+    const LIMIT = 200;
+    const BATCH = 200;
+    const BATCHES = 20;
+    const out: NoteBacklink[] = [];
+    const byHref = new Map<string, number>();
+    const seen = new Set<string>();
+
+    async function resolveLinks(unique: { key: string; kind: string; id: string }[]): Promise<{ ref: EntityRef; excerpt: string }[]> {
+      const texts = new Map<string, string>();
+      const commentParents = new Map<string, Pointer>();
+      const commentIds = unique.filter((u) => u.kind === "comment").map((u) => u.id);
+      if (commentIds.length) {
+        const found = await db
+          .select({ id: commentsTable.id, body: commentsTable.body, kind: commentsTable.kind, entityId: commentsTable.entityId })
+          .from(commentsTable)
+          .where(and(eq(commentsTable.workspaceId, s.workspaceId), inArray(commentsTable.id, commentIds)));
+        for (const c of found) {
+          texts.set(`comment:${c.id}`, c.body);
+          commentParents.set(`comment:${c.id}`, { kind: c.kind, id: c.entityId });
+        }
+      }
+
+      const idsOf = (fromKind: string) => unique.filter((u) => u.kind === fromKind).map((u) => u.id);
+      const load = async <T extends { id: string }>(fromKind: string, run: (ids: string[]) => Promise<T[]>, textOf: (row: T) => string) => {
+        const ids = idsOf(fromKind);
+        if (!ids.length) return;
+        for (const row of await run(ids)) texts.set(`${fromKind}:${row.id}`, textOf(row));
+      };
+      await Promise.all([
+        load("note", (ids) => db.select({ id: notes.id, title: notes.title, text: notes.text }).from(notes).where(and(eq(notes.workspaceId, s.workspaceId), eq(notes.type, "note"), inArray(notes.id, ids))), (r) => `${r.title}\n${r.text}`),
+        load("canvas", (ids) => db.select({ id: notes.id, title: notes.title, text: notes.text }).from(notes).where(and(eq(notes.workspaceId, s.workspaceId), eq(notes.type, "canvas"), inArray(notes.id, ids))), (r) => `${r.title}\n${r.text}`),
+        load("task", (ids) => db.select({ id: tasks.id, title: tasks.title, body: tasks.body }).from(tasks).where(and(eq(tasks.workspaceId, s.workspaceId), inArray(tasks.id, ids))), (r) => `${r.title}\n${r.body}`),
+        load("message", (ids) => db.select({ id: messages.id, body: messages.body }).from(messages).where(and(eq(messages.workspaceId, s.workspaceId), inArray(messages.id, ids))), (r) => r.body),
+        load("contact", (ids) => db.select({ id: contacts.id, about: contacts.about }).from(contacts).where(and(eq(contacts.workspaceId, s.workspaceId), inArray(contacts.id, ids))), (r) => r.about),
+        load("company", (ids) => db.select({ id: companies.id, about: companies.about }).from(companies).where(and(eq(companies.workspaceId, s.workspaceId), inArray(companies.id, ids))), (r) => r.about),
+        load("event", (ids) => db.select({ id: events.id, body: events.body }).from(events).where(and(eq(events.workspaceId, s.workspaceId), inArray(events.id, ids))), (r) => r.body),
+        load("thread", (ids) => db.select({ id: mailThreads.id, subject: mailThreads.subject }).from(mailThreads).where(and(eq(mailThreads.workspaceId, s.workspaceId), inArray(mailThreads.id, ids))), (r) => r.subject),
+        load("file", (ids) => db.select({ id: files.id, name: files.name }).from(files).where(and(eq(files.workspaceId, s.workspaceId), inArray(files.id, ids))), (r) => r.name),
+        load("database", (ids) => db.select({ id: databases.id, name: databases.name }).from(databases).where(and(eq(databases.workspaceId, s.workspaceId), inArray(databases.id, ids))), (r) => r.name),
+        load(
+          "row",
+          (ids) =>
+            db
+              .select({ id: tableRows.id, name: tableRows.name, search: tableRows.search })
+              .from(tableRows)
+              .innerJoin(databases, eq(databases.id, tableRows.databaseId))
+              .where(and(eq(databases.workspaceId, s.workspaceId), inArray(tableRows.id, ids))),
+          (r) => `${r.name}\n${r.search}`,
+        ),
+      ]);
+
+      const pointers: Pointer[] = [];
+      const lookupOf = new Map<string, string>();
+      for (const u of unique) {
+        const pointer = u.kind === "comment" ? commentParents.get(u.key) : { kind: u.kind, id: u.id };
+        if (!pointer) continue;
+        lookupOf.set(u.key, `${pointer.kind}:${pointer.id}`);
+        pointers.push(pointer);
+      }
+      if (!pointers.length) return [];
+      const resolved = await core.resolve(s, pointers);
+      const found: { ref: EntityRef; excerpt: string }[] = [];
+      for (const u of unique) {
+        const lookup = lookupOf.get(u.key);
+        if (!lookup) continue;
+        const ref = resolved.get(lookup);
+        if (!ref || (ref.kind === kind && ref.id === id)) continue;
+        const text = texts.get(u.key) ?? "";
+        found.push({ ref, excerpt: excerptAroundMention(text, kind, id) });
+      }
+      return found;
+    }
+
+    for (let batch = 0; batch < BATCHES && out.length < LIMIT; batch++) {
+      const rows = await db
+        .select({ fromKind: links.fromKind, fromId: links.fromId })
+        .from(links)
+        .where(and(eq(links.workspaceId, s.workspaceId), eq(links.toKind, kind), eq(links.toId, id)))
+        .orderBy(desc(links.createdAt), links.fromKind, links.fromId, links.toKind, links.toId, links.source)
+        .limit(BATCH)
+        .offset(batch * BATCH);
+      if (!rows.length) break;
+      const unique: { key: string; kind: string; id: string }[] = [];
+      for (const r of rows) {
+        if (r.fromKind === kind && r.fromId === id) continue;
+        const key = `${r.fromKind}:${r.fromId}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        unique.push({ key, kind: r.fromKind, id: r.fromId });
+      }
+      if (unique.length) {
+        for (const item of await resolveLinks(unique)) {
+          const already = byHref.get(item.ref.href);
+          if (already !== undefined) {
+            if (!out[already]!.excerpt && item.excerpt) out[already] = { ...out[already]!, excerpt: item.excerpt };
+            continue;
+          }
+          if (out.length >= LIMIT) continue;
+          byHref.set(item.ref.href, out.length);
+          out.push(item.excerpt ? { ...item.ref, excerpt: item.excerpt } : item.ref);
+        }
+      }
+      if (rows.length < BATCH) break;
+    }
+    return out;
+  }
+
   return {
     /** The ones changed last, and whatever they're inside, so each has its place. `parentId` is only given for a note that's in the list. */
     async list(session: Session | null, q?: string) {
@@ -273,16 +385,17 @@ function createDocuments(core: Core, comments: Comments, kind: "note" | "canvas"
       const s = core.allow(session, "viewer");
       const [note] = await db.select().from(notes).where(and(eq(notes.id, id), visible(s)));
       if (!note) throw notFound();
-      const [linked, history, path, children, within, every] = await Promise.all([
+      const [linked, history, path, children, within, every, backlinks] = await Promise.all([
         core.linked(s, { kind, id }),
         comments.history(s, { kind, id }),
         above(s, note.parentId),
         db.select({ id: notes.id, title: notes.title, isPrivate: notes.isPrivate }).from(notes).where(and(visible(s), eq(notes.parentId, id), eq(notes.isTemplate, false))).orderBy(asc(sql`lower(${notes.title})`), asc(notes.id)),
         inside(db, s, id),
         inside(db, s, id, { every: true }),
+        backlinksFor(s, id),
       ]);
       // Being inside a note that someone can't see isn't theirs to know.
-      return { note: { ...note, parentId: path.at(-1)?.id ?? null }, canChange: canChange(s, note), canRemove: canChange(s, note) && canRemove(s, note), linked, history, path, children, /** How many notes inside it, templates too, are deleted or made private with it. Ones in the trash are made private too. */ along: { removed: within.filter((n) => canRemove(s, n)).length, hidden: hideWith(s, every).length } };
+      return { note: { ...note, parentId: path.at(-1)?.id ?? null }, canChange: canChange(s, note), canRemove: canChange(s, note) && canRemove(s, note), linked, history, backlinks, path, children, /** How many notes inside it, templates too, are deleted or made private with it. Ones in the trash are made private too. */ along: { removed: within.filter((n) => canRemove(s, n)).length, hidden: hideWith(s, every).length } };
     },
 
     /** Whoever can read it can say something about it. */

@@ -7,6 +7,7 @@
  */
 
 import { kindLabel } from "../model";
+export { excerptAroundMention, extractOutline, type OutlineHeading } from "../note-outline";
 
 export interface Mention {
   label: string;
@@ -66,9 +67,25 @@ export function shorten(text: string, max: number): string {
 
 /** The text as one plain line, for previews and notifications. */
 export function plainText(text: string, max = 160): string {
-  const flat = unembed(text)
+  let inQuote = false;
+  const lines = unembed(text)
+    .split(/\r?\n/)
+    .map((line) => {
+      const quote = /^(\s*)>\s?(.*)$/.exec(line);
+      if (!quote) {
+        inQuote = false;
+        return line;
+      }
+      let rest = quote[2]!;
+      // Only the first line of a blockquote with a real callout marker loses it.
+      if (!inQuote) rest = rest.replace(/^\[!(?:note|tip|warning)\](?=\s|$)\s*/i, "");
+      inQuote = true;
+      return `${quote[1]}${rest}`;
+    });
+  const flat = lines
+    .join("\n")
     .replace(new RegExp(MENTION, "g"), (_, label: string, kind: string) => (kind === "user" ? `@${label}` : label))
-    .replace(/^\s*(?:#{1,4}|>|[-*]|\d+\.)\s+(?:\[[ xX]\]\s+)?/gm, "")
+    .replace(/^\s*(?:#{1,6}|>|[-*]|\d+\.)\s+(?:\[[ xX]\]\s+)?/gm, "")
     .replace(/[*`]+/g, "")
     .replace(/\s+/g, " ")
     .trim();
@@ -91,9 +108,11 @@ export type Inline =
   | { type: "link"; href: string; text: string }
   | ({ type: "mention" } & Mention);
 
+export type CalloutTone = "note" | "tip" | "warning";
 export type Block =
-  | { type: "heading"; level: 1 | 2 | 3 | 4; children: Inline[] }
+  | { type: "heading"; level: 1 | 2 | 3 | 4 | 5 | 6; children: Inline[] }
   | { type: "paragraph" | "quote"; children: Inline[] }
+  | { type: "callout"; tone: CalloutTone; children: Inline[] }
   | { type: "code"; text: string }
   | { type: "rule" }
   | ({ type: "embed" } & Embed)
@@ -139,17 +158,23 @@ export function parse(source: string): Block[] {
   };
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
-    if (/^```/.test(line)) {
+    const fence = /^\s{0,3}(`{3,}|~{3,})/.exec(line);
+    if (fence) {
       flush();
+      const marker = fence[1]!;
       const code: string[] = [];
-      while (++i < lines.length && !/^```\s*$/.test(lines[i]!)) code.push(lines[i]!);
+      while (++i < lines.length) {
+        const close = /^\s{0,3}(`{3,}|~{3,})/.exec(lines[i]!);
+        if (close && close[1]![0] === marker[0] && close[1]!.length >= marker.length && lines[i]!.trim().slice(close[1]!.length).trim() === "") break;
+        code.push(lines[i]!);
+      }
       blocks.push({ type: "code", text: code.join("\n") });
       continue;
     }
-    const heading = /^(#{1,4})\s+(.+)$/.exec(line);
+    const heading = /^\s{0,3}(#{1,6})\s+(.+?)(?:\s+#+)?\s*$/.exec(line);
     if (heading) {
       flush();
-      blocks.push({ type: "heading", level: heading[1]!.length as 1 | 2 | 3 | 4, children: parseInline(heading[2]!) });
+      blocks.push({ type: "heading", level: heading[1]!.length as 1 | 2 | 3 | 4 | 5 | 6, children: parseInline(heading[2]!) });
       continue;
     }
     if (/^\s*(?:-{3,}|\*{3,})\s*$/.test(line)) {
@@ -168,7 +193,12 @@ export function parse(source: string): Block[] {
       flush();
       const text = [quote[1]!];
       while (i + 1 < lines.length && /^>/.test(lines[i + 1]!)) text.push(lines[++i]!.replace(/^>\s?/, ""));
-      blocks.push({ type: "quote", children: parseInline(text.join("\n")) });
+      const marker = /^\s*\[!(note|tip|warning)\](?:\s+(.*))?$/i.exec(text[0] ?? "");
+      if (marker) {
+        const rest = marker[2]?.trim();
+        const body = rest ? [rest, ...text.slice(1)] : text.slice(1);
+        blocks.push({ type: "callout", tone: marker[1]!.toLowerCase() as CalloutTone, children: parseInline(body.join("\n")) });
+      } else blocks.push({ type: "quote", children: parseInline(text.join("\n")) });
       continue;
     }
     const item = /^(\s*)(?:([-*])|\d{1,9}\.)\s+(?:\[([ xX])\]\s+)?(.*)$/.exec(line);

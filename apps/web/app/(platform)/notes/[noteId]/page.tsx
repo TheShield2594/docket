@@ -1,4 +1,4 @@
-import { TRASH_DAYS } from "@platform/team/model";
+import { kindLabel, TRASH_DAYS } from "@platform/team/model";
 import type { Metadata } from "next";
 import Link from "@/components/link";
 import { Approved } from "@/components/approved";
@@ -26,7 +26,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 export default async function NotePage({ params }: Props) {
   const session = await requireSession();
   const { noteId: id } = await params;
-  const [{ note, canChange, canRemove, linked, history, path, children, along }, start, versions, seen, tz] = await Promise.all([orNotFound(team().notes.get(session, id)), orNotFound(team().notes.pull(session, id, 0)), team().notes.versions(session, id, 5), orNotFound(team().shares.seenBy(session, { kind: "note", id })), timeZone()]);
+  const [{ note, canChange, canRemove, linked, history, backlinks, path, children, along }, start, versions, seen, tz] = await Promise.all([orNotFound(team().notes.get(session, id)), orNotFound(team().notes.pull(session, id, 0)), team().notes.versions(session, id, 5), orNotFound(team().shares.seenBy(session, { kind: "note", id })), timeZone()]);
   const role = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role;
   const canEdit = role !== "viewer" && canChange;
   const own = note.createdBy === session.user.id;
@@ -59,7 +59,7 @@ export default async function NotePage({ params }: Props) {
       <div className="record">
         <div className="record__main">
           <Approved list={approvals.get(id)} tz={tz} />
-          <NoteEditor key={id} id={id} start={{ seq: start.seq, update: start.update && Buffer.from(start.update).toString("base64") }} user={{ id: session.user.id, name: session.user.name }} canEdit={canEdit} isPrivate={note.isPrivate} />
+          <NoteEditor key={id} id={id} start={{ seq: start.seq, update: start.update && Buffer.from(start.update).toString("base64") }} user={{ id: session.user.id, name: session.user.name }} canEdit={canEdit} isPrivate={note.isPrivate} initialText={note.text} />
           <Discussion items={history} tz={tz} members={auth().listWorkspaceMembers(session.workspaceId)} comment={commentOnNote.bind(null, id)} attach={canEdit ? { note: id } : undefined} />
         </div>
         <aside className="record__side" aria-label="Details">
@@ -89,6 +89,22 @@ export default async function NotePage({ params }: Props) {
             </section>
           )}
           <Sharing session={session} about={{ kind: "note", id }} seen={seen} note="Files attached to it stay private." />
+          {backlinks.length > 0 && (
+            <section className="block" aria-labelledby="backlinks-h">
+              <h2 id="backlinks-h">Linked from</h2>
+              <ul className="linked">
+                {backlinks.map((b) => (
+                  <li key={b.href}>
+                    <Link href={b.href}>
+                      <span className="kind">{kindLabel(b.kind)}</span>
+                      <span>{b.title}</span>
+                    </Link>
+                    {b.excerpt && <p className="linked__excerpt">{b.excerpt}</p>}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
           <Linked items={linked} />
           <Mute session={session} about={{ kind: "note", id }} />
           {canChange && (
