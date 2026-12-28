@@ -19,7 +19,10 @@
     "./formula": "./src/formula.ts",
     "./time": "./src/time.ts",
     "./repeat": "./src/repeat.ts",
-    "./notices": "./src/notices.ts"
+    "./notices": "./src/notices.ts",
+    "./mail-schedule": "./src/mail-schedule.ts",
+    "./mail-followup": "./src/mail-followup.ts",
+    "./mail-compose": "./src/mail-compose.ts"
   },
   "scripts": {
     "test": "vitest run",

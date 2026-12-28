@@ -1,5 +1,7 @@
 "use server";
 
+import { resolveFollowUp } from "@platform/team/mail-followup";
+import { resolveSchedule } from "@platform/team/mail-schedule";
 import { type Filing, FILINGS, type Several, SIGN_IN_MINUTES, type SignInInput } from "@platform/team/server";
 import { cookies } from "next/headers";
 import { after } from "next/server";
@@ -16,13 +18,32 @@ import { timeZone } from "@/lib/time";
 const sendSoon = () => after(() => team().mail.deliver().then(() => {}));
 
 export async function compose(threadId: string | undefined, data: FormData) {
+  const tz = await timeZone();
+  const send = resolveSchedule({ preset: maybe(data, "sendPreset"), at: maybe(data, "sendAt") }, tz);
+  if (send.error) return { error: send.error };
+  const remind = resolveFollowUp({ preset: maybe(data, "remindPreset"), at: maybe(data, "remindAt") }, tz);
+  if (remind.error) return { error: remind.error };
   let id = "";
   const result = await attempt(async (s) => {
-    id = (await team().mail.compose(s, { mailboxId: text(data, "mailbox"), to: text(data, "to"), cc: maybe(data, "cc"), bcc: maybe(data, "bcc"), subject: text(data, "subject"), text: text(data, "text"), threadId, attachments: data.getAll("attachment").map(String), draft: data.has("draft") ? { id: text(data, "draft"), rev: text(data, "rev"), seen: maybe(data, "seen") } : undefined })).threadId;
+    id = (
+      await team().mail.compose(s, {
+        mailboxId: text(data, "mailbox"),
+        to: text(data, "to"),
+        cc: maybe(data, "cc"),
+        bcc: maybe(data, "bcc"),
+        subject: text(data, "subject"),
+        text: text(data, "text"),
+        threadId,
+        attachments: data.getAll("attachment").map(String),
+        draft: data.has("draft") ? { id: text(data, "draft"), rev: text(data, "rev"), seen: maybe(data, "seen") } : undefined,
+        sendAt: send.sendAt ?? undefined,
+        remindIfNoReplyAt: remind.at ?? undefined,
+      })
+    ).threadId;
   });
   if (result.error) return result;
-  sendSoon();
-  if (!threadId) redirect(`/mail/${id}`);
+  if (!send.sendAt) sendSoon();
+  if (!threadId) redirect(send.sendAt ? "/mail?view=scheduled" : `/mail/${id}`);
   return {};
 }
 /** Opens a draft with the message quoted and its files on it. */
@@ -180,4 +201,44 @@ export async function addMailbox(data: FormData) {
 }
 export async function removeMailbox(id: string) {
   return attempt((s) => team().mail.removeMailbox(s, id));
+}
+/** Cancels a scheduled message, keeping it as a draft for its author. */
+export async function cancelScheduled(messageId: string, keepDraft = true) {
+  return attempt((s) => team().mail.cancelScheduled(s, messageId, keepDraft));
+}
+/** Moves a scheduled message to another preset or custom time. */
+export async function rescheduleScheduled(messageId: string, data: FormData) {
+  const tz = await timeZone();
+  const parsed = resolveSchedule({ preset: maybe(data, "preset"), at: maybe(data, "at") }, tz);
+  if (parsed.error) return { error: parsed.error };
+  if (!parsed.sendAt) return { error: "Choose when to send it." };
+  return attempt((s) => team().mail.rescheduleScheduled(s, messageId, parsed.sendAt!));
+}
+/** Saves a mailbox's signature. */
+export async function setSignature(mailboxId: string, data: FormData) {
+  return attempt((s) => team().mail.setSignature(s, mailboxId, text(data, "signature")));
+}
+const snippetFields = (data: FormData) => ({ title: text(data, "title"), shortcut: text(data, "shortcut"), subject: text(data, "subject"), body: text(data, "body"), shared: data.get("shared") === "on" });
+export async function addSnippet(data: FormData) {
+  return attempt((s) => team().mail.addSnippet(s, snippetFields(data)));
+}
+export async function updateSnippet(id: string, data: FormData) {
+  return attempt((s) => team().mail.updateSnippet(s, id, snippetFields(data)));
+}
+export async function removeSnippet(id: string) {
+  return attempt((s) => team().mail.removeSnippet(s, id));
+}
+/** Sets or clears "remind me if no reply" on a conversation. */
+export async function setFollowUp(threadId: string, data: FormData) {
+  const tz = await timeZone();
+  const preset = text(data, "preset");
+  const at = maybe(data, "at") ?? "";
+  if (preset === "none") return attempt((s) => team().mail.clearFollowUp(s, threadId));
+  if (!preset && !at.trim()) return { error: "Choose when to be reminded." };
+  const parsed = resolveFollowUp({ preset, at }, tz);
+  if (parsed.error || !parsed.at) return { error: parsed.error ?? "Choose when to be reminded." };
+  return attempt((s) => team().mail.setFollowUp(s, threadId, parsed.at!));
+}
+export async function clearFollowUp(threadId: string) {
+  return attempt((s) => team().mail.clearFollowUp(s, threadId));
 }

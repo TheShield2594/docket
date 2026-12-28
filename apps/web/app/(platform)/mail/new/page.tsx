@@ -10,7 +10,7 @@ export const metadata: Metadata = { title: "New mail" };
 export default async function NewMail({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const session = await requireSession();
   const p = await searchParams;
-  const [boxes, contacts, draft] = await Promise.all([orNotFound(team().mail.mailboxes(session)), team().contacts.list(session), p.draft ? team().mail.draft(session, { id: p.draft }) : null]);
+  const [boxes, contacts, draft, snippets] = await Promise.all([orNotFound(team().mail.mailboxes(session)), team().contacts.list(session), p.draft ? team().mail.draft(session, { id: p.draft }) : null, team().mail.snippets(session)]);
   if (draft?.threadId) redirect(`/mail/${draft.threadId}`);
   return (
     <div className="page page--narrow">
@@ -35,9 +35,10 @@ export default async function NewMail({ searchParams }: { searchParams: Promise<
       ) : (
         <Write
           key={draft?.id ?? "new"}
-          boxes={boxes.map((b) => ({ id: b.id, label: `${b.name} (${b.address})` }))}
+          boxes={boxes.map((b) => ({ id: b.id, label: `${b.name} (${b.address})`, signature: b.signature }))}
           mailboxId={boxes.find((b) => b.id === p.box)?.id ?? boxes[0]!.id}
           contacts={contacts.flatMap((c) => (c.email ? [{ id: c.id, name: c.name, email: c.email }] : []))}
+          snippets={snippets}
           to={p.to}
           draft={draft ?? undefined}
         />

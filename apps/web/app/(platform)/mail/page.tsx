@@ -1,14 +1,15 @@
+import { SEND_LATER } from "@platform/team/mail-schedule";
 import type { MailLabel, MailView } from "@platform/team/server";
 import type { Metadata } from "next";
 import type { ComponentProps } from "react";
 import Link from "@/components/link";
-import { ActionButton } from "@/components/forms";
+import { ActionButton, ActionForm } from "@/components/forms";
 import { brief, fullDate } from "@/lib/dates";
 import { orNotFound, requireSession } from "@/lib/guard";
 import { auth, team } from "@/lib/platform";
 import { timeZone } from "@/lib/time";
 import { Several } from "./several";
-import { checkMail, discardDraft, setArchived, setFlagged, setTrashed } from "./actions";
+import { cancelScheduled, checkMail, discardDraft, rescheduleScheduled, setArchived, setFlagged, setTrashed } from "./actions";
 
 export const metadata: Metadata = { title: "Mail" };
 const VIEWS: { id: MailView | "drafts"; label: string }[] = [
@@ -16,8 +17,10 @@ const VIEWS: { id: MailView | "drafts"; label: string }[] = [
   { id: "mine", label: "Assigned" },
   { id: "flagged", label: "Flagged" },
   { id: "snoozed", label: "Snoozed" },
+  { id: "followups", label: "Follow-ups" },
   { id: "drafts", label: "Drafts" },
   { id: "sent", label: "Sent" },
+  { id: "scheduled", label: "Scheduled" },
   { id: "archive", label: "Archive" },
   { id: "trash", label: "Trash" },
 ];
@@ -27,7 +30,14 @@ export default async function MailPage({ searchParams }: { searchParams: Promise
   const p = await searchParams;
   // A label shows what has it wherever that is, apart from the trash.
   const view = p.label ? "all" : (VIEWS.find((v) => v.id === p.view)?.id ?? "inbox");
-  const [boxes, labels, threads, drafts, tz] = await Promise.all([orNotFound(team().mail.mailboxes(session)), team().mail.labels(session), view === "drafts" ? [] : team().mail.threads(session, { mailboxId: p.box || undefined, view, labelId: p.label || undefined, q: p.q }), view === "drafts" ? team().mail.drafts(session, { mailboxId: p.box || undefined, q: p.q }) : [], timeZone()]);
+  const [boxes, labels, threads, drafts, scheduled, tz] = await Promise.all([
+    orNotFound(team().mail.mailboxes(session)),
+    team().mail.labels(session),
+    view === "drafts" || view === "scheduled" ? [] : team().mail.threads(session, { mailboxId: p.box || undefined, view, labelId: p.label || undefined, q: p.q }),
+    view === "drafts" ? team().mail.drafts(session, { mailboxId: p.box || undefined, q: p.q }) : [],
+    view === "scheduled" ? team().mail.scheduled(session, { mailboxId: p.box || undefined }) : [],
+    timeZone(),
+  ]);
   const canEdit = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role !== "viewer";
   const href = (change: Record<string, string | undefined>) => {
     const q = new URLSearchParams();
@@ -127,6 +137,61 @@ export default async function MailPage({ searchParams }: { searchParams: Promise
               </p>
             )}
           </div>
+        ) : view === "scheduled" ? (
+          <div>
+            <div className="several">{find}</div>
+            {scheduled.length === 0 ? (
+              <div className="empty">
+                <p>{p.q ? "No mail matches that." : "Nothing scheduled. Choose “Send later” when writing a message."}</p>
+              </div>
+            ) : (
+              <ul className="rows">
+                {scheduled.map((m) => (
+                  <li key={m.id} data-row className="row mail-scheduled">
+                    <span className="dot" />
+                    <Link href={`/mail/${m.threadId}`} className="row__main row__main--mail">
+                      <span className="row__from">{m.to.map((a) => a.name || a.address).join(", ") || "No recipients"}</span>
+                      <span className="row__line">
+                        <span className="row__subject">{m.subject || "(no subject)"}</span> <span className="row__snip">{m.text.replace(/\s+/g, " ").trim().slice(0, 200)}</span>
+                      </span>
+                      <span className="row__tags">
+                        <span className="kind is-urgent">scheduled {fullDate(m.sendAt!, tz)}</span>
+                        {boxes.length > 1 && <span className="kind">{m.mailboxName}</span>}
+                        {m.authorName && <span className="kind">{m.authorName}</span>}
+                      </span>
+                    </Link>
+                    <time dateTime={m.sendAt!.toISOString()} title={fullDate(m.sendAt!, tz)}>
+                      {brief(m.sendAt!, tz)}
+                    </time>
+                    {canEdit && (
+                      <span className="mail-scheduled__acts">
+                        <ActionButton action={cancelScheduled.bind(null, m.id, true)} className="quiet" confirm="Cancel this scheduled send? It will be saved as a draft." aria-label={`Cancel scheduled send: ${m.subject || "no subject"}`}>
+                          Cancel
+                        </ActionButton>
+                        <details className="pop mail-scheduled__reschedule">
+                          <summary>Reschedule</summary>
+                          <ActionForm action={rescheduleScheduled.bind(null, m.id)} className="inline">
+                            {SEND_LATER.map((s) => (
+                              <button key={s.id} name="preset" value={s.id} className="quiet">
+                                {s.label}
+                              </button>
+                            ))}
+                          </ActionForm>
+                          <ActionForm action={rescheduleScheduled.bind(null, m.id)} className="fields">
+                            <label>
+                              Send at
+                              <input type="datetime-local" name="at" required />
+                            </label>
+                            <button>Reschedule</button>
+                          </ActionForm>
+                        </details>
+                      </span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
         ) : drafts.length > 0 ? (
           <div>
           <div className="several">{find}</div>
@@ -154,7 +219,7 @@ export default async function MailPage({ searchParams }: { searchParams: Promise
           <div>
           <div className="several">{find}</div>
           <div className="empty">
-            <p>{p.q ? "No mail matches that." : view === "inbox" ? "Nothing waiting. Archived mail is under Archive." : view === "drafts" ? "No drafts. What you start writing is kept here, and only you see it." : view === "trash" ? "Nothing in the trash." : view === "snoozed" ? "Nothing snoozed. Snoozed mail leaves the inbox and comes back when you say." : "Nothing here."}</p>
+            <p>{p.q ? "No mail matches that." : view === "inbox" ? "Nothing waiting. Archived mail is under Archive." : view === "followups" ? "No follow-ups due. Set a reminder when writing, or from a conversation." : view === "drafts" ? "No drafts. What you start writing is kept here, and only you see it." : view === "trash" ? "Nothing in the trash." : view === "snoozed" ? "Nothing snoozed. Snoozed mail leaves the inbox and comes back when you say." : "Nothing here."}</p>
           </div>
           </div>
         ) : (
@@ -175,8 +240,10 @@ export default async function MailPage({ searchParams }: { searchParams: Promise
                   <span className="row__line">
                     <span className="row__subject">{t.subject}</span> <span className="row__snip">{t.snippet}</span>
                   </span>
-                  {(t.snoozedUntil || t.labels.length > 0 || t.flagged || t.isShared || t.assigneeName) && (
+                  {(t.snoozedUntil || t.remindIfNoReplyAt || t.labels.length > 0 || t.flagged || t.isShared || t.assigneeName) && (
                     <span className="row__tags">
+                    {t.needsFollowUp && <span className="kind is-urgent">Needs follow-up</span>}
+                    {t.remindIfNoReplyAt && !t.needsFollowUp && <span className="kind">follow-up {brief(t.remindIfNoReplyAt, tz)}</span>}
                     {t.snoozedUntil && <span className="kind">until {brief(t.snoozedUntil, tz)}</span>}
                     {t.labels.map((l) => (
                       <span key={l.id} className="kind">

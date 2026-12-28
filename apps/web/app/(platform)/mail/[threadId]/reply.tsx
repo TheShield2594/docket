@@ -1,12 +1,31 @@
 "use client";
 
 import { useState } from "react";
+import type { MailSnippet } from "@platform/team/server";
 import { ActionButton } from "@/components/forms";
 import { forward } from "../actions";
 import { Write, type Started } from "../write";
 
 /** Answers the conversation, or forwards its newest message. An answer that was started opens where it was left. */
-export function Reply({ threadId, mailboxId, newest, to, cc, draft }: { threadId: string; mailboxId: string; newest: string; to: string; cc: string; draft: Started | undefined }) {
+export function Reply({
+  threadId,
+  mailboxId,
+  newest,
+  to,
+  cc,
+  draft,
+  signature,
+  snippets,
+}: {
+  threadId: string;
+  mailboxId: string;
+  newest: string;
+  to: string;
+  cc: string;
+  draft: Started | undefined;
+  signature?: string | null;
+  snippets?: Pick<MailSnippet, "id" | "title" | "shortcut" | "subject" | "body" | "shared">[];
+}) {
   // The page can still have a draft that has just been sent or thrown away, but a newer version from another window stays.
   const [gone, setGone] = useState<{ id: string; revs: string[] }>();
   const kept = draft && gone?.id === draft.id && gone.revs.includes(draft.rev) ? undefined : draft;
@@ -19,6 +38,8 @@ export function Reply({ threadId, mailboxId, newest, to, cc, draft }: { threadId
         to={to}
         cc={open === "all" ? cc : ""}
         draft={kept}
+        signature={signature}
+        snippets={snippets}
         onDone={(id, revs) => {
           setGone({ id, revs });
           setOpen(null);

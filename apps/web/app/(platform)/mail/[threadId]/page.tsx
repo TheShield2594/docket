@@ -1,3 +1,4 @@
+import { FOLLOW_UP_PRESETS } from "@platform/team/mail-followup";
 import { answerTo, type MailAddress } from "@platform/team/server";
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
@@ -19,7 +20,7 @@ import { addSender } from "../../contacts/actions";
 import { saveAttachment } from "../../files/actions";
 import { makeTaskFrom } from "../../tasks/actions";
 import { Original } from "../original";
-import { addLabel, archiveAndLeave, assignThread, forward, markUnread, openThread, retry, setArchived, setFlagged, setLabel, setTrashed, snooze, trashAndLeave, unsnooze } from "../actions";
+import { addLabel, archiveAndLeave, assignThread, clearFollowUp, forward, markUnread, openThread, retry, setArchived, setFlagged, setFollowUp, setLabel, setTrashed, snooze, trashAndLeave, unsnooze } from "../actions";
 import { Reply } from "./reply";
 
 type Props = { params: Promise<{ threadId: string }> };
@@ -39,13 +40,14 @@ function Laid({ out, id, from, children }: { out: { rich: boolean; remote: boole
 export default async function ThreadPage({ params }: Props) {
   const session = await requireSession();
   const { threadId: id } = await params;
-  const [{ thread, mailbox, messages, linked, labels }, seen, draft, tz, usable] = await Promise.all([orNotFound(team().mail.thread(session, id)), orNotFound(team().shares.seenBy(session, { kind: "thread", id })), team().mail.draft(session, { threadId: id }), timeZone(), team().mail.labels(session)]);
+  const [{ thread, mailbox, messages, linked, labels }, seen, draft, tz, usable, snippets] = await Promise.all([orNotFound(team().mail.thread(session, id)), orNotFound(team().shares.seenBy(session, { kind: "thread", id })), team().mail.draft(session, { threadId: id }), timeZone(), team().mail.labels(session), team().mail.snippets(session)]);
   const choices = usable.filter((l) => l.shared === mailbox.shared);
   const approvals = await team().assistant.approvals(session, "mail", messages.map((m) => m.id));
   const members = auth().listWorkspaceMembers(session.workspaceId);
   const canEdit = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role !== "viewer";
   // Someone else's mail, shared to read: answering and filing it stay with them.
   const canAct = canEdit && mailbox.mine;
+  const needsFollowUp = !!thread.remindIfNoReplyAt && thread.remindIfNoReplyAt.getTime() <= Date.now();
   const last = messages.filter((m) => m.state === "received").at(-1);
   const latest = last ?? messages.at(-1)!;
   const notUs = (a: MailAddress) => a.address !== mailbox.address;
@@ -61,7 +63,9 @@ export default async function ThreadPage({ params }: Props) {
         <Link href="/mail" data-hotkey="u">
           Mail
         </Link>{" "}
-        / {mailbox.name} {thread.trashedAt && <span className="kind">in the trash</span>} {thread.snoozedUntil && <span className="kind">snoozed until {fullDate(thread.snoozedUntil, tz)}</span>} <SeenByBadge seen={seen} />
+        / {mailbox.name} {thread.trashedAt && <span className="kind">in the trash</span>} {thread.snoozedUntil && <span className="kind">snoozed until {fullDate(thread.snoozedUntil, tz)}</span>}{" "}
+        {needsFollowUp && <span className="kind is-urgent">Needs follow-up</span>}{" "}
+        {thread.remindIfNoReplyAt && !needsFollowUp && <span className="kind">follow-up due {fullDate(thread.remindIfNoReplyAt, tz)}</span>} <SeenByBadge seen={seen} />
       </p>
       <header className="bar">
         <h1>{thread.subject}</h1>
@@ -116,7 +120,9 @@ export default async function ThreadPage({ params }: Props) {
                       {m.replyTo.some((a) => a.address !== m.from.address) && ` · asks for replies to ${m.replyTo.map((a) => a.address).join(", ")}`}
                     </p>
                     <Approved list={approvals.get(m.id)} tz={tz} />
-                    {(m.state === "queued" || m.state === "sending") && <p className="mails__state">{m.error ? `${m.error} It will be tried again.` : "Sending…"}</p>}
+                    {(m.state === "queued" || m.state === "sending") && (
+                      <p className="mails__state">{m.error ? `${m.error} It will be tried again.` : m.state === "queued" && m.sendAt && m.sendAt.getTime() > Date.now() ? `Scheduled for ${fullDate(m.sendAt, tz)}` : "Sending…"}</p>
+                    )}
                     {m.state === "failed" && (
                       <p className="mails__state is-late" role="status">
                         Not sent. {m.error}{" "}
@@ -165,9 +171,43 @@ export default async function ThreadPage({ params }: Props) {
               );
             })}
           </ol>
-          {canAct && <Reply threadId={id} mailboxId={mailbox.id} newest={messages.at(-1)!.id} to={to.map(quoted).join(", ")} cc={everyone.map(quoted).join(", ")} draft={draft ?? undefined} />}
+          {canAct && <Reply threadId={id} mailboxId={mailbox.id} newest={messages.at(-1)!.id} to={to.map(quoted).join(", ")} cc={everyone.map(quoted).join(", ")} draft={draft ?? undefined} signature={mailbox.signature} snippets={snippets} />}
         </div>
         <aside className="record__side" aria-label="Details">
+          {canAct && !thread.trashedAt && (
+            <section className="block" aria-labelledby="followup-h">
+              <h2 id="followup-h">Follow-up</h2>
+              {thread.remindIfNoReplyAt ? (
+                <>
+                  <p className={needsFollowUp ? "mail-followup__due is-urgent" : "mail-followup__set"}>
+                    {needsFollowUp ? "Needs follow-up" : `Reminder ${fullDate(thread.remindIfNoReplyAt, tz)}`}
+                  </p>
+                  <ActionButton action={clearFollowUp.bind(null, id)} className="quiet">
+                    Clear reminder
+                  </ActionButton>
+                </>
+              ) : (
+                <p className="note">Prompt yourself if nobody answers.</p>
+              )}
+              <ActionForm action={setFollowUp.bind(null, id)} className="inline">
+                {FOLLOW_UP_PRESETS.map((f) => (
+                  <button key={f.id} name="preset" value={f.id} className="quiet">
+                    {f.label}
+                  </button>
+                ))}
+              </ActionForm>
+              <details>
+                <summary>Another time</summary>
+                <ActionForm action={setFollowUp.bind(null, id)} className="fields">
+                  <label>
+                    Remind at
+                    <input type="datetime-local" name="at" required />
+                  </label>
+                  <button>Set reminder</button>
+                </ActionForm>
+              </details>
+            </section>
+          )}
           {canAct && !thread.trashedAt && (
             <section className="block" aria-labelledby="snooze-h">
               <h2 id="snooze-h">Snooze</h2>
