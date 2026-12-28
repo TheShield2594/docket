@@ -1,0 +1,32 @@
+/* Mail-only additions, kept apart from the team stylesheet. */
+.mail-compose__field { width: 100%; display: grid; gap: 6px; }
+.fields .mail-compose__field > label { color: var(--muted); font-size: 14px; }
+.mail-compose__toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }
+.mail-compose__toolbar button { min-height: 30px; padding: 0 8px; font-size: 13px; border: 1px solid transparent; }
+.mail-compose__toolbar button:hover:not(:disabled) { border-color: var(--line); }
+.mail-compose__toolbar .tick--on { color: var(--text); }
+.fields .mail-compose__toolbar .mail-compose__snippets { width: auto; min-height: 30px; max-width: 240px; margin-left: 6px; font-size: 13px; }
+.mail-compose__toggle { margin-left: auto; display: inline-flex; gap: 2px; }
+.mail-compose__preview { min-height: 160px; max-height: 480px; overflow: auto; padding: 10px 12px; border: 1px solid var(--line); border-radius: 2px; background: var(--surface); overflow-wrap: anywhere; }
+.mail-compose__preview p { margin: 0 0 12px; }
+.mail-compose__preview p:last-child { margin-bottom: 0; }
+.mail-compose__preview blockquote { margin: 0 0 12px; padding: 0 0 0 12px; border-left: 2px solid var(--line); color: var(--muted); }
+.mail-compose__preview ul { margin: 0 0 12px; padding-left: 20px; }
+.mail-compose__preview a { color: var(--text); }
+.mail-compose__row { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 14px; width: 100%; align-items: end; }
+.mail-compose__more { width: 100%; }
+.mail-compose__more > summary { cursor: pointer; color: var(--muted); font-size: 14px; min-height: 32px; align-content: center; }
+.mail-compose__more[open] > .mail-compose__row { padding-top: 8px; }
+.mail-undo { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; width: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: 2px; background: var(--surface); }
+.mail-undo__track { flex: 1 1 100%; height: 4px; background: var(--line); overflow: hidden; }
+.mail-undo__bar { display: block; height: 100%; background: var(--accent); transition: width 0.1s linear; }
+.mail-undo__text { font-size: 13px; color: var(--muted); }
+.mail-scheduled__acts { position: relative; z-index: 1; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px; }
+.mail-scheduled__reschedule > summary { min-height: 32px; }
+.mail-scheduled__reschedule[open] { padding: 8px; border: 1px solid var(--hair); background: var(--surface); }
+.mail-followup__due { margin: 0 0 8px; font-size: 14px; font-weight: 600; }
+.mail-followup__set { margin: 0 0 8px; font-size: 14px; color: var(--muted); }
+.mail-snippet .mail-snippet__edit { flex: 1; min-width: 0; }
+.mail-snippet .mail-snippet__edit > summary { display: flex; align-items: baseline; }
+.mail-snippet .mail-snippet__edit[open] > .fields { padding: 12px 0; }
+.mail-settings__signatures { display: grid; gap: 20px; margin: 0 0 24px; }

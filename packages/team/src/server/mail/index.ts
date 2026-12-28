@@ -18,7 +18,10 @@ import MailComposer from "nodemailer/lib/mail-composer";
 import { LIMITS, type EntityRef } from "../../model";
 import { EMAIL } from "../contacts";
 import { containing, like, optional, required, TeamError, type Core, type Tx } from "../core";
-import { type AccountChangeKind, channelMembers, mailAttachments, mailboxes, mailCopies, mailDrafts, mailFolders, mailLabels, mailMessages, mailOriginals, mailThreadLabels, mailThreads, notifications, peopleText, senderText, type MailAddress, type MailAttachmentRow, type MailboxConfig, type MailboxRow, type MailDraftRow, type MailLabelRow, type MailMessageRow, type MailThreadRow, type OAuthProviderId, shares } from "../db/schema";
+import { type AccountChangeKind, channelMembers, mailAttachments, mailboxes, mailCopies, mailDrafts, mailFolders, mailLabels, mailMessages, mailOriginals, mailSnippets, mailThreadLabels, mailThreads, notifications, peopleText, senderText, type MailAddress, type MailAttachmentRow, type MailboxConfig, type MailboxRow, type MailDraftRow, type MailLabelRow, type MailMessageRow, type MailSnippetRow, type MailThreadRow, type OAuthProviderId, shares } from "../db/schema";
+import { escapeHtml, hasFormatting, renderMailBody } from "../../mail-compose";
+import { followUpAfterReply, followUpError, isFollowUpDue } from "../../mail-followup";
+import { sendAtError } from "../../mail-schedule";
 import { cleanHtml, MAX_ORIGINAL, traitsOf, type ShowOptions } from "./html";
 import { createOAuth, SignedOut, type OAuthOptions, type Tokens } from "./oauth";
 import type { SecretBox } from "./secret";
@@ -30,7 +33,7 @@ export { createSecretBox, type SecretBox } from "./secret";
 export { createMailTransport, MailProblem, type AccountChange, type FolderCopy, type FolderNews, type FolderState, type FolderWatcher, type MailAuth, type MailTransport } from "./transport";
 
 /** A mailbox without its password or server details. */
-export type MailboxView = Pick<MailboxRow, "id" | "name" | "address" | "ownerId" | "transport" | "lastSyncAt" | "lastError" | "writesBack"> & {
+export type MailboxView = Pick<MailboxRow, "id" | "name" | "address" | "ownerId" | "transport" | "lastSyncAt" | "lastError" | "writesBack" | "signature"> & {
   unread: number;
   /** Where it's signed in, if not with a password. */
   provider: OAuthProviderId | null;
@@ -39,7 +42,7 @@ export type MailboxView = Pick<MailboxRow, "id" | "name" | "address" | "ownerId"
   /** Changes that couldn't be made in the account, and why the last one couldn't. */
   stuck: { count: number; error: string } | null;
 };
-export type MailView = "inbox" | "mine" | "flagged" | "snoozed" | "sent" | "archive" | "trash" | "all";
+export type MailView = "inbox" | "mine" | "flagged" | "snoozed" | "followups" | "sent" | "scheduled" | "archive" | "trash" | "all";
 /** Something done to several conversations at once. */
 export const FILINGS = ["archive", "inbox", "trash", "restore", "flag", "unflag", "read", "unread"] as const;
 export type Filing = (typeof FILINGS)[number];
@@ -59,6 +62,15 @@ export interface ThreadListItem extends MailThreadRow {
   count: number;
   assigneeName: string | null;
   labels: MailLabel[];
+  /** Its follow-up reminder has come due and it needs an answer. */
+  needsFollowUp: boolean;
+}
+/** A reusable template kept for composing mail. */
+export type MailSnippet = Pick<MailSnippetRow, "id" | "ownerId" | "shared" | "title" | "shortcut" | "subject" | "body" | "updatedAt">;
+/** An outgoing message waiting for its scheduled time. */
+export interface ScheduledMail extends MailMessageRow {
+  mailboxName: string;
+  authorName: string | null;
 }
 export interface ThreadMessage extends MailMessageRow {
   /** Set when it can also be shown as its sender laid it out. */
@@ -100,6 +112,10 @@ export interface ComposeInput {
   attachments?: string[] | undefined;
   /** The draft it was written in, which goes once it's in the outbox. */
   draft?: DraftKey | undefined;
+  /** Keep it queued until this time instead of sending it now. */
+  sendAt?: Date | undefined;
+  /** Surface the conversation again then if nobody has answered. */
+  remindIfNoReplyAt?: Date | undefined;
 }
 /** A draft, as an open form knows it. The form makes the ID and each `rev`. */
 export interface DraftKey {
@@ -144,6 +160,10 @@ interface Outgoing {
   attachments?: string[] | undefined;
   /** The draft it was written in. */
   draft?: DraftKey | undefined;
+  /** Keep it queued until this time instead of sending it now. */
+  sendAt?: Date | undefined;
+  /** Surface the conversation again then if nobody has answered. Null clears it. */
+  remindIfNoReplyAt?: Date | null | undefined;
 }
 /** How a message that didn't come from the inbox is in the account. */
 interface Found {
@@ -485,12 +505,14 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
       const [dup] = await tx.select({ id: mailMessages.id }).from(mailMessages).where(and(eq(mailMessages.mailboxId, box.id), eq(mailMessages.messageId, m.messageId)));
       if (dup || (found?.sent && (await sentFromHere(tx, box, m)))) return false;
 
-      let [parent] = m.references.length ? await tx.select({ threadId: mailMessages.threadId, unread: mailThreads.unread }).from(mailMessages).innerJoin(mailThreads, eq(mailThreads.id, mailMessages.threadId)).where(and(eq(mailMessages.mailboxId, box.id), inArray(mailMessages.messageId, m.references))).limit(1) : [];
+      let [parent] = m.references.length ? await tx.select({ threadId: mailMessages.threadId, unread: mailThreads.unread, remindIfNoReplyAt: mailThreads.remindIfNoReplyAt, remindIfNoReplySetAt: mailThreads.remindIfNoReplySetAt }).from(mailMessages).innerJoin(mailThreads, eq(mailThreads.id, mailMessages.threadId)).where(and(eq(mailMessages.mailboxId, box.id), inArray(mailMessages.messageId, m.references))).limit(1) : [];
       // The answer to it may have come in first.
-      if (!parent && found) [parent] = await tx.select({ threadId: mailMessages.threadId, unread: mailThreads.unread }).from(mailMessages).innerJoin(mailThreads, eq(mailThreads.id, mailMessages.threadId)).where(and(eq(mailMessages.mailboxId, box.id), sql`${mailMessages.references} @> ${JSON.stringify([m.messageId])}::jsonb`)).limit(1);
+      if (!parent && found) [parent] = await tx.select({ threadId: mailMessages.threadId, unread: mailThreads.unread, remindIfNoReplyAt: mailThreads.remindIfNoReplyAt, remindIfNoReplySetAt: mailThreads.remindIfNoReplySetAt }).from(mailMessages).innerJoin(mailThreads, eq(mailThreads.id, mailMessages.threadId)).where(and(eq(mailMessages.mailboxId, box.id), sql`${mailMessages.references} @> ${JSON.stringify([m.messageId])}::jsonb`)).limit(1);
       const snippet = m.text.replace(/\s+/g, " ").trim().slice(0, 200);
       const threadId = parent?.threadId ?? newId("thr");
       const wasUnread = parent?.unread ?? false;
+      // An answer arriving settles any "remind me if no reply" reminder on the conversation.
+      const cleared = followUpAfterReply({ remindIfNoReplyAt: parent?.remindIfNoReplyAt ?? null, remindIfNoReplySetAt: parent?.remindIfNoReplySetAt ?? null }, !found?.sent);
       let thread: MailThreadRow;
       if (parent && found) {
         // Filed or sent elsewhere already, so the conversation stays where it is. Only a snooze ends, with an answer that's new.
@@ -504,14 +526,14 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
                   ...(found.flagged ? { flagged: sql`${mailThreads.flagged} OR NOT 'flagged' = ANY(${mailThreads.changes})` } : {}),
                   ...(found.seen ? {} : { unread: sql`${mailThreads.unread} OR (${mailThreads.snoozedUntil} IS NOT NULL AND ${newer})` }),
                   snoozedUntil: sql`case when ${newer} then null else ${mailThreads.snoozedUntil} end`,
-                }) })
+                }), ...(cleared ?? {}) })
           .where(eq(mailThreads.id, threadId))
           .returning();
         thread = t!;
       } else if (parent) {
         const [t] = await tx
           .update(mailThreads)
-          .set({ snippet, unread: true, archivedAt: null, trashedAt: null, snoozedUntil: null, lastAt: sql`greatest(${mailThreads.lastAt}, ${m.sentAt.toISOString()}::timestamptz)` })
+          .set({ snippet, unread: true, archivedAt: null, trashedAt: null, snoozedUntil: null, lastAt: sql`greatest(${mailThreads.lastAt}, ${m.sentAt.toISOString()}::timestamptz)`, ...(cleared ?? {}) })
           .where(eq(mailThreads.id, threadId))
           .returning();
         thread = t!;
@@ -841,12 +863,14 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
     };
   }
 
-  async function sendOne(m: MailMessageRow): Promise<void> {
+  async function sendOne(m: MailMessageRow): Promise<string | null> {
     const [box] = await db.select().from(mailboxes).where(eq(mailboxes.id, m.mailboxId));
     const recipients = [...new Set([...m.to, ...m.cc, ...m.bcc].map((a) => a.address))];
     // Quote what's being answered, for people reading it elsewhere. Here the thread already shows it.
     const [prev] = m.references.length ? await db.select().from(mailMessages).where(and(eq(mailMessages.mailboxId, m.mailboxId), eq(mailMessages.messageId, m.references.at(-1)!))) : [];
     const quote = prev ? `\n\nOn ${prev.sentAt.toUTCString()}, ${prev.from.name || prev.from.address} wrote:\n${prev.text.split("\n").map((l) => `> ${l}`).join("\n")}` : "";
+    const rendered = hasFormatting(m.text) ? renderMailBody(m.text) : null;
+    const plain = rendered?.text ?? m.text;
 
     const files = await filesOf(m.id);
 
@@ -854,10 +878,11 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
       const boxes = await db.select().from(mailboxes).where(and(eq(mailboxes.workspaceId, box!.workspaceId), eq(mailboxes.transport, "local"), inArray(mailboxes.address, recipients)));
       const missing = recipients.filter((r) => !boxes.some((b) => b.address === r));
       if (missing.length) throw new MailProblem(`${missing.join(", ")} can't be reached: this mailbox only sends to other mailboxes on this platform.`, true);
-      for (const b of boxes) await ingest(b, { messageId: m.messageId, references: m.references, from: m.from, to: m.to, cc: m.cc, replyTo: [], subject: m.subject, text: m.text, sentAt: m.sentAt, attachments: files }, false);
-      return;
+      for (const b of boxes) await ingest(b, { messageId: m.messageId, references: m.references, from: m.from, to: m.to, cc: m.cc, replyTo: [], subject: m.subject, text: plain, ...(rendered ? { html: rendered.html } : {}), sentAt: m.sentAt, attachments: files }, false);
+      return rendered?.text ?? null;
     }
     // Bcc is left out on purpose: those people are only in the envelope.
+    const quoteHtml = rendered && quote ? `<br><br>${escapeHtml(quote.trim()).replace(/\n/g, "<br>")}` : "";
     const raw = await new MailComposer({
       messageId: m.messageId,
       date: m.sentAt,
@@ -865,7 +890,8 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
       to: m.to,
       cc: m.cc,
       subject: m.subject,
-      text: m.calendar ? m.text : m.text + quote,
+      text: m.calendar ? plain : plain + quote,
+      ...(rendered ? { html: rendered.html + quoteHtml } : {}),
       ...(m.calendar ? { icalEvent: { method: m.calendar.method, filename: "invite.ics", content: m.calendar.ics } } : {}),
       // Without a type we're sure of, it's worked out from the name.
       attachments: files.map((f) => ({ filename: f.name, content: Buffer.from(f.content), ...(f.mimeType === "application/octet-stream" ? {} : { contentType: f.mimeType }) })),
@@ -876,6 +902,7 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
       .compile()
       .build();
     await signedIn(box!, (auth) => transport.send(box!.config!, auth, { from: box!.address, to: recipients }, raw));
+    return rendered?.text ?? null;
   }
 
   async function finish(m: MailMessageRow, set: Partial<MailMessageRow>) {
@@ -887,6 +914,16 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
   /** Puts a message in the outbox, in a new thread or on the end of one. */
   async function queue(tx: Tx, s: Session, box: MailboxRow, m: Outgoing): Promise<MailMessageRow> {
     const now = new Date();
+    if (m.sendAt) {
+      const error = sendAtError(m.sendAt, now);
+      if (error) throw new TeamError("invalid", error);
+    }
+    if (m.remindIfNoReplyAt) {
+      const error = followUpError(m.remindIfNoReplyAt, now);
+      if (error) throw new TeamError("invalid", error);
+    }
+    const sendAt = m.sendAt ?? null;
+    const reminder = m.remindIfNoReplyAt === undefined ? undefined : m.remindIfNoReplyAt ? { remindIfNoReplyAt: m.remindIfNoReplyAt, remindIfNoReplySetAt: now } : { remindIfNoReplyAt: null, remindIfNoReplySetAt: null };
     const snippet = m.text.replace(/\s+/g, " ").trim().slice(0, 200);
     let subject = m.subject;
     let references: string[] = [];
@@ -895,20 +932,47 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
       const earlier = await tx.select({ id: mailMessages.messageId, state: mailMessages.state }).from(mailMessages).where(eq(mailMessages.threadId, threadId)).orderBy(asc(mailMessages.sentAt));
       const last = earlier.filter((x) => x.state === "received").at(-1) ?? earlier.at(-1);
       references = [...earlier.map((x) => x.id).filter((x) => x !== last?.id).slice(-49), ...(last ? [last.id] : [])];
-      const [t] = await tx.update(mailThreads).set({ snippet, lastAt: now, unread: false }).where(eq(mailThreads.id, threadId)).returning();
+      const [t] = await tx.update(mailThreads).set({ snippet, lastAt: now, unread: false, ...(reminder ?? {}) }).where(eq(mailThreads.id, threadId)).returning();
       subject ||= /^re:/i.test(t!.subject) ? t!.subject : `Re: ${t!.subject}`;
     } else {
       threadId = newId("thr");
-      await tx.insert(mailThreads).values({ id: threadId, workspaceId: s.workspaceId, mailboxId: box.id, subject: subject || "(no subject)", snippet, lastAt: now, unread: false });
+      await tx.insert(mailThreads).values({ id: threadId, workspaceId: s.workspaceId, mailboxId: box.id, subject: subject || "(no subject)", snippet, lastAt: now, unread: false, ...(reminder ?? {}) });
     }
     const id = newId("mms");
     const [row] = await tx
       .insert(mailMessages)
-      .values({ id, threadId, mailboxId: box.id, messageId: `<${id.toLowerCase()}@${box.address.split("@")[1]}>`, references, from: { name: box.ownerId ? s.user.name : box.name, address: box.address }, to: m.to, cc: m.cc ?? [], bcc: m.bcc ?? [], subject, text: m.text, sentAt: now, state: "queued", nextAttemptAt: now, authorId: s.user.id, calendar: m.calendar ?? null })
+      .values({ id, threadId, mailboxId: box.id, messageId: `<${id.toLowerCase()}@${box.address.split("@")[1]}>`, references, from: { name: box.ownerId ? s.user.name : box.name, address: box.address }, to: m.to, cc: m.cc ?? [], bcc: m.bcc ?? [], subject, text: m.text, sentAt: now, state: "queued", nextAttemptAt: sendAt ?? now, sendAt, authorId: s.user.id, calendar: m.calendar ?? null })
       .returning();
     await claim(tx, s, id, m.attachments ?? [], m.draft);
     await core.emit(tx, s, "mail", threadId, await readers(tx, box, threadId));
     return row!;
+  }
+
+  const addressList = (list: MailAddress[]) => list.map((a) => (a.name ? (/[",;]/.test(a.name) ? `"${a.name.replaceAll('"', "")}" <${a.address}>` : `${a.name} <${a.address}>`) : a.address)).join(", ");
+
+  /** A message this person can see, held for a scheduled-send change. */
+  async function scheduledMessage(tx: Tx, s: Session, id: string) {
+    const [r] = await tx
+      .select({ m: mailMessages, t: mailThreads, b: mailboxes })
+      .from(mailMessages)
+      .innerJoin(mailThreads, eq(mailThreads.id, mailMessages.threadId))
+      .innerJoin(mailboxes, eq(mailboxes.id, mailMessages.mailboxId))
+      .where(and(eq(mailMessages.id, id), canSeeBox(s)))
+      .for("update", { of: mailMessages });
+    if (!r) throw notFound();
+    return r;
+  }
+
+  const canUseSnippet = (s: Session) => and(eq(mailSnippets.workspaceId, s.workspaceId), or(eq(mailSnippets.shared, true), eq(mailSnippets.ownerId, s.user.id)));
+  const asSnippet = (r: MailSnippetRow): MailSnippet => ({ id: r.id, ownerId: r.ownerId, shared: r.shared, title: r.title, shortcut: r.shortcut, subject: r.subject, body: r.body, updatedAt: r.updatedAt });
+  function snippetFields(input: { title: string; shortcut?: string | undefined; subject?: string | undefined; body: string }) {
+    const title = required(input.title, "The template's name", 120);
+    const shortcut = optional(input.shortcut, "The shortcut", 40).replace(/\s+/g, " ");
+    const subject = optional(input.subject, "The subject", 500).replace(/[\r\n]+/g, " ");
+    const body = noNul(input.body ?? "");
+    if (!body.trim()) throw new TeamError("invalid", "A template needs some text.");
+    if (body.length > MAX_WRITTEN) throw new TeamError("invalid", `The template is too long (${MAX_WRITTEN.toLocaleString("en-GB")} characters at most).`);
+    return { title, shortcut, subject, body };
   }
 
   const canUse = (s: Session) => and(eq(mailLabels.workspaceId, s.workspaceId), or(isNull(mailLabels.ownerId), eq(mailLabels.ownerId, s.user.id)));
@@ -963,7 +1027,7 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
         const found = stuck.find((x) => x.id === id);
         return found ? { count: found.count, error: found.error } : null;
       };
-      return rows.map(({ b, unread }) => ({ writesBack: b.writesBack, stuck: stuckIn(b.id), id: b.id, name: b.name, address: b.address, ownerId: b.ownerId, transport: b.transport, lastSyncAt: b.lastSyncAt, lastError: b.lastError, unread, provider: b.config?.oauth ?? null, signedOut: b.signedOutAt !== null }));
+      return rows.map(({ b, unread }) => ({ writesBack: b.writesBack, stuck: stuckIn(b.id), id: b.id, name: b.name, address: b.address, ownerId: b.ownerId, transport: b.transport, lastSyncAt: b.lastSyncAt, lastError: b.lastError, signature: b.signature, unread, provider: b.config?.oauth ?? null, signedOut: b.signedOutAt !== null }));
     },
 
     /** Editors connect their own mail; admins set up shared mailboxes. */
@@ -1125,6 +1189,140 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
       await core.emit(db, s, "mail", undefined, audience(box));
     },
 
+    /** Outgoing messages waiting for their scheduled time. */
+    async scheduled(session: Session | null, query: { mailboxId?: string | undefined } = {}): Promise<ScheduledMail[]> {
+      const s = core.allow(session, "viewer");
+      const rows = await db
+        .select({ m: mailMessages, mailboxName: mailboxes.name })
+        .from(mailMessages)
+        .innerJoin(mailboxes, eq(mailboxes.id, mailMessages.mailboxId))
+        .where(and(canSeeBox(s), query.mailboxId ? eq(mailboxes.id, query.mailboxId) : undefined, eq(mailMessages.state, "queued"), isNotNull(mailMessages.sendAt)))
+        .orderBy(asc(mailMessages.sendAt), asc(mailMessages.id))
+        .limit(THREADS);
+      return rows.map(({ m, mailboxName }) => ({ ...m, mailboxName, authorName: core.nameOf(s, m.authorId) }));
+    },
+
+    /** Moves a scheduled message to another time, before the outbox takes it. */
+    async rescheduleScheduled(session: Session | null, messageId: string, sendAt: Date): Promise<boolean> {
+      const s = core.allow(session, "editor");
+      const error = sendAtError(sendAt);
+      if (error) throw new TeamError("invalid", error);
+      return db.transaction(async (tx) => {
+        const { m, b } = await scheduledMessage(tx, s, messageId);
+        if (m.state !== "queued") throw new TeamError("invalid", m.state === "sending" ? "This message is being sent already." : "This message has already gone, so it can't be rescheduled.");
+        await tx.update(mailMessages).set({ sendAt, nextAttemptAt: sendAt, error: null }).where(eq(mailMessages.id, m.id));
+        await core.emit(tx, s, "mail", m.threadId, await readers(tx, b, m.threadId));
+        return true;
+      });
+    },
+
+    /** Cancels a scheduled message, optionally turning it back into a draft for its author. Returns the draft's ID, if one was made. */
+    async cancelScheduled(session: Session | null, messageId: string, keepDraft = false): Promise<string | null> {
+      const s = core.allow(session, "editor");
+      let draftId: string | null = null;
+      let loose: string[] = [];
+      await db.transaction(async (tx) => {
+        const { m, t, b } = await scheduledMessage(tx, s, messageId);
+        if (m.state !== "queued") throw new TeamError("invalid", m.state === "sending" ? "This message is being sent already." : "This message has already gone, so it can't be canceled.");
+        const attachments = await tx.select({ id: mailAttachments.id, storageKey: mailAttachments.storageKey }).from(mailAttachments).where(eq(mailAttachments.messageId, m.id));
+        const others = await tx.select({ id: mailMessages.id, text: mailMessages.text, sentAt: mailMessages.sentAt }).from(mailMessages).where(and(eq(mailMessages.threadId, m.threadId), ne(mailMessages.id, m.id)));
+        if (keepDraft && m.authorId === s.user.id) {
+          draftId = newId("mdr").toLowerCase();
+          const rev = newId("rev").toLowerCase();
+          const [replyDraft] = others.length ? await tx.select({ id: mailDrafts.id }).from(mailDrafts).where(and(eq(mailDrafts.threadId, m.threadId), eq(mailDrafts.authorId, s.user.id))).limit(1) : [];
+          await tx.insert(mailDrafts).values({
+            id: draftId,
+            workspaceId: s.workspaceId,
+            mailboxId: m.mailboxId,
+            authorId: s.user.id,
+            threadId: others.length && !replyDraft ? m.threadId : null,
+            to: addressList(m.to),
+            cc: addressList(m.cc),
+            bcc: addressList(m.bcc),
+            subject: m.subject,
+            text: m.text,
+            rev,
+            updatedAt: new Date(),
+          });
+          if (attachments.length) await tx.update(mailAttachments).set({ draftId, messageId: null }).where(eq(mailAttachments.messageId, m.id));
+        } else loose = attachments.map((a) => a.storageKey);
+        await tx.delete(mailMessages).where(eq(mailMessages.id, m.id));
+        if (!others.length) {
+          await core.forget(tx, "thread", [t.id]);
+          await tx.delete(mailThreads).where(eq(mailThreads.id, t.id));
+          await core.emit(tx, s, "mail", undefined, audience(b));
+        } else {
+          const latest = [...others].sort((a, c) => c.sentAt.getTime() - a.sentAt.getTime())[0]!;
+          await tx.update(mailThreads).set({ snippet: latest.text.replace(/\s+/g, " ").trim().slice(0, 200), lastAt: latest.sentAt }).where(eq(mailThreads.id, t.id));
+          await core.emit(tx, s, "mail", t.id, await readers(tx, b, t.id));
+        }
+      });
+      for (const key of loose) await storage.deleteObject(key);
+      return draftId;
+    },
+
+    /** Sets a mailbox's signature. Owners edit their own mailbox; shared ones need an admin. */
+    async setSignature(session: Session | null, mailboxId: string, signature: string): Promise<void> {
+      const s = core.allow(session, "editor");
+      const box = await mustSeeBox(db, s, mailboxId);
+      if (!box.ownerId) core.allow(s, "admin");
+      const clean = noNul(signature).trim();
+      if (clean.length > 4000) throw new TeamError("invalid", "The signature is too long (4,000 characters at most).");
+      await db.update(mailboxes).set({ signature: clean || null }).where(eq(mailboxes.id, box.id));
+      await core.emit(db, s, "mail", undefined, audience(box));
+    },
+
+    /** Templates this person can use: their own and the workspace's shared ones. */
+    async snippets(session: Session | null): Promise<MailSnippet[]> {
+      const s = core.allow(session, "viewer");
+      return (await db.select().from(mailSnippets).where(canUseSnippet(s)).orderBy(sql`lower(${mailSnippets.title})`)).map(asSnippet);
+    },
+
+    async addSnippet(session: Session | null, input: { title: string; shortcut?: string | undefined; subject?: string | undefined; body: string; shared?: boolean | undefined }): Promise<string> {
+      const s = core.allow(session, "editor");
+      const fields = snippetFields(input);
+      const id = newId("msn");
+      const shared = input.shared === true;
+      await db.insert(mailSnippets).values({ id, workspaceId: s.workspaceId, ownerId: s.user.id, shared, ...fields, updatedAt: new Date() });
+      await core.emit(db, s, "mail", undefined, shared ? undefined : [s.user.id]);
+      return id;
+    },
+
+    async updateSnippet(session: Session | null, id: string, input: { title: string; shortcut?: string | undefined; subject?: string | undefined; body: string; shared?: boolean | undefined }): Promise<void> {
+      const s = core.allow(session, "editor");
+      const fields = snippetFields(input);
+      const [old] = await db.select().from(mailSnippets).where(and(eq(mailSnippets.id, id), canUseSnippet(s)));
+      if (!old) throw notFound();
+      const shared = input.shared === undefined ? old.shared : input.shared === true;
+      await db.update(mailSnippets).set({ ...fields, shared, updatedAt: new Date() }).where(eq(mailSnippets.id, id));
+      await core.emit(db, s, "mail", undefined, old.shared || shared ? undefined : [s.user.id]);
+    },
+
+    async removeSnippet(session: Session | null, id: string): Promise<void> {
+      const s = core.allow(session, "editor");
+      const [old] = await db.select().from(mailSnippets).where(and(eq(mailSnippets.id, id), canUseSnippet(s)));
+      if (!old) throw notFound();
+      await db.delete(mailSnippets).where(eq(mailSnippets.id, id));
+      await core.emit(db, s, "mail", undefined, old.shared ? undefined : [s.user.id]);
+    },
+
+    /** Sets or clears "remind me if no reply" on a conversation. */
+    async setFollowUp(session: Session | null, id: string, at: Date | null): Promise<boolean> {
+      const s = core.allow(session, "editor");
+      if (at) {
+        const error = followUpError(at);
+        if (error) throw new TeamError("invalid", error);
+      }
+      return file(s, id, (t) => {
+        if (t.trashedAt) throw new TeamError("invalid", "This is in the trash. Restore it first.");
+        return { set: { remindIfNoReplyAt: at, remindIfNoReplySetAt: at ? new Date() : null }, there: [] };
+      });
+    },
+
+    async clearFollowUp(session: Session | null, id: string): Promise<boolean> {
+      return service.setFollowUp(session, id, null);
+    },
+
     /** Makes changes that are due in the accounts they're for. Returns how many conversations that was. */
     async pushChanges(): Promise<number> {
       let made = 0;
@@ -1163,22 +1361,44 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
     async threads(session: Session | null, query: { mailboxId?: string | undefined; view?: MailView | undefined; labelId?: string | undefined; q?: string | undefined } = {}): Promise<ThreadListItem[]> {
       const s = core.allow(session, "viewer");
       const view = query.view ?? "inbox";
+      const now = new Date();
       const has = (state: "in" | "out") => exists(db.select({ x: sql`1` }).from(mailMessages).where(and(eq(mailMessages.threadId, mailThreads.id), state === "in" ? eq(mailMessages.state, "received") : sql`${mailMessages.state} <> 'received'`)));
+      const due = and(isNotNull(mailThreads.remindIfNoReplyAt), lte(mailThreads.remindIfNoReplyAt, now));
+      const inInbox = or(and(isNull(mailThreads.archivedAt), isNull(mailThreads.snoozedUntil), has("in")), due);
       const where = and(
         canSeeBox(s),
         query.mailboxId ? eq(mailboxes.id, query.mailboxId) : undefined,
         view === "trash" ? isNotNull(mailThreads.trashedAt) : isNull(mailThreads.trashedAt),
-        view === "trash" || view === "all" ? undefined : view === "snoozed" ? isNotNull(mailThreads.snoozedUntil) : view === "flagged" ? eq(mailThreads.flagged, true) : view === "archive" ? isNotNull(mailThreads.archivedAt) : view === "sent" ? has("out") : and(isNull(mailThreads.archivedAt), isNull(mailThreads.snoozedUntil), view === "mine" ? eq(mailThreads.assigneeId, s.user.id) : has("in")),
+        view === "trash" || view === "all"
+          ? undefined
+          : view === "snoozed"
+            ? isNotNull(mailThreads.snoozedUntil)
+            : view === "followups"
+              ? due
+              : view === "flagged"
+                ? eq(mailThreads.flagged, true)
+                : view === "archive"
+                  ? isNotNull(mailThreads.archivedAt)
+                  : view === "sent"
+                    ? has("out")
+                    : view === "scheduled"
+                      ? sql`false`
+                      : and(inInbox, view === "mine" ? eq(mailThreads.assigneeId, s.user.id) : undefined),
         query.labelId ? exists(db.select({ x: sql`1` }).from(mailThreadLabels).innerJoin(mailLabels, eq(mailLabels.id, mailThreadLabels.labelId)).where(and(eq(mailThreadLabels.threadId, mailThreads.id), eq(mailLabels.id, query.labelId), canUse(s)))) : undefined,
       );
-      const rows = await (query.q?.trim() ? searchThreads(where, query.q, THREADS) : find(db).where(where).orderBy(view === "snoozed" ? asc(mailThreads.snoozedUntil) : view === "inbox" || view === "mine" ? sql`greatest(${mailThreads.lastAt}, ${mailThreads.wokeAt}) DESC` : desc(mailThreads.lastAt)).limit(THREADS));
+      const rows = await (query.q?.trim()
+        ? searchThreads(where, query.q, THREADS)
+        : find(db)
+            .where(where)
+            .orderBy(view === "snoozed" ? asc(mailThreads.snoozedUntil) : view === "followups" ? asc(mailThreads.remindIfNoReplyAt) : view === "inbox" || view === "mine" ? sql`greatest(${mailThreads.lastAt}, ${mailThreads.wokeAt}) DESC` : desc(mailThreads.lastAt))
+            .limit(THREADS));
       if (!rows.length) return [];
       const parts = await db.select({ threadId: mailMessages.threadId, from: mailMessages.from }).from(mailMessages).where(inArray(mailMessages.threadId, rows.map((r) => r.t.id))).orderBy(asc(mailMessages.sentAt));
       const shared = await core.sharedOnes("thread", rows.flatMap((r) => (r.b.ownerId ? [r.t.id] : [])));
       const labels = await labelsOn(s, rows.map((r) => r.t.id));
       return rows.map(({ t }) => {
         const own = parts.filter((p) => p.threadId === t.id);
-        return { ...t, people: [...new Set(own.map((p) => p.from.name || p.from.address))], count: own.length, labels: labels.get(t.id) ?? [], isShared: shared.has(t.id), assigneeName: core.nameOf(s, t.assigneeId) };
+        return { ...t, people: [...new Set(own.map((p) => p.from.name || p.from.address))], count: own.length, labels: labels.get(t.id) ?? [], isShared: shared.has(t.id), assigneeName: core.nameOf(s, t.assigneeId), needsFollowUp: isFollowUpDue(t.remindIfNoReplyAt, now) };
       });
     },
 
@@ -1194,7 +1414,7 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
         core.linked(s, { kind: "thread", id }),
       ]);
       const messages: ThreadMessage[] = rows.map((m) => ({ ...m, original: originals.find((o) => o.id === m.id) ?? null, bcc: mine ? m.bcc : [], authorName: core.nameOf(s, m.authorId), attachments: files.filter((f) => f.a.messageId === m.id).map((f) => f.a) }));
-      return { thread: t, mailbox: { id: b.id, name: b.name, address: b.address, shared: b.ownerId === null, mine }, messages, linked, labels: labels.get(id) ?? [] };
+      return { thread: t, mailbox: { id: b.id, name: b.name, address: b.address, shared: b.ownerId === null, mine, signature: b.signature }, messages, linked, labels: labels.get(id) ?? [] };
     },
 
     /**
@@ -1548,7 +1768,7 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
           const { t } = await mustSeeThread(tx, s, input.threadId);
           if (t.mailboxId !== box.id) throw new TeamError("invalid", "Reply from the mailbox the message came to.");
         }
-        const sent = await queue(tx, s, box, { to, cc, bcc, subject, text, threadId: input.threadId, attachments: input.attachments, draft: input.draft });
+        const sent = await queue(tx, s, box, { to, cc, bcc, subject, text, threadId: input.threadId, attachments: input.attachments, draft: input.draft, sendAt: input.sendAt, remindIfNoReplyAt: input.remindIfNoReplyAt });
         // A newer version saved in another window stays.
         if (input.draft) await tx.delete(mailDrafts).where(sameDraft(s, input.draft));
         return sent;
@@ -1597,16 +1817,23 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
       let sent = 0;
       for (;;) {
         const m = await db.transaction(async (tx) => {
-          const [next] = await tx.select().from(mailMessages).where(and(eq(mailMessages.state, "queued"), lte(mailMessages.nextAttemptAt, new Date()))).orderBy(asc(mailMessages.nextAttemptAt)).limit(1).for("update", { skipLocked: true });
+          const now = new Date();
+          const [next] = await tx
+            .select()
+            .from(mailMessages)
+            .where(and(eq(mailMessages.state, "queued"), lte(mailMessages.nextAttemptAt, now), or(isNull(mailMessages.sendAt), lte(mailMessages.sendAt, now))))
+            .orderBy(asc(mailMessages.nextAttemptAt))
+            .limit(1)
+            .for("update", { skipLocked: true });
           if (!next) return null;
-          const [claimed] = await tx.update(mailMessages).set({ state: "sending", attempts: next.attempts + 1, nextAttemptAt: new Date(Date.now() + 10 * 60_000) }).where(eq(mailMessages.id, next.id)).returning();
+          const [claimed] = await tx.update(mailMessages).set({ state: "sending", attempts: next.attempts + 1, nextAttemptAt: new Date(Date.now() + 10 * 60_000), ...(next.sendAt ? { sentAt: now } : {}) }).where(eq(mailMessages.id, next.id)).returning();
           return claimed!;
         });
         if (!m) return sent;
         try {
-          await sendOne(m);
+          const shown = await sendOne(m);
           sent++;
-          await finish(m, { state: "sent", error: null, nextAttemptAt: null });
+          await finish(m, { state: "sent", error: null, nextAttemptAt: null, ...(shown !== null ? { text: shown } : {}) });
         } catch (e) {
           const problem = e instanceof MailProblem ? e : new MailProblem("Something went wrong while sending.", false);
           if (!(e instanceof MailProblem)) console.error(`Sending ${m.id} failed:`, e);

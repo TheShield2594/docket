@@ -225,6 +225,13 @@
       "when": 1798497971415,
       "tag": "0031_hot_mikhail_rasputin",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1798498689454,
+      "tag": "0032_mail_parity",
+      "breakpoints": true
     }
   ]
 }

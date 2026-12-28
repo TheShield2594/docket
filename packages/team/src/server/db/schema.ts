@@ -418,6 +418,8 @@ export const mailboxes = pgTable(
     heldUntil: at("held_until"),
     createdBy: text("created_by").notNull(),
     createdAt: created(),
+    /** Plain-text signature added to mail written from this mailbox, when the writer keeps it on. */
+    signature: text("signature"),
   },
   (t) => [
     uniqueIndex("team_mailboxes_address_key").on(t.workspaceId, t.address, t.ownerId).where(sql`${t.ownerId} IS NOT NULL`),
@@ -458,10 +460,15 @@ export const mailThreads = pgTable(
     changesError: text("changes_error"),
     /** When the last ones were made there. */
     changesDoneAt: at("changes_done_at"),
+    /** When to remind the sender if nobody has answered. Null when there's nothing to remind about. */
+    remindIfNoReplyAt: at("remind_if_no_reply_at"),
+    /** When that reminder was set, so a reply can be told from the message it was set for. */
+    remindIfNoReplySetAt: at("remind_if_no_reply_set_at"),
   },
   (t) => [
     index("team_mail_threads_changes_idx").on(t.changesAt).where(sql`${t.changesAt} IS NOT NULL`),
     index("team_mail_threads_snoozed_idx").on(t.snoozedUntil).where(sql`${t.snoozedUntil} IS NOT NULL`),
+    index("team_mail_threads_followup_idx").on(t.remindIfNoReplyAt).where(sql`${t.remindIfNoReplyAt} IS NOT NULL`),
     index("team_mail_threads_stuck_idx").on(t.mailboxId).where(sql`${t.changesError} IS NOT NULL`),
     index("team_mail_threads_list_idx").on(t.mailboxId, t.lastAt), index("team_mail_threads_assignee_idx").on(t.workspaceId, t.assigneeId), index("team_mail_threads_recent_idx").on(t.workspaceId, t.lastAt), searchable("team_mail_threads_search", t.subject),
   ],
@@ -502,6 +509,8 @@ export const mailMessages = pgTable(
     error: text("error"),
     attempts: integer("attempts").notNull().default(0),
     nextAttemptAt: at("next_attempt_at"),
+    /** When a scheduled message should go out. Null for one to send straight away. */
+    sendAt: at("send_at"),
     /** The member who wrote it, for outgoing mail. */
     authorId: text("author_id"),
     /** An invitation sent along with it. */
@@ -520,6 +529,7 @@ export const mailMessages = pgTable(
     searchable("team_mail_messages_sender_search", senderText(t.from)),
     searchable("team_mail_messages_people_search", peopleText(t)),
     index("team_mail_messages_outbox_idx").on(t.nextAttemptAt).where(sql`${t.state} IN ('queued', 'sending')`),
+    index("team_mail_messages_send_idx").on(t.sendAt).where(sql`${t.sendAt} IS NOT NULL`),
   ],
 );
 
@@ -539,6 +549,27 @@ export const mailLabels = pgTable(
     uniqueIndex("team_mail_labels_own_key").on(t.workspaceId, t.ownerId, sql`lower(${t.name})`).where(sql`${t.ownerId} IS NOT NULL`),
     uniqueIndex("team_mail_labels_shared_key").on(t.workspaceId, sql`lower(${t.name})`).where(sql`${t.ownerId} IS NULL`),
   ],
+);
+
+/** Reusable pieces of mail to paste into what's being written. Personal, or shared with the whole workspace. */
+export const mailSnippets = pgTable(
+  "team_mail_snippets",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: workspace(),
+    /** Who made it. Shared ones stay with the workspace. */
+    ownerId: text("owner_id").notNull(),
+    shared: boolean("shared").notNull().default(false),
+    title: text("title").notNull(),
+    /** A short word to find it by. */
+    shortcut: text("shortcut").notNull().default(""),
+    /** A subject filled in on new mail, if any. */
+    subject: text("subject").notNull().default(""),
+    body: text("body").notNull().default(""),
+    createdAt: created(),
+    updatedAt: at("updated_at").notNull().defaultNow(),
+  },
+  (t) => [index("team_mail_snippets_workspace_idx").on(t.workspaceId), index("team_mail_snippets_owner_idx").on(t.workspaceId, t.ownerId)],
 );
 
 export const mailThreadLabels = pgTable(
@@ -1297,6 +1328,7 @@ export type ChannelRow = typeof channels.$inferSelect;
 export type MessageRow = typeof messages.$inferSelect;
 export type MailboxRow = typeof mailboxes.$inferSelect;
 export type MailLabelRow = typeof mailLabels.$inferSelect;
+export type MailSnippetRow = typeof mailSnippets.$inferSelect;
 export type MailThreadRow = typeof mailThreads.$inferSelect;
 export type MailMessageRow = typeof mailMessages.$inferSelect;
 export type MailDraftRow = typeof mailDrafts.$inferSelect;

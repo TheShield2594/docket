@@ -6,7 +6,7 @@ import { orNotFound, requireSession } from "@/lib/guard";
 import { auth, team } from "@/lib/platform";
 import { timeZone } from "@/lib/time";
 import { Flash } from "../../flash";
-import { addLabel, reconnectMailbox, removeLabel, removeMailbox, renameLabel, settleChanges, setWritesBack } from "../actions";
+import { addLabel, addSnippet, reconnectMailbox, removeLabel, removeMailbox, removeSnippet, renameLabel, setSignature, settleChanges, setWritesBack, updateSnippet } from "../actions";
 import { AddMailbox } from "./add";
 
 export const metadata: Metadata = { title: "Mailboxes" };
@@ -14,8 +14,9 @@ export const metadata: Metadata = { title: "Mailboxes" };
 export default async function MailSettings({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const session = await requireSession();
   const { connected, problem } = await searchParams;
-  const [boxes, labels, tz] = await Promise.all([orNotFound(team().mail.mailboxes(session)), team().mail.labels(session), timeZone()]);
+  const [boxes, labels, snippets, tz] = await Promise.all([orNotFound(team().mail.mailboxes(session)), team().mail.labels(session), team().mail.snippets(session), timeZone()]);
   const role = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role;
+  const editableSignatures = boxes.filter((b) => b.ownerId || role === "admin");
   return (
     <div className="page page--narrow">
       <p className="crumb">
@@ -81,6 +82,99 @@ export default async function MailSettings({ searchParams }: { searchParams: Pro
         <section aria-labelledby="add-h">
           <h2 id="add-h">Add a mailbox</h2>
           <AddMailbox isAdmin={role === "admin"} providers={team().mail.signInProviders()} />
+        </section>
+      )}
+      {role !== "viewer" && editableSignatures.length > 0 && (
+        <section aria-labelledby="signature-h">
+          <h2 id="signature-h">Signatures</h2>
+          <p className="note">Added to mail written from the mailbox. Each writer can turn it off while composing. Shared mailbox signatures are edited by admins.</p>
+          <div className="mail-settings__signatures">
+            {editableSignatures.map((b) => (
+              <ActionForm key={b.id} action={setSignature.bind(null, b.id)} className="fields">
+                <label>
+                  {b.name} ({b.address})
+                  <textarea name="signature" rows={3} defaultValue={b.signature ?? ""} placeholder={"Ada Lovelace\nFront desk"} />
+                </label>
+                <button>Save signature</button>
+              </ActionForm>
+            ))}
+          </div>
+        </section>
+      )}
+      {role !== "viewer" && (
+        <section aria-labelledby="snippets-h">
+          <h2 id="snippets-h">Templates</h2>
+          <p className="note">Reusable pieces of mail to drop into a message. Yours are only for you; shared templates are for everyone in the workspace.</p>
+          {snippets.length > 0 && (
+            <ul className="rows">
+              {snippets.map((s) => (
+                <li key={s.id} className="row mail-snippet">
+                  <details className="edit mail-snippet__edit">
+                    <summary>
+                      <span className="row__main">
+                        <span className="row__line">
+                          <strong>{s.title}</strong>
+                          {s.shortcut && <span className="count"> /{s.shortcut}</span>} <span className="kind">{s.shared ? "shared" : "only you"}</span>
+                        </span>
+                        {s.subject && <span className="row__sub">Subject: {s.subject}</span>}
+                      </span>
+                    </summary>
+                    <ActionForm action={updateSnippet.bind(null, s.id)} className="fields">
+                      <div className="fields__row">
+                        <label>
+                          Title
+                          <input name="title" defaultValue={s.title} required maxLength={120} />
+                        </label>
+                        <label>
+                          Shortcut
+                          <input name="shortcut" defaultValue={s.shortcut} maxLength={40} placeholder="optional" />
+                        </label>
+                      </div>
+                      <label>
+                        Subject
+                        <input name="subject" defaultValue={s.subject} maxLength={500} placeholder="Optional subject for new mail" />
+                      </label>
+                      <label>
+                        Text
+                        <textarea name="body" rows={5} defaultValue={s.body} required />
+                      </label>
+                      <label className="check">
+                        <input type="checkbox" name="shared" defaultChecked={s.shared} /> Shared with everyone in the workspace
+                      </label>
+                      <button>Save template</button>
+                    </ActionForm>
+                  </details>
+                  <ActionButton action={removeSnippet.bind(null, s.id)} className="quiet danger" confirm={`Remove the template ${s.title}${s.shared ? " for everyone" : ""}?`}>
+                    Remove
+                  </ActionButton>
+                </li>
+              ))}
+            </ul>
+          )}
+          <ActionForm action={addSnippet} reset className="fields">
+            <div className="fields__row">
+              <label>
+                Title
+                <input name="title" required maxLength={120} placeholder="Follow-up" autoComplete="off" />
+              </label>
+              <label>
+                Shortcut
+                <input name="shortcut" maxLength={40} placeholder="optional" autoComplete="off" />
+              </label>
+            </div>
+            <label>
+              Subject
+              <input name="subject" maxLength={500} placeholder="Optional subject for new mail" autoComplete="off" />
+            </label>
+            <label>
+              Text
+              <textarea name="body" rows={4} required />
+            </label>
+            <label className="check">
+              <input type="checkbox" name="shared" /> Shared with everyone in the workspace
+            </label>
+            <button>Add template</button>
+          </ActionForm>
         </section>
       )}
       {role !== "viewer" && (
