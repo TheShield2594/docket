@@ -8,7 +8,7 @@ import { EditorState, Prec, StateEffect, StateField, type Text } from "@codemirr
 import { Decoration, EditorView, keymap, MatchDecorator, placeholder, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 import { kindLabel, TASK_STATUS_LABEL, type EntityRef } from "@platform/team/model";
-import { embedToken, findMentions, mentionToken, readEmbed, shorten, type Embed } from "@platform/team/text";
+import { embedToken, extractOutline, findMentions, mentionToken, readEmbed, shorten, type Embed } from "@platform/team/text";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { yCollab, yUndoManagerKeymap } from "y-codemirror.next";
@@ -212,11 +212,154 @@ async function mentions(c: CompletionContext): Promise<CompletionResult | null> 
 
 /** `/task`, at the start of a line or of a list item. */
 const SLASH = /^(\s*)(?:[-*]\s+(?:\[[ xX]\]\s+)?)?\/task(?:\s+|$)/;
+
+interface SlashCommand {
+  label: string;
+  detail: string;
+  apply: (v: EditorView, from: number, to: number) => void;
+}
+function replaceRange(v: EditorView, from: number, to: number, insert: string, cursorOffset = insert.length) {
+  v.dispatch({ changes: { from, to, insert }, selection: { anchor: from + cursorOffset } });
+  v.focus();
+}
+const SLASH_COMMANDS: SlashCommand[] = [
+  { label: "/heading 1", detail: "Large heading", apply: (v, from, to) => replaceRange(v, from, to, "# ") },
+  { label: "/heading 2", detail: "Medium heading", apply: (v, from, to) => replaceRange(v, from, to, "## ") },
+  { label: "/heading 3", detail: "Small heading", apply: (v, from, to) => replaceRange(v, from, to, "### ") },
+  { label: "/todo", detail: "Checklist item", apply: (v, from, to) => replaceRange(v, from, to, "- [ ] ") },
+  { label: "/bullet", detail: "Bullet list", apply: (v, from, to) => replaceRange(v, from, to, "- ") },
+  { label: "/numbered", detail: "Numbered list", apply: (v, from, to) => replaceRange(v, from, to, "1. ") },
+  { label: "/quote", detail: "Quote", apply: (v, from, to) => replaceRange(v, from, to, "> ") },
+  { label: "/callout", detail: "Callout block", apply: (v, from, to) => replaceRange(v, from, to, "> [!note] ") },
+  { label: "/code", detail: "Code block", apply: (v, from, to) => replaceRange(v, from, to, "```\n\n```", 4) },
+  { label: "/divider", detail: "Horizontal rule", apply: (v, from, to) => replaceRange(v, from, to, "---\n") },
+  { label: "/task", detail: "Turn the line into a task", apply: (v, from, to) => replaceRange(v, from, to, "/task ") },
+  {
+    label: "/database",
+    detail: "Show a database's rows here",
+    apply: (v, from, to) => {
+      v.dispatch({ changes: { from, to, insert: "" } });
+      v.dom.dispatchEvent(new Event("pick-database"));
+    },
+  },
+];
 function commands(c: CompletionContext): CompletionResult | null {
-  const m = c.matchBefore(/^\s*(?:[-*]\s+(?:\[[ xX]\]\s+)?)?\/[a-z]*$/);
+  const line = c.state.doc.lineAt(c.pos);
+  const before = line.text.slice(0, c.pos - line.from);
+  const m = /^\s*(?:[-*]\s+(?:\[[ xX]\]\s+)?)?\/([a-zA-Z0-9 ]*)$/.exec(before);
   if (!m) return null;
-  const database = { label: "/database", detail: "show its rows here", apply: (v: EditorView, _: unknown, from: number, to: number) => (v.dispatch({ changes: { from, to } }), v.dom.dispatchEvent(new Event("pick-database"))) };
-  return { from: m.to - (m.text.length - m.text.indexOf("/")), options: [{ label: "/task", detail: "write the task, then press Enter", apply: "/task " }, database] };
+  const query = (m[1]! ?? "").trim().toLowerCase();
+  const from = c.pos - (m[1]?.length ?? 0) - 1;
+  const options = SLASH_COMMANDS.filter((cmd) => {
+    if (!query) return true;
+    const name = cmd.label.slice(1).toLowerCase();
+    const words = name.split(/\s+/);
+    return name.includes(query) || words.some((w) => w.startsWith(query)) || (name.startsWith("heading") && /^h[1-3]$/.test(query));
+  }).map((cmd) => ({
+    label: cmd.label,
+    detail: cmd.detail,
+    apply: (v: EditorView, _: unknown, a: number, b: number) => {
+      if (cmd.label === "/task") return cmd.apply(v, a, b);
+      // Block commands replace a list or checkbox prefix too.
+      const at = v.state.doc.lineAt(b);
+      const indent = /^\s*/.exec(at.text)?.[0].length ?? 0;
+      cmd.apply(v, at.from + indent, b);
+    },
+  }));
+  return options.length ? { from, options, filter: false } : null;
+}
+
+/** Toolbar formatting acts on the editor's live selection, so Yjs sees ordinary transactions. */
+type BlockFormat = "h1" | "h2" | "quote" | "callout" | "checklist";
+function applyBlock(v: EditorView, kind: BlockFormat) {
+  const { from, to } = v.state.selection.main;
+  const first = v.state.doc.lineAt(from).number;
+  // A nonempty selection ending at a line start doesn't include that next line.
+  const end = to > from && v.state.doc.lineAt(to).from === to ? to - 1 : to;
+  const last = v.state.doc.lineAt(end).number;
+  const target = kind === "h1" ? "# " : kind === "h2" ? "## " : kind === "quote" ? "> " : kind === "callout" ? "> [!note] " : "- [ ] ";
+  const lines = Array.from({ length: last - first + 1 }, (_, i) => v.state.doc.line(first + i));
+  const markerLength = (rest: string): number => {
+    if (kind === "checklist") return /^- \[[ xX]\] /.exec(rest)?.[0].length ?? 0;
+    if (kind === "quote") return /^>\s?(?:\[!(?:note|tip|warning)\]\s*)?/i.exec(rest)?.[0].length ?? 0;
+    return rest.startsWith(target) ? target.length : 0;
+  };
+  const parts = lines.map((line) => {
+    const indent = /^(\s*)/.exec(line.text)?.[1] ?? "";
+    const rest = line.text.slice(indent.length);
+    return { line, indent, rest, marker: markerLength(rest) };
+  });
+  if (kind === "callout") {
+    const isCallout = parts.every((p, i) => (i === 0 ? /^>\s?\[!(?:note|tip|warning)\]\s*/i.test(p.rest) : /^>\s?/.test(p.rest)));
+    const changes = parts.map((p, i) => {
+      if (isCallout) {
+        const prefix = i === 0 ? /^>\s?\[!(?:note|tip|warning)\]\s*/i : /^>\s?/;
+        const marker = prefix.exec(p.rest)?.[0].length ?? 0;
+        const at = p.line.from + p.indent.length;
+        return { from: at, to: at + marker, insert: "" };
+      }
+      const content = p.rest.replace(/^>\s?(?:\[!(?:note|tip|warning)\]\s*)?/i, "");
+      return { from: p.line.from, to: p.line.to, insert: `${p.indent}${i === 0 ? "> [!note] " : "> "}${content}` };
+    });
+    v.dispatch({ changes });
+    v.focus();
+    return;
+  }
+  const allMarked = parts.every((p) => p.marker > 0);
+  const changes: { from: number; to?: number; insert?: string }[] = [];
+  for (const p of parts) {
+    if (allMarked) {
+      const at = p.line.from + p.indent.length;
+      changes.push({ from: at, to: at + p.marker, insert: "" });
+      continue;
+    }
+    let rest = p.rest.slice(p.marker);
+    if (kind === "h1" || kind === "h2") rest = p.rest.replace(/^#{1,6}\s+/, "");
+    else if (kind === "quote") rest = p.rest.replace(/^>\s?/, "");
+    else if (kind === "checklist") rest = p.rest.replace(/^(?:[-*]\s+(?:\[[ xX]\]\s+)?|\d+\.\s+)/, "");
+    changes.push({ from: p.line.from, to: p.line.to, insert: `${p.indent}${target}${rest}` });
+  }
+  v.dispatch({ changes });
+  v.focus();
+}
+function wrapInline(v: EditorView, before: string, after = before) {
+  const { from, to } = v.state.selection.main;
+  const doc = v.state.doc;
+  if (from === to) {
+    v.dispatch({ changes: { from, insert: `${before}${after}` }, selection: { anchor: from + before.length } });
+    v.focus();
+    return;
+  }
+  const selected = doc.sliceString(from, to);
+  if (selected.length >= before.length + after.length && selected.startsWith(before) && selected.endsWith(after)) {
+    const inner = selected.slice(before.length, selected.length - after.length);
+    v.dispatch({ changes: { from, to, insert: inner }, selection: { anchor: from, head: from + inner.length } });
+  } else if (from >= before.length && doc.sliceString(from - before.length, from) === before && doc.sliceString(to, to + after.length) === after) {
+    v.dispatch({
+      changes: [
+        { from: from - before.length, to: from, insert: "" },
+        { from: to, to: to + after.length, insert: "" },
+      ],
+      selection: { anchor: from - before.length, head: to - before.length },
+    });
+  } else {
+    v.dispatch({ changes: [{ from, insert: before }, { from: to, insert: after }], selection: { anchor: from + before.length, head: to + before.length } });
+  }
+  v.focus();
+}
+function wrapLink(v: EditorView) {
+  const { from, to } = v.state.selection.main;
+  if (from === to) {
+    v.dispatch({ changes: { from, insert: "[]()" }, selection: { anchor: from + 1 } });
+  } else {
+    const selected = v.state.sliceDoc(from, to);
+    if (/^https?:\/\/\S+$/.test(selected)) {
+      v.dispatch({ changes: { from, to, insert: `[](${selected})` }, selection: { anchor: from + 1 } });
+    } else {
+      v.dispatch({ changes: { from, to, insert: `[${selected}]()` }, selection: { anchor: from + selected.length + 3 } });
+    }
+  }
+  v.focus();
 }
 
 const look = syntaxHighlighting(
@@ -231,19 +374,21 @@ const look = syntaxHighlighting(
     { tag: tags.quote, color: "var(--muted)" },
   ]),
 );
-export function NoteEditor({ id, start, user, canEdit, isPrivate }: { id: string; isPrivate: boolean; start: { seq: number; update: string | null }; user: { id: string; name: string }; canEdit: boolean }) {
+export function NoteEditor({ id, start, user, canEdit, isPrivate, initialText = "" }: { id: string; isPrivate: boolean; start: { seq: number; update: string | null }; user: { id: string; name: string }; canEdit: boolean; initialText?: string }) {
   const host = useRef<HTMLDivElement>(null);
+  const readBody = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView>(null);
   // Only what was loaded first matters: from then on the document keeps itself up to date.
   const first = useRef(start);
   const [state, setState] = useState<{ s: SyncState; message?: string | undefined }>({ s: "saved" });
   const [others, setOthers] = useState<{ name: string; color: string }[]>([]);
   const [reading, setReading] = useState(!canEdit);
-  const [text, setText] = useState("");
+  const [text, setText] = useState(initialText);
   const [error, setError] = useState<string>();
   const [places, setPlaces] = useState<Place[]>([]);
   const [picking, setPicking] = useState(false);
   const keys = useMemo(() => [...findMentions(text).flatMap((m) => (m.kind === "task" ? [`task:${m.id}`] : [])), ...findPulls(text).map((id) => `pull:${id}`)], [text]);
+  const outline = useMemo(() => extractOutline(text), [text]);
   const refs = useRefs(keys);
   useEffect(() => view.current?.dispatch({ effects: looked.of(null) }), [refs]);
   // The editor is made once, and calls whatever this is by then.
@@ -274,7 +419,7 @@ export function NoteEditor({ id, start, user, canEdit, isPrivate }: { id: string
           EditorView.contentAttributes.of({ "aria-label": "Note", spellcheck: "true" }),
           EditorState.readOnly.of(!canEdit),
           EditorView.editable.of(canEdit),
-          placeholder("Write. Markdown works, @ links people, tasks, mail and more, /task makes a task and /database shows one."),
+          placeholder("Write. Markdown works, @ links people and things, / opens headings, lists and blocks, /task makes a task and /database shows one."),
           yCollab(body, sync.awareness, { undoManager: undo }),
         ],
       }),
@@ -334,6 +479,25 @@ export function NoteEditor({ id, start, user, canEdit, isPrivate }: { id: string
     void makeTask(v, "\n");
     return true;
   };
+
+  function scrollToLine(line: number) {
+    const v = view.current;
+    if (!v) return;
+    const n = Math.max(1, Math.min(v.state.doc.lines, line));
+    const target = v.state.doc.line(n);
+    v.dispatch({ selection: { anchor: target.from }, effects: EditorView.scrollIntoView(target.from, { y: "start" }) });
+    v.focus();
+  }
+  function jumpToLine(line: number, heading: number) {
+    if (!reading) return scrollToLine(line);
+    if (!canEdit) {
+      const headings = readBody.current?.querySelectorAll<HTMLElement>(".rich :is(h1,h2,h3,h4,h5,h6)");
+      headings?.[heading]?.scrollIntoView({ block: "start" });
+      return;
+    }
+    setReading(false);
+    requestAnimationFrame(() => requestAnimationFrame(() => scrollToLine(line)));
+  }
 
   async function attachFile(f: File) {
     const file = await sendFile(uploadUrl(f.name, { note: id }), f);
@@ -398,6 +562,37 @@ export function NoteEditor({ id, start, user, canEdit, isPrivate }: { id: string
           {canEdit || state.s === "refused" ? `${STATE[state.s]}${state.message ? `: ${state.message}` : ""}` : "You can read this note"}
         </span>
       </div>
+      {canEdit && !reading && (
+        <div className="editor__tools" role="toolbar" aria-label="Formatting">
+          <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => applyBlock(view.current!, "h1")} aria-label="Heading 1" title="Heading 1">
+            H1
+          </button>
+          <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => applyBlock(view.current!, "h2")} aria-label="Heading 2" title="Heading 2">
+            H2
+          </button>
+          <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => wrapInline(view.current!, "**")} aria-label="Bold" title="Bold">
+            <strong>B</strong>
+          </button>
+          <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => wrapInline(view.current!, "*")} aria-label="Italic" title="Italic">
+            <em>I</em>
+          </button>
+          <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => wrapInline(view.current!, "`")} aria-label="Code" title="Code">
+            <code>{"</>"}</code>
+          </button>
+          <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => applyBlock(view.current!, "quote")} aria-label="Quote" title="Quote">
+            Quote
+          </button>
+          <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => applyBlock(view.current!, "checklist")} aria-label="Checklist" title="Checklist">
+            Checklist
+          </button>
+          <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => applyBlock(view.current!, "callout")} aria-label="Callout" title="Callout">
+            Callout
+          </button>
+          <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => wrapLink(view.current!)} aria-label="Link" title="Link">
+            Link
+          </button>
+        </div>
+      )}
       {error && (
         <p className="form-error" role="alert">
           {error}
@@ -412,9 +607,27 @@ export function NoteEditor({ id, start, user, canEdit, isPrivate }: { id: string
           }}
         />
       )}
-      <div ref={host} hidden={reading} className="editor__write" />
-      {!reading && places.map((p, i) => createPortal(<DatabaseEmbed {...p.embed} />, p.el, String(i)))}
-      {reading && (text.trim() ? <Rich text={text} base={1} refs={refs} embed={(e) => <DatabaseEmbed {...e} />} /> : <p className="note">This note is empty.</p>)}
+      <div className={outline.length ? "editor__body editor__body--outlined" : "editor__body"}>
+        <div ref={readBody}>
+          <div ref={host} hidden={reading} className="editor__write" />
+          {!reading && places.map((p, i) => createPortal(<DatabaseEmbed {...p.embed} />, p.el, String(i)))}
+          {reading && (text.trim() ? <Rich text={text} base={1} refs={refs} embed={(e) => <DatabaseEmbed {...e} />} /> : <p className="note">This note is empty.</p>)}
+        </div>
+        {outline.length > 0 && (
+          <nav className="editor__outline" aria-label="Outline">
+            <h2>Outline</h2>
+            <ol>
+              {outline.map((h, i) => (
+                <li key={`${h.line}-${i}`} data-level={h.level}>
+                  <button type="button" className="quiet" onClick={() => jumpToLine(h.line, i)}>
+                    {h.text}
+                  </button>
+                </li>
+              ))}
+            </ol>
+          </nav>
+        )}
+      </div>
     </div>
   );
 }

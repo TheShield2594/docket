@@ -2,7 +2,7 @@ import type { Session } from "@platform/auth";
 import { newId } from "@platform/core";
 import { and, asc, count, desc, eq, gte, ilike, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
 import { isFinished, LIMITS, TASK_STATUS_LABEL, TASK_STATUSES, type EntityRef, type TaskStatus } from "../model";
-import { cleanTaskView, type TaskView } from "../tasks";
+import { cleanTaskView, nextDueOn, normalizeRepeatRule, TASK_DEPTH, type TaskView } from "../tasks";
 import { outsideText } from "../text/index";
 import { like, optional, required, TeamError, type Core, type Pointer, type Tx } from "./core";
 import type { Comments } from "./comments";
@@ -15,10 +15,16 @@ export interface TaskInput {
   priority?: number | undefined;
   assigneeId?: string | null | undefined;
   projectId?: string | null | undefined;
+  /** The task this one is a checklist item of. */
+  parentId?: string | null | undefined;
   /** `YYYY-MM-DD`. */
   dueOn?: string | null | undefined;
+  /** Canonical repeat rule, or natural text such as "every 2 weeks". */
+  repeatRule?: string | null | undefined;
   /** What the task was made from, such as a mail thread. */
   from?: Pointer | undefined;
+  /** `YYYY-MM-DD` local date used when completing a recurring task. */
+  today?: string | undefined;
 }
 
 /** Finished tasks are left out unless asked for, by `finished` or by their status. */
@@ -31,6 +37,9 @@ export interface TaskListItem extends TaskRow {
   ref: string;
   assigneeName: string | null;
   projectName: string | null;
+  /** Direct checklist items, and how many of them are finished. */
+  subtaskTotal: number;
+  subtaskDone: number;
 }
 
 export const taskRef = (t: Pick<TaskRow, "number">): string => `T-${t.number}`;
@@ -48,6 +57,55 @@ function checkStatus(value: string): TaskStatus {
 function checkPriority(value: number): number {
   if (!Number.isInteger(value) || value < 0 || value > 3) throw new TeamError("invalid", "Choose a priority from the list.");
   return value;
+}
+
+/**
+ * Adds the next occurrence for a recurring task that was just completed.
+ * Shared by the task editor and the GitHub completion worker; the caller
+ * already holds the task's row lock inside its transaction.
+ */
+export async function addNextOccurrence(
+  core: Core,
+  tx: Tx,
+  s: Session,
+  completed: TaskRow,
+  o: { today: string; now?: Date | undefined; createdBy?: string | undefined },
+): Promise<TaskRow | null> {
+  const rule = completed.repeatRule;
+  if (!rule) return null;
+  const anchor = completed.repeatAnchor ?? completed.dueOn;
+  const nextDue = nextDueOn(completed.dueOn, rule, o.today, anchor);
+  if (!nextDue) return null;
+  const now = o.now ?? new Date();
+  const nextId = newId("tsk");
+  const [next] = await tx
+    .insert(tasks)
+    .values({
+      id: nextId,
+      workspaceId: completed.workspaceId,
+      number: await core.nextNumber(tx, s, "task"),
+      title: completed.title,
+      body: completed.body,
+      status: "todo",
+      priority: completed.priority,
+      assigneeId: completed.assigneeId,
+      projectId: completed.projectId,
+      parentTaskId: completed.parentTaskId,
+      dueOn: nextDue,
+      repeatRule: rule,
+      repeatAnchor: anchor,
+      createdBy: o.createdBy ?? s.user.id,
+      createdAt: now,
+      updatedAt: now,
+    })
+    .returning();
+  const about = { kind: "task", id: completed.id };
+  const nextAbout = { kind: "task", id: nextId };
+  await core.log(tx, s, about, "repeated", { from: completed.dueOn, to: nextDue });
+  await core.log(tx, s, nextAbout, "created");
+  await core.recordText(tx, s, nextAbout, completed.body, nextAbout, true);
+  await core.emit(tx, s, "tasks", nextId);
+  return next!;
 }
 
 export function createTasks(core: Core, comments: Comments) {
@@ -82,8 +140,71 @@ export function createTasks(core: Core, comments: Comments) {
     return id;
   }
 
-  const listItem = (s: Session) => (r: { t: TaskRow; projectName: string | null }): TaskListItem => ({ ...r.t, ref: taskRef(r.t), assigneeName: core.nameOf(s, r.t.assigneeId), projectName: r.projectName });
+  const baseItem = (s: Session) => (r: { t: TaskRow; projectName: string | null }): Omit<TaskListItem, "subtaskTotal" | "subtaskDone"> => ({ ...r.t, ref: taskRef(r.t), assigneeName: core.nameOf(s, r.t.assigneeId), projectName: r.projectName });
   const select = () => db.select({ t: tasks, projectName: projects.name }).from(tasks).leftJoin(projects, eq(projects.id, tasks.projectId));
+
+  async function countsFor(s: Session, ids: string[]): Promise<Map<string, { total: number; done: number }>> {
+    const wanted = [...new Set(ids)];
+    if (!wanted.length) return new Map();
+    const rows = await db
+      .select({ parentTaskId: tasks.parentTaskId, status: tasks.status })
+      .from(tasks)
+      .where(and(eq(tasks.workspaceId, s.workspaceId), inArray(tasks.parentTaskId, wanted)));
+    const counts = new Map<string, { total: number; done: number }>();
+    for (const r of rows) {
+      if (!r.parentTaskId) continue;
+      const c = counts.get(r.parentTaskId) ?? { total: 0, done: 0 };
+      c.total++;
+      if (isFinished(r.status)) c.done++;
+      counts.set(r.parentTaskId, c);
+    }
+    return counts;
+  }
+  async function listItems(s: Session, rows: { t: TaskRow; projectName: string | null }[]): Promise<TaskListItem[]> {
+    const counts = await countsFor(s, rows.map((r) => r.t.id));
+    return rows.map((r) => {
+      const c = counts.get(r.t.id);
+      return { ...baseItem(s)(r), subtaskTotal: c?.total ?? 0, subtaskDone: c?.done ?? 0 };
+    });
+  }
+
+  function checkRepeat(value: string | null | undefined): string | null {
+    if (!value) return null;
+    const rule = normalizeRepeatRule(value);
+    if (!rule) throw new TeamError("invalid", "Choose how often the task repeats.");
+    return rule;
+  }
+
+  /** Checks a new parent in this workspace, with no cycles and the depth limit kept. */
+  async function checkParent(tx: Tx, s: Session, taskId: string | null, parentId: string | null | undefined): Promise<string | null> {
+    if (!parentId) return null;
+    if (taskId && parentId === taskId) throw new TeamError("invalid", "A task can't be its own parent.");
+    let depth = 0;
+    const seen = new Set<string>();
+    for (let at: string | null = parentId; at; ) {
+      if (seen.has(at)) throw new TeamError("invalid", "That parent is part of a loop.");
+      seen.add(at);
+      if (taskId && at === taskId) throw new TeamError("invalid", "A task can't go inside itself or one of its subtasks.");
+      const [p] = await tx.select({ parentTaskId: tasks.parentTaskId }).from(tasks).where(mine(s, at)).for("share");
+      if (!p) throw new TeamError("invalid", "That parent task doesn't exist.");
+      depth++;
+      if (depth > TASK_DEPTH) throw new TeamError("invalid", `Subtasks can be ${TASK_DEPTH} levels deep at most.`);
+      at = p.parentTaskId;
+    }
+    let height = 1;
+    if (taskId) {
+      let level = [taskId];
+      while (level.length) {
+        const children = await tx.select({ id: tasks.id }).from(tasks).where(and(eq(tasks.workspaceId, s.workspaceId), inArray(tasks.parentTaskId, level)));
+        if (!children.length) break;
+        height++;
+        if (height > TASK_DEPTH) throw new TeamError("invalid", `Subtasks can be ${TASK_DEPTH} levels deep at most.`);
+        level = children.map((c) => c.id);
+      }
+    }
+    if (depth + height > TASK_DEPTH) throw new TeamError("invalid", `Subtasks can be ${TASK_DEPTH} levels deep at most.`);
+    return parentId;
+  }
 
   const day = (today: string, days: number) => new Date(Date.parse(`${today}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
   function dueFilter(q: TaskQuery) {
@@ -116,21 +237,21 @@ export function createTasks(core: Core, comments: Comments) {
         )
         .orderBy(...order(query.sort))
         .limit(500);
-      return rows.map(listItem(s));
+      return listItems(s, rows);
     },
 
     /** Unfinished tasks due in `[from, to)`, for the calendar. */
     async due(session: Session | null, from: string, to: string): Promise<TaskListItem[]> {
       const s = core.allow(session, "viewer");
       const rows = await select().where(and(eq(tasks.workspaceId, s.workspaceId), isNull(tasks.finishedAt), gte(tasks.dueOn, from), lt(tasks.dueOn, to))).orderBy(asc(tasks.dueOn), desc(tasks.priority)).limit(500);
-      return rows.map(listItem(s));
+      return listItems(s, rows);
     },
 
     /** A person's unfinished tasks due by `today`. One that's nobody's is on the list of whoever made it. */
     async dueFor(session: Session | null, today: string): Promise<TaskListItem[]> {
       const s = core.allow(session, "viewer");
       const rows = await select().where(and(eq(tasks.workspaceId, s.workspaceId), isNull(tasks.finishedAt), lte(tasks.dueOn, today), sql`coalesce(${tasks.assigneeId}, ${tasks.createdBy}) = ${s.user.id}`)).orderBy(...order("due")).limit(500);
-      return rows.map(listItem(s));
+      return listItems(s, rows);
     },
 
     async get(session: Session | null, id: string) {
@@ -138,8 +259,15 @@ export function createTasks(core: Core, comments: Comments) {
       const [row] = await select().where(mine(s, id));
       if (!row) throw notFound();
       const about = { kind: "task", id };
-      const [history, linked] = await Promise.all([comments.history(s, about), core.linked(s, about)]);
-      return { task: listItem(s)(row), history, linked };
+      const [history, linked, childRows, parentRows] = await Promise.all([
+        comments.history(s, about),
+        core.linked(s, about),
+        select().where(and(eq(tasks.workspaceId, s.workspaceId), eq(tasks.parentTaskId, id))).orderBy(sql`${tasks.finishedAt} DESC NULLS FIRST`, asc(tasks.number)).limit(200),
+        row.t.parentTaskId ? select().where(mine(s, row.t.parentTaskId)).limit(1) : Promise.resolve([]),
+      ]);
+      const [task] = await listItems(s, [row]);
+      const [subtasks, parent] = await Promise.all([listItems(s, childRows), parentRows.length ? listItems(s, parentRows) : Promise.resolve([])]);
+      return { task: task!, subtasks, parent: parent[0] ?? null, history, linked };
     },
 
     async create(session: Session | null, input: TaskInput): Promise<TaskRow> {
@@ -148,8 +276,11 @@ export function createTasks(core: Core, comments: Comments) {
       const body = optional(input.body, "The description", LIMITS.body);
       const status = checkStatus(input.status || "todo");
       const assigneeId = core.mustBeMember(s, input.assigneeId || null);
+      const repeatRule = checkRepeat(input.repeatRule);
+      const dueOn = checkDate(input.dueOn);
       return db.transaction(async (tx) => {
         const now = new Date();
+        const parentTaskId = await checkParent(tx, s, null, input.parentId);
         const [row] = await tx
           .insert(tasks)
           .values({
@@ -162,7 +293,10 @@ export function createTasks(core: Core, comments: Comments) {
             priority: checkPriority(input.priority ?? 0),
             assigneeId,
             projectId: await checkProject(tx, s, input.projectId),
-            dueOn: checkDate(input.dueOn),
+            parentTaskId,
+            dueOn,
+            repeatRule,
+            repeatAnchor: repeatRule && dueOn ? dueOn : null,
             createdBy: s.user.id,
             createdAt: now,
             updatedAt: now,
@@ -196,8 +330,9 @@ export function createTasks(core: Core, comments: Comments) {
     },
 
     /** Changes only the fields given. */
-    async update(session: Session | null, id: string, patch: Partial<Omit<TaskInput, "from">>): Promise<TaskRow> {
+    async update(session: Session | null, id: string, patch: Partial<Omit<TaskInput, "from">>, o: { today?: string | undefined } | string = {}): Promise<TaskRow> {
       const s = core.allow(session, "editor");
+      const localToday = (typeof o === "string" ? o : o.today) ?? patch.today;
       return db.transaction(async (tx) => {
         const [row] = await tx.select().from(tasks).where(mine(s, id)).for("update");
         if (!row) throw notFound();
@@ -210,9 +345,17 @@ export function createTasks(core: Core, comments: Comments) {
         if (patch.assigneeId !== undefined) set.assigneeId = core.mustBeMember(s, patch.assigneeId || null);
         // An unchanged project stays valid even after it's archived.
         if (patch.projectId !== undefined) set.projectId = (patch.projectId || null) === row.projectId ? row.projectId : await checkProject(tx, s, patch.projectId);
-        if (patch.dueOn !== undefined) set.dueOn = checkDate(patch.dueOn);
+        if (patch.parentId !== undefined) set.parentTaskId = (patch.parentId || null) === row.parentTaskId ? row.parentTaskId : await checkParent(tx, s, id, patch.parentId);
+        if (patch.dueOn !== undefined) {
+          set.dueOn = checkDate(patch.dueOn);
+          if ((set.dueOn ?? null) !== row.dueOn) set.repeatAnchor = set.dueOn ?? null;
+        }
+        if (patch.repeatRule !== undefined) {
+          set.repeatRule = checkRepeat(patch.repeatRule);
+          if (!set.repeatRule) set.repeatAnchor = null;
+        }
 
-        const changed = (Object.keys(set) as (keyof typeof set)[]).filter((k) => set[k] !== row[k]);
+        const changed = (Object.keys(set) as (keyof typeof set)[]).filter((k) => k !== "repeatAnchor" && set[k] !== row[k]);
         if (!changed.length) return row;
         if (changed.includes("status")) set.finishedAt = isFinished(set.status!) ? (row.finishedAt ?? new Date()) : null;
         const [updated] = await tx.update(tasks).set({ ...set, updatedAt: new Date() }).where(eq(tasks.id, id)).returning();
@@ -224,6 +367,13 @@ export function createTasks(core: Core, comments: Comments) {
         if (changed.includes("body")) await core.recordText(tx, s, about, set.body!);
         if (changed.includes("assigneeId") && set.assigneeId) await core.notify(tx, s, set.assigneeId, "assigned", about, updated!.title);
         await core.emit(tx, s, "tasks", id);
+
+        // Finishing an open recurring task puts the next occurrence in the list.
+        const rule = updated!.repeatRule;
+        if (changed.includes("status") && updated!.status === "done" && row.status !== "done" && rule) {
+          const today = localToday ?? new Date().toISOString().slice(0, 10);
+          await addNextOccurrence(core, tx, s, updated!, { today });
+        }
         return updated!;
       });
     },

@@ -4,11 +4,34 @@ import type { Pointer } from "@platform/team/server";
 import { readTime, type NoticeKind } from "@platform/team/notices";
 import { attempt, text } from "@/lib/actions";
 import { requireSession } from "@/lib/guard";
+import { customInboxSnoozeUntil, inboxSnoozeUntil, type InboxSnoozePreset } from "@/lib/inbox-triage";
 import { team } from "@/lib/platform";
 import { timeZone } from "@/lib/time";
 
 export async function setDone(ids: string[], done: boolean) {
   return attempt((s) => team().inbox.setDone(s, ids, done));
+}
+
+export async function setRead(ids: string[], read: boolean) {
+  return attempt((s) => team().inbox.setRead(s, ids, read));
+}
+
+export async function snoozeInbox(ids: string[], preset: InboxSnoozePreset) {
+  const tz = await timeZone();
+  const until = inboxSnoozeUntil(preset, tz);
+  if (!until) return { error: "Choose when to snooze until." };
+  return attempt((s) => team().inbox.snooze(s, ids, until));
+}
+
+export async function snoozeInboxCustom(ids: string[], at: string) {
+  const tz = await timeZone();
+  const until = customInboxSnoozeUntil(at, tz);
+  if (!until) return { error: "Choose when to snooze until." };
+  return attempt((s) => team().inbox.snooze(s, ids, until));
+}
+
+export async function unsnoozeInbox(ids: string[]) {
+  return attempt((s) => team().inbox.unsnooze(s, ids));
 }
 
 /** Opening something reads its notifications. Changes reach the page as a live event. */
