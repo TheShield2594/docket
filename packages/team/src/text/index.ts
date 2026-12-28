@@ -53,12 +53,15 @@ export function findMentions(text: string): Mention[] {
   return [...seen.values()];
 }
 
+/** Where to cut a text, so as not to split a character that takes two places, such as an emoji. */
+const cut = (text: string, end: number): number => (/[\uD800-\uDBFF]/.test(text.charAt(end - 1)) ? end - 1 : end);
+
 /** The start of a text, never ending inside a mention. */
 export function shorten(text: string, max: number): string {
   if (text.length <= max) return text;
   let end = max - 1;
   for (const m of text.matchAll(new RegExp(MENTION, "g"))) if (m.index < end && m.index + m[0].length > end) end = m.index;
-  return `${text.slice(0, end).trimEnd()}…`;
+  return `${text.slice(0, cut(text, end)).trimEnd()}…`;
 }
 
 /** The text as one plain line, for previews and notifications. */
@@ -69,7 +72,7 @@ export function plainText(text: string, max = 160): string {
     .replace(/[*`]+/g, "")
     .replace(/\s+/g, " ")
     .trim();
-  return flat.length > max ? `${flat.slice(0, max - 1).trimEnd()}…` : flat;
+  return flat.length > max ? `${flat.slice(0, cut(flat, max - 1)).trimEnd()}…` : flat;
 }
 
 /** The text for people outside, who can't open what it links to: names in place of links, lines kept. */

@@ -22,6 +22,7 @@ import { colourOf } from "@/lib/colours";
 import { DocSync, STATE, type SyncState } from "@/lib/doc-sync";
 import { embedFrom } from "@/lib/embed";
 import { sendFile, uploadUrl } from "@/lib/send-file";
+import { selectedText } from "@/lib/selection";
 import { Rich } from "@/components/rich";
 import { moveTask } from "../../tasks/actions";
 import { taskFromLine } from "../actions";
@@ -348,7 +349,7 @@ export function NoteEditor({ id, start, user, canEdit, isPrivate }: { id: string
   function quote() {
     const v = view.current!;
     const { from, to } = v.state.selection.main;
-    const chosen = reading ? String(window.getSelection() ?? "") : v.state.sliceDoc(from, to).replace(/^(?:#{1,4}|>)\s+/gm, "");
+    const chosen = reading ? selectedText() : v.state.sliceDoc(from, to).replace(/^(?:#{1,4}|>)\s+/gm, "");
     if (!chosen.trim()) return setError("Select what you want to comment on first.");
     setError(undefined);
     document.querySelector(".talk__form")?.dispatchEvent(new CustomEvent("quote", { detail: shorten(chosen, 1000) }));

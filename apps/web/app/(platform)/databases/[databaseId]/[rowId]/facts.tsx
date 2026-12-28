@@ -18,7 +18,7 @@ export function Facts({ databaseId, rowId, name, fields, data, refs, people, can
           return (
             <div key={f.id}>
               <dt>{f.name}</dt>
-              <dd>{canEdit ? <Cell databaseId={databaseId} rowId={rowId} field={f} value={value} refs={refs} people={people} label={f.name} long={f.id !== NAME} onError={setError} /> : <Words field={f} value={value} refs={refs} people={people} />}</dd>
+              <dd>{canEdit ? <Cell databaseId={databaseId} rowId={rowId} field={f} value={value} refs={refs} people={people} label={f.name} long={f.id !== NAME} onError={setError} /> : <Words field={f} value={value} refs={refs} people={people} long />}</dd>
             </div>
           );
         })}

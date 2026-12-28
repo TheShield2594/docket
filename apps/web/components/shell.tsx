@@ -179,7 +179,7 @@ export function Commands() {
   useEffect(() => {
     let prefix: string | null = null;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const rows = () => [...document.querySelectorAll<HTMLElement>("main [data-row]")];
+    const rows = () => [...document.querySelectorAll<HTMLElement>("main [data-row]")].filter((row) => row.checkVisibility());
     const linkIn = (row: HTMLElement) => (row.matches("a") ? row : row.querySelector<HTMLElement>("a[href]"));
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "k") {

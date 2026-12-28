@@ -20,11 +20,12 @@ export function viewFrom(p: Search): ViewConfig | undefined {
   };
 }
 
-/** The address for looking at it this way. */
-export function viewQuery(c: ViewConfig, viewId?: string | null): URLSearchParams {
+/** The address for looking at it this way. `at` is the month a calendar shows. */
+export function viewQuery(c: ViewConfig, viewId?: string | null, at?: string): URLSearchParams {
   const q = new URLSearchParams();
   if (viewId) q.set("view", viewId);
   q.set("layout", c.layout);
+  if (at) q.set("at", at);
   if (c.groupBy) q.set("by", c.groupBy);
   if (c.dateBy) q.set("date", c.dateBy);
   if (c.endBy) q.set("end", c.endBy);

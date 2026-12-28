@@ -9,15 +9,16 @@ import type { Person } from "./cell";
 export const FEW = 10;
 
 /** A value to read, not change. */
-export function Words({ field, value, refs, people, plain = false }: { field: TableField; value: CellValue | undefined; /** What it points at, where this person may see it. */ refs: Record<string, EntityRef>; people: Person[]; plain?: boolean }) {
+export function Words({ field, value, refs, people, plain = false, long = false }: { field: TableField; value: CellValue | undefined; /** What it points at, where this person may see it. */ refs: Record<string, EntityRef>; people: Person[]; plain?: boolean; /** Shows all of a long list. */ long?: boolean }) {
   if (field.broken) return plain ? null : <span className="note" title={field.broken}>Can&apos;t be worked out</span>;
   if (value === undefined) return null;
   if (isPointing(field) && !plain) {
     const all = each(value);
+    const some = long ? all : all.slice(0, FEW);
     return (
       <span className="points">
-        {all.slice(0, FEW).map((p) => (refs[p] ? <Link key={p} href={refs[p].href}>{refs[p].title}</Link> : <span key={p} className="note">{GONE}</span>))}
-        {all.length > FEW && <span className="note">and {all.length - FEW} more</span>}
+        {some.map((p) => (refs[p] ? <Link key={p} href={refs[p].href}>{refs[p].title}</Link> : <span key={p} className="note">{GONE}</span>))}
+        {all.length > some.length && <span className="note">and {all.length - some.length} more</span>}
       </span>
     );
   }
