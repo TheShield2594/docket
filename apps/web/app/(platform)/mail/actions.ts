@@ -2,7 +2,7 @@
 
 import { resolveFollowUp } from "@platform/team/mail-followup";
 import { resolveSchedule } from "@platform/team/mail-schedule";
-import { type Filing, FILINGS, type Several, SIGN_IN_MINUTES, type SignInInput } from "@platform/team/server";
+import { type Filing, FILINGS, TeamError, type MailState, type MailView, type Several, SIGN_IN_MINUTES, type SignInInput } from "@platform/team/server";
 import { cookies } from "next/headers";
 import { after } from "next/server";
 import { redirect } from "next/navigation";
@@ -11,7 +11,7 @@ import { fromLocal } from "@/lib/dates";
 import { requireSession } from "@/lib/guard";
 import { SIGN_IN_COOKIE } from "@/lib/mail";
 import { team } from "@/lib/platform";
-import { snoozeUntil } from "@/lib/snooze";
+import { snoozeUntil } from "@platform/team/snooze";
 import { timeZone } from "@/lib/time";
 
 /** Sends the outbox once the page has been answered, so nobody waits for a mail server. */
@@ -87,13 +87,74 @@ export async function trashAndLeave(id: string) {
   redirect("/mail");
 }
 /** Does one thing to several conversations: a filing, or `snooze:`, `label:` or `unlabel:` and which. */
-export async function fileSeveral(ids: string[], what: string): Promise<{ error?: string; left?: string[] }> {
+/** How conversations were before something was done to them, or which were marked read. */
+export type MailUndo = { states: MailState[] } | { unread: string[] };
+type Filed = { error?: string; left?: string[]; undo?: MailUndo };
+
+/** Puts conversations back as they were. */
+export async function undoMail(undo: MailUndo): Promise<{ error?: string }> {
+  const result = await attempt(async (s) => {
+    if ("unread" in undo) return void (await team().mail.markSeveral(s, undo.unread.map(String), true));
+    const at = (d: Date | null) => (d ? new Date(d) : null);
+    const states = undo.states.slice(0, 200).map((x): MailState => ({ id: String(x.id), unread: !!x.unread, flagged: !!x.flagged, archivedAt: at(x.archivedAt), trashedAt: at(x.trashedAt), snoozedUntil: at(x.snoozedUntil), mutedAt: at(x.mutedAt), lastAt: new Date(x.lastAt) }));
+    if (!(await team().mail.putBack(s, states)) && states.length) throw new TeamError("conflict", "New mail has come in since, so it was left as it is.");
+  });
+  if (!result.error) changeSoon();
+  return result;
+}
+/** Marks everything unread that a list shows as read. */
+export async function markAllRead(query: { mailboxId?: string | undefined; view?: MailView | undefined; labelId?: string | undefined; q?: string | undefined }): Promise<Filed> {
+  let unread: string[] = [];
+  const tz = await timeZone();
+  const result = await attempt(async (s) => void (unread = await team().mail.markAllRead(s, { ...query, tz })));
+  if (!result.error) changeSoon();
+  return result.error ? result : { undo: { unread } };
+}
+/** Mutes a conversation for everyone who works from its mailbox, or hears about it again. */
+export async function muteThread(id: string, on: boolean): Promise<Filed> {
+  let states: MailState[] = [];
+  const result = await attempt(async (s) => {
+    states = await team().mail.statesOf(s, [id]);
+    await team().mail.setMuted(s, id, on);
+  });
+  if (!result.error) changeSoon();
+  return result.error ? result : { undo: { states } };
+}
+export async function blockSender(threadId: string, address: string) {
+  const result = await attempt((s) => team().mail.blockSender(s, threadId, address));
+  if (result.error) return result;
+  changeSoon();
+  redirect("/mail");
+}
+export async function addNote(threadId: string, data: FormData) {
+  return attempt((s) => team().mail.addNote(s, threadId, text(data, "body")));
+}
+export async function saveRule(id: string | null, data: FormData) {
+  const tz = await timeZone();
+  const [put, snooze] = text(data, "put").split(":");
+  return attempt((s) =>
+    team().mail.saveRule(s, id, { mailboxId: text(data, "box") || null, from: text(data, "from"), subject: text(data, "subject"), labelId: text(data, "label") || null, addLabelId: text(data, "addLabel") || null, assigneeId: text(data, "assignee") || null, archive: put === "archive", snooze: put === "snooze" ? (snooze ?? null) : null, block: put === "block", read: data.has("read"), tz }),
+  );
+}
+export async function removeRule(id: string) {
+  return attempt((s) => team().mail.removeRule(s, id));
+}
+export async function saveSearch(q: string, view: string, mailboxId: string | undefined, data: FormData) {
+  return attempt((s) => team().mail.saveSearch(s, { name: text(data, "name"), q, view, mailboxId }));
+}
+export async function removeSearch(id: string) {
+  return attempt((s) => team().mail.removeSearch(s, id));
+}
+
+export async function fileSeveral(ids: string[], what: string): Promise<Filed> {
   const [verb, which = ""] = what.split(":") as [string, string?];
   const list = Array.isArray(ids) ? ids.map(String) : [];
   const tz = await timeZone();
   let came: Several | undefined;
+  let states: MailState[] = [];
   const result = await attempt(async (s) => {
     const { mail } = team();
+    if (verb !== "label" && verb !== "unlabel") states = await mail.statesOf(s, list);
     if (verb === "label" || verb === "unlabel") return void (came = await mail.setLabel(s, list, which, verb === "label"));
     if (verb === "snooze") {
       const until = snoozeUntil(which, tz);
@@ -104,8 +165,10 @@ export async function fileSeveral(ids: string[], what: string): Promise<{ error?
   });
   if (result.error) return result;
   changeSoon();
-  if (!came?.left.length) return {};
-  return { left: came.left, error: `${came.left.length === 1 ? "One conversation was" : `${came.left.length} conversations were`} left as before. ${came.why}` };
+  const left: string[] = (came as Several | undefined)?.left ?? [];
+  const undo = { states: states.filter((x) => !left.includes(x.id)) };
+  if (!came?.left.length) return { undo };
+  return { undo, left: came.left, error: `${came.left.length === 1 ? "One conversation was" : `${came.left.length} conversations were`} left as before. ${came.why}` };
 }
 export async function snooze(id: string, data: FormData) {
   const tz = await timeZone();

@@ -135,6 +135,18 @@ is still deleted at once.
 - Labels belong to a person, for their own mailboxes, or to the workspace, for shared ones.
   Snoozed mail leaves the inbox and comes back unread, or as soon as someone answers. Both
   stay here: the mail account doesn't get them.
+- Rules deal with mail as it arrives: by sender, subject or label, they archive, label, assign, mark
+  read, snooze or block. A rule for all of someone's own mailboxes is only ever used for theirs, and one
+  for a shared mailbox only while whoever made it can still use it. They run in the transaction that
+  stores the message, before anyone is told. They say where a message goes, so a conversation
+  that's in the inbox already stays there. Mail brought in when a mailbox is first connected is left alone.
+- Muting a conversation is, like archiving it, for everyone who uses its mailbox. Answers don't bring it back.
+- People write notes to each other on mail in shared mailboxes. They're comments, stored apart
+  from the messages, and only messages are ever read when mail is sent, quoted or given to the assistant.
+  Whoever has the conversation open sees who else does, and who is writing an answer. That isn't stored.
+- Searches take `from:`, `to:`, `subject:`, `has:attachment`, `before:`, `after:` and `is:unread`, next to words.
+  They add conditions to the same query that checks which mailboxes the person sees. Someone can keep a
+  search, and only they see it.
 - A mailbox can be kept in step with its account: reading, flagging, archiving and deleting,
   both ways, and mail sent or filed elsewhere. It's off until someone turns it on. Nothing is
   ever deleted for good from here, though the provider empties its trash when it likes.

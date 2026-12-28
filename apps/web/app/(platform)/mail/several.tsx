@@ -2,11 +2,16 @@
 
 import { useEffect, useRef, useState, useTransition, type ReactNode } from "react";
 import type { MailLabel, MailView } from "@platform/team/server";
-import { SNOOZES } from "@/lib/snooze";
-import { fileSeveral } from "./actions";
+import { SNOOZES } from "@platform/team/snooze";
+import { reach } from "@/components/forms";
+import { offerUndo } from "@/components/undo";
+import { fileSeveral, markAllRead, undoMail, type MailUndo } from "./actions";
+
+const DID: Record<string, string> = { archive: "archived", inbox: "moved to the inbox", trash: "deleted", restore: "restored", flag: "flagged", unflag: "no longer flagged", read: "marked read", unread: "marked unread", snooze: "snoozed" };
+const conversations = (n: number) => (n === 1 ? "1 conversation" : `${n} conversations`);
 
 /** A list of conversations with a box in front of each, and what can be done to the ones chosen. */
-export function Several({ view, labels, ids, find, children }: { view: MailView; labels: MailLabel[]; ids: string[]; find: ReactNode; children: ReactNode }) {
+export function Several({ view, labels, ids, query, unread, find, children }: { view: MailView; labels: MailLabel[]; ids: string[]; query: Parameters<typeof markAllRead>[0]; unread: boolean; find: ReactNode; children: ReactNode }) {
   const list = useRef<HTMLDivElement>(null);
   const [chosen, setChosen] = useState<string[]>([]);
   const [error, setError] = useState<string>();
@@ -24,7 +29,7 @@ export function Several({ view, labels, ids, find, children }: { view: MailView;
   const run = (what: string) =>
     start(async () => {
       const sent = new Set(chosen);
-      let result: { error?: string; left?: string[] };
+      let result: { error?: string; left?: string[]; undo?: MailUndo };
       try {
         result = await fileSeveral(chosen, what);
       } catch {
@@ -32,9 +37,19 @@ export function Several({ view, labels, ids, find, children }: { view: MailView;
       }
       setError(result.error);
       if (result.error && !result.left) return;
+      const { undo } = result;
+      const verb = DID[what.split(":")[0]!];
+      if (verb && undo && "states" in undo && undo.states.length) offerUndo({ text: `${conversations(undo.states.length)} ${verb}`, undo: () => undoMail(undo) });
       // What was chosen meanwhile stays chosen, and so does what it couldn't be done to.
       for (const b of boxes()) if (sent.has(b.value) && !result.left?.includes(b.value)) b.checked = false;
       count();
+    });
+  const markAll = () =>
+    start(async () => {
+      const result: { error?: string; undo?: MailUndo } = (await reach(() => markAllRead(query))) ?? {};
+      setError(result.error);
+      const { undo } = result;
+      if (undo && "unread" in undo && undo.unread.length) offerUndo({ text: `${conversations(undo.unread.length)} marked read`, undo: () => undoMail(undo) });
     });
   const button = (what: string, label: string) => (
     <button type="button" className="quiet" disabled={pending} onClick={() => run(what)}>
@@ -100,6 +115,11 @@ export function Several({ view, labels, ids, find, children }: { view: MailView;
               </select>
             )}
           </div>
+        )}
+        {chosen.length === 0 && unread && (
+          <button type="button" className="quiet" disabled={pending} onClick={markAll}>
+            Mark all read
+          </button>
         )}
         {/* Hidden rather than gone, so that what's been typed in it stays. */}
         <div className="push" hidden={chosen.length > 0}>

@@ -451,6 +451,8 @@ export const mailThreads = pgTable(
     /** When it last came back from that, which puts it at the top of the inbox. */
     wokeAt: at("woke_at"),
     assigneeId: text("assignee_id"),
+    /** Since then, answers stay wherever the conversation is, and nobody is told of them. */
+    mutedAt: at("muted_at"),
     /** What has changed here and still has to in the account. It's made as the thread is by then. */
     changes: text("changes").array().$type<AccountChangeKind[]>().notNull().default(sql`'{}'::text[]`),
     /** Goes up with each change, so one made during an update isn't taken for done. */
@@ -580,6 +582,40 @@ export const mailThreadLabels = pgTable(
     labelId: text("label_id").notNull().references(() => mailLabels.id, { onDelete: "cascade" }),
   },
   (t) => [primaryKey({ columns: [t.threadId, t.labelId] }), index("team_mail_thread_labels_label_idx").on(t.labelId)],
+);
+
+/** What happens by itself to mail that arrives. Whoever made one can use the mailboxes it's for. */
+export const mailRules = pgTable(
+  "team_mail_rules",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: workspace(),
+    /** Who made or last changed it. */
+    ownerId: text("owner_id").notNull(),
+    /** Null for every mailbox of the owner's own. */
+    mailboxId: text("mailbox_id").references(() => mailboxes.id, { onDelete: "cascade" }),
+    from: text("from").notNull().default(""),
+    subject: text("subject").notNull().default(""),
+    // Without its label a rule would be for more mail than was meant, so it goes too.
+    labelId: text("label_id").references(() => mailLabels.id, { onDelete: "cascade" }),
+    archive: boolean("archive").notNull().default(false),
+    read: boolean("read").notNull().default(false),
+    addLabelId: text("add_label_id").references(() => mailLabels.id, { onDelete: "cascade" }),
+    assigneeId: text("assignee_id"),
+    snooze: text("snooze"),
+    block: boolean("block").notNull().default(false),
+    /** Where "tomorrow morning" is. */
+    tz: text("tz").notNull().default("UTC"),
+    createdAt: created(),
+  },
+  (t) => [index("team_mail_rules_owner_idx").on(t.workspaceId, t.ownerId), index("team_mail_rules_box_idx").on(t.mailboxId)],
+);
+
+/** Searches someone keeps. Only they see them. */
+export const mailSearches = pgTable(
+  "team_mail_searches",
+  { id: text("id").primaryKey(), workspaceId: workspace(), ownerId: text("owner_id").notNull(), name: text("name").notNull(), q: text("q").notNull(), view: text("view").notNull().default("all"), mailboxId: text("mailbox_id").references(() => mailboxes.id, { onDelete: "cascade" }), createdAt: created() },
+  (t) => [index("team_mail_searches_owner_idx").on(t.workspaceId, t.ownerId)],
 );
 
 export const MAIL_PLACES = ["inbox", "archive", "trash", "sent"] as const;
@@ -1368,6 +1404,8 @@ export type ChannelRow = typeof channels.$inferSelect;
 export type MessageRow = typeof messages.$inferSelect;
 export type MailboxRow = typeof mailboxes.$inferSelect;
 export type MailLabelRow = typeof mailLabels.$inferSelect;
+export type MailRuleRow = typeof mailRules.$inferSelect;
+export type MailSearchRow = typeof mailSearches.$inferSelect;
 export type MailSnippetRow = typeof mailSnippets.$inferSelect;
 export type MailThreadRow = typeof mailThreads.$inferSelect;
 export type MailMessageRow = typeof mailMessages.$inferSelect;

@@ -5,8 +5,10 @@ import type { ReactNode } from "react";
 import Link from "@/components/link";
 import { Approved } from "@/components/approved";
 import { ActionButton, ActionForm } from "@/components/forms";
+import { MentionInput } from "@/components/mention-input";
 import { Mute } from "@/components/mute";
 import { Linked, PeopleOptions } from "@/components/record";
+import { Rich } from "@/components/rich";
 import { SeenByBadge, Sharing } from "@/components/seen-by";
 import { Seen } from "@/components/shell";
 import { bytes } from "@/lib/bytes";
@@ -14,13 +16,15 @@ import { brief, fullDate } from "@/lib/dates";
 import { orNotFound, requireSession } from "@/lib/guard";
 import { auth, team } from "@/lib/platform";
 import { splitQuote } from "@/lib/quote";
-import { SNOOZES } from "@/lib/snooze";
+import { SNOOZES } from "@platform/team/snooze";
 import { timeZone } from "@/lib/time";
 import { addSender } from "../../contacts/actions";
 import { saveAttachment } from "../../files/actions";
 import { makeTaskFrom } from "../../tasks/actions";
 import { Original } from "../original";
-import { addLabel, archiveAndLeave, assignThread, clearFollowUp, forward, markUnread, openThread, retry, setArchived, setFlagged, setFollowUp, setLabel, setTrashed, snooze, trashAndLeave, unsnooze } from "../actions";
+import { addLabel, addNote, archiveAndLeave, assignThread, blockSender, clearFollowUp, forward, markUnread, openThread, retry, setArchived, setFlagged, setFollowUp, setLabel, setTrashed, snooze, trashAndLeave, unsnooze } from "../actions";
+import { MuteThread } from "./mute";
+import { Others } from "./others";
 import { Reply } from "./reply";
 
 type Props = { params: Promise<{ threadId: string }>; searchParams: Promise<Record<string, string | undefined>> };
@@ -42,6 +46,8 @@ export default async function ThreadPage({ params, searchParams }: Props) {
   const { reply } = await searchParams;
   const { threadId: id } = await params;
   const [{ thread, mailbox, messages, linked, labels }, seen, draft, tz, usable, snippets] = await Promise.all([orNotFound(team().mail.thread(session, id)), orNotFound(team().shares.seenBy(session, { kind: "thread", id })), team().mail.draft(session, { threadId: id }), timeZone(), team().mail.labels(session), team().mail.snippets(session)]);
+  // Kept apart from the messages, and never sent with them.
+  const notes = mailbox.shared ? await team().mail.notes(session, id) : [];
   const choices = usable.filter((l) => l.shared === mailbox.shared);
   const approvals = await team().assistant.approvals(session, "mail", messages.map((m) => m.id));
   const members = auth().listWorkspaceMembers(session.workspaceId);
@@ -64,7 +70,7 @@ export default async function ThreadPage({ params, searchParams }: Props) {
         <Link href="/mail" data-hotkey="u">
           Mail
         </Link>{" "}
-        / {mailbox.name} {thread.trashedAt && <span className="kind">in the trash</span>} {thread.snoozedUntil && <span className="kind">snoozed until {fullDate(thread.snoozedUntil, tz)}</span>}{" "}
+        / {mailbox.name} {thread.trashedAt && <span className="kind">in the trash</span>} {thread.mutedAt && <span className="kind">muted</span>} {thread.snoozedUntil && <span className="kind">snoozed until {fullDate(thread.snoozedUntil, tz)}</span>}{" "}
         {needsFollowUp && <span className="kind is-urgent">Needs follow-up</span>}{" "}
         {thread.remindIfNoReplyAt && !needsFollowUp && <span className="kind">follow-up due {fullDate(thread.remindIfNoReplyAt, tz)}</span>} <SeenByBadge seen={seen} />
       </p>
@@ -100,6 +106,7 @@ export default async function ThreadPage({ params, searchParams }: Props) {
       </header>
       <div className="record">
         <div className="record__main">
+          {mailbox.shared && <Others threadId={id} me={session.user.id} />}
           <ol className="mails">
             {messages.map((m, i) => {
               const { body, quote } = splitQuote(m.text);
@@ -160,11 +167,23 @@ export default async function ThreadPage({ params, searchParams }: Props) {
                         ))}
                       </ul>
                     )}
-                    {canAct && i < messages.length - 1 && (
+                    {canAct && (i < messages.length - 1 || m.state === "received") && (
                       <p className="mails__act">
-                        <ActionButton action={forward.bind(null, m.id)} className="quiet" aria-label={`Forward the message from ${m.from.name || m.from.address}`}>
-                          Forward
-                        </ActionButton>
+                        {i < messages.length - 1 && (
+                          <ActionButton action={forward.bind(null, m.id)} className="quiet" aria-label={`Forward the message from ${m.from.name || m.from.address}`}>
+                            Forward
+                          </ActionButton>
+                        )}
+                        {m.state === "received" && notUs(m.from) && (
+                          <ActionButton
+                            action={blockSender.bind(null, id, m.from.address)}
+                            className="quiet"
+                            confirm={`Block ${m.from.address}? This conversation, and any new one they start, goes to the trash${mailbox.shared ? `, for everyone who uses ${mailbox.name}` : ""}. You can take it back in Mail's settings.`}
+                            aria-label={`Block ${m.from.address}`}
+                          >
+                            Block sender
+                          </ActionButton>
+                        )}
                       </p>
                     )}
                   </details>
@@ -173,6 +192,34 @@ export default async function ThreadPage({ params, searchParams }: Props) {
             })}
           </ol>
           {canAct && <Reply writing={reply !== undefined} threadId={id} mailboxId={mailbox.id} newest={messages.at(-1)!.id} to={to.map(quoted).join(", ")} cc={everyone.map(quoted).join(", ")} draft={draft ?? undefined} signature={mailbox.signature} snippets={snippets} />}
+          {mailbox.shared && (
+            <section className="talk mail-notes" aria-labelledby="notes-h">
+              <h2 id="notes-h">Notes for the team</h2>
+              <p className="note">Only people in the workspace see these. They&apos;re never sent with the mail.</p>
+              {notes.length > 0 && (
+                <ol>
+                  {notes.map(
+                    (n) =>
+                      n.type === "comment" && (
+                        <li key={n.row.id} className="talk__comment">
+                          <p className="talk__by">
+                            <strong>{n.name}</strong>{" "}
+                            <time dateTime={n.at.toISOString()} title={fullDate(n.at, tz)}>
+                              {brief(n.at, tz)}
+                            </time>
+                          </p>
+                          <Rich text={n.row.body} />
+                        </li>
+                      ),
+                  )}
+                </ol>
+              )}
+              <ActionForm action={addNote.bind(null, id)} reset className="talk__form">
+                <MentionInput name="body" label="Note" placeholder="Write a note. @ tells someone, or links a task or note…" rows={2} required />
+                <button type="submit">Add note</button>
+              </ActionForm>
+            </section>
+          )}
         </div>
         <aside className="record__side" aria-label="Details">
           {canAct && !thread.trashedAt && (
@@ -255,6 +302,13 @@ export default async function ThreadPage({ params, searchParams }: Props) {
                 <button className="quiet">Add</button>
               </ActionForm>
               {mailbox.shared && <p className="note">Everyone in the workspace uses these.</p>}
+            </section>
+          )}
+          {canAct && (
+            <section className="block" aria-labelledby="mute-h">
+              <h2 id="mute-h">Answers</h2>
+              <MuteThread id={id} muted={thread.mutedAt !== null} />
+              <p className="note">{thread.mutedAt ? "Answers don't bring this back to the inbox, and nobody is told of them." : `Muting takes it out of the inbox and keeps answers out${mailbox.shared ? ", for everyone who uses this mailbox" : ""}.`}</p>
             </section>
           )}
           {mailbox.shared && (

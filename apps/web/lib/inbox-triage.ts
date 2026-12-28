@@ -1,7 +1,7 @@
 /** Pure inbox snooze presets and keyboard/selection helpers. No DOM imports. */
 import type { NotificationType } from "@platform/team/notices";
 import { addDays, dayOf, fromLocal } from "@platform/team/time";
-import { snoozeUntil } from "./snooze";
+import { snoozeUntil } from "@platform/team/snooze";
 
 export const INBOX_SNOOZE_PRESETS = [
   { id: "laterToday", label: "Later today", choice: "later" },

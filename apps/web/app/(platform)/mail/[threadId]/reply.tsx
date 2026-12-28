@@ -4,6 +4,7 @@ import { useState } from "react";
 import type { MailSnippet } from "@platform/team/server";
 import { ActionButton } from "@/components/forms";
 import { forward } from "../actions";
+import { ANSWERING } from "./others";
 import { Write, type Started } from "../write";
 
 /** Answers the conversation, or forwards its newest message. An answer that was started opens where it was left. */
@@ -35,6 +36,7 @@ export function Reply({
   const [open, setOpen] = useState<"one" | "all" | null>(kept || writing ? "one" : null);
   if (open)
     return (
+      <div {...{ [ANSWERING]: "" }}>
       <Write
         threadId={threadId}
         mailboxId={mailboxId}
@@ -48,6 +50,7 @@ export function Reply({
           setOpen(null);
         }}
       />
+      </div>
     );
   return (
     <div className="inline">

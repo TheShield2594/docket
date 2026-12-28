@@ -5,7 +5,7 @@
  * The rule for links: anyone can link to anything they can see, but a link
  * never grants access. What each person is shown is always resolved as them.
  */
-import type { Auth, Member, Role, Session } from "@platform/auth";
+import { RANK, type Auth, type Member, type Role, type Session } from "@platform/auth";
 import { newId } from "@platform/core";
 import type { Database } from "@platform/db";
 import { and, desc, eq, exists, inArray, isNull, or, sql, type SQL, type SQLWrapper } from "drizzle-orm";
@@ -94,6 +94,12 @@ export function createCore({ db, auth }: { db: Database; auth: Auth }) {
   const isAdmin = (s: Session): boolean => members(s).some((m) => m.user.id === s.user.id && m.role === "admin");
   const members = (s: Session): Member[] => auth.listWorkspaceMembers(s.workspaceId);
   const nameOf = (s: Session, id: string | null): string | null => (id ? (members(s).find((m) => m.user.id === id)?.user.name ?? "Former member") : null);
+
+  /** Whether someone is in a workspace and may do what `role` may, for what happens without them. */
+  function canStill(workspaceId: string, userId: string, role: Role): boolean {
+    const member = auth.listWorkspaceMembers(workspaceId).find((m) => m.user.id === userId);
+    return !!member && RANK[member.role] >= RANK[role];
+  }
 
   function mustBeMember(s: Session, userId: string | null): string | null {
     if (userId && !members(s).some((m) => m.user.id === userId)) throw new TeamError("invalid", "That person isn't in this workspace.");
@@ -300,6 +306,7 @@ export function createCore({ db, auth }: { db: Database; auth: Auth }) {
     members,
     nameOf,
     mustBeMember,
+    canStill,
     emit,
     resolve,
     mustSee,

@@ -246,6 +246,13 @@
       "when": 1798499898121,
       "tag": "0034_day_plan",
       "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1798500449195,
+      "tag": "0035_mail_rules",
+      "breakpoints": true
     }
   ]
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { snoozeUntil } from "../lib/snooze";
+import { snoozeUntil } from "@platform/team/snooze";
 
 describe("snoozing", () => {
   it("means mornings where the person is", () => {
