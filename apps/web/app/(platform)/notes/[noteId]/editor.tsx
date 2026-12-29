@@ -577,7 +577,7 @@ export function NoteEditor({ kind = "note", id, start, user, canEdit, isPrivate,
   }
 
   async function attachFile(f: File) {
-    const file = await sendFile(uploadUrl(f.name, kind === "note" ? { note: id } : { home: isPrivate ? "private" : "shared" }), f);
+    const file = await sendFile(uploadUrl(f.name, { [kind]: id }), f);
     const v = view.current!;
     const at = v.state.selection.main.head;
     const insert = `${mentionToken({ label: file.name, kind: "file", id: file.id })} `;

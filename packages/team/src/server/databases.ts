@@ -160,6 +160,23 @@ export function createDatabases(core: Core, comments: Comments) {
     if (!canChange(s, d)) throw onlyTheirs(s, d);
     return d;
   }
+  /**
+   * The database, held with the ones its rows are linked to, so that none of them can be made private while
+   * links to their rows are made and written down. In the order `holdBoth` does. With `only`, just the one that field is about.
+   */
+  async function holdLinked(tx: Tx, s: Session, id: string, only?: string): Promise<DatabaseRow> {
+    const linkedTo = (fields: TableField[]) => fields.flatMap((f) => (f.relation && f.relation.database !== id && (!only || f.id === only) ? [f.relation.database] : []));
+    const [was] = await tx.select({ fields: databases.fields }).from(databases).where(mine(s, id));
+    if (!was) throw notFound();
+    const others = new Set(linkedTo(was.fields));
+    let d: DatabaseRow | undefined;
+    for (const x of [id, ...others].sort()) {
+      if (x === id) d = await hold(tx, s, id);
+      else await tx.select({ id: databases.id }).from(databases).where(eq(databases.id, x)).for("share");
+    }
+    if (linkedTo(d!.fields).some((x) => !others.has(x))) throw new TeamError("invalid", "The fields of this database have just changed. Reload the page and try again.");
+    return d!;
+  }
   /** Tells open pages of a database's change: everyone's, or only those of the people who can see a private one. */
   async function tell(tx: Tx, s: { workspaceId: string }, id: string): Promise<void> {
     const [d] = await tx.select({ isPrivate: databases.isPrivate, createdBy: databases.createdBy }).from(databases).where(eq(databases.id, id));
@@ -1024,7 +1041,7 @@ export function createDatabases(core: Core, comments: Comments) {
       const s = core.allow(session, "editor");
       if (rowIds.length > TABLE_LIMITS.page) throw new TeamError("invalid", `Copy ${TABLE_LIMITS.page} rows at most at once.`);
       return db.transaction(async (tx) => {
-        const d = await hold(tx, s, id);
+        const d = await holdLinked(tx, s, id);
         const rows = await live(tx, id, rowIds);
         // Whoever they mention was told by the first one.
         const made = await insert(tx, s, d, rows.map((r) => ({ name: `${r.name.slice(0, 193)}${r.name ? " (copy)" : ""}`, data: r.data })), true);
@@ -1280,7 +1297,7 @@ export function createDatabases(core: Core, comments: Comments) {
     async point(session: Session | null, id: string, rowId: string, fieldId: string, to: string, on: boolean): Promise<void> {
       const s = core.allow(session, "editor");
       await db.transaction(async (tx) => {
-        const d = await hold(tx, s, id);
+        const d = await holdLinked(tx, s, id, fieldId);
         const f = fieldOf(d, fieldId);
         const [r] = await tx.select().from(tableRows).where(liveRow(id, rowId));
         if (!r) throw noRow();
@@ -1507,7 +1524,7 @@ export function createDatabases(core: Core, comments: Comments) {
       if (!head) throw new TeamError("invalid", "That file is empty.");
       if (lines.length > TABLE_LIMITS.rows) throw new TeamError("invalid", `A database can have ${TABLE_LIMITS.rows.toLocaleString("en-GB")} rows at most. That file has ${lines.length.toLocaleString("en-GB")}.`);
       return db.transaction(async (tx) => {
-        const d = input.id ? await hold(tx, s, input.id) : (await tx.insert(databases).values({ id: newId("dbs"), workspaceId: s.workspaceId, name: required((input.name ?? "").replace(/\.csv$/i, "").slice(0, 80), "The name", 80), isPrivate: input.isPrivate ?? false, createdBy: s.user.id }).returning())[0]!;
+        const d = input.id ? await holdLinked(tx, s, input.id) : (await tx.insert(databases).values({ id: newId("dbs"), workspaceId: s.workspaceId, name: required((input.name ?? "").replace(/\.csv$/i, "").slice(0, 80), "The name", 80), isPrivate: input.isPrivate ?? false, createdBy: s.user.id }).returning())[0]!;
         const fields = d.fields.map((f) => ({ ...f }));
         const headers = head.map((h) => h.replace(/\s+/g, " ").trim());
         const named = headers.findIndex((h) => h.toLowerCase() === "name");

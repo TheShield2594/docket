@@ -9,13 +9,15 @@ import type { Person } from "./cell";
 import { Beside, RowLink, Written } from "./row-link";
 import { Words } from "./words";
 
-/** The first of them that loads. Until one does, and if none do, the start of the row's name is there instead. */
+/** The first of them that loads. Until one has, and if none do, the start of the row's name is there instead. */
 function Cover({ from, name }: { from: string[]; name: string }) {
   const [failed, setFailed] = useState<string[]>([]);
+  const [loaded, setLoaded] = useState<string>();
   const src = from.find((x) => !failed.includes(x));
   return (
     <div className="shot__cover" aria-hidden="true">
-      {src ? <img key={src} src={src} alt="" loading="lazy" decoding="async" draggable={false} referrerPolicy="no-referrer" onError={() => setFailed((was) => [...was, src])} /> : <span>{[...name.trim()][0]?.toUpperCase() ?? "–"}</span>}
+      {(!src || loaded !== src) && <span>{[...name.trim()][0]?.toUpperCase() ?? "–"}</span>}
+      {src && <img key={src} src={src} alt="" loading="lazy" decoding="async" draggable={false} referrerPolicy="no-referrer" onLoad={() => setLoaded(src)} onError={() => setFailed((was) => [...was, src])} />}
     </div>
   );
 }

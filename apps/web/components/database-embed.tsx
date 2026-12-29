@@ -5,7 +5,7 @@ import type { RowGroup, RowView } from "@platform/team/server";
 import { kindOf, NAME, shownFields, TOTALS, type TableField } from "@platform/team/table";
 import type { Embed } from "@platform/team/text";
 import { useEffect, useId, useState, type CSSProperties } from "react";
-import { Cell, FilesGo } from "@/app/(platform)/databases/cell";
+import { Cell } from "@/app/(platform)/databases/cell";
 import { Card, Gallery } from "@/app/(platform)/databases/gallery";
 import { RowLink, Written } from "@/app/(platform)/databases/row-link";
 import { Words } from "@/app/(platform)/databases/words";
@@ -89,9 +89,7 @@ export function DatabaseEmbed({ label, id, query }: Embed) {
           {v.lostView && ". The view this showed was deleted, so this is every row"}
         </span>
       </p>
-      <FilesGo value={v.isPrivate ? "private" : "shared"}>
       {v.total === 0 ? <p className="note">{v.config.filters.length ? "No rows match its filters." : "No rows yet."}</p> : by ? <Columns id={id} v={v} by={by} onError={setBad} /> : v.config.layout === "gallery" ? <Gallery databaseId={id} name={v.name} fields={v.fields} rows={v.rows} refs={v.refs} people={v.people} config={v.config} /> : <Rows id={id} v={v} heading={heading} onError={setBad} onFold={(g) => setFolded({ of: query, query: viewQuery(withFolded(v.config, g.key, !g.closed), new URLSearchParams(query).get("view")).toString() })} />}
-      </FilesGo>
       {bad && (
         <p className="form-error" role="alert">
           {bad}

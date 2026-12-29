@@ -13,7 +13,6 @@ import { timeZone } from "@/lib/time";
 import { first, viewFrom, viewQuery, type Search } from "@/lib/view";
 import { addRow, deleteDatabase, deleteTemplate, deleteView, moveView, renameDatabase, renameView, saveView, setPrivate } from "../actions";
 import { Board } from "../board";
-import { FilesGo } from "../cell";
 import { Gallery } from "../gallery";
 import { MonthOf } from "../month";
 import { ImportCsv } from "../import";
@@ -156,7 +155,6 @@ export default async function DatabasePage({ params, searchParams }: Props) {
         </div>
       )}
 
-      <FilesGo value={database.isPrivate ? "private" : "shared"}>
       {config.layout === "board" && by ? (
         <Board databaseId={id} fields={fields} config={config} by={by} rows={rows} refs={refs} people={people} canEdit={canEdit} />
       ) : config.layout === "calendar" ? (
@@ -172,7 +170,6 @@ export default async function DatabasePage({ params, searchParams }: Props) {
       ) : (
         <Table databaseId={id} name={database.name} fields={fields} rows={rows} groups={parts} page={page} refs={refs} people={people} config={config} viewId={viewId} canEdit={canEdit} />
       )}
-      </FilesGo>
       {canEdit && (
         <ActionForm action={addRow.bind(null, id)} reset className="quick under" aria-label="Add a row">
           <input name="name" required={!database.templates.length} maxLength={200} placeholder="Add a row…" aria-label="Name of the new row" autoComplete="off" />

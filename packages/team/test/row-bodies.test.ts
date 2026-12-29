@@ -87,6 +87,18 @@ describe.skipIf(!h)("what's written in a row", () => {
     expect((await team.inbox.list(james)).filter((n) => n.about.id === row.id)).toHaveLength(1);
   });
 
+  it("says what's around a mention far into a long text, and only to those who may read it", async () => {
+    const d = await dbs.create(james, "Long and private");
+    const note = await team.notes.create(maria, { title: "Far down" });
+    const row = await dbs.addRow(james, d.id, { name: "Tome" });
+    await (await page(james, row.id)).type(`Not this: [x](note:${note.id}). ${"filler é ".repeat(3000)}Read ${mentionToken({ label: "Far down", kind: "note", id: note.id })} first. ${"more ".repeat(3000)}`);
+    const seen = async (s: typeof maria) => (await team.notes.get(s, note.id)).backlinks;
+    expect(await seen(maria)).toMatchObject([{ title: "Tome", excerpt: expect.stringMatching(/Read .*Far down.* first/) }]);
+    await dbs.setPrivate(james, d.id, true);
+    expect(await seen(maria)).toEqual([]);
+    expect(await seen(james)).toHaveLength(1);
+  });
+
   it("is found by search, by those who can see the row", async () => {
     const open = await dbs.create(maria, "Findable");
     const shut = await dbs.create(maria, "Unfindable", true);

@@ -576,8 +576,8 @@ textarea.formula { width: 100%; font-family: var(--mono); font-size: 14px; }
 .shots--large { --shot: 360px; }
 .shot { position: relative; display: flex; flex-direction: column; background: var(--raise); border: 1px solid var(--hair); }
 .shot:hover { border-color: var(--line); }
-.shot__cover { display: grid; place-items: center; aspect-ratio: 16 / 10; overflow: hidden; background: var(--sunk); border-bottom: 1px solid var(--hair); color: var(--faint); font: 28px var(--mono); }
-.shot__cover img { width: 100%; height: 100%; object-fit: cover; }
+.shot__cover { position: relative; display: grid; place-items: center; aspect-ratio: 16 / 10; overflow: hidden; background: var(--sunk); border-bottom: 1px solid var(--hair); color: var(--faint); font: 28px var(--mono); }
+.shot__cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .shot__words { padding: 12px; }
 .shot__words .card__meta { margin-bottom: 0; }
 .shot__name { display: flex; align-items: baseline; gap: 6px; margin: 0; }

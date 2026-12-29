@@ -33,7 +33,8 @@ optional assistant, in one package
 | Files attached to something private | Whoever can see that thing |
 | Images on a canvas | Whoever can see the canvas |
 | Private notes, canvases and databases | The person who made them, and whoever they share them with. Not even an admin |
-| What's written in a row, its files' names and its discussion | Whoever can see its database |
+| What's written in a row, and its discussion | Whoever can see its database |
+| Files in a row, and their names | Whoever can see the file. One added in a private database is only its owner's, even if the database is shared |
 | Something in the trash | Whoever could delete it: the person who made it and, unless it was private, admins |
 | Favourites | Only the person whose they are |
 | Private channels and direct messages, and what's pinned there | Their members, admins included only if added |

@@ -89,7 +89,8 @@ export function Table({ databaseId, name, fields: everyField, rows, groups, page
     // The box that searches for something to link is in a cell, but isn't the cell.
     if ((at as HTMLElement).closest("[role=combobox]")) return null;
     const cell = (at as HTMLElement).closest("td, th");
-    const row = cell?.closest("tbody tr");
+    // The heading of a group is a row of the table, but not one of the database.
+    const row = cell?.closest("tbody tr[data-row]");
     if (!cell || !row) return null;
     return { row: lines().indexOf(row as HTMLElement), column: [...row.children].indexOf(cell) };
   };

@@ -200,4 +200,49 @@ describe.skipIf(!h)("private databases", () => {
     const [stored] = await db.select().from(tables.databases).where(eq(tables.databases.id, d.id));
     expect(stored!.isPrivate).toBe(true);
   });
+
+  /** Two databases with a pair of fields between them, and a row in each. */
+  const pair = async (name: string) => {
+    const [a, b] = [await dbs.create(maria, `${name} A`), await dbs.create(james, `${name} B`)];
+    const f = await dbs.addField(maria, a.id, { name: "B rows", type: "rows", database: b.id });
+    const back = (await fieldsOf(james, b.id)).find((x) => x.relation?.database === a.id)!;
+    return { a, b, f, back, ra: await dbs.addRow(maria, a.id, { name: "In A" }), rb: await dbs.addRow(james, b.id, { name: "Hush hush" }) };
+  };
+
+  it("can't be linked to by someone else while they're being made private", async () => {
+    const { a, b, f, ra, rb } = await pair("Race");
+    let linking: Promise<unknown> | undefined;
+    let done = false;
+    // What `setPrivate` does, stopped just before it's finished.
+    await db.transaction(async (tx) => {
+      await tx.select().from(tables.databases).where(eq(tables.databases.id, b.id)).for("update");
+      await tx.update(tables.databases).set({ isPrivate: true }).where(eq(tables.databases.id, b.id));
+      linking = dbs.point(maria, a.id, ra.id, f.id, `row:${rb.id}`, true).then(() => (done = true), (e: Error) => e);
+      await new Promise((r) => setTimeout(r, 300));
+      expect(done).toBe(false);
+    });
+    expect(await linking).toBeInstanceOf(Error);
+    expect(JSON.stringify((await dbs.row(maria, a.id, ra.id)).history)).not.toContain("Hush hush");
+  });
+
+  it("can be linked from both sides at once", async () => {
+    const { a, b, f, back, ra, rb } = await pair("Both");
+    const more = await Promise.all([1, 2, 3, 4].map((n) => dbs.addRow(james, b.id, { name: `B${n}` })));
+    await Promise.all([rb, ...more].flatMap((r, i) => [dbs.point(maria, a.id, ra.id, f.id, `row:${r.id}`, true), dbs.point(james, b.id, (more[i] ?? rb).id, back.id, `row:${ra.id}`, true)]));
+    expect((await dbs.row(maria, a.id, ra.id)).row.data[f.id]).toHaveLength(5);
+  });
+
+  it("keep files added in a row to their owner, whatever the page thought", async () => {
+    const d = await dbs.create(james, "With files");
+    const r = await dbs.addRow(james, d.id, { name: "x" });
+    const add = async (who: typeof maria) => (await team.files.upload(who, { name: "a.txt", bytes: Buffer.from("hello"), rowId: r.id, home: "shared" })).file.ownerId;
+    expect(await add(maria)).toBeNull();
+    await dbs.setPrivate(james, d.id, true);
+    expect(await add(james)).toBe(james.user.id);
+    await expect(add(maria)).rejects.toMatchObject(missing);
+    await team.shares.share(james, { kind: "database", id: d.id }, (await room("Files room", james)).id);
+    expect((await dbs.open(maria, d.id)).canChange).toBe(false);
+    await expect(add(maria)).rejects.toMatchObject(missing);
+    await expect(add(other)).rejects.toMatchObject(missing);
+  });
 });

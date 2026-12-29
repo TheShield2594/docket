@@ -71,6 +71,12 @@ describe("how a view shows its fields", () => {
   it("follows the database again once it's the same", () => {
     expect(withColumns({ ...plain, columns: [{ id: "fld_a", hidden: true }] }, fields, fields.map((f) => ({ id: f.id })))).toEqual(plain);
   });
+  it("keeps a choice of every field for cards, until it's taken back", () => {
+    const all = fields.map((f) => ({ id: f.id }));
+    const cards: ViewConfig = { ...plain, layout: "gallery" };
+    expect(withColumns({ ...cards, columns: [{ id: "fld_a", hidden: true }] }, fields, all).columns).toEqual(all);
+    expect(withColumns({ ...cards, columns: all }, fields, [])).toEqual(cards);
+  });
   it("folds one group and opens it again", () => {
     const g = { ...plain, group: { field: "fld_b" } };
     expect(withFolded(withFolded(g, "x", true), "x", true).group!.closed).toEqual(["x"]);

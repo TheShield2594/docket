@@ -91,11 +91,12 @@ export function viewQuery(c: ViewConfig, viewId?: string | null, at?: string): U
   return q;
 }
 
-/** The view with its fields in this order, each shown or not. One that ends up as the database has them says nothing about them, so it keeps following it. */
+/** The view with its fields in this order, each shown or not. One that ends up as the database has them says nothing about them, so it keeps following it. Cards show only a few fields when nobody has chosen, so there a choice of all of them is kept, and no list at all goes back to that. */
 export function withColumns(c: ViewConfig, fields: TableField[], list: Column[], o: { hideNew?: boolean | undefined } = { hideNew: c.hideNew }): ViewConfig {
   const { columns: _, hideNew: __, ...rest } = c;
   const own = list.filter((x) => x.id !== NAME);
-  const plain = !o.hideNew && list.every((x) => !x.hidden && !x.width) && own.every((x, i) => x.id === fields[i]?.id);
+  const cards = c.layout === "board" || c.layout === "gallery";
+  const plain = !o.hideNew && !(cards && own.length) && list.every((x) => !x.hidden && !x.width) && own.every((x, i) => x.id === fields[i]?.id);
   return plain ? rest : { ...rest, columns: list, ...(o.hideNew ? { hideNew: true } : {}) };
 }
 /** Every field as this view has it, and the name if its width was changed. What `withColumns` takes. */

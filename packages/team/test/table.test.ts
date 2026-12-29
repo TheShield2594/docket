@@ -261,6 +261,8 @@ describe("rows in groups", () => {
     // Weeks start on Monday: the 28th of December and the 3rd of January are in one.
     expect(by("d", { per: "week" })).toEqual(["Week of 28 December 2026:ab", "Week of 4 January 2027:c", "No value:"]);
     expect(by("d", { per: "day", hideEmpty: true })).toHaveLength(3);
+    // The Monday before the year 0.
+    expect(periodOf("0000-01-01", "week")).toBe("-000001-12-27");
     expect([periodOf("2027-01-03", "week"), periodOf("2027-01-04", "week"), periodOf("2027-01-04 23:59:00", "day")]).toEqual(["2026-12-28", "2027-01-04", "2027-01-04"]);
   });
   it("keeps the view's order in each", () => {

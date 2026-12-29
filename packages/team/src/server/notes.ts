@@ -7,6 +7,7 @@
 import type { Session } from "@platform/auth";
 import { newId } from "@platform/core";
 import { and, asc, desc, eq, gt, ilike, inArray, isNotNull, isNull, lt, or, sql, type SQL } from "drizzle-orm";
+import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import * as Y from "yjs";
 import { CANVAS_LIMITS, canvasText, itemsOf, readItems } from "../canvas";
 import { diffText } from "../diff";
@@ -213,6 +214,13 @@ function createDocuments(core: Core, comments: Comments, kind: "note" | "canvas"
   /** What a private note used to say wasn't what its owner shared. */
   const past = (s: Session, id: string) => and(eq(notes.id, id), visible(s), or(eq(notes.isPrivate, false), eq(notes.createdBy, s.user.id)));
 
+  /** What a long text says around where it mentions this, which is more than `excerptAroundMention` needs. */
+  const NEAR = 1000;
+  const nearMention = (text: AnyPgColumn, id: string) => {
+    const mention = sql`substring(${text} from ${`@\\[[^]\\n]{1,200}\\]\\(${kind}:${id}\\)`}::text)`;
+    return sql<string | null>`substring(${text} from greatest(position(${mention} in ${text}) - ${NEAR}, 1)::int for ${2 * NEAR + 300}::int)`;
+  };
+
   /** Things pointing at this document that this person may see, with context around the mention. */
   async function backlinksFor(s: Session, id: string): Promise<NoteBacklink[]> {
     const LIMIT = 200;
@@ -237,7 +245,20 @@ function createDocuments(core: Core, comments: Comments, kind: "note" | "canvas"
         }
       }
 
-      const idsOf = (fromKind: string) => unique.filter((u) => u.kind === fromKind).map((u) => u.id);
+      const pointers: Pointer[] = [];
+      const lookupOf = new Map<string, string>();
+      for (const u of unique) {
+        const pointer = u.kind === "comment" ? commentParents.get(u.key) : { kind: u.kind, id: u.id };
+        if (!pointer) continue;
+        lookupOf.set(u.key, `${pointer.kind}:${pointer.id}`);
+        pointers.push(pointer);
+      }
+      if (!pointers.length) return [];
+      const resolved = await core.resolve(s, pointers);
+      // What it says is only read once it's known they may see it.
+      const theirs = unique.filter((u) => resolved.has(lookupOf.get(u.key) ?? ""));
+
+      const idsOf = (fromKind: string) => theirs.filter((u) => u.kind === fromKind).map((u) => u.id);
       const load = async <T extends { id: string }>(fromKind: string, run: (ids: string[]) => Promise<T[]>, textOf: (row: T) => string) => {
         const ids = idsOf(fromKind);
         if (!ids.length) return;
@@ -258,7 +279,7 @@ function createDocuments(core: Core, comments: Comments, kind: "note" | "canvas"
           "row",
           (ids) =>
             db
-              .select({ id: tableRows.id, name: tableRows.name, search: tableRows.search, text: rowBodies.text })
+              .select({ id: tableRows.id, name: tableRows.name, search: tableRows.search, text: nearMention(rowBodies.text, id) })
               .from(tableRows)
               .innerJoin(databases, eq(databases.id, tableRows.databaseId))
               .leftJoin(rowBodies, eq(rowBodies.rowId, tableRows.id))
@@ -267,16 +288,6 @@ function createDocuments(core: Core, comments: Comments, kind: "note" | "canvas"
         ),
       ]);
 
-      const pointers: Pointer[] = [];
-      const lookupOf = new Map<string, string>();
-      for (const u of unique) {
-        const pointer = u.kind === "comment" ? commentParents.get(u.key) : { kind: u.kind, id: u.id };
-        if (!pointer) continue;
-        lookupOf.set(u.key, `${pointer.kind}:${pointer.id}`);
-        pointers.push(pointer);
-      }
-      if (!pointers.length) return [];
-      const resolved = await core.resolve(s, pointers);
       const found: { ref: EntityRef; excerpt: string }[] = [];
       for (const u of unique) {
         const lookup = lookupOf.get(u.key);

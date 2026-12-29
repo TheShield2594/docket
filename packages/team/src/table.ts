@@ -408,8 +408,8 @@ export function periodOf(day: string, per: Period = "month"): string {
   const d = day.slice(0, 10);
   if (per !== "week") return per === "day" ? d : d.slice(0, 7);
   const at = Date.parse(`${d}T00:00:00Z`);
-  // Weeks start on Monday, as they do in the calendar.
-  return new Date(at - ((new Date(at).getUTCDay() + 6) % 7) * DAY_MS).toISOString().slice(0, 10);
+  // Weeks start on Monday, as they do in the calendar. The one the year 0 starts in began the year before, which is written longer.
+  return new Date(at - ((new Date(at).getUTCDay() + 6) % 7) * DAY_MS).toISOString().split("T")[0]!;
 }
 const say = (key: string, o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("en-GB", { ...o, timeZone: "UTC" }).format(new Date(`${key}T00:00:00Z`));
 const sayPeriod = (key: string, per: Period) => (per === "month" ? say(`${key}-01`, { month: "long", year: "numeric" }) : `${per === "week" ? "Week of " : ""}${say(key, { ...(per === "day" ? { weekday: "short" } : {}), day: "numeric", month: "long", year: "numeric" })}`);
