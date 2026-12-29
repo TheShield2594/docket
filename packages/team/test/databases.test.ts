@@ -104,7 +104,8 @@ describe.skipIf(!h)("databases", () => {
     await dbs.removeRow(maria, id, row.id);
   });
 
-  it("never loses a value when a field changes type, whatever it was and becomes", async () => {
+  // Every type to every other, which takes nearly five seconds on a busy machine.
+  it("never loses a value when a field changes type, whatever it was and becomes", { timeout: 20_000 }, async () => {
     const values: Partial<Record<FieldType, string[]>> = { text: ["10", "1.50", "007", "2027-01-02", "2027-1-2", "Yes", "no", "Big", " spaced", "James Reyes", "x".repeat(200), "=1+1", mentionToken({ label: "James Reyes", kind: "user", id: james.user.id }), "1e400"] };
     const kinds = FIELD_TYPES.filter((t) => !isFixed(t));
     for (const from of kinds)
