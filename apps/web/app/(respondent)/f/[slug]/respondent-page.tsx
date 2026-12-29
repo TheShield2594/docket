@@ -9,15 +9,18 @@ export function RespondentPage({
   slug,
   form,
   notice,
-  resume,
+  start,
+  embedded = false,
   children,
 }: {
   slug: string;
   form: PublishedForm;
   /** Shown above the form, e.g. "Welcome back". */
   notice?: ReactNode;
-  /** A resumed attempt's answers, page and token. */
-  resume?: Pick<FormRendererProps, "initialAnswers" | "initialPageId" | "resumeToken">;
+  /** Answers to begin with: from the link, or with their page and token, a resumed attempt's. */
+  start?: Pick<FormRendererProps, "initialAnswers" | "initialPageId" | "resumeToken">;
+  /** Inside another site's page, which has a header of its own. */
+  embedded?: boolean;
   /** Shown instead of the form. */
   children?: ReactNode;
 }) {
@@ -40,7 +43,7 @@ export function RespondentPage({
       onSave={definition.settings.saveAndResume.enabled ? saveProgress.bind(null, slug) : undefined}
       onEmailLink={docketMail() ? emailResumeLink.bind(null, slug) : undefined}
       notice={notice}
-      {...resume}
+      {...start}
     />
   );
 
@@ -49,9 +52,11 @@ export function RespondentPage({
       <a className="dk-skip" href="#form">
         Skip to the form
       </a>
-      <header className="dk-header">
-        <span>{definition.title}</span>
-      </header>
+      {!embedded && (
+        <header className="dk-header">
+          <span>{definition.title}</span>
+        </header>
+      )}
       <main className="dk-main" id="form">
         <h1>{definition.title}</h1>
         {definition.description ? <p className="dk-intro">{definition.description}</p> : null}

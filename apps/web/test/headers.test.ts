@@ -28,8 +28,17 @@ describe("respondent privacy headers", () => {
     }
   });
 
-  it("let only this site frame its pages, and nobody frame the respondent view or a call", async () => {
+  it("let any site frame embedded forms, which load as little as any other", async () => {
+    const rules = (await config.headers!()).filter((r) => r.source === "/embed/:path*");
+    expect(rules).toHaveLength(1);
+    const [csp, ...rest] = rules[0]!.headers;
+    expect(rest).toEqual([]);
+    expect(csp!.value).toContain("frame-ancestors *");
+    expect(csp!.value.replace("frame-ancestors *", "")).not.toMatch(/https?:|\*/);
+  });
+
+  it("let only this site frame its other pages, and nobody frame the respondent view or a call", async () => {
     const framed = (await config.headers!()).flatMap((r) => r.headers.filter((h) => h.key === "X-Frame-Options").map((h) => [r.source, h.value]));
-    expect(framed).toEqual([["/:path*", "SAMEORIGIN"], ["/f/:path*", "DENY"], ["/book/:path*", "DENY"], ["/guest/:path*", "DENY"], ["/call/:path*", "DENY"]]);
+    expect(framed).toEqual([["/((?!embed/).*)", "SAMEORIGIN"], ["/f/:path*", "DENY"], ["/book/:path*", "DENY"], ["/guest/:path*", "DENY"], ["/call/:path*", "DENY"]]);
   });
 });

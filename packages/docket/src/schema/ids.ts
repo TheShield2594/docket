@@ -21,6 +21,9 @@ export const otherTextKey = (fieldId: string): string => `${fieldId}_other`;
 /** Key that stores the stable ID of a repeating-group row. */
 export const ROW_ID_KEY = "_rowId";
 
+/** `HH:MM` on a 24-hour clock, which sorts and compares as text. */
+export const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
+
 /** `YYYY-MM-DD` with a real calendar date. */
 export function isIsoDate(value: string): boolean {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);

@@ -1,7 +1,7 @@
 import type { FormState, PreparedForm, RowRef } from "../../engine/evaluate";
-import type { Field, GroupField } from "../../schema/fields";
-import { OTHER_OPTION_VALUE, otherTextKey } from "../../schema/ids";
-import type { FileRef, Row } from "../../schema/response";
+import { addressText, optionText, pipedText } from "../../engine/text";
+import { ratingScale, type Field, type GroupField } from "../../schema/fields";
+import { readSignature, type FileRef, type Row } from "../../schema/response";
 import { formatCalculated } from "./format";
 
 const NOT_ANSWERED = "Not answered";
@@ -10,20 +10,22 @@ const NOT_ANSWERED = "Not answered";
 export function answerText(field: Field, holder: Record<string, unknown>): string {
   const value = holder[field.id];
   if (value === undefined || value === null || value === "") return NOT_ANSWERED;
-  const optionLabel = (v: unknown) => {
-    if (v === OTHER_OPTION_VALUE) {
-      const other = holder[otherTextKey(field.id)];
-      return typeof other === "string" && other ? `Other: ${other}` : "Other";
-    }
-    const options = "options" in field ? field.options : [];
-    return options.find((o) => o.value === v)?.label ?? String(v);
-  };
+  const optionLabel = (v: unknown) => optionText(field, v, holder);
   switch (field.type) {
     case "single_choice":
     case "dropdown":
       return optionLabel(value);
     case "multi_choice":
       return Array.isArray(value) && value.length ? value.map(optionLabel).join(", ") : NOT_ANSWERED;
+    case "ranking":
+      return Array.isArray(value) && value.length ? value.map((v, i) => `${i + 1}. ${optionLabel(v)}`).join("\n") : NOT_ANSWERED;
+    case "rating":
+      return `${String(value)} out of ${ratingScale(field).max}`;
+    case "address":
+      return addressText(value) || NOT_ANSWERED;
+    case "time":
+    case "signature":
+      return pipedText(field, holder) || NOT_ANSWERED;
     case "checkbox":
       return value === true ? (field.checkedLabel ?? "Yes") : "No";
     case "file":
@@ -44,9 +46,9 @@ export function answerText(field: Field, holder: Record<string, unknown>): strin
 }
 
 /** Fields that belong on a receipt: everything answerable, and calculated values that are shown. */
-const listed = (f: Field) => f.type !== "content" && f.type !== "group" && !(f.type === "calculated" && f.display === "hidden");
+const listed = (f: Field) => f.type !== "content" && f.type !== "group" && f.type !== "hidden" && !(f.type === "calculated" && f.display === "hidden");
 
-export type ReceiptItem = { id: string; label: string; text: string } | { id: string; label: string; rows: { id: string; name: string; items: ReceiptItem[] }[] };
+export type ReceiptItem = { id: string; label: string; text: string; /** A signature's drawing, as an SVG path. */ drawing?: string } | { id: string; label: string; rows: { id: string; name: string; items: ReceiptItem[] }[] };
 export interface ReceiptSection {
   id: string;
   title: string | null;
@@ -63,6 +65,7 @@ export function receiptSections({ definition }: PreparedForm, state: FormState):
     id: field.id,
     label: "label" in field && field.label ? state.render(field.label, at) : field.id,
     text: answerText(field, holder),
+    ...(field.type === "signature" && readSignature(holder[field.id])?.drawing ? { drawing: readSignature(holder[field.id])!.drawing! } : {}),
   });
   const group = (g: GroupField): ReceiptItem => ({
     id: g.id,
@@ -85,6 +88,15 @@ export function receiptSections({ definition }: PreparedForm, state: FormState):
       items: s.fields.filter((f) => state.fields[f.id]?.visible && (f.type === "group" || listed(f))).map((f) => (f.type === "group" ? group(f) : answer(f, state.data))),
     }))
     .filter((s) => s.items.length > 0);
+}
+
+/** What the form kept that the respondent wasn't shown: hidden fields, and calculated values only the team sees. */
+export function teamItems({ index }: PreparedForm, state: FormState): ReceiptItem[] {
+  return [...index.fields.values()].flatMap(({ field, group }) =>
+    !group && (field.type === "hidden" || (field.type === "calculated" && field.display === "hidden")) && state.data[field.id] !== undefined
+      ? [{ id: field.id, label: state.render(field.label), text: answerText(field, state.data) }]
+      : [],
+  );
 }
 
 /** What a group with no rows says. */

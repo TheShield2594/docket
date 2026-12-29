@@ -8,7 +8,7 @@
  * blocked outright.
  */
 import type { Field, FieldType, GroupField } from "./fields";
-import { isChoiceField, storesValue } from "./fields";
+import { hasOptions, ratingScale, storesValue } from "./fields";
 import type { FormDefinition } from "./form";
 
 export type ChangeSeverity = "blocked" | "warning" | "info";
@@ -21,6 +21,7 @@ export type ChangeKind =
   | "id_reused"
   | "option_added"
   | "option_removed"
+  | "scale_changed"
   | "now_required"
   | "label_changed"
   | "status_removed"
@@ -87,8 +88,14 @@ const TYPE_NAMES: Record<FieldType, string> = {
   dropdown: "dropdown",
   checkbox: "checkbox",
   file: "file upload",
+  time: "time",
+  rating: "rating",
+  ranking: "ranking",
+  address: "address",
+  signature: "signature",
   calculated: "calculated",
   content: "content",
+  hidden: "hidden",
   group: "repeating group",
 };
 
@@ -154,7 +161,14 @@ export function diffForPublish(published: readonly FormDefinition[], draft: Form
       add("type_changed", "info", id, `${label(next)} changes from ${TYPE_NAMES[prev.field.type]} to ${TYPE_NAMES[next.field.type]}. Saved answers still fit.`);
     }
 
-    if (isChoiceField(prev.field) && isChoiceField(next.field)) {
+    if (prev.field.type === "rating" && next.field.type === "rating") {
+      const [was, is] = [ratingScale(prev.field), ratingScale(next.field)];
+      if (was.min !== is.min || was.max !== is.max) {
+        add("scale_changed", "warning", id, `${label(next)} changes from ${was.min}–${was.max} to ${is.min}–${is.max}. Responses already saved keep their score on the old scale, so an average would mix the two.`);
+      }
+    }
+
+    if (hasOptions(prev.field) && hasOptions(next.field)) {
       const nextValues = new Set(next.field.options.map((o) => o.value));
       const prevValues = new Set(prev.field.options.map((o) => o.value));
       for (const o of prev.field.options) {

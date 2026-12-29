@@ -7,7 +7,7 @@
 import type { Field, GroupField } from "../schema/fields";
 import type { FormDefinition } from "../schema/form";
 import { otherTextKey } from "../schema/ids";
-import type { FileRef, ResponseData, Row } from "../schema/response";
+import { ADDRESS_PARTS, readAddress, type FileRef, type ResponseData, type Row, type Signature } from "../schema/response";
 import { indexForm } from "../schema/structure";
 
 export { csvField, toCsv } from "@platform/core";
@@ -69,10 +69,15 @@ export function answerColumns(versionsNewestFirst: FormDefinition[], data: Respo
     headers.push(header);
     getters.push(get);
   };
+  /** One question's columns: an address has one for each part, so they can be sorted and posted to. */
+  const addField = (header: string, f: Field, holder: (d: ResponseData) => Record<string, unknown> | undefined) => {
+    if (f.type === "address") for (const p of ADDRESS_PARTS) add(`${header}.${p}`, (d) => readAddress(holder(d)?.[f.id])?.[p] ?? "");
+    else add(header, (d) => cellText(holder(d)?.[f.id]));
+  };
   for (const t of top) {
     if (t.kind === "field") {
       const id = t.field.id;
-      add(id, (d) => cellText(d[id]));
+      addField(id, t.field, (d) => d);
       if (hasOther(t.field)) add(otherTextKey(id), (d) => cellText(d[otherTextKey(id)]));
       continue;
     }
@@ -81,7 +86,7 @@ export function answerColumns(versionsNewestFirst: FormDefinition[], data: Respo
     for (let i = 0; i < max; i++) {
       for (const f of t.fields) {
         const row = (d: ResponseData) => rowsIn(d, gid)[i] as Record<string, unknown> | undefined;
-        add(`${gid}.${i + 1}.${f.id}`, (d) => cellText(row(d)?.[f.id]));
+        addField(`${gid}.${i + 1}.${f.id}`, f, row);
         if (hasOther(f)) add(`${gid}.${i + 1}.${otherTextKey(f.id)}`, (d) => cellText(row(d)?.[otherTextKey(f.id)]));
       }
     }
@@ -89,10 +94,11 @@ export function answerColumns(versionsNewestFirst: FormDefinition[], data: Respo
   return { headers, cells: (d) => getters.map((g) => g(d)) };
 }
 
-/** A stored answer as one cell: lists joined with "; ", files by name, booleans as true/false. */
+/** A stored answer as one cell: lists joined with "; ", files by name, signatures by the name typed, booleans as true/false. */
 export function cellText(value: unknown): string {
   if (value === undefined || value === null) return "";
   if (Array.isArray(value)) return value.map((v) => (typeof v === "object" && v !== null ? (v as FileRef).name : String(v))).join("; ");
+  if (typeof value === "object") return (value as Signature).name;
   return String(value);
 }
 

@@ -19,6 +19,10 @@ const respondentCsp = [
   "object-src 'none'",
 ].join("; ");
 
+// Forms whose owners let other sites show them. What a frame may load is no different; only
+// who may frame it is. The page itself refuses forms that don't allow it.
+const embeddedCsp = respondentCsp.replace("frame-ancestors 'none'", "frame-ancestors *");
+
 const common = [
   // Other sites never learn where someone came from. With "no-referrer" browsers also hide it from this
   // one, and Next refuses forms sent before a page's script has loaded, as it can't tell they're ours.
@@ -34,7 +38,10 @@ const config: NextConfig = {
   async headers() {
     return [
       // This site may frame its own pages: two apps side by side, and a file's preview.
-      { source: "/:path*", headers: [...common, { key: "X-Frame-Options", value: "SAMEORIGIN" }] },
+      { source: "/:path*", headers: common },
+      // All but embedded forms: this header can't be taken back by a later rule, or name everyone.
+      { source: "/((?!embed/).*)", headers: [{ key: "X-Frame-Options", value: "SAMEORIGIN" }] },
+      { source: "/embed/:path*", headers: [{ key: "Content-Security-Policy", value: embeddedCsp }] },
       { source: "/f/:path*", headers: [{ key: "Content-Security-Policy", value: respondentCsp }, { key: "X-Frame-Options", value: "DENY" }] },
       // Booking pages are for people outside too, and load as little.
       { source: "/book/:path*", headers: [{ key: "Content-Security-Policy", value: respondentCsp }, { key: "X-Frame-Options", value: "DENY" }] },

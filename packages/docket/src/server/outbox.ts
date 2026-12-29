@@ -74,7 +74,7 @@ export function writeReceipt(form: Pick<PublishedForm, "id" | "version" | "defin
   const title = form.definition.title;
   const reference = responseReference(response.id);
   const sections = receipt.includeAnswers ? receiptSections(prepared, state) : [];
-  const intro = receipt.email.intro?.trim() || `This is a copy of what you sent to “${title}”.`;
+  const intro = state.render(receipt.email.intro ?? "").trim() || `This is a copy of what you sent to “${title}”.`;
   const quote = `Your reference is ${reference}. Quote it if you get in touch about this.`;
   return {
     to,

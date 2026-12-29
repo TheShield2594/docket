@@ -239,7 +239,7 @@ export function expressionSites(def: FormDefinition): ExpressionSite[] {
 
   const fieldSites = (field: Field, path: IssuePath, scope: Scope, containerOwners: (ids: string[]) => void) => {
     const own = [field.id];
-    expr(field.visibleIf, [...path, "visibleIf"], scope, "visibility", own);
+    expr("visibleIf" in field ? field.visibleIf : undefined, [...path, "visibleIf"], scope, "visibility", own);
     template(field.label, [...path, "label"], scope);
     if ("description" in field) template(field.description, [...path, "description"], scope);
     if ("requiredIf" in field) expr(field.requiredIf, [...path, "requiredIf"], scope, "other", []);
@@ -290,8 +290,16 @@ export function expressionSites(def: FormDefinition): ExpressionSite[] {
   const confirmation = def.settings.confirmation;
   template(confirmation.title, ["settings", "confirmation", "title"], top);
   template(confirmation.message, ["settings", "confirmation", "message"], top);
+  template(def.settings.receipt.email?.intro, RECEIPT_INTRO, top);
   return sites;
 }
+
+const RECEIPT_INTRO: IssuePath = ["settings", "receipt", "email", "intro"];
+/**
+ * Forms could be published with any `{{` in the receipt before it took answers. They must stay
+ * open, so problems there are only warned about.
+ */
+const lenient = (issue: Issue): Issue => (issue.path.join() === RECEIPT_INTRO.join() ? { ...issue, severity: "warning" } : issue);
 
 export interface FormAnalysis {
   issues: Issue[];
@@ -354,7 +362,7 @@ export function analyzeForm(def: FormDefinition, index: FormIndex = indexForm(de
       message: `Circular logic: ${[...cycle, cycle[0]].join(" → ")}. A field's visibility or calculation can't depend on itself.`,
     });
   }
-  return { issues, order, dependencies };
+  return { issues: issues.map(lenient), order, dependencies };
 }
 
 function templateTexts(def: FormDefinition): { text: string; path: IssuePath }[] {
@@ -382,6 +390,7 @@ function templateTexts(def: FormDefinition): { text: string; path: IssuePath }[]
   });
   add(def.settings.confirmation.title, ["settings", "confirmation", "title"]);
   add(def.settings.confirmation.message, ["settings", "confirmation", "message"]);
+  add(def.settings.receipt.email?.intro, RECEIPT_INTRO);
   return out;
 }
 

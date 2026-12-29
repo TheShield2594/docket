@@ -90,6 +90,7 @@ always saved and always visible.
 | `/api/docket/files/[fileId]` | owner | download an uploaded file (workspace members only, always as an attachment) |
 | `/f/[slug]` | respondent | the public form |
 | `/f/[slug]/resume/[token]` | respondent | save-and-resume link |
+| `/embed/[slug]` | respondent | the form for a frame on another site, if its settings allow it |
 | `/api/docket/…` | both | JSON API |
 
 **Decided (2026-12-12):** respondents use the short `/f/` prefix rather than
@@ -173,6 +174,11 @@ Each step is a separate commit you can review.
   but this server, so "no third-party scripts, fonts or trackers" is enforced
   by the browser. No other site is ever sent a referrer
   (`Referrer-Policy: same-origin`, and `no-referrer` on forms and booking pages).
+- No page of Docket can be shown in a frame, except `/embed/…`. Framing goes by
+  address, so `/f/…` stays protected even when a form can be embedded. The code
+  to paste is a plain `<iframe>`: no script of ours runs in the other site. A
+  form that hasn't been allowed in its settings, and published since, links to
+  its own page instead.
 - Unknown, unpublished and malformed form links all give the same 404.
 - The development sign-in refuses to run in production. `PLATFORM_DEV_AUTH=allow`
   overrides that for a local trial of a production build only.

@@ -1,6 +1,6 @@
 import { checkPattern } from "./safe-pattern";
 import type { Field, GroupField } from "./fields";
-import { isChoiceField } from "./fields";
+import { hasOptions } from "./fields";
 import type { FormDefinition, Page, Section } from "./form";
 import { RESERVED_DOCKET_IDS } from "./form";
 import { isIsoDate, otherTextKey } from "./ids";
@@ -151,7 +151,7 @@ function checkField(field: Field, path: IssuePath, issues: Issue[]): void {
     }
   };
 
-  if (isChoiceField(field)) {
+  if (hasOptions(field)) {
     const seen = new Set<string>();
     field.options.forEach((opt, oi) => {
       if (seen.has(opt.value)) {
@@ -191,6 +191,11 @@ function checkField(field: Field, path: IssuePath, issues: Issue[]): void {
         issues.push({ path: [...path, "max"], code: "invalid_date", message: `"${field.max}" isn't a valid date.` });
       }
       if (field.min && field.max && isIsoDate(field.min) && isIsoDate(field.max) && field.min > field.max) {
+        issues.push({ path: [...path, "min"], code: "invalid_range", message: "min can't be later than max." });
+      }
+      break;
+    case "time":
+      if (field.min && field.max && field.min > field.max) {
         issues.push({ path: [...path, "min"], code: "invalid_range", message: "min can't be later than max." });
       }
       break;

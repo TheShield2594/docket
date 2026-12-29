@@ -95,6 +95,12 @@ export const settingsSchema = z.strictObject({
       captcha: z.enum(["none", "altcha"]).default("none"),
     })
     .prefault({}),
+  /** Showing the form inside a page of another site. */
+  embed: z
+    .strictObject({
+      enabled: z.boolean().default(false),
+    })
+    .prefault({}),
   branding: z
     .strictObject({
       /** "Made with Docket" footer. Free to turn off on every plan. */

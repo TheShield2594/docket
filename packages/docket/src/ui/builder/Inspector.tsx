@@ -76,7 +76,7 @@ function AddField({ label, onAdd, allowGroup = true }: { label: string; onAdd(ty
       </label>
       <div className="bd-add__row">
         <select id={id} className="bd-input" value={type} onChange={(e) => setType(e.target.value as FieldType)}>
-          {FIELD_TYPES.filter((t) => allowGroup || t !== "group").map((t) => (
+          {ops.typesFor(FIELD_TYPES, !allowGroup).map((t) => (
             <option key={t} value={t}>
               {ops.FIELD_TYPE_LABELS[t]}
             </option>
@@ -318,7 +318,24 @@ function FieldInspector(props: InspectorProps & { field: Field }) {
         </button>
       </Actions>
 
-      {field.type === "content" ? (
+      {field.type === "hidden" ? (
+        <>
+          {text("label", "Name", { hint: "Only the team sees it. Respondents aren't shown this field or what's in it." })}
+          <TextProp
+            label="Read from the link"
+            code
+            hint={
+              <>
+                The part of the link that fills it in. <code>{field.prefill?.param ?? id}</code> reads <code>/f/my-form?{field.prefill?.param ?? id}=newsletter</code>. Anyone can change a link, so don&apos;t rely on it as proof, and tell people if it says who they are.
+              </>
+            }
+            placeholder={id}
+            value={field.prefill?.param}
+            issues={issue("prefill")}
+            onChange={(v) => set("prefill")(v ? { param: v } : undefined)}
+          />
+        </>
+      ) : field.type === "content" ? (
         <>
           {text("label", "Heading (optional)")}
           {text("body", "Text", { multiline: true, hint: "Plain text. Leave a blank line between paragraphs. Use {{ question_id }} to show an answer." })}
@@ -334,12 +351,12 @@ function FieldInspector(props: InspectorProps & { field: Field }) {
         label="Type"
         hint={locked ? "A published version uses this question. Changing its type usually blocks publishing; add a new question instead." : undefined}
         value={field.type}
-        options={FIELD_TYPES.filter((t) => t === field.type || field.type !== "group").filter((t) => !inGroup || t !== "group").map((t) => ({ value: t, label: ops.FIELD_TYPE_LABELS[t] }))}
+        options={ops.typesFor(FIELD_TYPES, inGroup).filter((t) => t === field.type || field.type !== "group").map((t) => ({ value: t, label: ops.FIELD_TYPE_LABELS[t] }))}
         disabled={field.type === "group"}
         onChange={(t) => t && apply((d) => ops.changeFieldType(d, id, t))}
       />
 
-      {"required" in f || (field.type !== "content" && field.type !== "calculated") ? (
+      {"required" in f || (field.type !== "content" && field.type !== "calculated" && field.type !== "hidden") ? (
         <fieldset className="bd-fieldset">
           <legend className="bd-legend">Answer rules</legend>
           {bool("required", "Always required")}
@@ -353,13 +370,15 @@ function FieldInspector(props: InspectorProps & { field: Field }) {
         <AddField label="Add a question to this group" allowGroup={false} onAdd={(type) => create((d) => ops.addField(d, section.id, type, { groupId: id }), "field")} />
       )}
 
-      <fieldset className="bd-fieldset">
-        <legend className="bd-legend">Logic</legend>
-        {text("visibleIf", "Show only if", { code: true, hint: LOGIC_HINT })}
-        {field.type !== "content" && field.type !== "calculated" && <Validations rules={(f.validations as ValidationRule[] | undefined) ?? []} issues={issue("validations")} onChange={set("validations")} />}
-      </fieldset>
+      {field.type !== "hidden" && (
+        <fieldset className="bd-fieldset">
+          <legend className="bd-legend">Logic</legend>
+          {text("visibleIf", "Show only if", { code: true, hint: LOGIC_HINT })}
+          {field.type !== "content" && field.type !== "calculated" && <Validations rules={(f.validations as ValidationRule[] | undefined) ?? []} issues={issue("validations")} onChange={set("validations")} />}
+        </fieldset>
+      )}
 
-      {!inGroup && (
+      {!inGroup && field.type !== "hidden" && (
         <SelectProp
           label="Width"
           value={f.width as string | undefined}
@@ -455,6 +474,55 @@ function TypeProps({
           {text("min", "Earliest", { code: true, hint: "A date like 2027-01-31, or logic such as today()" })}
           {text("max", "Latest", { code: true, hint: "e.g. today() for no future dates" })}
           {autocomplete}
+        </fieldset>
+      );
+    case "time":
+      return (
+        <fieldset className="bd-fieldset">
+          <legend className="bd-legend">Time</legend>
+          {text("min", "Earliest", { code: true, hint: "On a 24-hour clock, e.g. 09:00" })}
+          {text("max", "Latest", { code: true, hint: "e.g. 17:30" })}
+        </fieldset>
+      );
+    case "rating":
+      return (
+        <fieldset className="bd-fieldset">
+          <legend className="bd-legend">Rating</legend>
+          <SelectProp
+            label="Shown as"
+            value={field.look}
+            options={[
+              { value: "", label: "Numbers" },
+              { value: "stars", label: "Stars" },
+            ]}
+            onChange={set("look")}
+          />
+          {field.look !== "stars" && num("min", "Lowest score (0 or 1)", { step: 1, hint: "1 if empty. For “How likely are you to recommend us?”, use 0 to 10." })}
+          {num("max", "Highest score", { step: 1, hint: "5 if empty. 10 at most." })}
+          {text("lowLabel", "What the lowest means", { hint: "e.g. Not at all likely" })}
+          {text("highLabel", "What the highest means", { hint: "e.g. Very likely" })}
+        </fieldset>
+      );
+    case "address":
+      return (
+        <fieldset className="bd-fieldset">
+          <legend className="bd-legend">Address</legend>
+          {bool("askCountry", "Ask for the country")}
+          {bool("autofill", "Fill from the browser's saved details", { hint: "Only for the address of the person filling in the form." })}
+        </fieldset>
+      );
+    case "signature":
+      return (
+        <fieldset className="bd-fieldset">
+          <legend className="bd-legend">Signature</legend>
+          {bool("typedOnly", "Typed name only", { hint: "People always type their name. Tick this to leave out the box for drawing a signature too." })}
+        </fieldset>
+      );
+    case "ranking":
+      return (
+        <fieldset className="bd-fieldset">
+          <legend className="bd-legend">What to put in order</legend>
+          <OptionsEditor options={field.options} issues={issue("options")} onChange={set("options")} />
         </fieldset>
       );
     case "single_choice":

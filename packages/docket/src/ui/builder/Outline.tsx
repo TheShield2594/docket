@@ -88,7 +88,7 @@ export function Outline({
         <span className="bd-node__meta">
           {FIELD_TYPE_LABELS[f.type]}
           {"required" in f && f.required ? " · required" : ""}
-          {f.visibleIf ? " · conditional" : ""}
+          {"visibleIf" in f && f.visibleIf ? " · conditional" : ""}
         </span>
         {count(f.id) > 0 && <span className="bd-badge">{count(f.id) === 1 ? "1 problem" : `${count(f.id)} problems`}</span>}
       </button>
