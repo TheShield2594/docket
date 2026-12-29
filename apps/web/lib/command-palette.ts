@@ -170,14 +170,33 @@ function commandItem(command: PaletteCommand, query: string, prefix: "g" | "c"):
   };
 }
 
+/** A question for the assistant that's worth asking again. */
+export interface SavedPrompt {
+  id: string;
+  name: string;
+  shared: boolean;
+}
+/** How many prompts are listed before anything's typed. */
+const PROMPTS_SHOWN = 5;
+
+export function promptItems(query: string, prompts: readonly SavedPrompt[]): PaletteItem[] {
+  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const matching = prompts.filter((p) => words.every((w) => `${p.name} prompt ask assistant`.toLowerCase().includes(w)));
+  return (words.length ? matching : matching.slice(0, PROMPTS_SHOWN)).map((p) => ({ key: `prompt:${p.id}`, group: "Prompts", kind: "ask", title: p.name, detail: p.shared ? "for everyone" : undefined, href: `/assistant?prompt=${encodeURIComponent(p.id)}` }));
+}
+
 /** Commands and grouped search hits in the order the palette displays them. */
-export function buildPaletteGroups(query: string, results: readonly EntityHit[], canEdit = true): PaletteGroup[] {
+export function buildPaletteGroups(query: string, results: readonly EntityHit[], canEdit = true, prompts: readonly SavedPrompt[] = []): PaletteGroup[] {
   const q = query.trim();
   const groups: PaletteGroup[] = [];
 
   if (q) {
     groups.push(...groupResults(q, results));
   }
+
+  // Something typed is more likely a prompt's name. Until then they come after the commands.
+  const asks = promptItems(q, prompts);
+  if (q && asks.length) groups.push({ label: "Prompts", items: asks });
 
   const createMatches = CREATE.filter((command) => commandMatches(q, command)).map((command) => commandItem(command, q, "c"));
   if (q && !createMatches.some((item) => item.key === "create-task")) {
@@ -193,6 +212,7 @@ export function buildPaletteGroups(query: string, results: readonly EntityHit[],
 
   const goMatches = GO_TO.filter((command) => (canEdit || !command.editors) && commandMatches(q, command)).map((command) => commandItem(command, "", "g"));
   if (goMatches.length) groups.push({ label: "Go to", items: goMatches });
+  if (!q && asks.length) groups.push({ label: "Prompts", items: asks });
 
   return groups;
 }

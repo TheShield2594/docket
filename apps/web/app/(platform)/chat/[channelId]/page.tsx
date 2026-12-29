@@ -3,6 +3,7 @@ import Link from "@/components/link";
 import { notFound } from "next/navigation";
 import { CallLink } from "@/components/call-link";
 import { Huddle } from "@/components/huddle";
+import { Assist } from "@/components/assist";
 import { ActionButton, ActionForm } from "@/components/forms";
 import { Mute } from "@/components/mute";
 import { MentionInput } from "@/components/mention-input";
@@ -130,6 +131,7 @@ export default async function ChannelPage({ params, searchParams }: Props) {
               </div>
             </details>
           )}
+          <Assist session={session} about={{ kind: "channel", id: channelId }} />
           <Mute session={session} about={{ kind: "channel", id: channelId }} />
         </header>
         {guests.length > 0 && <p className="chat__guests">Guests from outside can read this channel: {guests.map((g) => g.name).join(", ")}.</p>}
@@ -191,6 +193,7 @@ export default async function ChannelPage({ params, searchParams }: Props) {
               </ActionButton>
             )}
             {channel.type !== "dm" && thread.following && <Mute session={session} about={{ kind: "message", id: thread.root.id }} />}
+            <Assist session={session} about={{ kind: "message", id: thread.root.id }} />
             <Link href={here ? href({}) : `/chat/${channelId}`} className="push" scroll={false} data-hotkey="u">
               Close
             </Link>

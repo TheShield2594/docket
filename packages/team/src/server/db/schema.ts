@@ -1648,7 +1648,11 @@ export const assistantRuns = pgTable(
     id: text("id").primaryKey(),
     workspaceId: workspace(),
     userId: text("user_id").notNull(),
+    /** The first question of the conversation this follows up on. Null for a first question. */
+    threadId: text("thread_id"),
     question: text("question").notNull(),
+    /** What was open when it was asked. `action` is what was chosen, or null if they typed a question. */
+    about: jsonb("about").$type<{ kind: string; id: string; action: string | null; selection?: string }>(),
     tz: text("tz").notNull(),
     status: text("status", { enum: ["waiting", "running", "done", "failed", "stopped"] }).notNull().default("waiting"),
     answer: text("answer").notNull().default(""),
@@ -1656,10 +1660,15 @@ export const assistantRuns = pgTable(
     /** Everything sent to the provider, in order, and where it went. Saved before it's sent. */
     sent: jsonb("sent").$type<{ what: string; text: string }[]>().notNull().default([]),
     sentTo: text("sent_to"),
+    /** Which settings and provider it was answered with. A follow-up needs the same. */
+    basis: text("basis"),
+    /** What the answer used. Shown only as far as the person can see it now. */
+    used: jsonb("used").$type<{ kind: string; id: string; cited: boolean }[]>().notNull().default([]),
     createdAt: created(),
     updatedAt: at("updated_at").notNull().defaultNow(),
   },
   (t) => [
+    index("team_assistant_runs_thread_idx").on(t.threadId),
     index("team_assistant_runs_list_idx").on(t.workspaceId, t.userId, t.createdAt),
     // One at a time each.
     uniqueIndex("team_assistant_runs_open_key").on(t.workspaceId, t.userId).where(sql`${t.status} IN ('waiting', 'running')`),
@@ -1686,6 +1695,23 @@ export const assistantDrafts = pgTable(
     createdAt: created(),
   },
   (t) => [index("team_assistant_drafts_run_idx").on(t.runId, t.createdAt), index("team_assistant_drafts_made_idx").on(t.workspaceId, t.madeKind, t.madeId)],
+);
+
+/** A question worth asking again. Someone's own, or for the whole workspace. */
+export const assistantPrompts = pgTable(
+  "team_assistant_prompts",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: workspace(),
+    /** Who made it. Shared ones stay with the workspace. */
+    ownerId: text("owner_id").notNull(),
+    shared: boolean("shared").notNull().default(false),
+    name: text("name").notNull(),
+    text: text("text").notNull(),
+    createdAt: created(),
+    updatedAt: at("updated_at").notNull().defaultNow(),
+  },
+  (t) => [index("team_assistant_prompts_idx").on(t.workspaceId, t.ownerId)],
 );
 
 export type AssistantSettingsRow = typeof assistantSettings.$inferSelect;

@@ -364,6 +364,54 @@ export function createTasks(core: Core, comments: Comments) {
     return updated!;
   }
 
+  async function make(tx: Tx, s: Session, input: TaskInput): Promise<TaskRow> {
+    const title = required(input.title, "The title", LIMITS.title);
+    const body = optional(input.body, "The description", LIMITS.body);
+    const status = checkStatus(input.status || "todo");
+    const assigneeId = core.mustBeMember(s, input.assigneeId || null);
+    const repeatRule = checkRepeat(input.repeatRule);
+    const dueOn = checkDate(input.dueOn);
+    const dueTime = checkTime(input.dueTime);
+    if (dueTime && !dueOn) throw new TeamError("invalid", "Choose the day it's due as well as the time.");
+    const reminders = [...new Set(input.reminders ?? [])].map(checkBefore);
+    if (reminders.length > REMINDERS_MOST) throw tooManyReminders();
+    const now = new Date();
+    const parentTaskId = await checkParent(tx, s, null, input.parentId);
+    const [row] = await tx
+      .insert(tasks)
+      .values({
+        id: newId("tsk"),
+        workspaceId: s.workspaceId,
+        number: await core.nextNumber(tx, s, "task"),
+        title,
+        body,
+        status,
+        priority: checkPriority(input.priority ?? 0),
+        assigneeId,
+        ...(await checkPlace(tx, s, input, { projectId: null, sectionId: null })),
+        position: last(s.workspaceId),
+        parentTaskId,
+        dueOn,
+        dueTime,
+        dueTz: dueOn ? validZone(input.tz) : null,
+        repeatRule,
+        repeatAnchor: repeatRule && dueOn ? dueOn : null,
+        createdBy: s.user.id,
+        createdAt: now,
+        updatedAt: now,
+        finishedAt: isFinished(status) ? now : null,
+      })
+      .returning();
+    const about = { kind: "task", id: row!.id };
+    if (reminders.length) await tx.insert(taskReminders).values(reminders.map((b) => newReminder(row!, b, now)));
+    await core.log(tx, s, about, "created");
+    if (input.from) await core.linkSource(tx, s, about, input.from);
+    await core.recordText(tx, s, about, body);
+    if (assigneeId) await core.notify(tx, s, assigneeId, "assigned", about, title);
+    await core.emit(tx, s, "tasks", row!.id);
+    return row!;
+  }
+
   const service = {
     async list(session: Session | null, query: TaskQuery = {}): Promise<TaskListItem[]> {
       const s = core.allow(session, "viewer");
@@ -437,52 +485,16 @@ export function createTasks(core: Core, comments: Comments) {
 
     async create(session: Session | null, input: TaskInput): Promise<TaskRow> {
       const s = core.allow(session, "editor");
-      const title = required(input.title, "The title", LIMITS.title);
-      const body = optional(input.body, "The description", LIMITS.body);
-      const status = checkStatus(input.status || "todo");
-      const assigneeId = core.mustBeMember(s, input.assigneeId || null);
-      const repeatRule = checkRepeat(input.repeatRule);
-      const dueOn = checkDate(input.dueOn);
-      const dueTime = checkTime(input.dueTime);
-      if (dueTime && !dueOn) throw new TeamError("invalid", "Choose the day it's due as well as the time.");
-      const reminders = [...new Set(input.reminders ?? [])].map(checkBefore);
-      if (reminders.length > REMINDERS_MOST) throw tooManyReminders();
+      return db.transaction((tx) => make(tx, s, input));
+    },
+
+    /** Adds several subtasks to a task, in this order, or none of them. */
+    async addSubtasks(session: Session | null, parentId: string, titles: string[]): Promise<TaskRow[]> {
+      const s = core.allow(session, "editor");
       return db.transaction(async (tx) => {
-        const now = new Date();
-        const parentTaskId = await checkParent(tx, s, null, input.parentId);
-        const [row] = await tx
-          .insert(tasks)
-          .values({
-            id: newId("tsk"),
-            workspaceId: s.workspaceId,
-            number: await core.nextNumber(tx, s, "task"),
-            title,
-            body,
-            status,
-            priority: checkPriority(input.priority ?? 0),
-            assigneeId,
-            ...(await checkPlace(tx, s, input, { projectId: null, sectionId: null })),
-            position: last(s.workspaceId),
-            parentTaskId,
-            dueOn,
-            dueTime,
-            dueTz: dueOn ? validZone(input.tz) : null,
-            repeatRule,
-            repeatAnchor: repeatRule && dueOn ? dueOn : null,
-            createdBy: s.user.id,
-            createdAt: now,
-            updatedAt: now,
-            finishedAt: isFinished(status) ? now : null,
-          })
-          .returning();
-        const about = { kind: "task", id: row!.id };
-        if (reminders.length) await tx.insert(taskReminders).values(reminders.map((b) => newReminder(row!, b, now)));
-        await core.log(tx, s, about, "created");
-        if (input.from) await core.linkSource(tx, s, about, input.from);
-        await core.recordText(tx, s, about, body);
-        if (assigneeId) await core.notify(tx, s, assigneeId, "assigned", about, title);
-        await core.emit(tx, s, "tasks", row!.id);
-        return row!;
+        const made: TaskRow[] = [];
+        for (const title of titles) made.push(await make(tx, s, { title, parentId }));
+        return made;
       });
     },
 

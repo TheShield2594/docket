@@ -86,7 +86,8 @@ export function createChat(core: Core) {
       const [r] = await findMessages(tx).where(and(eq(messages.id, id), visible(s), isNull(messages.deletedAt)));
       if (!r) return null;
       const by = `${authorOf(s, r.m)} in ${hash(s, r.c)}`;
-      return { text: `${by}: ${outsideText(r.m.body)}`, quote: { by, text: r.m.body } };
+      const replies = r.m.parentId ? [] : (await tx.select().from(messages).where(and(eq(messages.parentId, id), isNull(messages.deletedAt))).orderBy(desc(messages.createdAt), desc(messages.id)).limit(MESSAGE_PAGE)).reverse();
+      return { text: [`${by}: ${outsideText(r.m.body)}`, ...replies.map((m) => `[${m.createdAt.toISOString()}] ${authorOf(s, m)} replied: ${outsideText(m.body)}`)].join("\n"), quote: { by, text: r.m.body } };
     },
   });
 
@@ -313,6 +314,13 @@ export function createChat(core: Core) {
       const s = core.allow(session, "viewer");
       const [r] = await findMessages(db).where(and(visible(s), eq(channels.id, channelId), eq(messages.id, messageId), isNull(messages.deletedAt)));
       return r ? { root: r.m.parentId ?? r.m.id, isReply: !!r.m.parentId } : null;
+    },
+
+    /** The conversation a message is in, and the start of its thread, if this person can see it. */
+    async whereIs(session: Session | null, messageId: string): Promise<{ channelId: string; root: string } | null> {
+      const s = core.allow(session, "viewer");
+      const [r] = await findMessages(db).where(and(visible(s), eq(messages.workspaceId, s.workspaceId), eq(messages.id, messageId), isNull(messages.deletedAt)));
+      return r ? { channelId: r.c.id, root: r.m.parentId ?? r.m.id } : null;
     },
 
     /** Hears of replies in a thread from now on, or no longer. */

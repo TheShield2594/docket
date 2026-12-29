@@ -1,7 +1,7 @@
 "use server";
 
 import type { Provider } from "@platform/llm/model";
-import { CHATGPT_MINUTES } from "@platform/team/server";
+import { CHATGPT_MINUTES, type AskOptions } from "@platform/team/server";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { after } from "next/server";
@@ -9,16 +9,41 @@ import { attempt, text } from "@/lib/actions";
 import { team } from "@/lib/platform";
 import { timeZone } from "@/lib/time";
 
-export async function ask(data: FormData) {
+/** Writes a question down and gets on with answering it. */
+async function start(question: string, options: AskOptions = {}): Promise<{ error?: string; href?: string }> {
   let id = "";
   const tz = await timeZone();
   const result = await attempt(async (s) => {
-    id = await team().assistant.ask(s, text(data, "question"), tz);
+    id = await team().assistant.ask(s, question, tz, options);
     // Carries on after this page has been sent, even if it's closed. The answer is saved either way.
     after(() => team().assistant.answer(s, id));
   });
-  if (result.error) return result;
-  redirect(`/assistant/${id}`);
+  return result.error ? result : { href: `/assistant/${id}` };
+}
+
+/** With `follows`, carries on from an earlier question. */
+export async function ask(data: FormData) {
+  const { error, href } = await start(text(data, "question"), { follows: text(data, "follows") || undefined });
+  if (!href) return error === undefined ? {} : { error };
+  redirect(href);
+}
+
+/** Asks about what's open. Gives back where the answer will be, as it may open beside the page. */
+export async function askAbout(about: { kind: string; id: string; selection?: string }, data: FormData) {
+  return start(text(data, "question"), { about: { ...about, action: text(data, "action") || null } });
+}
+
+export async function change(draftId: string, data: FormData) {
+  const fields = Object.fromEntries([...data].filter((x): x is [string, string] => typeof x[1] === "string" && !x[0].startsWith("$")));
+  return attempt((s) => team().assistant.change(s, draftId, fields));
+}
+
+export async function savePrompt(id: string | undefined, data: FormData) {
+  return attempt(async (s) => void (await team().assistant.savePrompt(s, { id, name: text(data, "name"), text: text(data, "text"), shared: data.get("shared") === "on" })));
+}
+
+export async function removePrompt(id: string) {
+  return attempt((s) => team().assistant.removePrompt(s, id));
 }
 
 export async function stop(id: string) {

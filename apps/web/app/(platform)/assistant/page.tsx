@@ -1,21 +1,25 @@
+import type { PromptView } from "@platform/team/server";
 import type { Metadata } from "next";
-import { ActionForm } from "@/components/forms";
+import { ActionButton, ActionForm } from "@/components/forms";
 import Link from "@/components/link";
 import { brief } from "@/lib/dates";
 import { requireSession } from "@/lib/guard";
 import { auth, team } from "@/lib/platform";
 import { timeZone } from "@/lib/time";
 import { Flash } from "../flash";
-import { ask } from "./actions";
+import { ask, removePrompt, savePrompt } from "./actions";
 import { Connect, Connected } from "./connect";
 import { STATUS } from "./status";
 
 export const metadata: Metadata = { title: "Assistant" };
 
-export default async function AssistantPage({ searchParams }: { searchParams: Promise<{ untold?: string }> }) {
+export default async function AssistantPage({ searchParams }: { searchParams: Promise<{ untold?: string; prompt?: string }> }) {
   const session = await requireSession();
-  const [status, runs, tz] = await Promise.all([team().assistant.status(session), team().assistant.runs(session), timeZone()]);
-  const isAdmin = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role === "admin";
+  const { untold, prompt } = await searchParams;
+  const [status, runs, prompts, tz] = await Promise.all([team().assistant.status(session), team().assistant.runs(session), team().assistant.prompts(session), timeZone()]);
+  const chosen = prompts.find((p) => p.id === prompt);
+  const { role } = auth().requireWorkspaceRole(session, session.workspaceId, "viewer");
+  const isAdmin = role === "admin";
   return (
     <div className="page page--narrow">
       <header className="bar">
@@ -25,7 +29,7 @@ export default async function AssistantPage({ searchParams }: { searchParams: Pr
           {isAdmin && <Link href="/assistant/settings">Settings</Link>}
         </nav>
       </header>
-      <Flash error={(await searchParams).untold && "Disconnected here, but OpenAI couldn't be told. Disconnect Docket in ChatGPT's settings too."} />
+      <Flash error={untold && "Disconnected here, but OpenAI couldn't be told. Disconnect Docket in ChatGPT's settings too."} />
       {status.enabled && !status.chosen ? (
         <p>
           Everyone here uses the assistant with their own key or plan. <Link href="/assistant/own">Choose your provider</Link> to start.
@@ -37,7 +41,7 @@ export default async function AssistantPage({ searchParams }: { searchParams: Pr
           <ActionForm action={ask} className="fields">
             <label>
               Ask about anything here, or ask for something to be drafted
-              <textarea name="question" rows={4} required maxLength={10_000} />
+              <textarea name="question" rows={4} required maxLength={10_000} defaultValue={chosen?.text} autoFocus={!!chosen} key={chosen?.id} />
             </label>
             <button className="button--primary">Ask</button>
           </ActionForm>
@@ -51,6 +55,47 @@ export default async function AssistantPage({ searchParams }: { searchParams: Pr
         </p>
       )}
       {status.account?.connected && <Connected email={status.account.email} />}
+      {status.enabled && (
+        <section aria-labelledby="prompts-h">
+          <h2 id="prompts-h">Saved prompts</h2>
+          {prompts.length > 0 && (
+            <ul className="rows">
+              {prompts.map((p) => (
+                <li key={p.id} className="row row--prompt">
+                  <Link href={`/assistant?prompt=${p.id}`} className="row__main">
+                    <span className="row__line">{p.name}</span>
+                    <span className="row__sub">
+                      {p.shared ? "Everyone" : "Only you"} · {p.text.slice(0, 160)}
+                    </span>
+                  </Link>
+                  {p.mine && (
+                    <details className="edit" key={`${p.name}${p.text}${p.shared}`}>
+                      <summary aria-label={`Change ${p.name}`}>Change</summary>
+                      <ActionForm action={savePrompt.bind(null, p.id)} className="fields">
+                        <PromptFields p={p} canShare={role !== "viewer"} />
+                        <div className="inline">
+                          <button>Save</button>
+                          <ActionButton action={removePrompt.bind(null, p.id)} className="quiet danger" confirm={`Delete the prompt “${p.name}”?`}>
+                            Delete
+                          </ActionButton>
+                        </div>
+                      </ActionForm>
+                    </details>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+          <details className="edit">
+            <summary>Save a prompt</summary>
+            <ActionForm action={savePrompt.bind(null, undefined)} reset className="fields">
+              <PromptFields canShare={role !== "viewer"} />
+              <button>Save</button>
+            </ActionForm>
+          </details>
+          <p className="note">For questions worth asking again. They&apos;re in search and commands (⌘K) too.</p>
+        </section>
+      )}
       {runs.length > 0 && (
         <section aria-labelledby="runs-h">
           <h2 id="runs-h">Your questions</h2>
@@ -61,6 +106,7 @@ export default async function AssistantPage({ searchParams }: { searchParams: Pr
                   <span className="row__line">{r.question.slice(0, 160)}</span>
                   <span className="row__sub">
                     {STATUS[r.status]} · {brief(r.createdAt, tz)}
+                    {r.count > 1 && ` · ${r.count} questions`}
                   </span>
                 </Link>
               </li>
@@ -70,5 +116,25 @@ export default async function AssistantPage({ searchParams }: { searchParams: Pr
         </section>
       )}
     </div>
+  );
+}
+
+function PromptFields({ p, canShare }: { p?: PromptView; canShare: boolean }) {
+  return (
+    <>
+      <label>
+        Name
+        <input name="name" required maxLength={80} defaultValue={p?.name} autoComplete="off" />
+      </label>
+      <label>
+        What to ask
+        <textarea name="text" rows={3} required maxLength={10_000} defaultValue={p?.text} />
+      </label>
+      {canShare && (
+        <label className="check">
+          <input type="checkbox" name="shared" defaultChecked={p?.shared} /> For everyone in the workspace
+        </label>
+      )}
+    </>
   );
 }

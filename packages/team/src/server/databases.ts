@@ -1060,6 +1060,61 @@ export function createDatabases(core: Core, comments: Comments) {
     },
 
     /**
+     * Reads values written as text, by the name or ID of their field, as they'd go in a row. Changes nothing.
+     * With a row, `was` is what it has now. Choices have to be ones the field has already.
+     */
+    async readValues(session: Session | null, id: string, rowId: string | null, values: Record<string, string>): Promise<{ id: string; label: string; value: CellValue | null; text: string; was: CellValue | null; wasText: string }[]> {
+      const s = core.allow(session, "viewer");
+      const d = await one(s, id);
+      const [row] = rowId ? await db.select().from(tableRows).where(liveRow(id, rowId)) : [];
+      if (rowId && !row) throw noRow();
+      const words = { person: person(s), link: () => undefined };
+      const everyone = people(s);
+      const out = [];
+      for (const [key, text] of Object.entries(values)) {
+        if (key.trim().toLowerCase() === NAME) {
+          const name = optional(text, "The name", 200);
+          out.push({ id: NAME, label: "Name", value: name, text: name, was: row?.name ?? null, wasText: row?.name ?? "" });
+          continue;
+        }
+        const f = d.fields.find((x) => x.id === key) ?? d.fields.find((x) => x.name.toLowerCase() === key.trim().toLowerCase());
+        if (!f) throw new TeamError("invalid", `There's no field called “${key.slice(0, 80)}”. There are: ${["Name", ...d.fields.map((x) => x.name)].join(", ")}.`);
+        if (isFixed(f.type) || f.type === "link") throw new TeamError("invalid", `${f.name} can't be filled in with text.`);
+        const read = fromText(text, f.type, { people: everyone, option: (name) => f.options?.find((o) => o.name.toLowerCase() === name.toLowerCase())?.id, format: f.format });
+        if (read === undefined) throw new TeamError("invalid", `${f.name}: “${text.trim().slice(0, 40)}” isn't ${EXPECTED[f.type]}.${hasOptions(f) ? ` The choices are: ${(f.options ?? []).map((o) => o.name).join(", ")}.` : ""}`);
+        const was = row?.data[f.id] ?? null;
+        const value = await check(db, s, f, read, was ?? undefined);
+        const say = (v: CellValue | null) => (v === null ? "" : display(v, f, words));
+        out.push({ id: f.id, label: f.name, value, text: say(value), was, wasText: say(was) });
+      }
+      return out;
+    },
+
+    /** The database a row is in. */
+    async whereIs(session: Session | null, rowId: string): Promise<string> {
+      const s = core.allow(session, "viewer");
+      const [r] = await findRows(db).where(and(ourRows(s), eq(tableRows.id, rowId)));
+      if (!r) throw noRow();
+      return r.databaseId;
+    },
+
+    /** Changes several cells of a row at once, if each still has what it had in `was`. */
+    async setCells(session: Session | null, id: string, rowId: string, values: Record<string, CellValue | null>, was: Record<string, CellValue | null>): Promise<void> {
+      const s = core.allow(session, "editor");
+      await db.transaction(async (tx) => {
+        const d = await hold(tx, s, id);
+        const [row] = await tx.select().from(tableRows).where(liveRow(id, rowId));
+        if (!row) throw noRow();
+        const now = (f: string) => (f === NAME ? row.name : row.data[f]);
+        if (Object.keys(values).some((f) => !sameValue(now(f), was[f] ?? undefined))) throw new TeamError("conflict", "The row has changed since this was drafted. Reject this and ask again.");
+        const next: Edit["values"] = [];
+        for (const [f, v] of Object.entries(values)) next.push([f, f === NAME ? v : await check(tx, s, fieldOf(d, f), v, row.data[f])]);
+        await several(tx, s, d, [{ row, values: next }]);
+        await core.emit(tx, s, "databases", id);
+      });
+    },
+
+    /**
      * Moves a row to other days, keeping how long it takes: both its dates move by
      * the same number of days. With `end`, only the day it ends does.
      */

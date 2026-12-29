@@ -3,6 +3,7 @@ import { readCover } from "@platform/team/note-look";
 import type { Metadata } from "next";
 import Link from "@/components/link";
 import { Approved } from "@/components/approved";
+import { Assist } from "@/components/assist";
 import { Favourite } from "@/components/favourite";
 import { ActionButton, ActionForm } from "@/components/forms";
 import { Mute } from "@/components/mute";
@@ -68,6 +69,7 @@ export default async function NotePage({ params }: Props) {
       ) : (
         <h1>{note.title}</h1>
       )}
+        <Assist session={session} about={{ kind: "note", id }} />
       </div>
       <div className="record">
         <div className="record__main">

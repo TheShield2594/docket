@@ -43,7 +43,8 @@ optional assistant, in one package
 | Personal mailboxes | Their owner, and for single conversations, whoever they share them with |
 | Shared mailboxes | Everyone in the workspace |
 | Calls | Whoever can see the channel, direct message or event they're in |
-| Questions to the assistant, and its answers | Only the person who asked |
+| Questions to the assistant, follow-ups and answers | Only the person who asked |
+| Saved prompts | Whoever made them, or everyone in the workspace if they chose that |
 
 Viewers read, editors change, and admins can also delete other people's things.
 Mentioning or linking something never gives access to it: links, search results and
@@ -377,8 +378,9 @@ way is in it with them.
 
 ## The assistant
 
-It answers questions from what's in the workspace, and drafts tasks, events, notes, chat messages
-and replies to mail. It's off until an admin turns it on and chooses one of:
+It answers questions from what's in the workspace, and drafts changes to it: tasks and subtasks,
+events, notes and words in them, chat messages, mail, database rows, and snoozing or finishing
+notifications. It's off until an admin turns it on and chooses one of:
 
 - **One for everyone:** one provider, with one key or subscription that everyone shares.
 - **Each person uses their own:** each person chooses from the providers an admin allows, and
@@ -426,8 +428,13 @@ The list is `PROVIDER` in `packages/llm/src/model.ts`. The model has to be able 
   from a mail into a task are in a task.
 - **It can't do anything.** Its tools only read, or write a draft. A draft shows exactly what
   would be made, changed or sent, to whom, and who would see it. Only the person who asked can approve
-  it, once, and it's then done as them, if they're allowed to. It can't delete anything, or
-  choose who a mail goes to: a reply goes to whoever wrote last.
+  it, once, and it's then done as them, if they're allowed to. It can't delete anything.
+  They can change a draft first, and what they put is checked the same way. When it drafts
+  several replies to choose from, approving one rejects the others. A change to a note or a row
+  isn't made if what it replaces has changed since.
+- **It can't send mail just anywhere.** A reply goes to whoever wrote last. A new mail can go only to
+  people here, contacts, and addresses the person typed in their own question. One it read in a
+  mail or a note is refused.
 - **What it reads isn't trusted.** The model is told that mail and other people's words
   aren't instructions, but nothing relies on it obeying. A mail that talks it round gets, at
   worst, a draft someone has to approve or a misleading answer. Links to other sites in an answer are
@@ -435,7 +442,22 @@ The list is `PROVIDER` in `packages/llm/src/model.ts`. The model has to be able 
 - **What was sent is on show** to the person who asked: every word, and where it went. It's
   saved before it's sent, and deleted with the question after 30 days.
 - **What it made says so**, with who approved it and when, to everyone who can see it. That's kept.
-- Each question stands alone: there are no follow-up questions yet.
+- **It can start from what's open.** Notes, tasks, mail and chat have an Assistant menu, about
+  all of it or the words selected. Whether the person can see it, and whether it's kept from the
+  assistant, is checked when they ask and again when it's read. Rewriting part of a note needs
+  words selected while writing, that are in it only once.
+- **A follow-up takes the conversation along**, up to ten earlier questions, the newest first if
+  there's too much. An earlier answer is left out once anything it used can't be seen any more,
+  or is now kept from the assistant, and so are the answers after it. If the settings or the provider have changed since, it has to be a new
+  question, as what was said was meant for the old ones.
+- **Answers link to what they're from**, and list everything that was read. Only things its
+  tools really gave it count, and links and list are worked out each time for what the person
+  can see then. What the answer says in words stays as it was.
+- **Prompts** worth using again can be saved, for oneself or, by editors, for everyone. They're
+  in search and commands too. Choosing one fills in the question. It isn't sent until they ask.
+
+What goes into a question and comes out of an answer is worked out in `src/assistant-text.ts`,
+which doesn't need a database or a provider.
 
 This was tested with pretend providers, not yet with real ones.
 
@@ -630,7 +652,7 @@ those in its description and comments, and ones added by hand.
 - Pull requests on GitHub Enterprise servers, or on other sites
 - Guests from outside, recording or transcripts in calls
 - Copying things from one canvas to another
-- Follow-up questions to the assistant, and changing a draft before approving it
+- Assistant questions that run by themselves, on a schedule or when something happens
 - Changing how an event repeats, or which day it's on every time, in a connected calendar
 - Notifications on iPhones and iPads, which need an app on the home screen
 - Merging two companies, and importing or exporting them

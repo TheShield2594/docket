@@ -23,3 +23,23 @@ export function selectedText(): string {
   copy.remove();
   return text;
 }
+
+/** Set by an editor while someone writes in it, to give what's selected as it's written. */
+let written: (() => string) | null = null;
+export function giveSelection(get: () => string): () => void {
+  written = get;
+  return () => {
+    if (written === get) written = null;
+  };
+}
+
+/** What's selected inside part of a page. What an editor has selected counts even when it's not what's focused. */
+export function chosenText(inside: Element | null): string {
+  const at = window.getSelection()?.anchorNode;
+  const editor = inside?.querySelector(".cm-content");
+  if (at && inside?.contains(at) && !editor?.contains(at)) {
+    const text = selectedText().trim();
+    if (text) return text;
+  }
+  return editor?.checkVisibility() ? (written?.() ?? "") : "";
+}

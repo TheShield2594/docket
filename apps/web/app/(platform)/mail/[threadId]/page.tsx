@@ -4,6 +4,7 @@ import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import Link from "@/components/link";
 import { Approved } from "@/components/approved";
+import { Assist } from "@/components/assist";
 import { ActionButton, ActionForm } from "@/components/forms";
 import { MentionInput } from "@/components/mention-input";
 import { Mute } from "@/components/mute";
@@ -76,8 +77,10 @@ export default async function ThreadPage({ params, searchParams }: Props) {
       </p>
       <header className="bar">
         <h1>{thread.subject}</h1>
+        {!canEdit && <Assist session={session} about={{ kind: "thread", id }} push />}
         {canEdit && (
           <div className="push inline">
+            <Assist session={session} about={{ kind: "thread", id }} />
             {canAct && (
               <>
                 <ActionButton action={setFlagged.bind(null, id, !thread.flagged)} hotkey="s">

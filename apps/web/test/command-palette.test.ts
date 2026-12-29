@@ -108,3 +108,18 @@ describe("command palette ranking and grouping", () => {
     );
   });
 });
+
+describe("saved prompts", () => {
+  const prompts = [{ id: "p 1", name: "Weekly summary", shared: true }, ...Array.from({ length: 8 }, (_, i) => ({ id: `q${i}`, name: `Other ${i}`, shared: false }))];
+  it("come last until something's typed, and only a few", () => {
+    const groups = buildPaletteGroups("", [], true, prompts);
+    expect(groups.at(-1)).toMatchObject({ label: "Prompts" });
+    expect(groups.at(-1)!.items).toHaveLength(5);
+    expect(groups.at(-1)!.items[0]).toMatchObject({ title: "Weekly summary", href: "/assistant?prompt=p%201", detail: "for everyone" });
+  });
+  it("come first when they match, and not at all otherwise", () => {
+    expect(buildPaletteGroups("week sum", [], true, prompts)[0]).toMatchObject({ label: "Prompts", items: [{ key: "prompt:p 1" }] });
+    expect(buildPaletteGroups("zebra", [], true, prompts).some((g) => g.label === "Prompts")).toBe(false);
+    expect(buildPaletteGroups("", []).some((g) => g.label === "Prompts")).toBe(false);
+  });
+});

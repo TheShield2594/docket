@@ -706,13 +706,29 @@ html[data-pane] .side > :not(dialog), html[data-pane] .skip { display: none; }
 .drafts, .sent ol, .approved { list-style: none; margin: 0; padding: 0; }
 .drafts { display: grid; gap: 16px; }
 .draft { padding: 16px; border: 1px solid var(--line); border-radius: 2px; }
-.draft h3 { margin: 0 0 12px; font-size: 15px; }
+.draft h4 { margin: 0 0 12px; font-size: 15px; }
 .draft__text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .draft del { color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
-.sent h3 { margin: 16px 0 4px; font-size: 13px; font-weight: 500; overflow-wrap: anywhere; }
+.sent h4 { margin: 16px 0 4px; font-size: 13px; font-weight: 500; overflow-wrap: anywhere; }
 .sent pre { max-height: 320px; overflow: auto; margin: 0; padding: 12px; border: 1px solid var(--hair); background: var(--surface); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .approved { margin: 0 0 12px; color: var(--muted); font-size: 13px; }
-.asked ~ section { margin-top: 32px; }
+.turn { margin-bottom: 32px; }
+.turn + .turn { padding-top: 24px; border-top: 1px solid var(--line); }
+.turn > section { margin-top: 24px; }
+.turn h3 { font-size: 15px; }
+.turn .sent { margin-top: 8px; }
+.turn .linked { margin: 8px 0; }
+.follow-up { margin-bottom: 16px; }
+.assist__menu { display: grid; gap: 8px; width: 280px; white-space: normal; }
+.assist__menu .note { margin: 0; overflow-wrap: anywhere; }
+.assist__menu textarea { width: 100%; }
+/* Wherever its button is, there's room for it at the bottom of a small screen. */
+@media (max-width: 700px) {
+  .assist__menu { position: fixed; inset: auto 16px 16px; width: auto; max-height: 75vh; }
+}
+.note + section[aria-labelledby="prompts-h"], section[aria-labelledby="prompts-h"] + section { margin-top: 32px; }
+.row--prompt { flex-wrap: wrap; }
+.row--prompt .edit[open] { flex-basis: 100%; }
 .connect + section { margin-top: 32px; }
 .check-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px 16px; }
 

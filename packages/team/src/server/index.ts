@@ -132,7 +132,7 @@ export type { GitHubSettings, TaskPull } from "./github";
 export type { HistoryItem } from "./comments";
 export type { DayView, PlanItem } from "./day";
 export { INBOX_SHOW, type InboxItem, type InboxQuery, type InboxShow, type InboxState } from "./inbox";
-export type { AssistantSettings, DraftView, OwnSettings, RunView } from "./assistant/index";
+export type { AskOptions, AssistantSettings, DraftField, DraftView, OwnSettings, PromptView, RunView } from "./assistant/index";
 export { CHATGPT_MINUTES } from "./assistant/chatgpt";
 export type { SeenBy } from "./shares";
 export type { TaskListItem, TaskQuery } from "./tasks";

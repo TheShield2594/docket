@@ -157,6 +157,19 @@ function createDocuments(core: Core, comments: Comments, kind: "note" | "canvas"
     return { doc, count: rows.length };
   }
 
+  /** Changes a note's text from here, keeping what it was as a version. */
+  async function rewrite(session: Session | null, id: string, run: (body: Y.Text) => void): Promise<void> {
+    const s = core.allow(session, "editor");
+    if (kind !== "note") throw new TeamError("invalid", "Only a note has text to change.");
+    await db.transaction(async (tx) => {
+      const note = await lock(tx, s, id);
+      const { doc, count } = await load(tx, id);
+      const before = Y.encodeStateVector(doc);
+      doc.transact(() => run(doc.getText(NOTE_FIELD)));
+      await append(tx, s, note, doc, count, Y.encodeStateAsUpdate(doc, before), { keep: true });
+    });
+  }
+
   /** Adds an update to a locked document, keeping an earlier version now and then. */
   async function append(tx: Tx, s: Session, note: NoteRow, doc: Y.Doc, count: number, update: Uint8Array, o: { /** Keeps what this replaces, however recent the last version is. */ keep?: boolean; /** Tells nobody they were mentioned. */ quiet?: boolean } = {}): Promise<number> {
     if (kind === "canvas" && (itemsOf(doc).size > CANVAS_LIMITS.items || Y.encodeStateAsUpdate(doc).byteLength > CANVAS_LIMITS.bytes)) throw new TeamError("invalid", "This canvas is full. Start another for the rest.");
@@ -565,6 +578,32 @@ function createDocuments(core: Core, comments: Comments, kind: "note" | "canvas"
           throw new TeamError("invalid", "That change couldn't be read.");
         }
         return { seq: await append(tx, s, note, doc, count, update) };
+      });
+    },
+
+    /** Adds to the end of a note, as a new edit. */
+    async addText(session: Session | null, id: string, text: string): Promise<void> {
+      await rewrite(session, id, (body) => {
+        const now = body.toString();
+        body.insert(body.length, `${!now.trim() ? "" : now.endsWith("\n\n") ? "" : now.endsWith("\n") ? "\n" : "\n\n"}${text.trim()}\n`);
+      });
+    },
+
+    /** Replaces one passage of a note. Only if it's still there, word for word, and just once. */
+    async replaceText(session: Session | null, id: string, was: string, text: string): Promise<void> {
+      await rewrite(session, id, (body) => {
+        const now = body.toString();
+        const at = was ? now.indexOf(was) : -1;
+        if (at < 0 || now.indexOf(was, at + 1) >= 0) throw new TeamError("conflict", "That part of the note has changed since this was drafted. Reject this and ask again.");
+        // Only what differs, so comments on the rest, and whoever's writing in it, stay where they are.
+        let i = at;
+        for (const p of diffText(was, text)) {
+          if (p.type === "removed") body.delete(i, p.text.length);
+          else {
+            if (p.type === "added") body.insert(i, p.text);
+            i += p.text.length;
+          }
+        }
       });
     },
 
