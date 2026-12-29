@@ -1,0 +1,11 @@
+/* Public privacy and terms pages, on the same graphite plate as the rest of the app. */
+main.legal { max-width: 720px; margin: 0 auto; padding: 48px 24px 80px; }
+main.legal h1 { margin-bottom: 8px; }
+main.legal h2 { font-size: 18px; font-weight: 500; margin: 32px 0 8px; }
+main.legal p { max-width: 68ch; margin: 0 0 14px; }
+main.legal .updated { color: var(--muted); font-size: 14px; margin-bottom: 28px; }
+main.legal a { text-underline-offset: 0.2em; text-decoration-color: var(--line); }
+main.legal a:hover { text-decoration-color: currentColor; }
+main.legal ul { max-width: 68ch; padding-left: 20px; margin: 0 0 14px; }
+main.legal li { margin-bottom: 6px; }
+main.legal code { font-family: var(--mono); font-size: 13px; color: var(--muted); }

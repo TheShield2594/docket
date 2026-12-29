@@ -66,6 +66,14 @@ async function enter(value: string): Promise<never> {
   redirect("/today");
 }
 
+function LegalLinks() {
+  return (
+    <p className="note">
+      <a href="/privacy">Privacy policy</a> · <a href="/terms">Terms of use</a>
+    </p>
+  );
+}
+
 export default async function SignIn() {
   const a = auth();
   if (!("hasPeople" in a))
@@ -91,6 +99,7 @@ export default async function SignIn() {
         <form action={signOut}>
           <button>Sign out</button>
         </form>
+        <LegalLinks />
       </>
     );
   const who = a.halfway(await readHalfway());
@@ -126,6 +135,7 @@ export default async function SignIn() {
         </label>
         <button className="button--primary">Sign in</button>
       </ActionForm>
+      <LegalLinks />
     </>
   );
 }
