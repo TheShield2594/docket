@@ -27,6 +27,7 @@
     "./call-talk": "./src/call-talk.ts",
     "./mail-rules": "./src/mail-rules.ts",
     "./canvas": "./src/canvas.ts",
+    "./canvas-templates": "./src/canvas-templates.ts",
     "./diff": "./src/diff.ts",
     "./pulls": "./src/pulls.ts",
     "./booking": "./src/booking.ts",

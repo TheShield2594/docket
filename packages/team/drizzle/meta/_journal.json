@@ -309,6 +309,13 @@
       "when": 1798515663328,
       "tag": "0043_contacts",
       "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1798516359708,
+      "tag": "0044_canvas_images",
+      "breakpoints": true
     }
   ]
 }

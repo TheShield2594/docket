@@ -963,3 +963,30 @@ button.talk__about:hover { color: var(--text); border-left-color: var(--text); }
 .compare tbody th { color: var(--muted); font-weight: 400; }
 .scroll-x { overflow-x: auto; }
 .facts__one { display: block; overflow-wrap: anywhere; }
+
+/* Canvas: how things look, templates, and what's said about files being added. */
+.board__area:is(.board__area--sticky, .board__area--frame) { cursor: crosshair; }
+.board__about { flex-wrap: wrap; width: max-content; max-width: 100%; cursor: default; }
+/* From its bottom edge, so that it never grows down over what it's about. */
+.board__about--over { transform: translateY(-100%); }
+@media (max-width: 700px) {
+  .board__about--over { top: auto !important; left: 0 !important; bottom: 48px; transform: none; }
+}
+.board__about [aria-expanded="true"], .board__zoom [aria-pressed="true"] { background: var(--text); color: var(--bg); }
+.board__words--dark { color: #1a1b1b; outline-color: #1a1b1b; }
+.board__templates { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.board__templates button { width: 100%; text-align: left; white-space: normal; }
+.board__said { position: absolute; z-index: 2; left: 8px; bottom: 8px; max-width: calc(100% - 16px); display: flex; align-items: center; gap: 8px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 2px; background: var(--surface); font-size: 14px; }
+.board__zoom { flex-wrap: wrap; }
+.looks { flex-basis: 100%; display: grid; gap: 8px; padding: 8px; font-size: 13px; }
+.looks fieldset { border: 0; margin: 0; padding: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }
+.looks legend { float: left; width: 52px; padding: 0; color: var(--muted); }
+.looks__plain { min-height: 28px; padding: 0 8px; font-size: 13px; border-color: transparent; background: none; }
+.looks__tint { min-height: 28px; width: 28px; padding: 0; display: grid; place-items: center; border-color: transparent; background: none; }
+.looks__tint span { width: 16px; height: 16px; border-radius: 50%; }
+.looks :is(.looks__plain, .looks__tint)[aria-pressed="true"] { border-color: var(--text); }
+.looks__row { display: flex; flex-wrap: wrap; gap: 8px 12px; }
+.looks__row label { display: grid; gap: 2px; color: var(--muted); }
+.looks__row select { min-height: 32px; padding: 2px 6px; font-size: 13px; }
+.looks__row input[type="range"] { width: 100px; min-height: 32px; padding: 0; }
+.board__looks { top: 56px; right: 8px; max-width: min(340px, calc(100% - 16px)); white-space: normal; }

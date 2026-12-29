@@ -16,7 +16,7 @@ import { readCover, readIcon } from "../note-look";
 import { excerptAroundMention, outsideText } from "../text/index";
 import type { CommentMore, Comments } from "./comments";
 import { like, required, TeamError, type Core, type Pointer, type Tx } from "./core";
-import { comments as commentsTable, companies, contacts, databases, events, files, links, mailThreads, messages, notes, noteUpdates, noteVersions, tableRows, tasks, type NoteRow } from "./db/schema";
+import { canvasImages, comments as commentsTable, companies, contacts, databases, events, fileLeftovers, files, links, mailThreads, messages, notes, noteUpdates, noteVersions, tableRows, tasks, type NoteRow } from "./db/schema";
 import type { Trashed } from "./trash";
 
 /** Another thing that mentions or links to a note, with a short quote when its text has the mention. */
@@ -31,6 +31,12 @@ const LISTED = 500;
 
 export const createNotes = (core: Core, comments: Comments) => createDocuments(core, comments, "note");
 export const createCanvases = (core: Core, comments: Comments) => createDocuments(core, comments, "canvas");
+
+/** Deletes pictures from canvases for good, leaving what's in storage on the list of what's still to be removed there. */
+export async function leaveImages(tx: Tx, which: SQL | undefined): Promise<void> {
+  const gone = await tx.delete(canvasImages).where(which).returning({ storageKey: canvasImages.storageKey, size: canvasImages.size, workspaceId: sql<string>`(SELECT ${notes.workspaceId} FROM ${notes} WHERE ${notes.id} = ${canvasImages.canvasId})` });
+  for (let i = 0; i < gone.length; i += 500) await tx.insert(fileLeftovers).values(gone.slice(i, i + 500));
+}
 
 /** A note as lists show it, without what it says. */
 export interface NoteLine {
@@ -131,6 +137,8 @@ function createDocuments(core: Core, comments: Comments, kind: "note" | "canvas"
     if (!ids.length) return;
     await comments.removeEvery(tx, kind, ids);
     await core.forget(tx, kind, ids);
+    // What's in storage is removed by the worker, along with that of deleted files.
+    if (kind === "canvas") await leaveImages(tx, inArray(canvasImages.canvasId, ids));
     await tx.delete(notes).where(inArray(notes.id, ids));
   }
   /** What's in the trash that this person may put back. */
@@ -168,6 +176,11 @@ function createDocuments(core: Core, comments: Comments, kind: "note" | "canvas"
     await tx.insert(noteUpdates).values({ noteId: note.id, seq, data: update });
     // A canvas changes when something on it moves, too. A note's text is all there is to it.
     await tx.update(notes).set({ seq, text, ...(kind === "canvas" || text !== note.text ? { updatedAt: now, updatedBy: s.user.id } : {}) }).where(eq(notes.id, note.id));
+    if (kind === "canvas") {
+      const shown = readItems(doc).flatMap((i) => (i.type === "image" ? [i.ref] : []));
+      const on = shown.length ? inArray(canvasImages.id, shown) : sql`false`;
+      await tx.update(canvasImages).set({ unusedSince: sql`CASE WHEN ${on} THEN NULL ELSE ${now.toISOString()}::timestamptz END` }).where(and(eq(canvasImages.canvasId, note.id), sql`(${on}) = (${canvasImages.unusedSince} IS NOT NULL)`));
+    }
     if (text !== note.text) await core.recordText(tx, s, { kind, id: note.id }, text, undefined, o.quiet);
     await core.emit(tx, s, topic, note.id, await audience(tx, note));
     return seq;

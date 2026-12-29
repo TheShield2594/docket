@@ -1,7 +1,10 @@
 import { AccessDenied } from "@platform/auth";
 import { afterAll, describe, expect, it } from "vitest";
+import { eq } from "drizzle-orm";
 import * as Y from "yjs";
-import { addItem, CANVAS_LIMITS, canvasText, changeItem, itemsOf, readItems, removeItems, setItemText, LOCAL } from "../src/canvas";
+import { addItem, addItems, CANVAS_LIMITS, canvasText, changeItem, hasLook, itemsOf, PLAIN, readItems, removeItems, setItemText, LOCAL } from "../src/canvas";
+import { CANVAS_TEMPLATES, templateItems, type TemplateName } from "../src/canvas-templates";
+import { canvasImages } from "../src/server/db/schema";
 import { setup, type Setup } from "./helpers";
 
 const copy = (doc: Y.Doc) => {
@@ -72,6 +75,64 @@ describe("what's on a canvas", () => {
   });
 });
 
+describe("how things on it look", () => {
+  it("reads a canvas from before there was a choice as it was", () => {
+    // Written by hand, as it was then: nothing about looks, groups or locks.
+    const d = new Y.Doc();
+    const old = { box: { x: 1, y: 2, w: 160, h: 80, z: 1 }, arrow: { x: 0, y: 0, w: -40, h: 5, z: 2, from: "box" }, card: { x: 0, y: 0, z: 3, kind: "task", ref: "tsk_1" } };
+    for (const [type, v] of Object.entries(old)) itemsOf(d).set(type, new Y.Map<unknown>(Object.entries({ type, ...v })));
+    const plain = { fill: null, stroke: null, ink: null, strokeWidth: null, dash: null, opacity: null, route: null, heads: null, group: null, locked: false, hidden: false };
+    expect(readItems(d)).toEqual([
+      { ...PLAIN, ...plain, id: "box", type: "box", ...old.box },
+      { ...PLAIN, ...plain, id: "arrow", type: "arrow", ...old.arrow },
+      { ...PLAIN, ...plain, id: "card", type: "card", ...old.card, w: 1, h: 1 },
+    ]);
+  });
+  it("takes only looks it knows", () => {
+    const d = new Y.Doc();
+    itemsOf(d).set("a", new Y.Map<unknown>(Object.entries({ type: "box", fill: "url(https://x.test)", stroke: "none", ink: "none", strokeWidth: 900, dash: "wavy", opacity: 0, locked: "yes", route: {}, group: 3 })));
+    for (const ref of ["fle_1", "img_1/../x", "img_"]) itemsOf(d).set(ref, new Y.Map<unknown>(Object.entries({ type: "image", ref })));
+    itemsOf(d).set("i", new Y.Map<unknown>(Object.entries({ type: "image", ref: "img_1" })));
+    expect(readItems(d).map((i) => i.id)).toEqual(["a", "i"]);
+    expect(readItems(d)[0]).toMatchObject({ fill: null, stroke: "none", ink: null, strokeWidth: 12, dash: null, opacity: 0.1, locked: false, route: null, group: null });
+  });
+  it("merges one person's colour with another's move, and can be taken back", () => {
+    const a = new Y.Doc();
+    addItem(a, "one", { type: "sticky", text: "Hi" });
+    const b = copy(a);
+    const undo = new Y.UndoManager(itemsOf(b), { trackedOrigins: new Set([LOCAL]) });
+    changeItem(a, "one", { x: 50, locked: true });
+    changeItem(b, "one", { fill: "blue", opacity: 0.5, group: "g" });
+    merge(a, b);
+    expect(readItems(a)).toEqual(readItems(b));
+    expect(readItems(a)[0]).toMatchObject({ x: 50, locked: true, fill: "blue", opacity: 0.5, group: "g" });
+    undo.undo();
+    expect(readItems(b)[0]).toMatchObject({ x: 50, fill: null, opacity: null });
+    changeItem(b, "one", { locked: false });
+    expect(itemsOf(b).get("one")!.has("locked")).toBe(false);
+  });
+  it("keeps frames behind what's in them", () => {
+    const d = new Y.Doc();
+    addItem(d, "a", { type: "box" });
+    addItem(d, "f", { type: "frame", text: "Ideas" });
+    expect(readItems(d).map((i) => i.id)).toEqual(["f", "a"]);
+    expect(canvasText(readItems(d))).toBe("Ideas");
+    expect([hasLook("frame", "fill"), hasLook("text", "fill"), hasLook("box", "heads"), hasLook("image", "opacity")]).toEqual([true, false, false, true]);
+  });
+  it("starts from templates made of ordinary things", () => {
+    for (const name of Object.keys(CANVAS_TEMPLATES) as TemplateName[]) {
+      const d = new Y.Doc();
+      let n = 0;
+      const items = templateItems(name, () => `t${++n}`);
+      addItems(d, items);
+      const read = readItems(d);
+      expect(read).toHaveLength(items.length);
+      const ids = new Set(read.map((i) => i.id));
+      for (const i of read) if (i.type === "arrow") expect([i.from, i.to].every((x) => ids.has(x!))).toBe(true);
+    }
+  });
+});
+
 const h = (await setup()) as Setup;
 
 describe.skipIf(!h)("canvases", () => {
@@ -126,6 +187,59 @@ describe.skipIf(!h)("canvases", () => {
     await team.shares.share(maria, { kind: "canvas", id: c.id }, dm.id);
     expect(await team.canvases.get(james, c.id)).toMatchObject({ canChange: false });
     await expect(team.canvases.push(james, c.id, new Uint8Array([0, 0]))).rejects.toMatchObject({ code: "invalid" });
+  });
+
+  it("has images only for whoever can see it now", async () => {
+    const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+    const c = await team.canvases.create(maria, { title: "Pictures", isPrivate: true });
+    const open = await team.canvases.create(maria, { title: "Other pictures" });
+    const { id } = await team.files.addCanvasImage(maria, c.id, png);
+    await draw(maria, c.id, (d) => addItem(d, "p", { type: "image", ref: id, w: 10, h: 10 }));
+    expect(await team.files.canvasImage(maria, c.id, id)).toMatchObject({ mimeType: "image/png", size: png.length });
+    // Knowing its ID, or being able to see another canvas, gets nobody in. Nor does putting it on theirs.
+    for (const s of [james, lena, other, null]) await expect(team.files.canvasImage(s, c.id, id)).rejects.toThrow();
+    await draw(james, open.id, (d) => addItem(d, "p", { type: "image", ref: id, w: 10, h: 10 }));
+    for (const s of [james, maria]) await expect(team.files.canvasImage(s, open.id, id)).rejects.toMatchObject(missing);
+    await expect(team.files.content(maria, id)).rejects.toMatchObject(missing);
+    // Shared, it can be seen but not added to. Not shared any more, neither.
+    const dm = await team.chat.openDm(maria, [james.user.id]);
+    await team.shares.share(maria, { kind: "canvas", id: c.id }, dm.id);
+    expect((await team.files.canvasImage(james, c.id, id)).mimeType).toBe("image/png");
+    await expect(team.files.addCanvasImage(james, c.id, png)).rejects.toMatchObject({ code: "invalid" });
+    await team.shares.unshare(maria, { kind: "canvas", id: c.id }, dm.id);
+    await expect(team.files.canvasImage(james, c.id, id)).rejects.toMatchObject(missing);
+    await team.canvases.setPrivate(maria, c.id, false);
+    await team.files.canvasImage(lena, c.id, id);
+    await expect(team.files.addCanvasImage(lena, c.id, png)).rejects.toThrow(AccessDenied);
+    await team.canvases.setPrivate(maria, c.id, true);
+    await expect(team.files.canvasImage(lena, c.id, id)).rejects.toMatchObject(missing);
+    for (const bad of ["<svg xmlns='http://www.w3.org/2000/svg'/>", "%PDF-1.4", ""]) await expect(team.files.addCanvasImage(maria, c.id, Buffer.from(bad))).rejects.toMatchObject({ code: "invalid" });
+  });
+
+  it("keeps an image that's taken off for a while, and removes it from storage after that", async () => {
+    const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+    const c = await team.canvases.create(maria, { title: "Tidy" });
+    const [on, off] = [await team.files.addCanvasImage(maria, c.id, png), await team.files.addCanvasImage(maria, c.id, png)];
+    const key = (await team.files.canvasImage(maria, c.id, off.id)).storageKey;
+    await draw(maria, c.id, (d) => [on, off].forEach((i, n) => addItem(d, `p${n}`, { type: "image", ref: i.id })));
+    const since = async () => new Map((await h.db.select().from(canvasImages).where(eq(canvasImages.canvasId, c.id))).map((i) => [i.id, i.unusedSince]));
+    expect([...(await since()).values()]).toEqual([null, null]);
+    await draw(maria, c.id, (d) => removeItems(d, ["p1"]));
+    expect((await since()).get(on.id)).toBeNull();
+    expect((await since()).get(off.id)).toBeInstanceOf(Date);
+    await team.files.tidy();
+    expect((await since()).size).toBe(2);
+    await h.db.update(canvasImages).set({ unusedSince: new Date(Date.now() - 31 * 86_400_000) }).where(eq(canvasImages.id, off.id));
+    await team.files.tidy();
+    expect([...(await since()).keys()]).toEqual([on.id]);
+    expect(await h.storage.getObject(key)).toBeNull();
+    // Deleted for good with its canvas.
+    const kept = (await team.files.canvasImage(maria, c.id, on.id)).storageKey;
+    await team.canvases.remove(maria, c.id);
+    await expect(team.files.canvasImage(maria, c.id, on.id)).rejects.toMatchObject(missing);
+    await team.canvases.sweep(new Date(Date.now() + 1000));
+    await team.files.tidy();
+    expect(await h.storage.getObject(kept)).toBeNull();
   });
 
   it("has room for only so much", async () => {

@@ -285,6 +285,23 @@ export const notes = pgTable(
   (t) => [index("team_notes_workspace_idx").on(t.workspaceId, t.updatedAt), index("team_notes_parent_idx").on(t.parentId), index("team_notes_deleted_idx").on(t.deletedAt).where(sql`${t.deletedAt} IS NOT NULL`), searchable("team_notes_title_search", t.title), searchable("team_notes_text_search", t.text)],
 );
 
+/** Pictures put on a canvas. Whoever can see the canvas can see them, so there's nothing here about who that is. */
+export const canvasImages = pgTable(
+  "team_canvas_images",
+  {
+    id: text("id").primaryKey(),
+    canvasId: text("canvas_id").notNull().references(() => notes.id, { onDelete: "cascade" }),
+    storageKey: text("storage_key").notNull(),
+    mimeType: text("mime_type").notNull(),
+    size: integer("size").notNull(),
+    /** Since when it hasn't been on the canvas. It's kept a while, as taking it off can be undone. */
+    unusedSince: at("unused_since").defaultNow(),
+    createdBy: text("created_by").notNull(),
+    createdAt: created(),
+  },
+  (t) => [index("team_canvas_images_canvas_idx").on(t.canvasId), index("team_canvas_images_unused_idx").on(t.unusedSince).where(sql`${t.unusedSince} IS NOT NULL`)],
+);
+
 /** Yjs updates. Merging them in any order gives the same document, so people can edit at once or offline. */
 export const noteUpdates = pgTable(
   "team_note_updates",

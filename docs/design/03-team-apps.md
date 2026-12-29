@@ -31,6 +31,7 @@ optional assistant, in one package
 | Files and folders in Shared | Everyone in the workspace |
 | Files and folders in Only me | Only the person who put them there |
 | Files attached to something private | Whoever can see that thing |
+| Images on a canvas | Whoever can see the canvas |
 | Private notes and canvases | The person who made them, and whoever they share them with |
 | Something in the trash | Whoever could delete it: the person who made it and, unless it was private, admins |
 | Favourites | Only the person whose they are |
@@ -317,7 +318,7 @@ This was tested against stand-ins for both services, not yet against real accoun
 
 ## Canvas
 
-A canvas holds boxes, text, arrows, drawings and cards for things from the other apps,
+A canvas holds boxes, text, sticky notes, arrows, drawings, frames, images and cards for things from the other apps,
 and several people can work on it at once. A card is looked up for whoever is looking, so it never shows
 anyone something they couldn't open. A list beside the board has everything on it in
 reading order, so it can be used without a mouse or without seeing it.
@@ -330,7 +331,21 @@ The drawing is our own, in SVG. What was compared:
 | Excalidraw 0.18 | MIT | About 47 MB installed, with its own data format and its own menus. Keeping that in step with Yjs, with our cards and with who may see them would be most of the work |
 | y-excalidraw 2 | MIT | Joins Excalidraw to Yjs, but leaves the rest of the above |
 
-It can do less than those: no freeform styling, images or export yet.
+- **How something looks is optional.** Fill, line and text colours, thickness, dashes, strength, and how an arrow runs are each
+  left out until someone chooses. An item that doesn't say looks as it did before there was a choice, so older canvases haven't
+  changed. Colours are kept by name, and anything else in their place is ignored.
+- **A frame holds whatever has its middle in it**, and moves it along. That's worked out from where things are, so nothing has
+  to be kept in step. With frames inside each other, the smallest counts.
+- **Grouped** things are chosen and moved together. **Locked** ones can't be moved, changed or deleted until they're unlocked.
+  **Hidden** ones aren't drawn, but are in the list and can be shown again by anyone who can edit: it's not a way to keep a secret.
+- **Lining up.** Things snap to the edges and middles of others, and to a grid if that's on. Each person sets that for themselves,
+  and holding Alt while dragging stops it. The arithmetic is in `canvas-geometry.ts`.
+- **Images belong to the canvas**, not to Files. Each request for one checks that the person can see that canvas now, so sharing it, making it
+  private or deleting it goes for its images too. They can be PNG, JPEG, GIF or WebP. One taken off the board is kept for 30 days, as that can be
+  undone, and then removed by the worker. Any other file dropped on the board goes to Files, with a card.
+- **Templates** are lists of ordinary items, in `canvas-templates.ts`.
+
+It can do less than those: no export to PDF, voting, or comments on a spot.
 
 ## Chat
 
@@ -614,7 +629,7 @@ those in its description and comments, and ones added by hand.
 - Guests in more than one channel at once with one link, files from guests, and mail to invite them
 - Pull requests on GitHub Enterprise servers, or on other sites
 - Guests from outside, recording or transcripts in calls
-- Images and exports in canvases
+- Copying things from one canvas to another
 - Follow-up questions to the assistant, and changing a draft before approving it
 - Changing how an event repeats, or which day it's on every time, in a connected calendar
 - Notifications on iPhones and iPads, which need an app on the home screen

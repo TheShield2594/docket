@@ -13,10 +13,12 @@ import { cleanFileName, sniffType, type Storage } from "@platform/storage";
 import { parseCsv } from "@platform/core";
 import { and, asc, count as countOf, desc, eq, exists, ilike, inArray, isNotNull, isNull, lt, or, sql, type SQL } from "drizzle-orm";
 import { around, freeName, previewKind, readText, type FileSort, type PreviewKind } from "../file-kind";
-import { LIMITS, type EntityRef } from "../model";
+import { CANVAS_LIMITS } from "../canvas";
+import { isImage, LIMITS, TRASH_DAYS, type EntityRef } from "../model";
 import { like, required, TeamError, type Core, type Tx } from "./core";
-import { channelMembers, channels, favourites, fileLeftovers, fileOpens, files, fileTexts, fileVersions, folders, notes, type FileRow, type FileVersionRow, type FolderRow } from "./db/schema";
+import { canvasImages, channelMembers, channels, favourites, fileLeftovers, fileOpens, files, fileTexts, fileVersions, folders, notes, type FileRow, type FileVersionRow, type FolderRow } from "./db/schema";
 import type { createMail } from "./mail/index";
+import { leaveImages } from "./notes";
 import { officeText, readOffice, type OfficePart } from "./office";
 import { closedOnes, openTo, peopleIn } from "./team-calendars";
 import type { Trashed } from "./trash";
@@ -202,6 +204,8 @@ export function createFiles(core: Core, { storage, billing, mail }: FilesDeps) {
   }
   /** Removes what deleted files left in storage. What can't be removed now stays on the list for the worker. */
   async function tidy(keys?: string[]): Promise<void> {
+    // Pictures taken off a canvas are kept for as long as anything in the trash.
+    if (!keys) await db.transaction((tx) => leaveImages(tx, lt(canvasImages.unusedSince, new Date(Date.now() - TRASH_DAYS * 86_400_000))));
     const left = await db.select().from(fileLeftovers).where(keys ? inArray(fileLeftovers.storageKey, keys.slice(0, 1000)) : undefined).orderBy(asc(fileLeftovers.createdAt)).limit(1000);
     for (const l of left)
       try {
@@ -530,6 +534,40 @@ export function createFiles(core: Core, { storage, billing, mail }: FilesDeps) {
 
     async upload(session: Session | null, input: Upload): Promise<{ file: FileRow; overLimit: boolean }> {
       return add(core.allow(session, "editor"), input);
+    },
+
+    /** Keeps a picture for a canvas this person may change. It's on it once the canvas says so. */
+    async addCanvasImage(session: Session | null, canvasId: string, bytes: Uint8Array): Promise<{ id: string; overLimit: boolean }> {
+      const s = core.allow(session, "editor");
+      const canvas = { kind: "canvas", id: canvasId };
+      const mayChange = async (tx: Tx) => {
+        await core.mustSee(s, canvas, tx);
+        const ownerId = await core.ownerOf(tx, s, canvas);
+        if (ownerId && ownerId !== s.user.id) throw new TeamError("invalid", `This canvas was shared with you to read. Only ${core.nameOf(s, ownerId)} can change it.`);
+        const [n] = await tx.select({ n: countOf() }).from(canvasImages).where(eq(canvasImages.canvasId, canvasId));
+        if (n!.n >= CANVAS_LIMITS.images) throw new TeamError("invalid", `A canvas can have ${CANVAS_LIMITS.images} images at most.`);
+      };
+      await mayChange(db);
+      if (bytes.byteLength > CANVAS_LIMITS.image) throw new TeamError("invalid", `That image is too big. It can be up to ${CANVAS_LIMITS.image / 1_000_000} MB.`);
+      if (!isImage(sniffType(bytes) ?? "")) throw new TeamError("invalid", "Images can be PNG, JPEG, GIF or WebP.");
+      const { saved, overLimit } = await store(s, bytes, "That image", (v) =>
+        db.transaction(async (tx) => {
+          await mayChange(tx);
+          const id = newId("img");
+          await tx.insert(canvasImages).values({ id, canvasId, ...v, createdBy: s.user.id, createdAt: new Date() });
+          return id;
+        }),
+      );
+      return { id: saved, overLimit };
+    },
+
+    /** Where a canvas's picture is, for whoever can see that canvas now. */
+    async canvasImage(session: Session | null, canvasId: string, id: string): Promise<{ storageKey: string; mimeType: string; size: number }> {
+      const s = core.allow(session, "viewer");
+      await core.mustSee(s, { kind: "canvas", id: canvasId });
+      const [i] = await db.select({ storageKey: canvasImages.storageKey, mimeType: canvasImages.mimeType, size: canvasImages.size }).from(canvasImages).where(and(eq(canvasImages.id, id), eq(canvasImages.canvasId, canvasId)));
+      if (!i) throw new TeamError("not_found", "That image isn't on this canvas.");
+      return i;
     },
 
     /** Replaces a file's content. What it replaces stays as an earlier version. */

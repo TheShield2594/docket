@@ -72,12 +72,14 @@ export function Canvas({ id, title, start, user, canEdit }: { id: string; title:
 
   async function save(as: "png" | "svg") {
     const find = new Map(items.map((i) => [i.id, i]));
-    const area = around(items.map((i) => boundsOf(i.type === "arrow" ? attach(i, (x) => find.get(x), measure) : i, measure)), 24);
+    const drawn = items.filter((i) => !i.hidden);
+    // With room for the names above frames.
+    const area = around(drawn.map((i) => boundsOf(i.type === "arrow" ? attach(i, (x) => find.get(x), measure) : i, measure)), 32);
     if (!area || !layer.current) return setError("There's nothing on it to export yet.");
     setError(undefined);
     const name = title.replace(/[^\p{L}\p{N} _-]+/gu, " ").trim() || "canvas";
     try {
-      const svg = toSvg(layer.current, area, title);
+      const svg = await toSvg(layer.current, area, title);
       download(as === "svg" ? svg : await toPng(svg, area), `${name}.${as}`);
     } catch {
       setError("Couldn't make the picture. Try SVG instead.");
@@ -132,8 +134,8 @@ export function Canvas({ id, title, start, user, canEdit }: { id: string; title:
       )}
       {sync && undo && (
         <>
-          <Board sync={sync} undo={undo} items={items} refs={refs} peers={peers} canEdit={canEdit} layer={layer} hidden={asList} title={title} />
-          {asList && <ItemList doc={sync.doc} items={items} refs={refs} canEdit={canEdit} />}
+          <Board canvasId={id} sync={sync} undo={undo} items={items} refs={refs} peers={peers} canEdit={canEdit} layer={layer} hidden={asList} title={title} />
+          {asList && <ItemList canvasId={id} doc={sync.doc} items={items} refs={refs} canEdit={canEdit} />}
         </>
       )}
     </div>
