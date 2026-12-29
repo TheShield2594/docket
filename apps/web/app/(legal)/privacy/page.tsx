@@ -18,7 +18,7 @@ export default function PrivacyPage() {
         <code>https://www.googleapis.com/auth/calendar.calendarlist.readonly</code>) only to show, sync, and send that person&apos;s own mail and
         events inside Docket.
       </p>
-      <p>OAuth tokens and synced data are stored only on this server, encrypted with the server&apos;s MAIL_SECRET.</p>
+      <p>OAuth tokens are encrypted with the server&apos;s MAIL_SECRET; synced mail and events are stored only in this server&apos;s database.</p>
       <p>Nothing is sold, shared with third parties, or used for ads or AI training.</p>
 
       <h2>Disconnecting and revoking access</h2>
