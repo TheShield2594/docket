@@ -127,7 +127,7 @@ describe("the team's list of answers", () => {
     const { prepared } = show([{ id: "src", type: "hidden", label: "Campaign" }, { id: "s", type: "signature", label: "Sign" }]);
     cleanup();
     const state = evaluateForm(prepared, { src: "ad", s: { name: "Ada", drawing: "M1 1L2 2" } }, { today: "2026-12-12" });
-    render(<AnswerList prepared={prepared} state={state} team />);
+    render(<AnswerList prepared={prepared} state={state} team={{ prefilled: [] }} />);
     expect(screen.getByRole("heading", { name: "Not shown to the respondent" })).toBeTruthy();
     expect(screen.getByRole("img", { name: "Drawn signature" }).querySelector("path")!.getAttribute("d")).toBe("M1 1L2 2");
     cleanup();

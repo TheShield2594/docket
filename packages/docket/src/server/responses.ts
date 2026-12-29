@@ -15,13 +15,15 @@ import type { Database } from "@platform/db";
 import { and, eq, gt, inArray, isNull, lte, notExists, notInArray, or, sql } from "drizzle-orm";
 import type { AnswerError } from "../engine/check";
 import type { FormState, PreparedForm } from "../engine/evaluate";
-import { prefilledFields } from "../engine/prefill";
+import { lockedAnswers, prefilledFields, withLocked } from "../engine/prefill";
 import { processSubmission } from "../engine/submit";
 import { evaluateForm } from "../engine/evaluate";
+import { isLocked } from "../schema/fields";
 import type { FileRef, Participant, ResponseData, Row } from "../schema/response";
 import { files, responseActivity, responses, resumeTokens } from "./db/schema";
 import { findPublishedForm, preparePublished } from "./forms";
 import type { Outbox } from "./outbox";
+import { signedAnswers } from "./prefill";
 
 export type PublishedForm = NonNullable<Awaited<ReturnType<typeof findPublishedForm>>>;
 
@@ -42,7 +44,15 @@ export function responseReference(id: string): string {
   return `${tail.slice(0, 4)}-${tail.slice(4)}`;
 }
 
-export interface SubmitInput {
+/** What the browser says about where answers came from. */
+interface Origins {
+  /** The link's `p` parameter. Its signature is checked again here. */
+  signed?: string | null | undefined;
+  /** Prefilled questions the respondent left as they were. */
+  prefilled?: unknown;
+}
+
+export interface SubmitInput extends Origins {
   answers: unknown;
   /** The save-and-resume token, when the response was started earlier and saved. */
   resumeToken?: string | null | undefined;
@@ -55,7 +65,7 @@ export type SubmitOutcome =
   | { ok: false; reason: "invalid"; errors: AnswerError[] }
   | { ok: false; reason: "too_large" };
 
-export interface SaveInput {
+export interface SaveInput extends Origins {
   answers: unknown;
   lastPageId?: string | null | undefined;
   /** The token from an earlier save of this attempt, so it updates instead of starting again. */
@@ -68,6 +78,8 @@ export type SaveOutcome = { ok: true; token: string; expiresAt: Date } | { ok: f
 export interface Resumed {
   responseId: string;
   answers: ResponseData;
+  /** Which of them were prefilled. */
+  prefilled: string[];
   lastPageId: string | null;
   expiresAt: Date;
 }
@@ -89,12 +101,19 @@ export function createResponseService({ db, billing, outbox, now = () => new Dat
   async function partialFor(tx: Tx, formId: string, token: string | null | undefined, at: Date) {
     if (!token || !TOKEN_PATTERN.test(token)) return null;
     const [row] = await tx
-      .select({ id: responses.id, startedAt: responses.startedAt })
+      .select({ id: responses.id, startedAt: responses.startedAt, locked: resumeTokens.locked })
       .from(resumeTokens)
       .innerJoin(responses, eq(responses.id, resumeTokens.responseId))
       .where(and(eq(resumeTokens.tokenHash, hashToken(token)), gt(resumeTokens.expiresAt, at), eq(responses.formId, formId), eq(responses.state, "partial")))
       .for("update", { of: responses });
     return row ?? null;
+  }
+
+  /** What locked questions say: from the link's signature, or from when these answers were saved. */
+  async function lockedFor(form: PublishedForm, prepared: PreparedForm, signed: unknown, token: string | null | undefined, today: string, at: Date): Promise<Record<string, unknown>> {
+    if (![...prepared.index.fields.values()].some(({ field }) => isLocked(field))) return {};
+    const saved = (await db.transaction((tx) => partialFor(tx, form.id, token, at)))?.locked ?? {};
+    return { ...saved, ...lockedAnswers(prepared, await signedAnswers(db, form.id, signed), { today }) };
   }
 
   return {
@@ -106,10 +125,11 @@ export function createResponseService({ db, billing, outbox, now = () => new Dat
     async submit(form: PublishedForm, input: SubmitInput): Promise<SubmitOutcome> {
       if (tooLarge(input.answers)) return { ok: false, reason: "too_large" };
       const prepared = preparePublished(form.id, form.version, form.definition);
-      const result = processSubmission(prepared, input.answers, { today: input.today });
+      const at = now();
+      const locked = await lockedFor(form, prepared, input.signed, input.resumeToken, input.today, at);
+      const result = processSubmission(prepared, withLocked(prepared, input.answers, locked), { today: input.today });
       if (!result.ok) return { ok: false, reason: "invalid", errors: result.errors };
 
-      const at = now();
       const status = form.definition.settings.docket.statuses[0]!;
       const saved = await db.transaction(async (tx) => {
         const partial = await partialFor(tx, form.id, input.resumeToken, at);
@@ -123,7 +143,7 @@ export function createResponseService({ db, billing, outbox, now = () => new Dat
           state: "submitted" as const,
           status,
           data: settled.data,
-          prefilledFields: prefilledFields(prepared.definition, settled.data),
+          prefilledFields: prefilledFields(prepared.definition, settled.data, input.prefilled),
           submittedAt: at,
           lastSavedAt: at,
           updatedAt: at,
@@ -171,10 +191,11 @@ export function createResponseService({ db, billing, outbox, now = () => new Dat
       if (!settings.enabled) return { ok: false, reason: "disabled" };
       if (tooLarge(input.answers)) return { ok: false, reason: "too_large" };
       const prepared = preparePublished(form.id, form.version, form.definition);
-      const data = evaluateForm(prepared, input.answers, { today: input.today }).data;
+      const at = now();
+      const locked = await lockedFor(form, prepared, input.signed, input.token, input.today, at);
+      const data = evaluateForm(prepared, withLocked(prepared, input.answers, locked), { today: input.today }).data;
       const lastPageId = form.definition.pages.some((p) => p.id === input.lastPageId) ? input.lastPageId! : null;
 
-      const at = now();
       const expiresAt = new Date(at.getTime() + settings.expiresDays * DAY_MS);
       return db.transaction(async (tx) => {
         const partial = await partialFor(tx, form.id, input.token, at);
@@ -184,13 +205,13 @@ export function createResponseService({ db, billing, outbox, now = () => new Dat
           await tx.insert(responses).values({ id, workspaceId: form.workspaceId, formId: form.id, formVersion: form.version, state: "partial", participants: [participant], data: {}, startedAt: at });
         }
         const settled = await settleFiles(tx, form, prepared, data, id, false);
-        await tx.update(responses).set({ formVersion: form.version, data: settled.data, prefilledFields: prefilledFields(prepared.definition, settled.data), lastPageId, lastSavedAt: at, updatedAt: at }).where(eq(responses.id, id));
+        await tx.update(responses).set({ formVersion: form.version, data: settled.data, prefilledFields: prefilledFields(prepared.definition, settled.data, input.prefilled), lastPageId, lastSavedAt: at, updatedAt: at }).where(eq(responses.id, id));
         await attachFiles(tx, id, settled.fileIds);
 
         // One live link per attempt: saving again replaces it, so an old copy of the link stops working.
         const token = partial && input.token ? input.token : randomBytes(32).toString("base64url");
         await tx.delete(resumeTokens).where(eq(resumeTokens.responseId, id));
-        await tx.insert(resumeTokens).values({ tokenHash: hashToken(token), responseId: id, expiresAt, createdAt: at });
+        await tx.insert(resumeTokens).values({ tokenHash: hashToken(token), responseId: id, expiresAt, locked, createdAt: at });
         return { ok: true as const, token, expiresAt };
       });
     },
@@ -199,13 +220,14 @@ export function createResponseService({ db, billing, outbox, now = () => new Dat
     async resume(form: PublishedForm, token: string): Promise<Resumed | null> {
       if (!TOKEN_PATTERN.test(token)) return null;
       const [row] = await db
-        .select({ id: responses.id, data: responses.data, lastPageId: responses.lastPageId, expiresAt: resumeTokens.expiresAt })
+        .select({ id: responses.id, data: responses.data, prefilled: responses.prefilledFields, lastPageId: responses.lastPageId, expiresAt: resumeTokens.expiresAt, locked: resumeTokens.locked })
         .from(resumeTokens)
         .innerJoin(responses, eq(responses.id, resumeTokens.responseId))
         .where(and(eq(resumeTokens.tokenHash, hashToken(token)), gt(resumeTokens.expiresAt, now()), eq(responses.formId, form.id), eq(responses.state, "partial")));
       if (!row) return null;
       const lastPageId = form.definition.pages.some((p) => p.id === row.lastPageId) ? row.lastPageId : null;
-      return { responseId: row.id, answers: row.data, lastPageId, expiresAt: row.expiresAt };
+      const answers = withLocked(preparePublished(form.id, form.version, form.definition), row.data, row.locked) as ResponseData;
+      return { responseId: row.id, answers, prefilled: row.prefilled, lastPageId, expiresAt: row.expiresAt };
     },
 
     /**

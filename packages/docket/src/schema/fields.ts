@@ -25,7 +25,11 @@ export const prefillSchema = z.strictObject({
   param: z.string().regex(/^[A-Za-z0-9_.-]{1,64}$/).optional(),
   /** Signed-in user attribute. */
   user: z.enum(["email", "name"]).optional(),
+  /** Only a signed link fills it in, and the respondent can't change it. The other two are then ignored. */
+  locked: z.boolean().optional(),
 });
+
+export type Prefill = z.infer<typeof prefillSchema>;
 
 /**
  * What the answer is, for browsers and assistive tech (HTML `autocomplete`, WCAG 1.3.5).
@@ -249,7 +253,7 @@ export const hiddenFieldSchema = z.strictObject({
   /** What the team sees it called. */
   label: z.string().min(1).max(1000),
   /** The query parameter to read. Defaults to the field's ID. */
-  prefill: prefillSchema.pick({ param: true }).optional(),
+  prefill: prefillSchema.pick({ param: true, locked: true }).optional(),
 });
 
 /** Every field type that can appear inside a repeating group (all but `group` and `hidden`). */
@@ -372,6 +376,21 @@ export function isChoiceField(field: Field): field is ChoiceField {
 export function hasOptions(field: Field): field is ChoiceField | RankingField {
   return isChoiceField(field) || field.type === "ranking";
 }
+
+type AnyField = z.infer<typeof fieldSchema>;
+export type PrefillableField = Extract<AnyField, { type: "text" | "long_text" | "number" | "email" | "phone" | "date" | "time" | "single_choice" | "multi_choice" | "dropdown" | "checkbox" | "rating" | "hidden" }>;
+const PREFILLABLE: readonly string[] = ["text", "long_text", "number", "email", "phone", "date", "time", "single_choice", "multi_choice", "dropdown", "checkbox", "rating", "hidden"];
+
+/**
+ * Whether a link can fill in this question. Not a box that has to be ticked, which is
+ * how people agree to things: they do that themselves, as they do signing.
+ */
+export function canPrefill(field: Field): field is PrefillableField {
+  return PREFILLABLE.includes(field.type) && !(field.type === "checkbox" && (field.required || field.requiredIf));
+}
+
+/** Filled in by a signed link and by nothing else. */
+export const isLocked = (field: Field): boolean => "prefill" in field && field.prefill?.locked === true;
 
 /** The lowest and highest score someone can give. */
 export function ratingScale(field: RatingField): { min: number; max: number } {

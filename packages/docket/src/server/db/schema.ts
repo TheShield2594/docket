@@ -72,6 +72,15 @@ export const formVersions = pgTable(
   (t) => [primaryKey({ columns: [t.formId, t.version] }), check("docket_form_versions_version_positive", sql`${t.version} >= 1`)],
 );
 
+/** What signs a form's prefilled links. Kept apart from the form, so that nothing reading a form comes across it. */
+export const prefillKeys = pgTable("docket_prefill_keys", {
+  formId: text("form_id")
+    .primaryKey()
+    .references(() => forms.id, { onDelete: "cascade" }),
+  key: text("key").notNull(),
+  createdAt: created(),
+});
+
 /** One submission or in-progress attempt. See ResponseRecord. */
 export const responses = pgTable(
   "docket_responses",
@@ -189,6 +198,8 @@ export const resumeTokens = pgTable(
       .notNull()
       .references(() => responses.id, { onDelete: "cascade" }),
     expiresAt: at("expires_at").notNull(),
+    /** Answers a signed link fixed, checked when they were saved. The resume link doesn't carry them. */
+    locked: jsonb("locked").$type<Record<string, unknown>>().notNull().default({}),
     createdAt: created(),
   },
   (t) => [index("docket_resume_tokens_response_idx").on(t.responseId), index("docket_resume_tokens_expiry_idx").on(t.expiresAt)],

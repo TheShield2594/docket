@@ -7,8 +7,7 @@ import type { FormDefinition, Page, Section } from "../schema/form";
 import { OTHER_OPTION_VALUE, ROW_ID_KEY, otherTextKey } from "../schema/ids";
 import { readAddress, readRanking, readSignature, type ResponseData, type Row } from "../schema/response";
 import type { FormIndex } from "../schema/structure";
-import { hiddenValue } from "./prefill";
-import { addressText, pipedText } from "./text";
+import { addressText, pipedText, hiddenValue } from "./text";
 
 /** A form that passed `validateFormDefinition`, with its index and evaluation order. */
 export interface PreparedForm {

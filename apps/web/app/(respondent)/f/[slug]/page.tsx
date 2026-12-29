@@ -1,9 +1,9 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { answersFromLink } from "@platform/docket/engine";
 import { findPublishedForm } from "@platform/docket/server";
 import { db } from "@/lib/platform";
 import { RespondentPage } from "./respondent-page";
+import { startFrom } from "./start";
 
 export const dynamic = "force-dynamic";
 
@@ -20,5 +20,5 @@ export default async function RespondentForm({ params, searchParams }: Props) {
   const { slug } = await params;
   const form = await load(slug);
   if (!form) notFound();
-  return <RespondentPage slug={slug} form={form} start={{ initialAnswers: answersFromLink(form.definition, await searchParams) }} />;
+  return <RespondentPage slug={slug} form={form} start={await startFrom(form, await searchParams, { account: true })} />;
 }

@@ -1,7 +1,7 @@
 import { evaluateSource, type Environment } from "../logic/evaluator";
 import { checkPattern } from "../schema/safe-pattern";
 import type { Field, FileField } from "../schema/fields";
-import { isChoiceField, ratingScale } from "../schema/fields";
+import { isChoiceField, isLocked, ratingScale } from "../schema/fields";
 import { OTHER_OPTION_VALUE, ROW_ID_KEY, TIME_PATTERN, isIsoDate, otherTextKey } from "../schema/ids";
 import { ADDRESS_PARTS, MAX_ADDRESS_PART, fileRefSchema, readAddress, readRanking, readSignature } from "../schema/response";
 import { looksLikeDate } from "../schema/structure";
@@ -123,6 +123,13 @@ export function checkAnswers(form: PreparedForm, state: FormState, answers: unkn
     checkField(entry.field, s, raw, env, (code, message) => errors.push({ fieldId: id, pageId, key: id, code, message }));
   }
   return errors;
+}
+
+/** Whether a field would take this answer, whatever its rules about other answers say. */
+export function accepted(field: Field, value: unknown, env: Environment): boolean {
+  let ok = true;
+  checkField({ ...field, validations: undefined } as Field, { visible: true, required: false, value: null }, { [field.id]: value }, env, () => (ok = false));
+  return ok;
 }
 
 type Report = (code: AnswerErrorCode, message: string) => void;
@@ -325,6 +332,7 @@ function dateBound(bound: string | undefined, env: Environment): string | null {
 }
 
 function requiredMessage(field: Field): string {
+  if (isLocked(field)) return "Open the form from the link you were sent. That's what fills this in.";
   switch (field.type) {
     case "single_choice":
     case "dropdown":

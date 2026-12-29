@@ -1,11 +1,13 @@
 import { useId, useRef, useState, type ReactNode } from "react";
 import type { RowRef } from "../../engine/evaluate";
 import type { CalculatedField, ContentField, Field, FileField, GroupField } from "../../schema/fields";
+import { isLocked } from "../../schema/fields";
 import { OTHER_OPTION_VALUE, otherTextKey } from "../../schema/ids";
 import type { FileRef } from "../../schema/response";
 import { getAnswer, rowsOf, type Answers, type Slot } from "./answers";
 import { domId, errorKey } from "./dom";
 import { formatCalculated, parseNumberInput } from "./format";
+import { answerText } from "./receipt-text";
 import { AddressInput, RankingInput, RatingInput, SignatureInput } from "./special";
 
 /** What every control needs from the form. */
@@ -15,6 +17,8 @@ export interface FieldContext {
   /** Visible / required state for a field, in a row if `at` is given. */
   stateOf(fieldId: string, at?: RowRef): { visible: boolean; required: boolean; value: unknown };
   render(text: string, at?: RowRef): string;
+  /** In the builder, where a locked question can be answered so that logic can be tried out. */
+  preview: boolean;
   errorFor(key: string): string | undefined;
   addRow(group: GroupField): void;
   removeRow(group: GroupField, rowIndex: number): void;
@@ -77,6 +81,7 @@ export function FieldView({ field, ctx, at }: ControlProps) {
   if (field.type === "content") return <ContentView field={field} ctx={ctx} at={at} width={width} />;
   if (field.type === "calculated") return <CalculatedView field={field} ctx={ctx} at={at} value={s.value} width={width} />;
   if (field.type === "group") return <GroupView field={field} ctx={ctx} required={s.required} />;
+  if (isLocked(field) && !ctx.preview) return <LockedView field={field} ctx={ctx} required={s.required} width={width} />;
 
   const key = errorKey(field.id, at?.group, at?.rowIndex);
   const id = domId(key);
@@ -336,6 +341,26 @@ function CalculatedView({ field, ctx, at, value, width }: { field: CalculatedFie
       <output className="dk-calculated__value" aria-labelledby={`${id}-label`}>
         {text || <span className="dk-hint">Worked out from your answers</span>}
       </output>
+    </div>
+  );
+}
+
+/** An answer that came with the link. It isn't a control: the server takes nothing else for it anyway. */
+function LockedView({ field, ctx, required, width }: { field: Field; ctx: FieldContext; required: boolean; width: string }) {
+  const id = domId(field.id);
+  const error = ctx.errorFor(field.id);
+  const known = ctx.answers[field.id] !== undefined;
+  if (!known && !required) return null;
+  return (
+    <div className={`dk-field dk-locked${error ? " dk-field--error" : ""}${width}`}>
+      <span className="dk-label" id={`${id}-label`}>
+        {ctx.render(field.label ?? field.id)}
+      </span>
+      {"description" in field && field.description && <p className="dk-hint">{ctx.render(field.description)}</p>}
+      {error && <ErrorText id={`${id}-error`} text={error} />}
+      <div id={id} role="group" tabIndex={-1} aria-labelledby={`${id}-label`} aria-describedby={error ? `${id}-error` : undefined} className="dk-locked__value">
+        {known ? answerText(field, ctx.answers) : !error && "This is filled in by the link you were sent. Open the form from that link."}
+      </div>
     </div>
   );
 }

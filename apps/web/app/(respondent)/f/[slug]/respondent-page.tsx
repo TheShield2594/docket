@@ -18,7 +18,7 @@ export function RespondentPage({
   /** Shown above the form, e.g. "Welcome back". */
   notice?: ReactNode;
   /** Answers to begin with: from the link, or with their page and token, a resumed attempt's. */
-  start?: Pick<FormRendererProps, "initialAnswers" | "initialPageId" | "resumeToken">;
+  start?: Pick<FormRendererProps, "initialAnswers" | "prefill" | "initialPageId" | "resumeToken">;
   /** Inside another site's page, which has a header of its own. */
   embedded?: boolean;
   /** Shown instead of the form. */

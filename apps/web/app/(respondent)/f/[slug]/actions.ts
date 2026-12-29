@@ -39,7 +39,7 @@ export async function submitResponse(slug: string, submission: RendererSubmissio
     return { ok: true, title, message, reference: responseReference(newId("rsp")) };
   }
 
-  const out = await responses().submit(form, { answers: submission?.answers ?? {}, resumeToken: submission?.resumeToken, today });
+  const out = await responses().submit(form, { answers: submission?.answers ?? {}, resumeToken: submission?.resumeToken, signed: submission?.signed, prefilled: submission?.prefilled, today });
   if (!out.ok) {
     if (out.reason === "too_large") return { ok: false, message: TOO_LARGE };
     return { ok: false, message: "Some answers need another look.", errors: out.errors };
@@ -77,6 +77,8 @@ export async function saveProgress(slug: string, request: SaveRequest): Promise<
     answers: request?.answers ?? {},
     lastPageId: request?.lastPageId,
     token: request?.token,
+    signed: request?.signed,
+    prefilled: request?.prefilled,
     today: todayIn(form.definition.settings.timezone),
   });
   if (!out.ok) return { ok: false, message: out.reason === "too_large" ? TOO_LARGE : "This form doesn't offer saving and finishing later." };

@@ -14,8 +14,11 @@ import { diffForPublish, type PublishDiff } from "../schema/diff";
 import { CURRENT_SCHEMA_VERSION, formDefinitionSchema, type FormDefinition } from "../schema/form";
 import { indexForm, type Issue } from "../schema/structure";
 import type { PreparedForm } from "../engine/evaluate";
+import { linkable, paramOf, prefillAnswers, SIGNED_PARAM } from "../engine/prefill";
+import { isLocked } from "../schema/fields";
 import { validateFormDefinition } from "../validate";
-import { forms, formVersions, responses, type FormRow } from "./db/schema";
+import { forms, formVersions, prefillKeys, responses, type FormRow } from "./db/schema";
+import { newKey, signAnswers } from "./prefill";
 
 export type FormErrorCode =
   | "not_found"
@@ -289,6 +292,52 @@ export function createFormService({ db, auth }: FormServiceDeps) {
         await tx.update(forms).set({ publishedVersion: version, updatedAt: new Date() }).where(eq(forms.id, formId));
         return { version };
       });
+    },
+
+    /** The key that signs this form's prefilled links, made the first time it's asked for. */
+    async prefillKey(session: Session | null, formId: string): Promise<string> {
+      const s = allow(session, "editor");
+      await load(s, formId);
+      await db.insert(prefillKeys).values({ formId, key: newKey() }).onConflictDoNothing();
+      const [row] = await db.select({ key: prefillKeys.key }).from(prefillKeys).where(eq(prefillKeys.formId, formId));
+      return row!.key;
+    },
+
+    /** Replaces the key. Links signed with the old one no longer fill anything in. */
+    async replacePrefillKey(session: Session | null, formId: string): Promise<void> {
+      const s = allow(session, "editor");
+      await load(s, formId);
+      const fresh = { key: newKey(), createdAt: new Date() };
+      await db.insert(prefillKeys).values({ formId, ...fresh }).onConflictDoUpdate({ target: prefillKeys.formId, set: fresh });
+    },
+
+    /**
+     * A link to the published form with these answers filled in, by field ID and as
+     * they'd be typed in a link. Locked questions' answers are signed. If the form
+     * wouldn't accept some, it says which instead.
+     */
+    async prefillLink(session: Session | null, formId: string, answers: Readonly<Record<string, string>>, today: string): Promise<{ ok: true; path: string } | { ok: false; refused: string[] }> {
+      const s = allow(session, "editor");
+      const { slug } = await load(s, formId);
+      const form = await findPublishedForm(db, slug);
+      if (!form) throw new FormError("not_found", "Publish the form first. Links open the published version.");
+      const prepared = preparePublished(form.id, form.version, form.definition);
+      const params: Record<string, string> = {};
+      const signed: Record<string, string> = {};
+      const asked: string[] = [];
+      for (const field of linkable(form.definition)) {
+        const value = Object.hasOwn(answers, field.id) ? String(answers[field.id]).trim() : "";
+        if (!value) continue;
+        asked.push(field.id);
+        if (isLocked(field)) signed[field.id] = value;
+        else params[paramOf(field)!] = value;
+      }
+      const taken = prefillAnswers(prepared, { params, signed }, { today });
+      const refused = asked.filter((id) => taken[id] === undefined);
+      if (refused.length) return { ok: false, refused };
+      const query = new URLSearchParams(params);
+      if (Object.keys(signed).length) query.set(SIGNED_PARAM, signAnswers(await this.prefillKey(session, formId), signed));
+      return { ok: true, path: `/f/${slug}${query.size ? `?${query}` : ""}` };
     },
 
     async setClosed(session: Session | null, formId: string, closed: boolean): Promise<FormRow> {

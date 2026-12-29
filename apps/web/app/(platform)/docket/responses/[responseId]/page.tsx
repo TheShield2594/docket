@@ -98,7 +98,7 @@ export default async function ResponsePage({ params, searchParams }: Props) {
         <div className="rd-main">
           <section className="panel rd-answers" aria-labelledby="answers-h">
             <h2 id="answers-h">Answers</h2>
-            <AnswerList prepared={prepared} state={state} team />
+            <AnswerList prepared={prepared} state={state} team={{ prefilled: r.prefilledFields }} />
           </section>
 
           {d.files.length > 0 && (

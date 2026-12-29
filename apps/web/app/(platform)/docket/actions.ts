@@ -63,6 +63,34 @@ export async function publishForm(formId: string, data: FormData) {
   redirect(back(formId, "notice", `Version ${version} is live.`));
 }
 
+export type LinkResult = { ok: true; path: string } | { ok: false; message: string; refused?: string[] };
+
+/** Makes a link with these answers filled in. Errors come back rather than thrown, so what was typed stays. */
+export async function makePrefilledLink(formId: string, answers: Record<string, string>, today: string): Promise<LinkResult> {
+  const session = await requireSession();
+  try {
+    const made = await formsService().prefillLink(session, formId, answers, today);
+    return made.ok ? made : { ok: false, message: "The form doesn't accept some of these answers.", refused: made.refused };
+  } catch (e) {
+    return { ok: false, message: messageOf(e) };
+  }
+}
+
+/** The signing key, only when someone asks to see it. */
+export async function showPrefillKey(formId: string): Promise<string> {
+  return formsService().prefillKey(await requireSession(), formId);
+}
+
+export async function replacePrefillKey(formId: string) {
+  const session = await requireSession();
+  try {
+    await formsService().replacePrefillKey(session, formId);
+  } catch (e) {
+    redirect(back(formId, "error", messageOf(e)));
+  }
+  redirect(back(formId, "notice", "The form has a new key. Links signed with the old one no longer fill anything in."));
+}
+
 export async function setClosed(formId: string, closed: boolean) {
   const session = await requireSession();
   try {

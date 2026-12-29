@@ -22,6 +22,10 @@ export interface RendererSubmission {
   honeypot: string;
   /** Proof-of-work solution when the form uses one, else null. */
   proof: { challenge: string; salt: string; signature: string; number: number } | null;
+  /** The link's signed answers, as they came. The server checks them again. */
+  signed: string | null;
+  /** Prefilled questions still answered as they were. */
+  prefilled: string[];
   /** Set when this attempt was saved earlier, so the saved response is the one submitted. */
   resumeToken: string | null;
 }
@@ -37,6 +41,8 @@ export interface SaveRequest {
   lastPageId: string | null;
   /** From an earlier save of this attempt; null the first time. */
   token: string | null;
+  signed: string | null;
+  prefilled: string[];
   stamp: string;
   honeypot: string;
 }
@@ -63,6 +69,8 @@ export interface FormRendererProps {
   /** Today in the form's time zone, `YYYY-MM-DD`, worked out on the server. */
   today: string;
   initialAnswers?: Answers;
+  /** Which of the initial answers the respondent didn't give, and the signed part of their link if it had one. */
+  prefill?: { fields: string[]; signed?: string | null | undefined; /** Query parameters to take out of the address bar. */ params?: string[] | undefined } | undefined;
   /** Reopen on this page (a resumed attempt). */
   initialPageId?: string | null | undefined;
   /** The token of a resumed attempt. */
@@ -94,6 +102,26 @@ export function FormRenderer(props: FormRendererProps) {
   const prepared: PreparedForm = useMemo(() => ({ definition, index: indexForm(definition), order }), [definition, order]);
   const [answers, setAnswers] = useState<Answers>(props.initialAnswers ?? {});
   const state = useMemo(() => evaluateForm(prepared, answers, { today }), [prepared, answers, today]);
+  /** As they were when the form opened, to tell which are still as they were filled in. */
+  const [initial] = useState<Answers>(props.initialAnswers ?? {});
+  const origins = () => ({
+    signed: props.prefill?.signed ?? null,
+    prefilled: (props.prefill?.fields ?? []).filter((id) => JSON.stringify(answers[id]) === JSON.stringify(initial[id])),
+  });
+  // Off the address bar, so they aren't in the history, a bookmark or a screenshot. A moment later, as
+  // a router that keeps the address only starts watching for changes once the page is up.
+  const drop = props.prefill?.params?.join("&");
+  useEffect(() => {
+    if (!drop) return;
+    const timer = setTimeout(() => {
+      const url = new URL(window.location.href);
+      const names = drop.split("&").filter((name) => url.searchParams.has(name));
+      if (!names.length) return;
+      for (const name of names) url.searchParams.delete(name);
+      window.history.replaceState(null, "", url);
+    });
+    return () => clearTimeout(timer);
+  }, [drop]);
   const { onAnswersChange } = props;
   useEffect(() => onAnswersChange?.(answers), [answers, onAnswersChange]);
 
@@ -182,6 +210,7 @@ export function FormRenderer(props: FormRendererProps) {
       return state.fields[fieldId] ?? { visible: false, required: false, value: null };
     },
     render: state.render,
+    preview: !props.uploadUrl,
     errorFor: (key) => errorMap.get(key),
     addRow(group: GroupField) {
       const before = rowsOf(answers, group.id).length;
@@ -272,7 +301,7 @@ export function FormRenderer(props: FormRendererProps) {
     }
     setSubmitting(true);
     try {
-      const result = await props.onSubmit({ answers, stamp: props.stamp, honeypot, proof, resumeToken: token });
+      const result = await props.onSubmit({ answers, stamp: props.stamp, honeypot, proof, resumeToken: token, ...origins() });
       if (result.ok) {
         setDone({ title: result.title, message: result.message, reference: result.reference, emailed: result.emailed });
         window.scrollTo?.(0, 0);
@@ -298,7 +327,7 @@ export function FormRenderer(props: FormRendererProps) {
     setSaving(true);
     setSaveProblem(null);
     try {
-      const result = await props.onSave({ answers, lastPageId: page.id, token, stamp: props.stamp, honeypot });
+      const result = await props.onSave({ answers, lastPageId: page.id, token, stamp: props.stamp, honeypot, ...origins() });
       if (result.ok) {
         setToken(result.token);
         setSaved({ url: new URL(result.path, window.location.href).toString(), expiresAt: result.expiresAt });

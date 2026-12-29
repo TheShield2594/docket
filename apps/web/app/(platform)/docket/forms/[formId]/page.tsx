@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
 import Link from "next/link";
-import type { Change } from "@platform/docket/schema";
+import { linkable } from "@platform/docket/engine";
+import { isLocked, type Change, type PrefillableField } from "@platform/docket/schema";
 import { Flash } from "@/app/(platform)/flash";
 import { orNotFound, requireSession } from "@/lib/guard";
 import { findPublishedForm } from "@platform/docket/server";
@@ -9,7 +10,8 @@ import { embedCode } from "@/lib/embed-code";
 import { auth, db, docketMail, formsService } from "@/lib/platform";
 import { changeSlug, deleteForm, publishForm, setClosed, setWatchers } from "../../actions";
 import { BuilderHost } from "./builder-host";
-import { EmbedCode } from "./embed-code";
+import { CopyText } from "./copy-text";
+import { PrefilledLink, type LinkQuestion } from "./prefilled-link";
 import "@platform/docket/ui/renderer.css";
 import "@platform/docket/ui/builder.css";
 
@@ -29,6 +31,13 @@ const GROUPS: { severity: Change["severity"]; title: string }[] = [
   { severity: "info", title: "Also changing" },
 ];
 
+/** A question as the link maker asks it. */
+function linkQuestion(f: PrefillableField): LinkQuestion {
+  const hint = { date: "As 2026-12-31", time: "As 14:30, on a 24-hour clock", multi_choice: "options" in f ? `Any of ${f.options.map((o) => o.value).join(", ")}, with commas between` : undefined }[f.type as string];
+  const options = f.type === "checkbox" ? [{ value: "true", label: "Ticked" }, { value: "false", label: "Not ticked" }] : f.type === "single_choice" || f.type === "dropdown" ? f.options : undefined;
+  return { id: f.id, label: f.label, hint, locked: isLocked(f), options };
+}
+
 export default async function FormPage({ params, searchParams }: Props) {
   const session = await requireSession();
   const { formId } = await params;
@@ -40,7 +49,9 @@ export default async function FormPage({ params, searchParams }: Props) {
   const preview = canEdit ? await svc.previewPublish(session, formId) : null;
   const publishedIds = canEdit ? await svc.publishedFieldIds(session, formId) : [];
   const watchers = canEdit ? await docketMail()?.watchers(session, formId) : undefined;
-  const embeddable = canEdit && form.publishedVersion ? !!(await findPublishedForm(db(), form.slug))?.definition.settings.embed?.enabled : false;
+  const live = canEdit && form.publishedVersion ? (await findPublishedForm(db(), form.slug))?.definition : undefined;
+  const embeddable = !!live?.settings.embed?.enabled;
+  const questions = live ? linkable(live).map(linkQuestion) : [];
   const asked = await headers();
   // As people type it, if whoever runs the server said. Only ever shown to the person asking.
   const base = process.env.APP_URL ?? `${asked.get("x-forwarded-proto") ?? "http"}://${asked.get("host")}`;
@@ -135,7 +146,7 @@ export default async function FormPage({ params, searchParams }: Props) {
               {embeddable ? (
                 <>
                   <p className="note">Paste this into a page on another site to show the form there. Change the height to suit.</p>
-                  <EmbedCode code={embedCode(base, form.slug, form.draft.title)} />
+                  <CopyText label="Code to paste" text={embedCode(base, form.slug, form.draft.title)} button="Copy the code" rows={8} />
                   <p className="note">
                     Hidden fields read the frame&apos;s address, not the page&apos;s. Add what they need to it, such as <code>?utm_source=website</code>.
                   </p>
@@ -144,6 +155,20 @@ export default async function FormPage({ params, searchParams }: Props) {
                 <p className="note">
                   {form.draft.settings.embed.enabled ? "Publish the form to let other sites show it." : "Other sites can't show this form. To let them, turn it on under Settings in the draft below, then publish."}
                 </p>
+              )}
+            </section>
+          )}
+
+          {canEdit && (
+            <section className="panel" aria-labelledby="prefill-h">
+              <h2 id="prefill-h">Prefilled link</h2>
+              {questions.length ? (
+                <>
+                  <p className="note">Fill in what you already know, and send the link. Locked questions can&apos;t be changed by whoever opens it.</p>
+                  <PrefilledLink formId={formId} base={base} questions={questions} />
+                </>
+              ) : (
+                <p className="note">No question in the published form can be filled in by its link. To let one, set it up under Prefill in the draft below, then publish.</p>
               )}
             </section>
           )}
