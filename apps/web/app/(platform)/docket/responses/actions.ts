@@ -79,6 +79,14 @@ export async function removeResponse(id: string, data: FormData) {
   redirect(`/docket/responses?notice=${encodeURIComponent("The response was deleted.")}`);
 }
 
+/** The second step of redacting: the choice has been checked, and the box ticked. */
+export async function redact(id: string, data: FormData) {
+  const session = await requireSession();
+  if (text(data, "confirm") !== "yes") redirect(`${page(id)}?error=${encodeURIComponent("Nothing was redacted. Tick the box to confirm it.")}`);
+  const fields = data.get("all") === "1" ? ("all" as const) : data.getAll("field").map(String);
+  await act(id, () => inbox().redact(session, id, { fields, notes: data.get("notes") === "1" }), "Redacted. What was there is gone for good.");
+}
+
 export interface BulkResult {
   notice?: string;
   error?: string;

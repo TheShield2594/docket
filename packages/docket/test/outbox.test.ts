@@ -167,6 +167,15 @@ describe.skipIf(!h)("outbox", () => {
     expect(sent[0]!.text).not.toContain("Red");
   });
 
+  it("drops a receipt still waiting when some of the answers have been redacted", async () => {
+    const form = await publish();
+    const out = await service().submit(form, { answers, today });
+    await h.db.update(tables.responses).set({ redactedFields: ["name"] }).where(eq(tables.responses.id, (out as { id: string }).id));
+    await outbox.deliver();
+    expect(sent).toHaveLength(0);
+    expect((await rows()).map((r) => r.state)).toEqual(["dropped"]);
+  });
+
   it("puts answers in the receipt's own words, as people read them", async () => {
     const intro = "You chose {{ colour }}, from {{ web }}.";
     const form = await publish({ settings: { receipt: { includeAnswers: false, email: { fieldId: "mail", intro } } } });

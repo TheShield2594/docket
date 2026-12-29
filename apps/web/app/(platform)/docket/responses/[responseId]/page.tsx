@@ -26,7 +26,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 const bytes = (n: number) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${Math.round(n / 1024)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
 
 /** One line of the activity log, in words. */
-function describe(a: ResponseDetail["activity"][number], names: (id: string | null) => string): string {
+function describe(a: ResponseDetail["activity"][number], names: (id: string | null) => string, question: (id: string) => string): string {
   const d = a.detail as Record<string, string | null | undefined>;
   switch (a.type) {
     case "submitted":
@@ -47,6 +47,10 @@ function describe(a: ResponseDetail["activity"][number], names: (id: string | nu
       return "Added a note";
     case "exported":
       return `Downloaded it in an export (${String(d.format ?? "").toUpperCase()})`;
+    case "redacted": {
+      const { fieldIds, notes } = a.detail as { fieldIds: string[]; notes?: boolean };
+      return `Redacted ${[...fieldIds.map(question), ...(notes ? ["the notes"] : [])].join(", ")}`;
+    }
     case "over_limit":
       return "Arrived after the plan's limit was reached. It was saved and shown as normal.";
     default:
@@ -68,7 +72,11 @@ export default async function ResponsePage({ params, searchParams }: Props) {
   const wf = d.form.workflow;
 
   const prepared = preparePublished(d.form.id, r.formVersion, d.form.definition);
-  const state = evaluateForm(prepared, r.data, { today: todayIn(tz, r.submittedAt!) });
+  const state = evaluateForm(prepared, r.data, { today: todayIn(tz, r.submittedAt!), redacted: r.redactedFields });
+  const question = (fid: string) => {
+    const field = prepared.index.fields.get(fid)?.field;
+    return (field && "label" in field && field.label && state.render(field.label).trim()) || fid;
+  };
   const names = (uid: string | null) => d.members.find((m) => m.user.id === uid)?.user.name ?? "a former member";
   const s = standing({ status: r.status!, firstStage: wf.statuses[0] ?? null, outcome: r.outcome, closed: r.closedAt !== null });
   const closed = r.closedAt !== null;
@@ -98,7 +106,7 @@ export default async function ResponsePage({ params, searchParams }: Props) {
         <div className="rd-main">
           <section className="panel rd-answers" aria-labelledby="answers-h">
             <h2 id="answers-h">Answers</h2>
-            <AnswerList prepared={prepared} state={state} team={{ prefilled: r.prefilledFields }} />
+            <AnswerList prepared={prepared} state={state} team={{ prefilled: r.prefilledFields, redacted: r.redactedFields }} />
           </section>
 
           {d.files.length > 0 && (
@@ -168,7 +176,7 @@ export default async function ResponsePage({ params, searchParams }: Props) {
                   <time dateTime={a.at.toISOString()}>{dateTime(a.at, tz, clock)}</time>
                   <span>
                     {a.actorType === "user" ? <strong>{a.actorName}</strong> : a.actorType === "respondent" ? <strong>Respondent</strong> : <strong>System</strong>}{" "}
-                    {describe(a, names)}
+                    {describe(a, names, question)}
                   </span>
                 </li>
               ))}
@@ -303,6 +311,11 @@ export default async function ResponsePage({ params, searchParams }: Props) {
                 ? `This form deletes responses ${keepDays} days after they're submitted. This one goes on ${dateTime(new Date(r.submittedAt!.getTime() + keepDays * 86_400_000), tz, clock).replace(/,.*$/, "")}.`
                 : "This form keeps responses until someone deletes them."}
             </p>
+            {role === "admin" && (
+              <p>
+                <Link href={`/docket/responses/${id}/redact`}>Redact answers…</Link>
+              </p>
+            )}
             {role === "admin" && (
               <form action={removeResponse.bind(null, id)}>
                 <p className="note">Deleting removes the answers, files, notes and activity for good.</p>

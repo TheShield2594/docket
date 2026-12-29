@@ -29,6 +29,13 @@
       "when": 1798573962189,
       "tag": "0003_prefill",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1798577689856,
+      "tag": "0004_redaction",
+      "breakpoints": true
     }
   ]
 }

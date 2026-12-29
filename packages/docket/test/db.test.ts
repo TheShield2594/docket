@@ -37,7 +37,7 @@ function record(over: Partial<ResponseRecord> = {}): ResponseRecord {
       submittedAt: "2026-12-11T15:09:40.000Z",
       lastSavedAt: "2026-12-11T15:09:40.000Z",
       lastPageId: "p1",
-      prefilledFields: [],
+      prefilledFields: [], redactedFields: ["age"],
       overLimit: false,
     },
     ...over,
@@ -68,7 +68,7 @@ describe.skipIf(!h)("database", () => {
   it("applies migrations once and is safe to run again", async () => {
     await runMigrations(h.db, [docketMigrations]);
     const { rows } = await h.pool.query("select count(*)::int as n from docket_migrations");
-    expect(rows[0].n).toBe(4);
+    expect(rows[0].n).toBe(5);
     const { rows: names } = await h.pool.query("select table_name from information_schema.tables where table_schema = 'public' order by 1");
     expect(names.map((r) => r.table_name)).toEqual([
       "docket_files",

@@ -374,6 +374,7 @@ portable part is `data`, and everything else is docket metadata.
     "lastSavedAt": "2026-12-11T15:09:40Z",
     "lastPageId": "review",          // used for drop-off analytics
     "prefilledFields": ["email"],
+    "redactedFields": [],            // answers an admin took out for good
     "overLimit": false               // true if saved after the workspace passed a plan limit
   }
 }

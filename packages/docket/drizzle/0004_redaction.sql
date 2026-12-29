@@ -1,0 +1,1 @@
+ALTER TABLE "docket_responses" ADD COLUMN "redacted_fields" jsonb DEFAULT '[]'::jsonb NOT NULL;

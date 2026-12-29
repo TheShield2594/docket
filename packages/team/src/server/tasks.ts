@@ -9,7 +9,7 @@ import { isTime, REMIND_MOST, reminderAt, REMINDERS_MOST } from "../task-remind"
 import { cleanTaskView, nextDueOn, normalizeRepeatRule, TASK_DEPTH, type TaskView } from "../tasks";
 import { sayTime, validZone } from "../time";
 import { outsideText } from "../text/index";
-import { like, optional, required, TeamError, type Core, type Pointer, type Tx } from "./core";
+import { like, optional, required, says, TeamError, type Core, type Pointer, type Tx } from "./core";
 import type { Comments } from "./comments";
 import { files, labelledTasks, notifications, projects, taskFocus, taskLabels, taskReminders, tasks, taskSections, taskViews, type ProjectRow, type TaskFocusRow, type TaskLabelRow, type TaskReminderRow, type TaskRow, type TaskSectionRow, type TaskViewRow } from "./db/schema";
 
@@ -183,7 +183,7 @@ export function createTasks(core: Core, comments: Comments) {
     resolve: async (tx, s, ids) => (await tx.select().from(tasks).where(and(visibleTasks(s), inArray(tasks.id, ids)))).map(ref),
     async search(s, q, limit) {
       const number = /^(?:t-?)?(\d{1,9})$/i.exec(q)?.[1];
-      const match = or(ilike(tasks.title, like(q)), ilike(tasks.body, like(q)), number ? eq(tasks.number, Number(number)) : undefined);
+      const match = or(ilike(tasks.title, like(q)), says(tasks.body, q), number ? eq(tasks.number, Number(number)) : undefined);
       const rows = await db.select().from(tasks).where(and(visibleTasks(s), match)).orderBy(sql`${tasks.finishedAt} IS NOT NULL`, desc(tasks.updatedAt)).limit(limit);
       return rows.map(ref);
     },
@@ -466,7 +466,7 @@ export function createTasks(core: Core, comments: Comments) {
             query.priority ? gte(tasks.priority, query.priority) : undefined,
             dueFilter(query),
             query.label ? exists(db.select({ x: sql`1` }).from(labelledTasks).where(and(eq(labelledTasks.taskId, tasks.id), eq(labelledTasks.labelId, query.label)))) : undefined,
-            query.q?.trim() ? or(ilike(tasks.title, like(query.q)), ilike(tasks.body, like(query.q))) : undefined,
+            query.q?.trim() ? or(ilike(tasks.title, like(query.q)), says(tasks.body, query.q)) : undefined,
           ),
         )
         .orderBy(...order(query.sort))

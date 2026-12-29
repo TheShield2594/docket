@@ -7,6 +7,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { Database } from "@platform/db";
 import { eq } from "drizzle-orm";
+import { SIGNED_SHAPE } from "../engine/prefill";
 import { prefillKeys } from "./db/schema";
 
 /** Longer than this, and it isn't read. Browsers and servers give up on links not much longer. */
@@ -25,7 +26,7 @@ export function signAnswers(key: string, answers: Record<string, unknown>): stri
 /** The answers in a `p` parameter, or null if this key didn't sign them. */
 export function readSigned(key: string, token: unknown): Record<string, unknown> | null {
   if (typeof token !== "string" || token.length > MAX_SIGNED) return null;
-  const parts = /^([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]{43})$/.exec(token);
+  const parts = SIGNED_SHAPE.exec(token);
   if (!parts) return null;
   const given = Buffer.from(parts[2]!, "base64url");
   const right = signature(key, parts[1]!);
