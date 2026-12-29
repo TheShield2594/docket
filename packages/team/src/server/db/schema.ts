@@ -9,6 +9,7 @@ import { PROVIDERS, type Provider } from "@platform/llm/model";
 import { sql, type SQL } from "drizzle-orm";
 import { bigint, bigserial, boolean, check, customType, date, foreignKey, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, type AnyPgColumn } from "drizzle-orm/pg-core";
 import type { PullChecks, PullState } from "../../model";
+import type { CallState } from "../../call-rules";
 import type { BookingMode, BookingQuestion, SpecialHours, WeekHours } from "../../booking";
 import { DEFAULT_REMINDER, type CalendarColour, type EventTemplate } from "../../calendar";
 import { CONTACT_STAGES, TASK_STATUSES } from "../../model";
@@ -109,8 +110,21 @@ export const calls = pgTable("team_calls", {
   createdAt: created(),
   /** When someone was last known to be in it. */
   seenAt: at("seen_at").notNull().defaultNow(),
+  /** Runs the call beside whoever started it: someone they chose, or who took over when neither was there. */
+  hostId: text("host_id"),
+  /** People wait until a host lets them in. */
+  lobby: boolean("lobby").notNull().default(false),
+  /** Nobody new gets in. */
+  locked: boolean("locked").notNull().default(false),
 });
 export type CallRow = typeof calls.$inferSelect;
+
+/** Who has come to a call, for as long as it lasts, and whether they may be in it. */
+export const callPeople = pgTable(
+  "team_call_people",
+  { callId: text("call_id").notNull().references(() => calls.id, { onDelete: "cascade" }), userId: text("user_id").notNull(), state: text("state").$type<CallState>().notNull(), updatedAt: at("updated_at").notNull().defaultNow() },
+  (t) => [primaryKey({ columns: [t.callId, t.userId] })],
+);
 
 /** A saved way of looking at tasks, shared with everyone. "Mine" in one means whoever is looking. */
 export const taskViews = pgTable(
@@ -1064,6 +1078,8 @@ export const calendarPrefs = pgTable(
     remindSynced: boolean("remind_synced").notNull().default(true),
     /** Whether colleagues can see when events only they can see take their time. Never what they are. */
     shareBusy: boolean("share_busy").notNull().default(false),
+    /** Whether events they make start out with a link to a call. */
+    callLinks: boolean("call_links").notNull().default(false),
     tz: text("tz").notNull().default("UTC"),
   },
   (t) => [primaryKey({ columns: [t.workspaceId, t.userId] })],

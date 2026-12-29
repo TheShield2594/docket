@@ -15,6 +15,8 @@
     "./snooze": "./src/snooze.ts",
     "./mail-search": "./src/mail-search.ts",
     "./chat-search": "./src/chat-search.ts",
+    "./call-rules": "./src/call-rules.ts",
+    "./call-talk": "./src/call-talk.ts",
     "./mail-rules": "./src/mail-rules.ts",
     "./canvas": "./src/canvas.ts",
     "./diff": "./src/diff.ts",

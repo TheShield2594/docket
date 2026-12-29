@@ -9,7 +9,7 @@ import { and, asc, count, desc, eq, exists, gt, ilike, inArray, isNull, lt, ne, 
 import { LIMITS, REACTIONS, type EntityRef } from "../model";
 import { outsideText, plainText } from "../text/index";
 import { like, optional, required, TeamError, type Core, type Tx } from "./core";
-import { channelMembers, channels, links, messagePins, messageReminders, messages, reactions, savedMessages, threadFollows, type ChannelRow, type MessageRow } from "./db/schema";
+import { calls, channelMembers, channels, links, messagePins, messageReminders, messages, reactions, savedMessages, threadFollows, type ChannelRow, type MessageRow } from "./db/schema";
 
 export const MESSAGE_PAGE = 50;
 /** Replies shown under a message before the rest fold into the thread. */
@@ -21,6 +21,8 @@ export interface ChannelView extends ChannelRow {
   memberIds: string[];
   joined: boolean;
   unread: number;
+  /** Whether a call is under way there. */
+  calling: boolean;
 }
 export interface MessageView extends MessageRow {
   authorName: string;
@@ -158,7 +160,7 @@ export function createChat(core: Core) {
   }
 
   /** Posts a message as part of a larger change. */
-  async function postIn(tx: Tx, s: Session, channelId: string, body: string, parentId?: string): Promise<MessageRow> {
+  async function postIn(tx: Tx, s: Session, channelId: string, body: string, parentId?: string, /** Tells nobody by itself: whoever asks does that. */ quiet = false): Promise<MessageRow> {
     const text = required(body, "The message", LIMITS.body);
     const c = await mustSee(tx, s, channelId);
     let root: MessageRow | undefined;
@@ -171,7 +173,9 @@ export function createChat(core: Core) {
     const [row] = await tx.insert(messages).values({ id: newId("msg"), workspaceId: s.workspaceId, channelId: c.id, parentId: root?.id ?? null, authorId: s.user.id, body: text, createdAt: new Date() }).returning();
     const about = { kind: "message", id: row!.id };
     const told = new Set(await core.recordText(tx, s, about, text));
-    if (c.type === "dm") {
+    if (quiet) {
+      // Said some other way.
+    } else if (c.type === "dm") {
       for (const id of await membersOf(tx, c.id)) if (!told.has(id)) await core.notify(tx, s, id, "dm", { kind: "channel", id: c.id }, text);
     } else if (root) {
       // Writing in a thread is following it again.
@@ -188,7 +192,7 @@ export function createChat(core: Core) {
       const rows = await db.select().from(channels).where(visible(s)).orderBy(asc(channels.name), asc(channels.createdAt));
       if (!rows.length) return [];
       const ids = rows.map((c) => c.id);
-      const [people, unread] = await Promise.all([
+      const [people, unread, live] = await Promise.all([
         db.select().from(channelMembers).where(inArray(channelMembers.channelId, ids)),
         db
           .select({ id: messages.channelId, n: count() })
@@ -196,11 +200,13 @@ export function createChat(core: Core) {
           .innerJoin(channelMembers, and(eq(channelMembers.channelId, messages.channelId), eq(channelMembers.userId, s.user.id)))
           .where(and(inArray(messages.channelId, ids), isNull(messages.parentId), isNull(messages.deletedAt), ne(messages.authorId, s.user.id), sql`${messages.createdAt} > ${channelMembers.lastReadAt}`))
           .groupBy(messages.channelId),
+        db.select({ id: calls.id }).from(calls).where(inArray(calls.id, ids)),
       ]);
+      const calling = new Set(live.map((c) => c.id));
       const counts = new Map(unread.map((u) => [u.id, u.n]));
       return rows.map((c) => {
         const memberIds = people.filter((p) => p.channelId === c.id).map((p) => p.userId);
-        return { ...c, label: label(s, c), memberIds, joined: memberIds.includes(s.user.id), unread: counts.get(c.id) ?? 0 };
+        return { ...c, label: label(s, c), memberIds, joined: memberIds.includes(s.user.id), unread: counts.get(c.id) ?? 0, calling: calling.has(c.id) };
       });
     },
 
@@ -377,6 +383,6 @@ export function createChat(core: Core) {
       return changed.length > 0;
     },
   };
-  return { service, postIn, mustSee, label: hash, audience, visible, findMessages, views, mustFind, followers };
+  return { service, membersOf, postIn, mustSee, label: hash, audience, visible, findMessages, views, mustFind, followers };
 }
 export type Chat = ReturnType<typeof createChat>;

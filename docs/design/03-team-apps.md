@@ -322,7 +322,10 @@ It can do less than those: no freeform styling, images or export yet.
 
 Held through a [LiveKit](https://livekit.io) server the workspace runs, and not offered
 without one. Why LiveKit, how to run it, and which ports and how much bandwidth it needs are in
-[calls.md](../calls.md).
+[calls.md](../calls.md). So is who can get in, and what whoever runs a call can do.
+
+A huddle is the same call with sound only, in a small window of its own. Someone who opens the call the usual
+way is in it with them.
 
 ## The assistant
 

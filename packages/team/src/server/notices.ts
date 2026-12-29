@@ -130,7 +130,7 @@ export function createNotices(core: Core, deps?: NoticeDeps) {
     return open.flatMap((row) => {
       const about = refs.get(`${row.kind}:${row.entityId}`);
       const m = where.find((x) => row.kind === "message" && x.id === row.entityId);
-      const names = [`${row.kind}:${row.entityId}`, ...(m ? [`channel:${m.channelId}`, `message:${m.parentId ?? m.id}`] : [])];
+      const names = [`${row.kind}:${row.entityId}`, ...(row.kind === "call" ? [`channel:${row.entityId}`] : []), ...(m ? [`channel:${m.channelId}`, `message:${m.parentId ?? m.id}`] : [])];
       // What's finished isn't waiting for anyone any more.
       if (row.type === "assigned" && about?.done) return [];
       return about && (ASKED_FOR.includes(row.type) || !names.some((n) => isMuted.has(n))) ? [{ row, about }] : [];

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "@/components/link";
 import { notFound } from "next/navigation";
 import { CallLink } from "@/components/call-link";
+import { Huddle } from "@/components/huddle";
 import { ActionButton, ActionForm } from "@/components/forms";
 import { Mute } from "@/components/mute";
 import { MentionInput } from "@/components/mention-input";
@@ -72,6 +73,7 @@ export default async function ChannelPage({ params, searchParams }: Props) {
           <h1 id="chat-h">{title}</h1>
           {channel.topic && <p className="note">{channel.topic}</p>}
           {team().calls.offered && <CallLink id={channelId} underWay={calling} className="push" />}
+          {team().calls.offered && <Huddle id={channelId} underWay={calling} />}
           {channel.type !== "dm" && (
             <details className={team().calls.offered ? "pop" : "pop push"}>
               <summary>

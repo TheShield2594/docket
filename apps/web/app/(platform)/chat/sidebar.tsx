@@ -14,11 +14,18 @@ export async function ChatSidebar({ channels, current, members, session, canCrea
   const groups = dms.filter((c) => c.memberIds.length > 2);
   const waiting = await team().chat.scheduled(session);
   const stuck = waiting.filter((x) => x.problem).length;
+  const call = (c: ChannelView) =>
+    c.calling && (
+      <span className="count count--live">
+        <span className="sr-only">, in a </span>call
+      </span>
+    );
   const row = (c: ChannelView, label: string) => (
     <li key={c.id}>
       <Link href={`/chat/${c.id}`} aria-current={c.id === current ? "page" : undefined} className={c.unread && c.id !== current ? "is-unread" : undefined}>
         {label}
         {c.type === "private" && <span className="count">private</span>}
+        {call(c)}
         {c.unread > 0 && c.id !== current && (
           <span className="side__n">
             {c.unread}
@@ -59,6 +66,7 @@ export async function ChatSidebar({ channels, current, members, session, canCrea
           <li key={c.id}>
             <Link href={`/chat/${c.id}`} aria-current={c.id === current ? "page" : undefined} className="is-quiet">
               # {c.name}
+              {call(c)}
             </Link>
           </li>
         ))}

@@ -102,7 +102,7 @@ export * as tables from "./db/schema";
 export type * from "./db/schema";
 export { TeamError, type EntityProvider, type Pointer } from "./core";
 export type { TeamCalendarInput, TeamCalendarView } from "./team-calendars";
-export { callServerFromEnv, type CallServer } from "./calls";
+export { callServerFromEnv, type CallJoin, type CallServer, type CallView } from "./calls";
 export { createLiveBus, type LiveBus } from "./live";
 export { answerTo, createMailTransport, createSecretBox, MailProblem, oauthFromEnv, SIGN_IN_MINUTES, type MailboxView, type OAuthOptions, type SignInInput, type AccountChange, type FolderCopy, type FolderNews, type FolderState, type FolderWatcher, type MailTransport, type MailRuleInput, type MailRuleView, type MailState, type MailView, type MailLabel, type MailSnippet, type ScheduledMail, type Filing, type Several, FILINGS, originalCsp, type DraftKey, type DraftListItem, type DraftView as MailDraftView, type ThreadListItem, type ThreadMessage } from "./mail/index";
 export type { DatabaseItem, RowView } from "./databases";

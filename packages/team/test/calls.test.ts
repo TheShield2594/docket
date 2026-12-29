@@ -4,6 +4,7 @@ import { setup, type Setup } from "./helpers";
 
 const rooms = new Map<string, Set<string>>();
 let down = false;
+const muted: string[] = [];
 const fake: CallServer = {
   url: "wss://calls.example.test",
   token: async (room, p) => `${room} ${p.id}`,
@@ -12,8 +13,9 @@ const fake: CallServer = {
     return [...(rooms.get(room) ?? [])];
   },
   remove: async (room, id) => void rooms.get(room)?.delete(id),
+  mute: async (room, id) => void muted.push(`${room} ${id}`),
 };
-const h = (await setup(undefined, undefined, undefined, fake)) as Setup;
+const h = (await setup(undefined, undefined, undefined, fake, undefined, undefined, undefined, { baseUrl: "https://docket.example.test", secret: "n".repeat(32) })) as Setup;
 
 describe.skipIf(!h)("calls", () => {
   afterAll(() => h?.drop());
@@ -94,6 +96,134 @@ describe.skipIf(!h)("calls", () => {
     await expect(team.calls.join(james, "evt_mine")).rejects.toMatchObject(missing);
   });
 
+  const told = async (s: typeof maria, id: string) => (await team.inbox.list(s)).filter((n) => n.type === "call" && n.entityId === id);
+
+  it("only lets hosts admit, mute, remove, lock and hand over", async () => {
+    const c = await team.chat.createChannel(maria, { name: "hosts" });
+    await team.calls.join(james, c.id);
+    await team.calls.join(lena, c.id);
+    enter(c.id, james, lena);
+    // An admin isn't a host for being one.
+    for (const s of [maria, lena])
+      for (const run of [() => team.calls.setRules(s, c.id, { locked: true }), () => team.calls.setRules(s, c.id, { lobby: true }), () => team.calls.admit(s, c.id, lena.user.id, true), () => team.calls.mute(s, c.id, james.user.id), () => team.calls.remove(s, c.id, james.user.id), () => team.calls.handTo(s, c.id, lena.user.id)])
+        await expect(run()).rejects.toThrow("Only a host");
+    expect(muted).toEqual([]);
+    await team.calls.mute(james, c.id, lena.user.id);
+    expect(muted).toEqual([`${c.id} ${lena.user.id}`]);
+    await team.calls.handTo(james, c.id, lena.user.id);
+    expect(await team.calls.view(lena, c.id)).toMatchObject({ isHost: true, hosts: [james.user.id, lena.user.id] });
+    await expect(team.calls.remove(lena, c.id, james.user.id)).rejects.toThrow("to a host");
+    await expect(team.calls.remove(james, c.id, lena.user.id)).rejects.toThrow("to a host");
+  });
+
+  it("keeps out whoever was removed, and everyone new once it's locked", async () => {
+    const c = await team.chat.createChannel(maria, { name: "locked" });
+    await team.calls.join(maria, c.id);
+    await team.calls.join(james, c.id);
+    enter(c.id, maria, james);
+    await team.calls.remove(maria, c.id, james.user.id);
+    expect([...rooms.get(c.id)!]).toEqual([maria.user.id]);
+    await expect(team.calls.join(james, c.id)).rejects.toThrow("let you in");
+    await team.calls.setRules(maria, c.id, { locked: true });
+    await expect(team.calls.join(james, c.id)).rejects.toThrow("let you in");
+    await expect(team.calls.join(lena, c.id)).rejects.toThrow("locked");
+    // Whoever slips in with an old key is put out again.
+    enter(c.id, maria, james);
+    await team.calls.sweep();
+    expect([...rooms.get(c.id)!]).toEqual([maria.user.id]);
+    expect((await team.calls.view(maria, c.id))!.out).toEqual([{ id: james.user.id, name: james.user.name }]);
+    await team.calls.admit(maria, c.id, james.user.id, true);
+    expect(await team.calls.join(james, c.id)).toHaveProperty("token");
+  });
+
+  it("has people wait until a host lets them in, or doesn't", async () => {
+    const c = await team.chat.createChannel(maria, { name: "lobby", isPrivate: true, memberIds: [james.user.id] });
+    await team.calls.join(maria, c.id, { lobby: true });
+    enter(c.id, maria);
+    expect(await team.calls.join(james, c.id)).toEqual({ waiting: true });
+    expect((await team.calls.view(maria, c.id))!.waiting.map((w) => w.id)).toEqual([james.user.id]);
+    // Only hosts are told who's at the door.
+    expect((await team.calls.view(james, c.id))!.waiting).toEqual([]);
+    await team.calls.admit(maria, c.id, james.user.id, true);
+    expect(await team.calls.join(james, c.id)).toHaveProperty("token");
+    // The door, an invitation and being let in are all behind being able to see the channel.
+    await expect(team.calls.join(lena, c.id)).rejects.toMatchObject(missing);
+    await expect(team.calls.view(lena, c.id)).rejects.toMatchObject(missing);
+    await expect(team.calls.invite(maria, c.id, [lena.user.id])).rejects.toThrow("Only people in");
+    await expect(team.calls.admit(maria, c.id, lena.user.id, true)).rejects.toMatchObject(missing);
+    await h.pool.query("insert into team_call_people (call_id, user_id, state) values ($1, $2, 'admitted')", [c.id, lena.user.id]);
+    await expect(team.calls.join(lena, c.id)).rejects.toMatchObject(missing);
+  });
+
+  it("turns someone away until a host changes their mind", async () => {
+    const c = await team.chat.createChannel(maria, { name: "door" });
+    await team.calls.join(maria, c.id, { lobby: true });
+    await team.calls.join(james, c.id);
+    await team.calls.admit(maria, c.id, james.user.id, false);
+    await expect(team.calls.join(james, c.id)).rejects.toThrow("let you in");
+    await team.calls.join(lena, c.id);
+    await team.calls.setRules(maria, c.id, { lobby: false });
+    expect(await team.calls.join(lena, c.id)).toHaveProperty("token");
+  });
+
+  it("goes to whoever has been there longest when no host is", async () => {
+    const c = await team.chat.createChannel(maria, { name: "handover" });
+    for (const s of [maria, lena, james]) await team.calls.join(s, c.id);
+    enter(c.id, james, lena);
+    await team.calls.sweep();
+    expect((await team.calls.view(lena, c.id))!.isHost).toBe(true);
+    expect((await team.calls.view(james, c.id))!.isHost).toBe(false);
+  });
+
+  it("tells the members of a channel, and nobody else, until the call is over", async () => {
+    const c = await team.chat.createChannel(maria, { name: "ringing", memberIds: [james.user.id] });
+    await team.calls.join(maria, c.id);
+    expect((await told(james, c.id)).map((n) => [n.actorName, n.about.href])).toEqual([[maria.user.name, `/call/${c.id}`]]);
+    // Lena could open this public channel, but isn't in it.
+    for (const s of [lena, maria, other]) expect(await told(s, c.id)).toEqual([]);
+    expect((await team.chat.channels(lena)).find((x) => x.id === c.id)).toMatchObject({ calling: true });
+    await team.calls.join(james, c.id);
+    expect(await told(james, c.id)).toEqual([]);
+    enter(c.id, maria);
+    await team.calls.invite(maria, c.id, [james.user.id]);
+    expect((await told(james, c.id)).map((n) => n.excerpt)).toEqual(["Asked you to join the call"]);
+    await expect(team.calls.invite(maria, c.id, [lena.user.id])).rejects.toThrow("Only people in");
+    await expect(team.calls.invite(lena, c.id, [james.user.id])).rejects.toThrow("Join the call first");
+    rooms.clear();
+    await h.pool.query("update team_calls set seen_at = now() - interval '2 minutes' where id = $1", [c.id]);
+    await team.calls.sweep();
+    expect(await told(james, c.id)).toEqual([]);
+    expect((await team.chat.channels(lena)).find((x) => x.id === c.id)).toMatchObject({ calling: false });
+  });
+
+  it("tells the other person in a direct message once", async () => {
+    const dm = await team.chat.openDm(maria, [lena.user.id]);
+    const before = (await team.inbox.list(lena)).length;
+    await team.calls.join(maria, dm.id);
+    const now = await team.inbox.list(lena);
+    expect(now.length - before).toBe(1);
+    expect(now[0]).toMatchObject({ type: "call", actorName: maria.user.name });
+  });
+
+  it("puts a link to its call in an event when asked, and a copy gets its own", async () => {
+    const base = "https://docket.example.test/call/";
+    const at = { startsAt: new Date("2030-02-01T10:00:00Z"), endsAt: new Date("2030-02-01T11:00:00Z") };
+    const make = (more: object) => team.events.create(maria, { title: "Review", ...at, ...more });
+    expect((await make({})).location).toBe("");
+    const a = await make({ callLink: true });
+    expect(a.location).toBe(`${base}${a.id}`);
+    const b = await make({ callLink: true, location: "Room 2", body: "Agenda" });
+    expect([b.location, b.body]).toEqual(["Room 2", `Agenda\n\nJoin the call: ${base}${b.id}`]);
+    const copy = await make({ callLink: true, location: a.location, body: b.body });
+    expect([copy.location, copy.body]).toEqual([`${base}${copy.id}`, `Agenda\n\nJoin the call: ${base}${copy.id}`]);
+    expect((await team.events.create(maria, { title: "Day", startsAt: new Date("2030-02-01T00:00:00Z"), endsAt: new Date("2030-02-02T00:00:00Z"), allDay: true, callLink: true })).location).toBe("");
+    // The pages of people who say nothing about it stay as they were.
+    expect((await team.events.settings(maria)).callLinks).toBe(false);
+    await team.events.saveSettings(maria, { remind: 10, remindSynced: true, shareBusy: false, tz: "UTC", callLinks: true });
+    await team.events.saveSettings(maria, { remind: 10, remindSynced: true, shareBusy: false, tz: "UTC" });
+    expect((await team.events.settings(maria)).callLinks).toBe(true);
+  });
+
   it("says so when the call server is down, and starts nothing", async () => {
     const c = await team.chat.createChannel(maria, { name: "quiet" });
     down = true;
@@ -115,8 +245,10 @@ describe("the call server's settings", () => {
   it("make a key to one room, for one person, that soon runs out", async () => {
     const jwt = await callServerFromEnv(env)!.token("chn_1", { id: "usr_1", name: "Ada" });
     const claims = JSON.parse(Buffer.from(jwt.split(".")[1]!, "base64url").toString()) as { sub: string; exp: number; video: Record<string, unknown> };
-    expect(claims).toMatchObject({ sub: "usr_1", name: "Ada", video: { room: "chn_1", roomJoin: true, canPublishData: false } });
+    expect(claims).toMatchObject({ sub: "usr_1", name: "Ada", video: { room: "chn_1", roomJoin: true, canPublishData: true } });
+    // Hosts act through the platform, which checks who they are. No browser can do it by itself, or go by another name.
     expect(claims.video).not.toHaveProperty("roomAdmin");
+    expect(claims.video).not.toHaveProperty("canUpdateOwnMetadata");
     expect(claims.exp - Date.now() / 1000).toBeLessThan(125);
   });
 });

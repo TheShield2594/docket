@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
+import { CallToast } from "@/components/call-toast";
 import { Commands } from "@/components/command-palette";
 import { SendLeftovers } from "@/components/leftovers";
 import { Live, Nav, type NavEntry } from "@/components/shell";
@@ -70,6 +71,7 @@ export default async function PlatformLayout({ children }: { children: ReactNode
         </div>
         {session && <Live />}
         {session && <UndoToast />}
+        {session && team().calls.offered && <CallToast />}
         {session && <SendLeftovers user={session.user.id} />}
       </body>
     </html>

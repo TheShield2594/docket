@@ -167,17 +167,18 @@ export function createCore({ db, auth }: { db: Database; auth: Auth }) {
     return row ? { offTypes: row.offTypes, offSources: row.offSources, pinned: row.pinned } : NO_RULES;
   }
 
-  async function notify(tx: Tx, s: { workspaceId: string; user?: Session["user"] }, userId: string, type: NotificationType, about: Pointer, excerpt: string): Promise<void> {
-    if (userId === s.user?.id) return;
+  /** Puts something in someone's inbox. False if it isn't for them: they did it, can't see it, or keep it out. */
+  async function notify(tx: Tx, s: { workspaceId: string; user?: Session["user"] }, userId: string, type: NotificationType, about: Pointer, excerpt: string): Promise<boolean> {
+    if (userId === s.user?.id) return false;
     const member = auth.listWorkspaceMembers(s.workspaceId).find((m) => m.user.id === userId);
-    if (!member) return;
-    if (!reachesInbox(await rulesOf(tx, s.workspaceId, userId), type, about.kind)) return;
+    if (!member) return false;
+    if (!reachesInbox(await rulesOf(tx, s.workspaceId, userId), type, about.kind)) return false;
     const visible = await providers.get(about.kind)?.resolve(tx, { user: member.user, workspaceId: s.workspaceId }, [about.id]);
-    if (!visible?.length) return;
+    if (!visible?.length) return false;
     const now = new Date();
     // Whether they want this one is asked when it's sent, as that may change until then.
     const [device] = await tx.select({ id: pushDevices.id }).from(pushDevices).where(and(eq(pushDevices.workspaceId, s.workspaceId), eq(pushDevices.userId, userId))).limit(1);
-    const fresh = { actorId: s.user?.id ?? null, excerpt: plainText(excerpt), createdAt: now, readAt: null, pushAt: device ? new Date(now.getTime() + PUSH_DELAY_MS) : null, pushTo: null };
+    const fresh = { actorId: s.user?.id ?? null, excerpt: plainText(excerpt), createdAt: now, readAt: null, pushAt: device ? new Date(now.getTime() + (type === "call" ? 0 : PUSH_DELAY_MS)) : null, pushTo: null };
     await tx
       .insert(notifications)
       .values({ id: newId("ntf"), workspaceId: s.workspaceId, userId, type, kind: about.kind, entityId: about.id, ...fresh })
@@ -187,6 +188,7 @@ export function createCore({ db, auth }: { db: Database; auth: Auth }) {
         set: fresh,
       });
     await emit(tx, s, "inbox", undefined, [userId]);
+    return true;
   }
 
   /**

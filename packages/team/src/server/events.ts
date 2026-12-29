@@ -48,6 +48,8 @@ export interface EventInput {
   /** The team calendar it's in, or null for none. Leave out to keep it as it is. */
   teamCalendarId?: string | null | undefined;
   category?: string | undefined;
+  /** For a new event at a time: puts a link to its call in the place, or in the details if there is a place. */
+  callLink?: boolean | undefined;
 }
 /** Which times of a repeating event a change is for. */
 export type EventScope = "this" | "following" | "all";
@@ -84,6 +86,8 @@ export interface CalendarSettings {
   remind: number | null;
   remindSynced: boolean;
   shareBusy: boolean;
+  /** Whether events they make start out with a link to a call. */
+  callLinks: boolean;
   /** Empty until it's first saved. */
   tz: string;
 }
@@ -126,6 +130,7 @@ const iso = (d: Date) => d.toISOString();
 
 export function createEvents(core: Core, mail: Invitations, /** Where this platform is, for links in mail. */ baseUrl?: string | undefined, /** Whether every event has a call to join. */ hasCalls = false) {
   const { db } = core;
+  const linksCalls = hasCalls && !!baseUrl;
   const notFound = () => new TeamError("not_found", "That event doesn't exist, or it's in another workspace.");
   /** Everyone's events, those of team calendars this person is in, and their own private ones. Not even an admin sees another person's. */
   const visible = (s: Session) => and(eq(events.workspaceId, s.workspaceId), or(isNull(events.ownerId), eq(events.ownerId, s.user.id)), openTo(db, s, events.teamCalendarId));
@@ -667,6 +672,18 @@ export function createEvents(core: Core, mail: Invitations, /** Where this platf
       if (c?.ownerId !== s.user.id) throw new TeamError("not_found", "That calendar isn't connected.");
       if (c.readOnly) throw new TeamError("invalid", "Events can't be added to that calendar.");
     }
+    const callAt = (which: string) => new URL(`/call/${which}`, baseUrl).toString();
+    if (linksCalls) {
+      // A copy of an event leads to its own call, not to the first one's.
+      const other = new RegExp(`${callAt("evt_").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\w+`, "g");
+      set.location = set.location.replace(other, callAt(id));
+      set.body = set.body.replace(other, callAt(id));
+    }
+    if (input.callLink && linksCalls && !set.allDay && !`${set.location} ${set.body}`.includes(callAt(id))) {
+      const link = callAt(id);
+      if (set.location) set.body = `${set.body}${set.body ? "\n\n" : ""}Join the call: ${link}`;
+      else set.location = link;
+    }
     const [row] = await tx.insert(events).values({ id, workspaceId: s.workspaceId, createdBy: s.user.id, tz, uid: `${id.toLowerCase()}@docket`, ...(calendarId ? { calendarId, rev: 1 } : {}), ...set, ...ruleFor(repeat, set.startsAt, set.endsAt, tz) }).returning();
     const told = await core.recordText(tx, s, { kind: "event", id }, set.body);
     await shareFiles(tx, s, row!, null, input.uploads);
@@ -760,7 +777,7 @@ export function createEvents(core: Core, mail: Invitations, /** Where this platf
     },
   };
 
-  const FIRST_SETTINGS: CalendarSettings = { remind: DEFAULT_REMINDER, remindSynced: true, shareBusy: false, tz: "UTC" };
+  const FIRST_SETTINGS: CalendarSettings = { remind: DEFAULT_REMINDER, remindSynced: true, shareBusy: false, callLinks: false, tz: "UTC" };
   const LATE = 5 * 60_000;
 
   const service = {
@@ -883,14 +900,17 @@ export function createEvents(core: Core, mail: Invitations, /** Where this platf
 
     // ---- Settings and reminders
 
+    /** Whether an event can be given a link to its call. */
+    linksCalls,
+
     async settings(session: Session | null): Promise<CalendarSettings> {
       const s = core.allow(session, "viewer");
       const [p] = await db.select().from(calendarPrefs).where(and(eq(calendarPrefs.workspaceId, s.workspaceId), eq(calendarPrefs.userId, s.user.id)));
-      return p ? { remind: p.remind, remindSynced: p.remindSynced, shareBusy: p.shareBusy, tz: p.tz } : { ...FIRST_SETTINGS, tz: "" };
+      return p ? { remind: p.remind, remindSynced: p.remindSynced, shareBusy: p.shareBusy, callLinks: p.callLinks, tz: p.tz } : { ...FIRST_SETTINGS, tz: "" };
     },
-    async saveSettings(session: Session | null, input: CalendarSettings): Promise<void> {
+    async saveSettings(session: Session | null, input: Omit<CalendarSettings, "callLinks"> & { callLinks?: boolean | undefined }): Promise<void> {
       const s = core.allow(session, "viewer");
-      const set = { remind: minutesOf(input.remind), remindSynced: input.remindSynced, shareBusy: input.shareBusy, tz: validZone(input.tz) };
+      const set = { remind: minutesOf(input.remind), remindSynced: input.remindSynced, shareBusy: input.shareBusy, ...(input.callLinks === undefined ? {} : { callLinks: input.callLinks }), tz: validZone(input.tz) };
       await db.insert(calendarPrefs).values({ workspaceId: s.workspaceId, userId: s.user.id, ...set }).onConflictDoUpdate({ target: [calendarPrefs.workspaceId, calendarPrefs.userId], set });
     },
     /** This person's own reminders for one event and all its times. Null or none at all is no reminder, and undefined goes back to their usual one. */

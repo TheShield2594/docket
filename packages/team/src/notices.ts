@@ -1,7 +1,7 @@
 /** Notifications in words, and when someone wants them outside the app. Shared by server and browser. */
 import { addDays, fromLocal } from "./time";
 
-export const NOTIFICATION_TYPES = ["mention", "assigned", "comment", "reply", "dm", "mail", "invited", "answered", "booked", "reminder", "remindme"] as const;
+export const NOTIFICATION_TYPES = ["mention", "assigned", "comment", "reply", "dm", "mail", "invited", "answered", "booked", "reminder", "remindme", "call"] as const;
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
 
 /** What people choose between, and which notifications each covers. */
@@ -11,6 +11,7 @@ export const NOTICE_KINDS = {
   replies: ["comment", "reply"],
   direct: ["dm"],
   events: ["invited", "answered", "booked", "reminder", "remindme"],
+  calls: ["call"],
   mail: ["mail"],
 } as const satisfies Record<string, readonly NotificationType[]>;
 export type NoticeKind = keyof typeof NOTICE_KINDS;
@@ -20,10 +21,11 @@ export const NOTICE_KIND_LABEL: Record<NoticeKind, string> = {
   replies: "Comments and replies",
   direct: "Direct messages",
   events: "Reminders, invitations, answers and bookings",
+  calls: "Calls that start",
   mail: "New mail",
 };
 /** Chosen to start with, once someone turns anything on. Mail can be a lot. */
-export const FIRST_KINDS: NoticeKind[] = ["mentions", "assigned", "replies", "direct", "events"];
+export const FIRST_KINDS: NoticeKind[] = ["mentions", "assigned", "replies", "direct", "events", "calls"];
 export const kindOf = (type: NotificationType): NoticeKind => (Object.keys(NOTICE_KINDS) as NoticeKind[]).find((k) => (NOTICE_KINDS[k] as readonly string[]).includes(type))!;
 
 /** One line for each type, for choosing which reach the inbox. */
@@ -39,12 +41,13 @@ export const NOTICE_TYPE_LABEL: Record<NotificationType, string> = {
   booked: "Bookings with you",
   reminder: "Event reminders",
   remindme: "Reminders you set yourself",
+  call: "Calls in your conversations",
 };
 
 /** Where a notification comes from: the kinds of thing each part of the app has. */
 export const INBOX_SOURCES = {
   mail: ["thread"],
-  chat: ["channel", "message"],
+  chat: ["channel", "message", "call"],
   tasks: ["task"],
   notes: ["note", "canvas"],
   events: ["event"],
@@ -89,6 +92,7 @@ export const HAPPENED: Record<NotificationType, string> = {
   answered: "An answer about",
   reminder: "Starting soon:",
   remindme: "You asked to be reminded of",
+  call: "is in a call you can join:",
 };
 /** The same without saying who or what. This is what goes through other companies' servers. */
 export const GENERIC: Record<NotificationType, string> = {
@@ -103,6 +107,7 @@ export const GENERIC: Record<NotificationType, string> = {
   answered: "Someone answered an invitation.",
   reminder: "Something in your calendar starts soon.",
   remindme: "Here's a reminder you asked for.",
+  call: "Someone started a call.",
 };
 export const sentence = (n: { type: NotificationType; actorName: string | null; title: string }): string => `${n.actorName ? `${n.actorName} ` : ""}${HAPPENED[n.type]}${n.type === "dm" ? "" : ` ${n.title}`}`;
 export const waiting = (n: number): string => (n === 1 ? "1 thing is waiting for you" : `${n} things are waiting for you`);

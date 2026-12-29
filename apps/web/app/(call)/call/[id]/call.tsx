@@ -2,7 +2,10 @@
 
 import { DisconnectReason, Room, RoomEvent, supportsAudioOutputSelection, Track, type Participant, type RemoteTrack, type TrackPublication } from "livekit-client";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { joinCall } from "./actions";
+import type { CallView } from "@platform/team/server";
+import { actInCall, joinCall, viewCall, type CallAct } from "./actions";
+import { PeoplePanel } from "./people";
+import { ChatPanel, Reactions, useTalk } from "./talk";
 
 type Kind = "audioinput" | "videoinput" | "audiooutput";
 const KIND: Record<Kind, { label: string; none: string }> = {
@@ -14,7 +17,11 @@ interface Choice {
   mic: boolean;
   camera: boolean;
   device: Partial<Record<Kind, string>>;
+  /** For whoever starts it: the others wait to be let in. */
+  lobby: boolean;
 }
+/** How often someone waiting asks whether they've been let in, and how often a call's rules are read again. */
+const ASK_MS = 4_000;
 
 /** The devices there are. They have names only once the browser has been allowed to use one. */
 function useDevices(ready: unknown) {
@@ -56,21 +63,44 @@ const whyNot = (e: unknown, what: string) => {
   return `Couldn't use your ${what}.`;
 };
 
-export function Call({ id, title, back, people }: { id: string; title: string; back: string; people: string[] }) {
-  const [choice, setChoice] = useState<Choice>({ mic: true, camera: true, device: {} });
+export function Call({ id, title, back, people, starting, audio }: { id: string; title: string; back: string; people: string[]; /** Whether joining would start it. */ starting: boolean; /** Sound first, in a small window. */ audio: boolean }) {
+  const [choice, setChoice] = useState<Choice>({ mic: true, camera: !audio, device: {}, lobby: false });
+  const [small, setSmall] = useState(audio);
+  const [waiting, setWaiting] = useState(false);
+  /** Changes when someone stops waiting or joins again, so an answer to an earlier try is dropped. */
+  const turn = useRef(0);
   const [room, setRoom] = useState<Room | null>(null);
   const [joining, setJoining] = useState(false);
   const [error, setError] = useState<string>();
   const [over, setOver] = useState<string>();
   const current = useRef<Room | null>(null);
-  useEffect(() => () => void current.current?.disconnect(), []);
+  useEffect(
+    () => () => {
+      turn.current++;
+      void current.current?.disconnect();
+    },
+    [],
+  );
 
   async function join() {
+    const mine = ++turn.current;
     setJoining(true);
     setError(undefined);
-    const key = await joinCall(id).catch(() => ({ error: "Couldn't reach the server. Check your connection and try again." }));
+    const { mic, camera, device, lobby } = choice;
+    const ask = () => joinCall(id, lobby).catch(() => ({ error: "Couldn't reach the server. Check your connection and try again." }));
+    let key = await ask();
+    while ("waiting" in key) {
+      if (turn.current !== mine) return;
+      setWaiting(true);
+      await new Promise((done) => setTimeout(done, ASK_MS));
+      if (turn.current !== mine) return;
+      const next = await ask();
+      // One lost request isn't an answer.
+      if (!("error" in next && next.error.startsWith("Couldn't reach"))) key = next;
+    }
+    if (turn.current !== mine) return;
+    setWaiting(false);
     if ("error" in key) return setJoining(false), setError(key.error);
-    const { mic, camera, device } = choice;
     const r = new Room({
       // Sends and fetches only the picture sizes people have on screen.
       adaptiveStream: true,
@@ -82,7 +112,7 @@ export function Call({ id, title, back, people }: { id: string; title: string; b
     r.on(RoomEvent.Disconnected, (reason) => {
       setRoom(null);
       setJoining(false);
-      setOver(reason === DisconnectReason.PARTICIPANT_REMOVED ? "You were taken out of the call, because you're no longer in the conversation it's in." : reason === DisconnectReason.DUPLICATE_IDENTITY ? "You joined this call somewhere else, so it ended here." : reason === DisconnectReason.CLIENT_INITIATED ? "You left the call." : "The connection to the call was lost.");
+      setOver(reason === DisconnectReason.PARTICIPANT_REMOVED ? "You were taken out of the call." : reason === DisconnectReason.DUPLICATE_IDENTITY ? "You joined this call somewhere else, so it ended here." : reason === DisconnectReason.CLIENT_INITIATED ? "You left the call." : "The connection to the call was lost.");
     });
     try {
       await r.connect(key.url, key.token);
@@ -101,7 +131,43 @@ export function Call({ id, title, back, people }: { id: string; title: string; b
     if (problems.length) setError(problems.join(" "));
   }
 
-  if (room) return <InCall room={room} title={title} error={error} onError={setError} />;
+  if (room)
+    return (
+      <InCall
+        room={room}
+        id={id}
+        title={title}
+        small={small}
+        onGrow={() => {
+          setSmall(false);
+          // Only works in the window a page opened itself. Elsewhere there's room already.
+          window.resizeTo(Math.min(1100, screen.availWidth), Math.min(760, screen.availHeight));
+        }}
+        error={error}
+        onError={setError}
+      />
+    );
+  if (waiting)
+    return (
+      <div className="page page--narrow" role="status">
+        <h1 tabIndex={-1} ref={(e) => e?.focus()}>
+          Waiting to be let in
+        </h1>
+        <p>A host of the call in {title} can see you&apos;re here. You&apos;ll join as soon as they let you in. Nobody can hear or see you yet.</p>
+        <p>
+          <button
+            type="button"
+            onClick={() => {
+              turn.current++;
+              setWaiting(false);
+              setJoining(false);
+            }}
+          >
+            Stop waiting
+          </button>
+        </p>
+      </div>
+    );
   if (over)
     return (
       <div className="page page--narrow">
@@ -116,11 +182,11 @@ export function Call({ id, title, back, people }: { id: string; title: string; b
         </p>
       </div>
     );
-  return <GetReady title={title} back={back} people={people} choice={choice} onChoice={setChoice} joining={joining} error={error} onJoin={() => void join()} />;
+  return <GetReady title={title} back={back} people={people} starting={starting} audio={audio} choice={choice} onChoice={setChoice} joining={joining} error={error} onJoin={() => void join()} />;
 }
 
 /** Choosing a microphone and camera, and checking they work, before anyone can hear or see you. */
-function GetReady({ title, back, people, choice, onChoice, joining, error, onJoin }: { title: string; back: string; people: string[]; choice: Choice; onChoice: (c: Choice) => void; joining: boolean; error: string | undefined; onJoin: () => void }) {
+function GetReady({ title, back, people, starting, audio, choice, onChoice, joining, error, onJoin }: { title: string; back: string; people: string[]; starting: boolean; audio: boolean; choice: Choice; onChoice: (c: Choice) => void; joining: boolean; error: string | undefined; onJoin: () => void }) {
   const video = useRef<HTMLVideoElement>(null);
   const [allowed, setAllowed] = useState(0);
   const [level, setLevel] = useState(0);
@@ -178,11 +244,13 @@ function GetReady({ title, back, people, choice, onChoice, joining, error, onJoi
 
   const pick = (kind: Kind) => (deviceId: string) => onChoice({ ...choice, device: { ...device, [kind]: deviceId } });
   return (
-    <div className="ready">
-      <h1>Call in {title}</h1>
-      <div className="tile tile--self">
-        {camera && !problem.camera ? <video ref={video} autoPlay muted playsInline aria-label="Your camera" /> : <span className="note">{problem.camera ?? "Your camera is off"}</span>}
-      </div>
+    <div className={audio ? "ready ready--small" : "ready"}>
+      <h1>{audio ? "Huddle" : "Call"} in {title}</h1>
+      {!audio && (
+        <div className="tile tile--self">
+          {camera && !problem.camera ? <video ref={video} autoPlay muted playsInline aria-label="Your camera" /> : <span className="note">{problem.camera ?? "Your camera is off"}</span>}
+        </div>
+      )}
       <div className="fields">
         <p className="note">{people.length ? `In it now: ${people.join(", ")}` : "Nobody's in it yet."}</p>
         <label className="check">
@@ -201,13 +269,22 @@ function GetReady({ title, back, people, choice, onChoice, joining, error, onJoi
             {problem.mic}
           </p>
         )}
-        <label className="check">
-          <input type="checkbox" checked={camera} onChange={(e) => onChoice({ ...choice, camera: e.target.checked })} /> Camera on
-        </label>
-        <DeviceSelect kind="videoinput" all={all} value={device.videoinput} onPick={pick("videoinput")} />
+        {!audio && (
+          <>
+            <label className="check">
+              <input type="checkbox" checked={camera} onChange={(e) => onChoice({ ...choice, camera: e.target.checked })} /> Camera on
+            </label>
+            <DeviceSelect kind="videoinput" all={all} value={device.videoinput} onPick={pick("videoinput")} />
+          </>
+        )}
         {speakers && <DeviceSelect kind="audiooutput" all={all} value={device.audiooutput} onPick={pick("audiooutput")} />}
+        {starting && (
+          <label className="check">
+            <input type="checkbox" checked={choice.lobby} onChange={(e) => onChoice({ ...choice, lobby: e.target.checked })} /> Have others wait until I let them in
+          </label>
+        )}
         <button type="button" className="button--primary" onClick={onJoin} disabled={joining}>
-          {joining ? "Joining…" : "Join"}
+          {joining ? "Joining…" : starting ? "Start" : "Join"}
         </button>
         {error && (
           <p className="form-error" role="alert">
@@ -242,7 +319,7 @@ function Media({ track, muted }: { track: Track; muted: boolean }) {
   return <video ref={el} autoPlay playsInline muted={muted} aria-hidden="true" />;
 }
 
-function InCall({ room, title, error, onError }: { room: Room; title: string; error: string | undefined; onError: (e: string | undefined) => void }) {
+function InCall({ room, id, title, small, onGrow, error, onError }: { room: Room; id: string; title: string; small: boolean; onGrow: () => void; error: string | undefined; onError: (e: string | undefined) => void }) {
   const [, redraw] = useState(0);
   const [said, setSaid] = useState("");
   const [quiet, setQuiet] = useState(!room.canPlaybackAudio);
@@ -251,6 +328,49 @@ function InCall({ room, title, error, onError }: { room: Room; title: string; er
   const sounds = useRef<HTMLDivElement>(null);
   const me = room.localParticipant;
   const { all, speakers } = useDevices(me.isMicrophoneEnabled || me.isCameraEnabled);
+  const talk = useTalk(room, setSaid);
+  const [panel, setPanel] = useState<"chat" | "people" | null>(null);
+  const [seen, setSeen] = useState(0);
+  const [note, setNote] = useState<string>();
+  const [acting, setActing] = useState(false);
+  const [view, setView] = useState<CallView | null>(null);
+  const own = useRef(false);
+
+  const look = useCallback(async () => {
+    const v = await viewCall(id).catch(() => undefined);
+    if (v !== undefined) setView(v);
+  }, [id]);
+  useEffect(() => {
+    void look();
+    const t = setInterval(() => void look(), ASK_MS);
+    return () => clearInterval(t);
+  }, [look]);
+  // Said once for each person at the door, not every time it's looked up.
+  const atDoor = view?.waiting.map((w) => w.name).join(", ") ?? "";
+  useEffect(() => {
+    if (atDoor) setSaid(`Waiting to be let in: ${atDoor}`);
+  }, [atDoor]);
+  const act = (a: CallAct) => {
+    setActing(true);
+    onError(undefined);
+    // Shown at once. If it wasn't allowed, looking again puts it back.
+    if (a.do === "rules") setView((v) => v && { ...v, lobby: a.lobby ?? v.lobby, locked: a.locked ?? v.locked });
+    actInCall(id, a)
+      .catch(() => ({ error: "Couldn't reach the server. Check your connection and try again." }))
+      .then(async ({ error }: { error?: string }) => {
+        if (error) onError(error);
+        else if (a.do === "invite") setNote("Asked. It's in their inbox, and on the page they have open.");
+        await look();
+        setActing(false);
+      });
+  };
+  const fails = () => onError("Couldn't send that. Check your connection and try again.");
+  const mostSaid = talk.said.at(-1)?.id ?? 0;
+  const unread = panel === "chat" ? 0 : talk.said.filter((m) => !m.mine && m.id > seen).length;
+  const show = (which: "chat" | "people") => {
+    setSeen(mostSaid);
+    setPanel((p) => (p === which ? null : which));
+  };
 
   useEffect(() => {
     const draw = () => redraw((n) => n + 1);
@@ -268,31 +388,37 @@ function InCall({ room, title, error, onError }: { room: Room; title: string; er
       if (t.source === Track.Source.ScreenShare) setSaid(`${p.name} is sharing their screen`);
       draw();
     };
+    const muted = (t: TrackPublication, p: Participant) => {
+      if (p === room.localParticipant && t.source === Track.Source.Microphone && !own.current) setNote("A host turned your microphone off. You can turn it on again.");
+    };
     const lost = () => setAway(true);
     const found = () => (setAway(false), draw());
     const sound = () => setQuiet(!room.canPlaybackAudio);
     const DRAW = [RoomEvent.TrackMuted, RoomEvent.TrackUnmuted, RoomEvent.LocalTrackPublished, RoomEvent.LocalTrackUnpublished, RoomEvent.ActiveSpeakersChanged, RoomEvent.TrackUnpublished] as const;
     for (const e of DRAW) room.on(e, draw);
-    room.on(RoomEvent.TrackSubscribed, hear).on(RoomEvent.TrackUnsubscribed, unhear).on(RoomEvent.ParticipantConnected, came).on(RoomEvent.ParticipantDisconnected, went).on(RoomEvent.TrackPublished, shares).on(RoomEvent.Reconnecting, lost).on(RoomEvent.Reconnected, found).on(RoomEvent.AudioPlaybackStatusChanged, sound);
+    room.on(RoomEvent.TrackSubscribed, hear).on(RoomEvent.TrackUnsubscribed, unhear).on(RoomEvent.ParticipantConnected, came).on(RoomEvent.ParticipantDisconnected, went).on(RoomEvent.TrackPublished, shares).on(RoomEvent.TrackMuted, muted).on(RoomEvent.Reconnecting, lost).on(RoomEvent.Reconnected, found).on(RoomEvent.AudioPlaybackStatusChanged, sound);
     // Anyone already heard before this was on screen.
     for (const p of room.remoteParticipants.values()) for (const t of p.audioTrackPublications.values()) if (t.track) hear(t.track as RemoteTrack);
     draw();
     return () => {
       for (const p of room.remoteParticipants.values()) for (const t of p.audioTrackPublications.values()) t.track?.detach().forEach((e) => e.remove());
       for (const e of DRAW) room.off(e, draw);
-      room.off(RoomEvent.TrackSubscribed, hear).off(RoomEvent.TrackUnsubscribed, unhear).off(RoomEvent.ParticipantConnected, came).off(RoomEvent.ParticipantDisconnected, went).off(RoomEvent.TrackPublished, shares).off(RoomEvent.Reconnecting, lost).off(RoomEvent.Reconnected, found).off(RoomEvent.AudioPlaybackStatusChanged, sound);
+      room.off(RoomEvent.TrackSubscribed, hear).off(RoomEvent.TrackUnsubscribed, unhear).off(RoomEvent.ParticipantConnected, came).off(RoomEvent.ParticipantDisconnected, went).off(RoomEvent.TrackPublished, shares).off(RoomEvent.TrackMuted, muted).off(RoomEvent.Reconnecting, lost).off(RoomEvent.Reconnected, found).off(RoomEvent.AudioPlaybackStatusChanged, sound);
     };
   }, [room]);
 
   async function toggle(what: string, run: () => Promise<unknown>) {
     setBusy(true);
     onError(undefined);
+    setNote(undefined);
+    own.current = true;
     try {
       await run();
     } catch (e) {
       // Closing the browser's own "choose a screen" box isn't a problem.
       if (!(what === "screen" && (e as Error).name === "NotAllowedError")) onError(whyNot(e, what));
     }
+    own.current = false;
     setBusy(false);
     redraw((n) => n + 1);
   }
@@ -304,12 +430,20 @@ function InCall({ room, title, error, onError }: { room: Room; title: string; er
     return t?.track && !t.isMuted ? t.track : null;
   };
   return (
-    <div className="room">
+    <div className={small ? "room room--small" : "room"}>
       <div className="room__top">
         <h1 tabIndex={-1} ref={useCallback((e: HTMLHeadingElement | null) => e?.focus(), [])}>
-          Call in {title}
+          {small ? title : `Call in ${title}`}
         </h1>
-        <span className="note">{everyone.length === 1 ? "Just you so far" : `${everyone.length} people`}</span>
+        <span className="note">
+          {everyone.length === 1 ? "Just you so far" : `${everyone.length} people`}
+          {view?.locked && ", locked"}
+        </span>
+        {small && (
+          <button type="button" className="quiet push" onClick={onGrow}>
+            Larger
+          </button>
+        )}
       </div>
       <p className="sr-only" role="status">
         {said}
@@ -324,42 +458,70 @@ function InCall({ room, title, error, onError }: { room: Room; title: string; er
           {error}
         </p>
       )}
-      <ul className="room__tiles" aria-label="In the call">
-        {everyone.flatMap((p) => {
-          const screen = live(p, Track.Source.ScreenShare);
-          return screen
-            ? [
-                <li key={`${p.identity} screen`} className="is-screen">
-                  <div className="tile tile--screen">
-                    <Media track={screen} muted />
-                    <span className="tile__name">{p === me ? "Your screen" : `${p.name}'s screen`}</span>
-                  </div>
-                </li>,
-              ]
-            : [];
-        })}
-        {everyone.map((p) => {
-          const picture = live(p, Track.Source.Camera);
-          return (
-            <li key={p.identity}>
-              <div className={`tile${p === me ? " tile--self" : ""}${p.isSpeaking ? " tile--speaking" : ""}`}>
-                {picture ? (
-                  <Media track={picture} muted />
-                ) : (
-                  <span className="tile__face" aria-hidden="true">
-                    {initials(p.name ?? "")}
+      {note && (
+        <p className="note" role="status">
+          {note}
+        </p>
+      )}
+      {view?.waiting.map((w) => (
+        <p key={w.id} className="room__door">
+          <span>{w.name} is waiting to be let in.</span>
+          <button type="button" disabled={acting} onClick={() => act({ do: "admit", who: w.id })} aria-label={`Let in ${w.name}`}>
+            Let in
+          </button>
+          <button type="button" className="quiet" disabled={acting} onClick={() => act({ do: "refuse", who: w.id })} aria-label={`Turn away ${w.name}`}>
+            Turn away
+          </button>
+        </p>
+      ))}
+      <div className="room__main">
+        <ul className="room__tiles" aria-label="In the call">
+          {everyone.flatMap((p) => {
+            const screen = live(p, Track.Source.ScreenShare);
+            return screen
+              ? [
+                  <li key={`${p.identity} screen`} className="is-screen">
+                    <div className="tile tile--screen">
+                      <Media track={screen} muted />
+                      <span className="tile__name">{p === me ? "Your screen" : `${p.name}'s screen`}</span>
+                    </div>
+                  </li>,
+                ]
+              : [];
+          })}
+          {everyone.map((p) => {
+            const picture = live(p, Track.Source.Camera);
+            return (
+              <li key={p.identity}>
+                <div className={`tile${p === me ? " tile--self" : ""}${p.isSpeaking ? " tile--speaking" : ""}`}>
+                  {picture ? (
+                    <Media track={picture} muted />
+                  ) : (
+                    <span className="tile__face" aria-hidden="true">
+                      {initials(p.name ?? "")}
+                    </span>
+                  )}
+                  {talk.hands.includes(p.identity) && <span className="tile__hand">Hand raised</span>}
+                  <span className="tile__name">
+                    {p.name}
+                    {p === me && " (you)"}
+                    {!p.isMicrophoneEnabled && ", muted"}
                   </span>
-                )}
-                <span className="tile__name">
-                  {p.name}
-                  {p === me && " (you)"}
-                  {!p.isMicrophoneEnabled && ", muted"}
-                </span>
-              </div>
-            </li>
-          );
-        })}
-      </ul>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+        {panel === "chat" && <ChatPanel talk={talk} onError={onError} />}
+        {panel === "people" && <PeoplePanel view={view} everyone={everyone} me={me} hands={talk.hands} busy={acting} act={act} />}
+      </div>
+      <div className="room__reactions" aria-hidden="true">
+        {talk.reactions.map((x) => (
+          <span key={x.id}>
+            {x.emoji} <small>{x.by}</small>
+          </span>
+        ))}
+      </div>
       <div ref={sounds} hidden />
       <div className="room__bar" role="group" aria-label="Call controls">
         {quiet && (
@@ -378,6 +540,16 @@ function InCall({ room, title, error, onError }: { room: Room; title: string; er
             {me.isScreenShareEnabled ? "Stop sharing" : "Share screen"}
           </button>
         )}
+        <button type="button" aria-pressed={talk.hands.includes(me.identity)} onClick={() => void talk.raise(!talk.hands.includes(me.identity)).catch(fails)}>
+          {talk.hands.includes(me.identity) ? "Lower hand" : "Raise hand"}
+        </button>
+        <Reactions onReact={(e) => void talk.react(e).catch(fails)} />
+        <button type="button" aria-expanded={panel === "chat"} onClick={() => show("chat")}>
+          Chat{unread > 0 && <span className="room__n"> {unread}<span className="sr-only"> new</span></span>}
+        </button>
+        <button type="button" aria-expanded={panel === "people"} onClick={() => show("people")}>
+          People{view && view.waiting.length > 0 && <span className="room__n"> {view.waiting.length}<span className="sr-only"> waiting</span></span>}
+        </button>
         <details className="room__devices">
           <summary>Devices</summary>
           <div>

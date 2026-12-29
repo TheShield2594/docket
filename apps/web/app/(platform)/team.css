@@ -827,6 +827,8 @@ html[data-pane] .side > :not(dialog), html[data-pane] .skip { display: none; }
 /* What was just done, and the way back */
 .toast { position: fixed; z-index: 20; left: 50%; bottom: 24px; translate: -50% 0; display: none; flex-wrap: wrap; align-items: center; gap: 4px 12px; max-width: calc(100vw - 32px); padding: 8px 8px 8px 16px; border: 1px solid var(--line); border-radius: 2px; background: var(--raise); box-shadow: 0 8px 24px rgb(0 0 0 / 0.5); }
 .toast[data-open] { display: flex; }
+.toast--call { bottom: auto; top: 16px; }
+.count--live { color: var(--text); }
 
 /* A plan for the day, with the hours beside it where there's room */
 .today__cols { display: grid; gap: 32px; }
