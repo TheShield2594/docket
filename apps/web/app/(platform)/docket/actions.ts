@@ -66,10 +66,10 @@ export async function publishForm(formId: string, data: FormData) {
 export type LinkResult = { ok: true; path: string } | { ok: false; message: string; refused?: string[] };
 
 /** Makes a link with these answers filled in. Errors come back rather than thrown, so what was typed stays. */
-export async function makePrefilledLink(formId: string, answers: Record<string, string>, today: string): Promise<LinkResult> {
+export async function makePrefilledLink(formId: string, answers: Record<string, string>): Promise<LinkResult> {
   const session = await requireSession();
   try {
-    const made = await formsService().prefillLink(session, formId, answers, today);
+    const made = await formsService().prefillLink(session, formId, answers);
     return made.ok ? made : { ok: false, message: "The form doesn't accept some of these answers.", refused: made.refused };
   } catch (e) {
     return { ok: false, message: messageOf(e) };

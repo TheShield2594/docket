@@ -138,7 +138,8 @@ opens. In order, the first of these that has an answer the question accepts:
 3. with `user`, the account of whoever is signed in to Docket. Never in a form
    shown on another site.
 
-What a question wouldn't accept is ignored without an error. Questions in
+What a question wouldn't accept is ignored without an error. Rules and limits
+that depend on other answers are left until the form is sent. Questions in
 repeating groups, files, rankings, addresses, signatures and boxes that have to be
 ticked can't be prefilled: signing and agreeing are for people to do themselves.
 

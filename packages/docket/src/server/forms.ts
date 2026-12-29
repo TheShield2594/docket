@@ -15,10 +15,11 @@ import { CURRENT_SCHEMA_VERSION, formDefinitionSchema, type FormDefinition } fro
 import { indexForm, type Issue } from "../schema/structure";
 import type { PreparedForm } from "../engine/evaluate";
 import { linkable, paramOf, prefillAnswers, SIGNED_PARAM } from "../engine/prefill";
+import { todayIn } from "../logic/dates";
 import { isLocked } from "../schema/fields";
 import { validateFormDefinition } from "../validate";
 import { forms, formVersions, prefillKeys, responses, type FormRow } from "./db/schema";
-import { newKey, signAnswers } from "./prefill";
+import { MAX_SIGNED, newKey, signAnswers } from "./prefill";
 
 export type FormErrorCode =
   | "not_found"
@@ -28,7 +29,8 @@ export type FormErrorCode =
   | "stale"
   | "cannot_publish"
   | "has_responses"
-  | "invalid_json";
+  | "invalid_json"
+  | "too_long";
 
 export class FormError extends Error {
   override name = "FormError";
@@ -316,7 +318,7 @@ export function createFormService({ db, auth }: FormServiceDeps) {
      * they'd be typed in a link. Locked questions' answers are signed. If the form
      * wouldn't accept some, it says which instead.
      */
-    async prefillLink(session: Session | null, formId: string, answers: Readonly<Record<string, string>>, today: string): Promise<{ ok: true; path: string } | { ok: false; refused: string[] }> {
+    async prefillLink(session: Session | null, formId: string, answers: Readonly<Record<string, string>>, now = new Date()): Promise<{ ok: true; path: string } | { ok: false; refused: string[] }> {
       const s = allow(session, "editor");
       const { slug } = await load(s, formId);
       const form = await findPublishedForm(db, slug);
@@ -329,14 +331,19 @@ export function createFormService({ db, auth }: FormServiceDeps) {
         const value = Object.hasOwn(answers, field.id) ? String(answers[field.id]).trim() : "";
         if (!value) continue;
         asked.push(field.id);
-        if (isLocked(field)) signed[field.id] = value;
-        else params[paramOf(field)!] = value;
+        const param = paramOf(field);
+        // Signed answers go by question, so that's also the way for one whose parameter is taken.
+        if (param === null || param === SIGNED_PARAM || (params[param] ?? value) !== value) signed[field.id] = value;
+        else params[param] = value;
       }
-      const taken = prefillAnswers(prepared, { params, signed }, { today });
+      const token = Object.keys(signed).length ? signAnswers(await this.prefillKey(session, formId), signed) : null;
+      if (token && token.length > MAX_SIGNED) throw new FormError("too_long", "These answers are too long for a link. Shorten them, or leave some out.");
+      // By the form's own date, as when it's opened.
+      const taken = prefillAnswers(prepared, { params, signed: token ? signed : null }, { today: todayIn(form.definition.settings.timezone ?? "UTC", now) });
       const refused = asked.filter((id) => taken[id] === undefined);
       if (refused.length) return { ok: false, refused };
       const query = new URLSearchParams(params);
-      if (Object.keys(signed).length) query.set(SIGNED_PARAM, signAnswers(await this.prefillKey(session, formId), signed));
+      if (token) query.set(SIGNED_PARAM, token);
       return { ok: true, path: `/f/${slug}${query.size ? `?${query}` : ""}` };
     },
 

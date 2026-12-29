@@ -285,7 +285,7 @@ export function evaluateForm(form: PreparedForm, answers: unknown, options: Eval
 }
 
 /** The answer as logic sees it. Wrongly typed answers read as `null` (and fail `checkAnswers`). */
-function answerValue(field: Field, value: unknown): Value {
+export function answerValue(field: Field, value: unknown): Value {
   if (value === undefined || value === null) return null;
   switch (field.type) {
     case "number":

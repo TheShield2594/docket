@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
 import { makePrefilledLink, replacePrefillKey, showPrefillKey } from "../../actions";
 import { CopyText } from "./copy-text";
 
@@ -21,7 +21,10 @@ export function PrefilledLink({ formId, base, questions }: { formId: string; bas
   const [problem, setProblem] = useState<{ message: string; refused: string[] } | null>(null);
   const [key, setKey] = useState("");
   const [pending, start] = useTransition();
+  /** Counts edits, so that a link still being made when something changes isn't shown for it. */
+  const edits = useRef(0);
   const set = (id: string, value: string) => {
+    edits.current++;
     setAnswers((a) => ({ ...a, [id]: value }));
     setLink("");
     setProblem(null);
@@ -34,7 +37,9 @@ export function PrefilledLink({ formId, base, questions }: { formId: string; bas
         onSubmit={(e) => {
           e.preventDefault();
           start(async () => {
-            const made = await makePrefilledLink(formId, answers, new Date().toLocaleDateString("en-CA"));
+            const asked = edits.current;
+            const made = await makePrefilledLink(formId, answers);
+            if (asked !== edits.current) return;
             setLink(made.ok ? `${base.replace(/\/+$/, "")}${made.path}` : "");
             setProblem(made.ok ? null : { message: made.message, refused: made.refused ?? [] });
           });

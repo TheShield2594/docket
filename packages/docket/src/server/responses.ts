@@ -63,7 +63,8 @@ export interface SubmitInput extends Origins {
 export type SubmitOutcome =
   | { ok: true; id: string; reference: string; state: FormState; overLimit: boolean; /** A copy is on its way to the address they gave. */ emailed: boolean }
   | { ok: false; reason: "invalid"; errors: AnswerError[] }
-  | { ok: false; reason: "too_large" };
+  | { ok: false; reason: "too_large" }
+  | { ok: false; reason: "stale_link" };
 
 export interface SaveInput extends Origins {
   answers: unknown;
@@ -73,7 +74,7 @@ export interface SaveInput extends Origins {
   today: string;
 }
 
-export type SaveOutcome = { ok: true; token: string; expiresAt: Date } | { ok: false; reason: "disabled" | "too_large" };
+export type SaveOutcome = { ok: true; token: string; expiresAt: Date } | { ok: false; reason: "disabled" | "too_large" | "stale_link" };
 
 export interface Resumed {
   responseId: string;
@@ -109,11 +110,17 @@ export function createResponseService({ db, billing, outbox, now = () => new Dat
     return row ?? null;
   }
 
-  /** What locked questions say: from the link's signature, or from when these answers were saved. */
-  async function lockedFor(form: PublishedForm, prepared: PreparedForm, signed: unknown, token: string | null | undefined, today: string, at: Date): Promise<Record<string, unknown>> {
+  /**
+   * What locked questions say: from the link's signature, or from when these answers were saved.
+   * Null if the link was signed with a key that's since been replaced. The respondent has been
+   * looking at its answers, so they're told, rather than sent off without them.
+   */
+  async function lockedFor(form: PublishedForm, prepared: PreparedForm, signed: unknown, token: string | null | undefined, today: string, at: Date): Promise<Record<string, unknown> | null> {
     if (![...prepared.index.fields.values()].some(({ field }) => isLocked(field))) return {};
-    const saved = (await db.transaction((tx) => partialFor(tx, form.id, token, at)))?.locked ?? {};
-    return { ...saved, ...lockedAnswers(prepared, await signedAnswers(db, form.id, signed), { today }) };
+    const saved = (await db.transaction((tx) => partialFor(tx, form.id, token, at)))?.locked;
+    const fromLink = await signedAnswers(db, form.id, signed);
+    if (signed && !fromLink && !saved) return null;
+    return { ...saved, ...lockedAnswers(prepared, fromLink, { today }) };
   }
 
   return {
@@ -127,6 +134,7 @@ export function createResponseService({ db, billing, outbox, now = () => new Dat
       const prepared = preparePublished(form.id, form.version, form.definition);
       const at = now();
       const locked = await lockedFor(form, prepared, input.signed, input.resumeToken, input.today, at);
+      if (!locked) return { ok: false, reason: "stale_link" };
       const result = processSubmission(prepared, withLocked(prepared, input.answers, locked), { today: input.today });
       if (!result.ok) return { ok: false, reason: "invalid", errors: result.errors };
 
@@ -193,6 +201,7 @@ export function createResponseService({ db, billing, outbox, now = () => new Dat
       const prepared = preparePublished(form.id, form.version, form.definition);
       const at = now();
       const locked = await lockedFor(form, prepared, input.signed, input.token, input.today, at);
+      if (!locked) return { ok: false, reason: "stale_link" };
       const data = evaluateForm(prepared, withLocked(prepared, input.answers, locked), { today: input.today }).data;
       const lastPageId = form.definition.pages.some((p) => p.id === input.lastPageId) ? input.lastPageId! : null;
 

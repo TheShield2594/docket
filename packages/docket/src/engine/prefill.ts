@@ -2,7 +2,7 @@ import type { FormDefinition } from "../schema/form";
 import { canPrefill, isLocked, type Field, type PrefillableField } from "../schema/fields";
 import { indexForm } from "../schema/structure";
 import { accepted } from "./check";
-import { evaluateForm, type PreparedForm } from "./evaluate";
+import { answerValue, type PreparedForm } from "./evaluate";
 import { hiddenValue } from "./text";
 
 /** The query parameter that carries signed answers. */
@@ -61,19 +61,25 @@ function convert(field: PrefillableField, given: unknown): unknown {
 
 /**
  * Answers to begin with. A signed link counts before a plain one, and that before the
- * person's account. What the field wouldn't accept is left out without a word, as the
- * respondent didn't write it. Rules that compare answers wait until there are some.
+ * person's account: the first with an answer the field accepts. What it doesn't is left
+ * out without a word, as the respondent didn't write it.
  */
-export function prefillAnswers(form: PreparedForm, sources: PrefillSources, { today }: { today: string }): Record<string, unknown> {
-  const own = (from: Readonly<Record<string, unknown>> | null | undefined, key: string | null) => (from && key !== null && Object.hasOwn(from, key) ? from[key] : undefined);
-  const found: [PrefillableField, unknown][] = [];
+export function prefillAnswers(form: Pick<PreparedForm, "definition">, sources: PrefillSources, { today }: { today: string }): Record<string, unknown> {
+  const own = (from: Readonly<Record<string, unknown>> | null | undefined, key: string | null | undefined) => (from && key && Object.hasOwn(from, key) ? from[key] : undefined);
+  const out: Record<string, unknown> = {};
   for (const field of fillable(form.definition)) {
+    const param = paramOf(field);
     const about = field.type !== "hidden" && !isLocked(field) ? field.prefill?.user : undefined;
-    const value = convert(field, own(sources.signed, field.id)) ?? convert(field, own(sources.params, paramOf(field))) ?? (about && sources.user ? convert(field, sources.user[about]) : undefined);
-    if (value !== undefined) found.push([field, value]);
+    const offers = [
+      own(sources.signed, field.id),
+      // In a signed link, this parameter is the signed part, even if a field was set up to read it.
+      sources.signed && param === SIGNED_PARAM ? undefined : own(sources.params, param),
+      about && sources.user?.[about],
+    ];
+    const value = offers.map((v) => convert(field, v)).find((v) => v !== undefined && accepted(field, v, answerValue(field, v), today));
+    if (value !== undefined) out[field.id] = value;
   }
-  const env = evaluateForm(form, Object.fromEntries(found.map(([f, v]) => [f.id, v])), { today }).environment();
-  return Object.fromEntries(found.filter(([f, v]) => accepted(f, v, env)).map(([f, v]) => [f.id, v]));
+  return out;
 }
 
 /** Just the answers a signed link fixes. */

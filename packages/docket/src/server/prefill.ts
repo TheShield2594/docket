@@ -9,7 +9,8 @@ import type { Database } from "@platform/db";
 import { eq } from "drizzle-orm";
 import { prefillKeys } from "./db/schema";
 
-const MAX_SIGNED = 8000;
+/** Longer than this, and it isn't read. Browsers and servers give up on links not much longer. */
+export const MAX_SIGNED = 8000;
 
 export const newKey = () => randomBytes(32).toString("base64url");
 
