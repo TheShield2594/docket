@@ -59,13 +59,14 @@ export function createTeam({ db, auth, mail, calendars, calls: callServer, model
   const databases = createDatabases(core, comments);
   const notes = createNotes(core, comments);
   const canvases = createCanvases(core, comments);
+  const files = createFiles(core, { storage: mail.storage, billing, mail: mailService });
   const team = {
     /** Changing, deleting and settling what people said, on anything. */
     comments: discussions,
     tasks: createTasks(core, comments),
     notes,
     canvases,
-    trash: createTrash({ notes, canvases, databases }),
+    trash: createTrash({ notes, canvases, databases, files }),
     favourites: createFavourites(core),
     chat: {
       ...chat.service,
@@ -80,7 +81,7 @@ export function createTeam({ db, auth, mail, calendars, calls: callServer, model
     github: createGitHub(core, { secrets: mail.secrets, fetch }),
     shares: createShares(core, chat),
     mail: mailService,
-    files: createFiles(core, { storage: mail.storage, billing, mail: mailService }),
+    files,
     contacts: createContacts(core, comments),
     companies: createCompanies(core, comments, { mail: mailService, databases }),
     databases,
@@ -112,7 +113,8 @@ export type { BookedView, BookingInput, BookingPageView, PublicBooking, PublicPa
 export type { CalendarView } from "./calendars/index";
 export type { CalendarSettings, EventItem, EventScope, GuestView, PersonView } from "./events";
 export type { OtherCalendar } from "./calendars/api";
-export type { FileItem, FileSpace, Upload } from "./files";
+export type { FileItem, FileQuery, FileShown, FileSpace, FileTarget, Several as SeveralFiles, Upload } from "./files";
+export { zip } from "./zip";
 export { NOTE_FIELD, type NoteLine } from "./notes";
 export type { Trashed } from "./trash";
 export { newPushKeys, pushFromEnv, type NoticeDeps, type NoticeSettings } from "./notices";

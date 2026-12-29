@@ -5,22 +5,61 @@
  * private conversation it was added in. Folders pass on who sees them to
  * everything inside.
  */
-import type { Session } from "@platform/auth";
+import { AccessDenied, type Session } from "@platform/auth";
 import type { Billing } from "@platform/billing";
 import { newId } from "@platform/core";
 import type { Database } from "@platform/db";
 import { cleanFileName, sniffType, type Storage } from "@platform/storage";
-import { and, asc, desc, eq, exists, ilike, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
+import { parseCsv } from "@platform/core";
+import { and, asc, count as countOf, desc, eq, exists, ilike, inArray, isNotNull, isNull, lt, or, sql, type SQL } from "drizzle-orm";
+import { around, freeName, previewKind, readText, type FileSort, type PreviewKind } from "../file-kind";
 import { LIMITS, type EntityRef } from "../model";
 import { like, required, TeamError, type Core, type Tx } from "./core";
-import { channelMembers, channels, fileLeftovers, files, fileVersions, folders, notes, type FileRow, type FileVersionRow, type FolderRow } from "./db/schema";
+import { channelMembers, channels, favourites, fileLeftovers, fileOpens, files, fileTexts, fileVersions, folders, notes, type FileRow, type FileVersionRow, type FolderRow } from "./db/schema";
 import type { createMail } from "./mail/index";
+import { officeText, readOffice, type OfficePart } from "./office";
 import { closedOnes, openTo, peopleIn } from "./team-calendars";
+import type { Trashed } from "./trash";
+import type { ZipEntry } from "./zip";
 
 export type FileSpace = "shared" | "private" | "chats";
 export interface FileItem extends FileRow {
   updatedByName: string;
+  createdByName: string;
+  /** Where it says what was searched for, if that's not in its name. */
+  says?: string | undefined;
 }
+export interface FileQuery {
+  folderId?: string | undefined;
+  space?: FileSpace | undefined;
+  /** This person's own lists, from everywhere. */
+  show?: "starred" | "recent" | undefined;
+  /** Every file whose name or words match. */
+  q?: string | undefined;
+  sort?: FileSort | undefined;
+  desc?: boolean | undefined;
+}
+export type FileTarget = { kind: "file" | "folder"; id: string };
+/** How it went for several at once. Each is done or not by itself. */
+export interface Several {
+  done: number;
+  failed: (FileTarget & { name: string; error: string })[];
+}
+/** What a file says, read here. `cut` when there's more of it. */
+export type FileShown = { kind: "text" | "markdown"; text: string; cut: boolean } | { kind: "table"; rows: string[][]; cut: boolean } | { kind: "office"; parts: OfficePart[]; cut: boolean };
+
+/** How much is read to show or search a file, and how much of that is kept for searching. */
+const SHOW_BYTES = 500_000;
+const READ_BYTES = 5_000_000;
+const OFFICE_BYTES = 25_000_000;
+const SEARCHED = 500_000;
+const SHOW_ROWS = 500;
+/** How many found files say where. Finding the place means going through all of their words. */
+const QUOTED = 50;
+const SHOW_COLUMNS = 50;
+const RECENT = 50;
+const SEVERAL = 200;
+const ZIP = { files: 2000, bytes: 2_000_000_000 } as const;
 export interface Upload {
   name: string;
   bytes: Uint8Array;
@@ -42,8 +81,13 @@ export function createFiles(core: Core, { storage, billing, mail }: FilesDeps) {
   const notFound = () => new TeamError("not_found", "That file doesn't exist, or you can't see it.");
   const noFolder = () => new TeamError("not_found", "That folder doesn't exist, or you can't see it.");
   const inChannel = (s: Session) => exists(db.select({ x: sql`1` }).from(channelMembers).where(and(eq(channelMembers.channelId, files.channelId), eq(channelMembers.userId, s.user.id))));
-  const visible = (s: Session) => and(eq(files.workspaceId, s.workspaceId), or(and(isNull(files.ownerId), isNull(files.channelId), openTo(db, s, files.teamCalendarId)), eq(files.ownerId, s.user.id), inChannel(s)));
-  const visibleFolder = (s: Session) => and(eq(folders.workspaceId, s.workspaceId), or(isNull(folders.ownerId), eq(folders.ownerId, s.user.id)));
+  /** Whether this person may see a file, in the trash or not. */
+  const allowed = (s: Session) => and(eq(files.workspaceId, s.workspaceId), or(and(isNull(files.ownerId), isNull(files.channelId), openTo(db, s, files.teamCalendarId)), eq(files.ownerId, s.user.id), inChannel(s)));
+  const visible = (s: Session) => and(allowed(s), isNull(files.deletedAt));
+  const allowedFolder = (s: Session) => and(eq(folders.workspaceId, s.workspaceId), or(isNull(folders.ownerId), eq(folders.ownerId, s.user.id)));
+  const visibleFolder = (s: Session) => and(allowedFolder(s), isNull(folders.deletedAt));
+  /** Only ever used beside `visible`, so what's in a file someone can't open never shows that it's there. */
+  const says = (q: string) => inArray(files.id, db.select({ id: fileTexts.fileId }).from(fileTexts).where(ilike(fileTexts.text, like(q))));
   const refs = async (tx: Database | Tx, rows: FileRow[]): Promise<EntityRef[]> => {
     const closed = await closedOnes(tx, rows.map((f) => f.teamCalendarId));
     return rows.map((f) => ref(f, closed.has(f.teamCalendarId ?? "")));
@@ -53,7 +97,12 @@ export function createFiles(core: Core, { storage, billing, mail }: FilesDeps) {
   core.register({
     kind: "file",
     resolve: async (tx, s, ids) => refs(tx, await tx.select().from(files).where(and(visible(s), inArray(files.id, ids)))),
-    search: async (s, q, limit) => refs(db, await db.select().from(files).where(and(visible(s), ilike(files.name, like(q)))).orderBy(desc(files.updatedAt)).limit(limit)),
+    search: async (s, q, limit) => refs(db, await db.select().from(files).where(and(visible(s), or(ilike(files.name, like(q)), says(q)))).orderBy(sql`${files.name} ILIKE ${like(q)} DESC`, desc(files.updatedAt)).limit(limit)),
+  });
+  // Folders can be favourites. They aren't searched for, so nothing offers to mention one.
+  core.register({
+    kind: "folder",
+    resolve: async (tx, s, ids) => (await tx.select().from(folders).where(and(visibleFolder(s), inArray(folders.id, ids)))).map((f) => ({ kind: "folder", id: f.id, title: f.name, detail: f.ownerId ? "Only you" : undefined, isPrivate: f.ownerId !== null, href: `/files?folder=${f.id}` })),
   });
 
   async function audience(tx: Tx, f: Pick<FileRow, "ownerId" | "channelId" | "teamCalendarId">): Promise<string[] | undefined> {
@@ -74,11 +123,11 @@ export function createFiles(core: Core, { storage, billing, mail }: FilesDeps) {
     if (!f) throw noFolder();
     return f;
   }
-  /** A folder and everything below it, locked. */
-  async function tree(tx: Tx, id: string): Promise<FolderRow[]> {
+  /** A folder and everything below it that `also` goes for, locked. */
+  async function tree(tx: Tx, id: string, also: SQL | undefined): Promise<FolderRow[]> {
     const all: FolderRow[] = [];
     for (let level = [id]; level.length; ) {
-      const rows = await tx.select().from(folders).where(all.length ? inArray(folders.parentId, level) : inArray(folders.id, level)).for("update");
+      const rows = await tx.select().from(folders).where(all.length ? and(inArray(folders.parentId, level), also) : inArray(folders.id, level)).for("update");
       all.push(...rows);
       level = rows.map((r) => r.id);
     }
@@ -114,9 +163,31 @@ export function createFiles(core: Core, { storage, billing, mail }: FilesDeps) {
     }
   }
 
-  const leave = async (tx: Tx, s: Session, versions: FileVersionRow[]) => {
-    if (versions.length) await tx.insert(fileLeftovers).values(versions.map((v) => ({ storageKey: v.storageKey, workspaceId: s.workspaceId, size: v.size })));
-  };
+  /** Deletes files for good, and lists what they leave in storage. Returns where that is. */
+  async function destroy(tx: Tx, gone: FileRow[]): Promise<string[]> {
+    if (!gone.length) return [];
+    const from = new Map(gone.map((f) => [f.id, f.workspaceId]));
+    const ids = [...from.keys()];
+    const versions = await tx.select().from(fileVersions).where(inArray(fileVersions.fileId, ids));
+    if (versions.length) await tx.insert(fileLeftovers).values(versions.map((v) => ({ storageKey: v.storageKey, workspaceId: from.get(v.fileId)!, size: v.size })));
+    await core.forget(tx, "file", ids);
+    await tx.delete(files).where(inArray(files.id, ids));
+    return versions.map((v) => v.storageKey);
+  }
+  /** Deletes folders for good. Whatever else was in them, put in the trash by itself, is let go of first. */
+  async function destroyFolders(tx: Tx, ids: string[]): Promise<void> {
+    if (!ids.length) return;
+    await tx.update(files).set({ folderId: null }).where(inArray(files.folderId, ids));
+    await tx.update(folders).set({ parentId: null }).where(inArray(folders.parentId, ids));
+    await core.forget(tx, "folder", ids);
+    await tx.delete(folders).where(inArray(folders.id, ids));
+  }
+  /** Where something from the trash goes: where it was, or the top if that's gone or is for other people now. */
+  async function backTo(tx: Tx, s: Session, folderId: string | null, ownerId: string | null): Promise<string | null> {
+    if (!folderId) return null;
+    const [f] = await tx.select().from(folders).where(and(eq(folders.id, folderId), visibleFolder(s))).for("share");
+    return f && f.ownerId === ownerId ? f.id : null;
+  }
   /** Removes what deleted files left in storage. What can't be removed now stays on the list for the worker. */
   async function tidy(keys?: string[]): Promise<void> {
     const left = await db.select().from(fileLeftovers).where(keys ? inArray(fileLeftovers.storageKey, keys) : undefined).orderBy(asc(fileLeftovers.createdAt)).limit(1000);
@@ -131,13 +202,35 @@ export function createFiles(core: Core, { storage, billing, mail }: FilesDeps) {
       }
   }
 
-  async function read(key: string): Promise<Uint8Array> {
+  /** What's stored, or only its first `most` bytes. */
+  async function read(key: string, most = Infinity): Promise<Uint8Array> {
     const object = await storage.getObject(key);
     if (!object) throw new TeamError("not_found", "The file is missing from storage.");
     const parts: Buffer[] = [];
-    for await (const part of object.body) parts.push(part as Buffer);
-    return Buffer.concat(parts);
+    let size = 0;
+    // Stopping early closes the stream.
+    for await (const part of object.body) {
+      parts.push(part as Buffer);
+      size += (part as Buffer).length;
+      if (size >= most) break;
+    }
+    const all = Buffer.concat(parts);
+    return all.length > most ? all.subarray(0, most) : all;
   }
+  /** The words in a file, for searching, or null if there are none to be had. */
+  async function wordsIn(f: { storageKey: string; mimeType: string; size: number; name: string }): Promise<string | null> {
+    const kind = previewKind(f.mimeType, f.name);
+    if (!kind || kind === "image" || kind === "pdf") return null;
+    if (kind === "office") {
+      const parts = f.size > OFFICE_BYTES ? null : readOffice(await read(f.storageKey));
+      return parts && officeText(parts);
+    }
+    return readText(await read(f.storageKey, READ_BYTES), f.size > READ_BYTES);
+  }
+  const opened = (tx: Tx, s: Session, fileId: string) => {
+    const openedAt = new Date();
+    return tx.insert(fileOpens).values({ workspaceId: s.workspaceId, userId: s.user.id, fileId, openedAt }).onConflictDoUpdate({ target: [fileOpens.userId, fileOpens.fileId], set: { openedAt } });
+  };
 
   async function place(tx: Tx, s: Session, to: Pick<Upload, "folderId" | "home" | "noteId">): Promise<Pick<FileRow, "folderId" | "ownerId" | "channelId" | "noteId" | "teamCalendarId">> {
     if (to.noteId) {
@@ -168,6 +261,7 @@ export function createFiles(core: Core, { storage, billing, mail }: FilesDeps) {
         const now = new Date();
         await tx.insert(fileVersions).values({ fileId: id, number, ...v, createdBy: s.user.id, createdAt: now });
         await tx.update(files).set({ version: number, mimeType: v.mimeType, size: v.size, updatedBy: s.user.id, updatedAt: now }).where(eq(files.id, id));
+        await opened(tx, s, id);
         await core.emit(tx, s, "files", id, await audience(tx, f));
       }),
     );
@@ -184,6 +278,7 @@ export function createFiles(core: Core, { storage, billing, mail }: FilesDeps) {
           .values({ id: newId("fle"), workspaceId: s.workspaceId, ...(await place(tx, s, input)), name, mimeType: v.mimeType, size: v.size, createdBy: s.user.id, createdAt: now, updatedBy: s.user.id, updatedAt: now })
           .returning();
         await tx.insert(fileVersions).values({ fileId: f!.id, number: 1, ...v, createdBy: s.user.id, createdAt: now });
+        await opened(tx, s, f!.id);
         await after?.(tx, f!);
         await core.emit(tx, s, "files", f!.id, await audience(tx, f!));
         return f!;
@@ -200,32 +295,184 @@ export function createFiles(core: Core, { storage, billing, mail }: FilesDeps) {
     if (things.some((t) => t.createdBy !== s.user.id)) core.allow(s, "admin");
   };
 
-  return {
-    /** What's in a folder, or at the top of a space. With `q`, every file whose name matches. */
-    async list(session: Session | null, query: { folderId?: string | undefined; space?: FileSpace | undefined; q?: string | undefined } = {}) {
+  /** Something in the trash by itself, for whoever could have put it there. */
+  async function lockTrashed(tx: Tx, s: Session, id: string): Promise<FileRow> {
+    const [f] = await tx.select().from(files).where(and(eq(files.id, id), allowed(s), isNotNull(files.deletedAt), isNull(files.deletedWith))).for("update");
+    if (!f) throw new TeamError("not_found", "That isn't in the trash any more.");
+    allowRemove(s, [f]);
+    return f;
+  }
+  async function lockTrashedFolder(tx: Tx, s: Session, id: string): Promise<FolderRow> {
+    const [f] = await tx.select().from(folders).where(and(eq(folders.id, id), allowedFolder(s), isNotNull(folders.deletedAt), isNull(folders.deletedWith))).for("update");
+    if (!f) throw new TeamError("not_found", "That isn't in the trash any more.");
+    allowRemove(s, [f]);
+    return f;
+  }
+
+  const byName = [asc(sql`lower(${files.name})`), asc(files.createdAt), asc(files.id)];
+  function order(s: Session, sort: FileSort | undefined, down: boolean): SQL[] {
+    if (!sort) return byName;
+    const people = [...core.members(s)].sort((a, b) => a.user.name.localeCompare(b.user.name)).map((m) => m.user.id);
+    const by = {
+      name: sql`lower(${files.name})`,
+      updated: sql`${files.updatedAt}`,
+      size: sql`${files.size}`,
+      type: sql`lower(coalesce(substring(${files.name} from '\\.([A-Za-z0-9]{1,12})$'), ''))`,
+      // People who have left come last.
+      owner: sql`array_position(array[${sql.join(people.map((p) => sql`${p}`), sql`, `)}]::text[], ${files.createdBy})`,
+    }[sort];
+    return [down ? sql`${by} DESC NULLS LAST` : sql`${by} ASC NULLS LAST`, ...byName];
+  }
+
+  const service = {
+    /** What's in a folder, or at the top of a space. With `q`, every file whose name or words match. */
+    async list(session: Session | null, query: FileQuery = {}) {
       const s = core.allow(session, "viewer");
       const path: FolderRow[] = [];
       for (let id = query.folderId ?? null; id; id = path[0]!.parentId) path.unshift(await mustSeeFolder(db, s, id));
       const folder = path.at(-1) ?? null;
       const space: FileSpace = folder ? (folder.ownerId ? "private" : "shared") : (query.space ?? "shared");
       const mine = space === "private" ? s.user.id : null;
-      const searching = !!query.q?.trim();
+      const q = query.q?.trim() ?? "";
+      const searching = !!q;
+      const show = searching || folder ? undefined : query.show;
+      const starred = (kind: "file" | "folder", id: typeof files.id | typeof folders.id) => exists(db.select({ x: sql`1` }).from(favourites).where(and(eq(favourites.workspaceId, s.workspaceId), eq(favourites.userId, s.user.id), eq(favourites.kind, kind), eq(favourites.entityId, id))));
       const where = searching
-        ? ilike(files.name, like(query.q!))
+        ? or(ilike(files.name, like(q)), says(q))
+        : show === "starred"
+          ? starred("file", files.id)
         : space === "chats"
           ? isNotNull(files.channelId)
           : and(isNull(files.channelId), folder ? eq(files.folderId, folder.id) : and(isNull(files.folderId), mine ? eq(files.ownerId, mine) : isNull(files.ownerId)));
       const [subfolders, rows] = await Promise.all([
-        searching || space === "chats"
+        searching || show === "recent" || (space === "chats" && !show)
           ? []
           : db
               .select()
               .from(folders)
-              .where(and(visibleFolder(s), folder ? eq(folders.parentId, folder.id) : and(isNull(folders.parentId), mine ? eq(folders.ownerId, mine) : isNull(folders.ownerId))))
-              .orderBy(asc(sql`lower(${folders.name})`)),
-        db.select().from(files).where(and(visible(s), where)).orderBy(asc(sql`lower(${files.name})`), asc(files.createdAt)).limit(500),
+              .where(and(visibleFolder(s), show ? starred("folder", folders.id) : folder ? eq(folders.parentId, folder.id) : and(isNull(folders.parentId), mine ? eq(folders.ownerId, mine) : isNull(folders.ownerId))))
+              .orderBy(query.desc && (query.sort ?? "name") === "name" ? desc(sql`lower(${folders.name})`) : asc(sql`lower(${folders.name})`)),
+        show === "recent"
+          ? db.select({ f: files }).from(fileOpens).innerJoin(files, eq(files.id, fileOpens.fileId)).where(and(eq(fileOpens.workspaceId, s.workspaceId), eq(fileOpens.userId, s.user.id), visible(s))).orderBy(...(query.sort ? order(s, query.sort, !!query.desc) : [desc(fileOpens.openedAt), asc(files.id)])).limit(RECENT).then((r) => r.map((x) => x.f))
+          : db.select().from(files).where(and(visible(s), where)).orderBy(...order(s, query.sort, !!query.desc)).limit(500),
       ]);
-      return { space, folder, path, folders: subfolders, files: rows.map((f): FileItem => ({ ...f, updatedByName: core.nameOf(s, f.updatedBy)! })) };
+      // Only read for files this person has just been found to see.
+      const unsaid = searching ? rows.filter((f) => !f.name.toLowerCase().includes(q.toLowerCase())).map((f) => f.id).slice(0, QUOTED) : [];
+      const at = sql<number>`greatest(1, position(lower(${q}) in lower(${fileTexts.text})) - 200)`;
+      const quotes = new Map(unsaid.length ? (await db.select({ id: fileTexts.fileId, near: sql<string>`substring(${fileTexts.text} from ${at}::int for ${q.length + 400})` }).from(fileTexts).where(inArray(fileTexts.fileId, unsaid))).map((r) => [r.id, around(r.near, q) ?? undefined]) : []);
+      return { space, folder, path, folders: subfolders, files: rows.map((f): FileItem => ({ ...f, updatedByName: core.nameOf(s, f.updatedBy)!, createdByName: core.nameOf(s, f.createdBy)!, says: quotes.get(f.id) })) };
+    },
+
+    /** Remembers that this person opened a file, for their recent ones. */
+    async open(session: Session | null, id: string): Promise<void> {
+      const s = core.allow(session, "viewer");
+      await db.transaction(async (tx) => {
+        const [f] = await tx.select({ id: files.id }).from(files).where(and(eq(files.id, id), visible(s))).for("share");
+        if (f) await opened(tx, s, id);
+      });
+    },
+
+    /** What a text, Markdown, CSV or Office file says, or null if it can't be read here. It's all plain words: nothing in it is ever run. */
+    async shown(session: Session | null, id: string, number?: number): Promise<FileShown | null> {
+      const f = await service.content(session, id, number);
+      const kind: PreviewKind | null = previewKind(f.mimeType, f.name);
+      if (!kind || kind === "image" || kind === "pdf") return null;
+      if (kind === "office") {
+        const parts = f.size > OFFICE_BYTES ? null : readOffice(await read(f.storageKey));
+        return parts?.length ? { kind, parts, cut: false } : null;
+      }
+      const cut = f.size > SHOW_BYTES;
+      const text = readText(await read(f.storageKey, SHOW_BYTES), cut);
+      if (text === null) return null;
+      if (kind !== "table") return { kind, text, cut };
+      // The last line may have been cut in the middle.
+      const rows = parseCsv(cut ? text.slice(0, text.lastIndexOf("\n") + 1) : text);
+      return rows ? { kind, rows: rows.slice(0, SHOW_ROWS).map((r) => r.slice(0, SHOW_COLUMNS)), cut: cut || rows.length > SHOW_ROWS || rows.some((r) => r.length > SHOW_COLUMNS) } : { kind: "text", text, cut };
+    },
+
+    /** Moves several files and folders, or puts them in the trash, each by itself, and says which couldn't be. */
+    async several(session: Session | null, items: FileTarget[], what: { to: { folderId?: string | undefined; home?: "shared" | "private" | undefined } } | "remove"): Promise<Several> {
+      const s = core.allow(session, "editor");
+      const all = items.filter((x, i) => (x.kind === "file" || x.kind === "folder") && items.findIndex((y) => y.kind === x.kind && y.id === x.id) === i);
+      if (all.length > SEVERAL) throw new TeamError("invalid", `Choose ${SEVERAL} things at most.`);
+      const names = await core.resolve(s, all);
+      const out: Several = { done: 0, failed: [] };
+      for (const x of all)
+        try {
+          if (what === "remove") await (x.kind === "file" ? service.remove(s, x.id) : service.removeFolder(s, x.id));
+          else await (x.kind === "file" ? service.move(s, x.id, what.to) : service.moveFolder(s, x.id, what.to));
+          out.done++;
+        } catch (e) {
+          if (!(e instanceof TeamError || e instanceof AccessDenied)) console.error("Several files:", e);
+          out.failed.push({ ...x, name: names.get(`${x.kind}:${x.id}`)?.title ?? "Something", error: e instanceof TeamError || e instanceof AccessDenied ? e.message : "Something went wrong. Try again." });
+        }
+      return out;
+    },
+
+    /** What goes in a zip of these files and folders, and what can't. */
+    async gather(session: Session | null, items: FileTarget[]): Promise<{ entries: ZipEntry[]; failed: Several["failed"] }> {
+      const s = core.allow(session, "viewer");
+      const ids = (kind: FileTarget["kind"]) => [...new Set(items.filter((x) => x.kind === kind).map((x) => x.id))];
+      if (items.length > SEVERAL) throw new TeamError("invalid", `Choose ${SEVERAL} things at most.`);
+      const [wantFiles, wantFolders] = [ids("file"), ids("folder")];
+      const tops = wantFolders.length ? await db.select().from(folders).where(and(visibleFolder(s), inArray(folders.id, wantFolders))) : [];
+      const taken = new Map<string, Set<string>>();
+      const name = (dir: string, wanted: string) => {
+        const own = taken.get(dir) ?? new Set<string>();
+        taken.set(dir, own);
+        return `${dir}${freeName(cleanFileName(wanted), own)}`;
+      };
+      const place = new Map<string | null, string>([[null, ""]]);
+      for (const f of tops) place.set(f.id, `${name("", f.name)}/`);
+      for (let level = tops.map((f) => f.id); level.length; ) {
+        // One that's been chosen itself is there already.
+        const below = (await db.select().from(folders).where(and(visibleFolder(s), inArray(folders.parentId, level)))).filter((f) => !place.has(f.id));
+        for (const f of below) place.set(f.id, `${name(place.get(f.parentId)!, f.name)}/`);
+        level = below.map((f) => f.id);
+      }
+      const inFolders = [...place.keys()].filter((x) => x !== null);
+      const rows = await db
+        .select({ f: files, storageKey: fileVersions.storageKey })
+        .from(files)
+        .innerJoin(fileVersions, and(eq(fileVersions.fileId, files.id), eq(fileVersions.number, files.version)))
+        .where(and(visible(s), or(wantFiles.length ? inArray(files.id, wantFiles) : undefined, inFolders.length ? inArray(files.folderId, inFolders) : undefined) ?? sql`false`))
+        .orderBy(...byName)
+        .limit(ZIP.files + 1);
+      if (rows.length > ZIP.files || rows.reduce((n, r) => n + r.f.size, 0) > ZIP.bytes) throw new TeamError("invalid", `That's too much for one download. It can have ${ZIP.files.toLocaleString("en-GB")} files and ${ZIP.bytes / 1_000_000_000} GB at most.`);
+      const found = new Set([...rows.map((r) => r.f.id), ...tops.map((f) => f.id)]);
+      return {
+        entries: rows.map(({ f, storageKey }) => ({ path: name(place.get(f.folderId) ?? "", f.name), at: f.updatedAt, open: async () => (await storage.getObject(storageKey))?.body ?? null })),
+        failed: items.filter((x) => !found.has(x.id)).map((x) => ({ ...x, name: "Something", error: x.kind === "file" ? notFound().message : noFolder().message })),
+      };
+    },
+
+    /** For the worker: reads new files, so what they say can be found. Returns how many. */
+    async index(limit = 20): Promise<number> {
+      const waiting = await db
+        .select({ id: files.id, name: files.name, version: files.version, storageKey: fileVersions.storageKey, mimeType: fileVersions.mimeType, size: fileVersions.size })
+        .from(files)
+        .innerJoin(fileVersions, and(eq(fileVersions.fileId, files.id), eq(fileVersions.number, files.version)))
+        .where(sql`${files.readVersion} IS DISTINCT FROM ${files.version}`)
+        .orderBy(desc(files.updatedAt))
+        .limit(limit);
+      for (const f of waiting) {
+        let words: string | null = null;
+        try {
+          words = await wordsIn(f);
+        } catch (e) {
+          // It's still marked as read, so one that can't be isn't tried forever.
+          console.error("Couldn't read a file to search it:", e);
+        }
+        const text = words?.replaceAll("\0", "").slice(0, SEARCHED).trim();
+        await db.transaction(async (tx) => {
+          // A newer version may have come while this one was being read. That one's turn comes next.
+          const [still] = await tx.update(files).set({ readVersion: f.version }).where(and(eq(files.id, f.id), eq(files.version, f.version))).returning({ id: files.id });
+          if (!still) return;
+          if (text) await tx.insert(fileTexts).values({ fileId: f.id, text }).onConflictDoUpdate({ target: fileTexts.fileId, set: { text } });
+          else await tx.delete(fileTexts).where(eq(fileTexts.fileId, f.id));
+        });
+      }
+      return waiting.length;
     },
 
     /** Every folder this person can see, as paths, for choosing where to move something. */
@@ -294,8 +541,10 @@ export function createFiles(core: Core, { storage, billing, mail }: FilesDeps) {
       const clean = cleanFileName(required(name, "The name", LIMITS.title));
       await db.transaction(async (tx) => {
         const f = await lock(tx, s, id);
-        await tx.update(files).set({ name: clean, updatedBy: s.user.id, updatedAt: new Date() }).where(eq(files.id, id));
+        // What it's called says how it's read, so it's read again.
+        await tx.update(files).set({ name: clean, readVersion: null, updatedBy: s.user.id, updatedAt: new Date() }).where(eq(files.id, id));
         await core.emit(tx, s, "files", id, await audience(tx, f));
+        await core.tellFavourites(tx, s, "file", [id]);
       });
     },
 
@@ -314,20 +563,98 @@ export function createFiles(core: Core, { storage, billing, mail }: FilesDeps) {
       });
     },
 
-    /** Deletes a file and its versions. Whoever added it can, and admins. */
+    /** Puts a file in the trash. Whoever added it can, and admins. */
     async remove(session: Session | null, id: string): Promise<void> {
       const s = core.allow(session, "editor");
-      const gone = await db.transaction(async (tx) => {
+      await db.transaction(async (tx) => {
         const f = await lock(tx, s, id);
         allowRemove(s, [f]);
-        const versions = await tx.select().from(fileVersions).where(eq(fileVersions.fileId, id));
-        await leave(tx, s, versions);
-        await core.forget(tx, "file", [id]);
-        await tx.delete(files).where(eq(files.id, id));
+        await tx.update(files).set({ deletedAt: new Date(), deletedBy: s.user.id, deletedWith: null }).where(eq(files.id, id));
+        await core.hush(tx, s, "file", [id]);
+        await core.tellFavourites(tx, s, "file", [id]);
         await core.emit(tx, s, "files", id, await audience(tx, f));
-        return versions;
       });
-      if (gone.length) await tidy(gone.map((v) => v.storageKey));
+    },
+
+    /** Files and folders in the trash that this person may put back, by themselves and not those that went with a folder. */
+    async trashed(session: Session | null): Promise<Trashed[]> {
+      const s = core.allow(session, "viewer");
+      if (!core.canStill(s.workspaceId, s.user.id, "editor")) return [];
+      const admin = core.isAdmin(s);
+      const [gone, dirs] = await Promise.all([
+        db.select().from(files).where(and(allowed(s), isNotNull(files.deletedAt), isNull(files.deletedWith), admin ? undefined : eq(files.createdBy, s.user.id))).orderBy(desc(files.deletedAt)).limit(500),
+        db.select().from(folders).where(and(allowedFolder(s), isNotNull(folders.deletedAt), isNull(folders.deletedWith), admin ? undefined : eq(folders.createdBy, s.user.id))).orderBy(desc(folders.deletedAt)).limit(500),
+      ]);
+      const along = new Map<string, number>();
+      const ids = dirs.map((f) => f.id);
+      if (ids.length)
+        for (const t of [files, folders]) for (const r of await db.select({ id: t.deletedWith, n: countOf() }).from(t).where(inArray(t.deletedWith, ids)).groupBy(t.deletedWith)) along.set(r.id!, (along.get(r.id!) ?? 0) + r.n);
+      const item = (kind: "file" | "folder", f: FileRow | FolderRow, isPrivate: boolean): Trashed => ({ kind, id: f.id, title: f.name, isPrivate, deletedAt: f.deletedAt!, deletedByName: core.nameOf(s, f.deletedBy), along: along.get(f.id) ?? 0 });
+      return [...gone.map((f) => item("file", f, !!(f.ownerId || f.channelId || f.teamCalendarId))), ...dirs.map((f) => item("folder", f, !!f.ownerId))];
+    },
+    /** Takes a file out of the trash, to where it was if that's still there. */
+    async putBack(session: Session | null, id: string): Promise<void> {
+      const s = core.allow(session, "editor");
+      await db.transaction(async (tx) => {
+        await oneAtATime(tx, s);
+        const f = await lockTrashed(tx, s, id);
+        await tx.update(files).set({ deletedAt: null, deletedBy: null, folderId: await backTo(tx, s, f.folderId, f.ownerId) }).where(eq(files.id, id));
+        await core.tellFavourites(tx, s, "file", [id]);
+        await core.emit(tx, s, "files", id, await audience(tx, f));
+      });
+    },
+    /** Deletes a file in the trash for good, with its versions. */
+    async erase(session: Session | null, id: string): Promise<void> {
+      const s = core.allow(session, "editor");
+      const keys = await db.transaction(async (tx) => {
+        const f = await lockTrashed(tx, s, id);
+        const to = await audience(tx, f);
+        const left = await destroy(tx, [f]);
+        await core.emit(tx, s, "files", id, to);
+        return left;
+      });
+      if (keys.length) await tidy(keys);
+    },
+    async putBackFolder(session: Session | null, id: string): Promise<void> {
+      const s = core.allow(session, "editor");
+      await db.transaction(async (tx) => {
+        await oneAtATime(tx, s);
+        const f = await lockTrashedFolder(tx, s, id);
+        const parentId = await backTo(tx, s, f.parentId, f.ownerId);
+        const back = { deletedAt: null, deletedBy: null, deletedWith: null };
+        await tx.update(folders).set({ ...back, parentId }).where(eq(folders.id, id));
+        await tx.update(folders).set(back).where(eq(folders.deletedWith, id));
+        await tx.update(files).set(back).where(eq(files.deletedWith, id));
+        await core.tellFavourites(tx, s, "folder", [id]);
+        await core.emit(tx, s, "files", undefined, f.ownerId ? [f.ownerId] : undefined);
+      });
+    },
+    /** Deletes a folder in the trash for good, with what went there with it. Someone else's files in it need an admin. */
+    async eraseFolder(session: Session | null, id: string): Promise<void> {
+      const s = core.allow(session, "editor");
+      const keys = await db.transaction(async (tx) => {
+        await oneAtATime(tx, s);
+        const f = await lockTrashedFolder(tx, s, id);
+        const below = await tx.select().from(folders).where(eq(folders.deletedWith, id)).for("update");
+        const inside = await tx.select().from(files).where(eq(files.deletedWith, id)).for("update");
+        allowRemove(s, [f, ...below, ...inside]);
+        const left = await destroy(tx, inside);
+        await destroyFolders(tx, [id, ...below.map((x) => x.id)]);
+        await core.emit(tx, s, "files", undefined, f.ownerId ? [f.ownerId] : undefined);
+        return left;
+      });
+      if (keys.length) await tidy(keys);
+    },
+    /** For the worker: deletes for good what went to the trash before then. Its content goes from storage with it, or as soon as storage allows. */
+    async sweep(before: Date): Promise<void> {
+      const keys = await db.transaction(async (tx) => {
+        const old = await tx.select().from(files).where(lt(files.deletedAt, before)).orderBy(asc(files.id)).for("update", { skipLocked: true });
+        const left = await destroy(tx, old);
+        const dirs = await tx.select({ id: folders.id }).from(folders).where(lt(folders.deletedAt, before)).orderBy(asc(folders.id)).for("update", { skipLocked: true });
+        await destroyFolders(tx, dirs.map((f) => f.id));
+        return left;
+      });
+      if (keys.length) await tidy(keys);
     },
 
     async createFolder(session: Session | null, input: { name: string; parentId?: string | undefined; isPrivate?: boolean | undefined }): Promise<FolderRow> {
@@ -348,6 +675,7 @@ export function createFiles(core: Core, { storage, billing, mail }: FilesDeps) {
       await db.transaction(async (tx) => {
         const f = await mustSeeFolder(tx, s, id, "update");
         await tx.update(folders).set({ name: clean }).where(eq(folders.id, id));
+        await core.tellFavourites(tx, s, "folder", [id]);
         await core.emit(tx, s, "files", undefined, f.ownerId ? [f.ownerId] : undefined);
       });
     },
@@ -358,39 +686,40 @@ export function createFiles(core: Core, { storage, billing, mail }: FilesDeps) {
       await db.transaction(async (tx) => {
         await oneAtATime(tx, s);
         const folder = await mustSeeFolder(tx, s, id);
-        const all = await tree(tx, id);
+        // What's in the trash stays as it was, and goes to the top if it's put back.
+        const all = await tree(tx, id, isNull(folders.deletedAt));
         if (to.folderId && all.some((f) => f.id === to.folderId)) throw new TeamError("invalid", "A folder can't go inside itself.");
         const parent = to.folderId ? await mustSeeFolder(tx, s, to.folderId, "share") : null;
         const ownerId = parent ? parent.ownerId : to.home === "private" ? s.user.id : null;
         const ids = all.map((f) => f.id);
-        if (!folder.ownerId && ownerId) mayHide(s, [...all, ...(await tx.select({ createdBy: files.createdBy }).from(files).where(inArray(files.folderId, ids)))]);
+        if (!folder.ownerId && ownerId) mayHide(s, [...all, ...(await tx.select({ createdBy: files.createdBy }).from(files).where(and(inArray(files.folderId, ids), isNull(files.deletedAt))))]);
         await tx.update(folders).set({ parentId: parent?.id ?? null }).where(eq(folders.id, id));
         await tx.update(folders).set({ ownerId }).where(inArray(folders.id, ids));
-        await tx.update(files).set({ ownerId }).where(inArray(files.folderId, ids));
+        await tx.update(files).set({ ownerId }).where(and(inArray(files.folderId, ids), isNull(files.deletedAt)));
         await core.emit(tx, s, "files", undefined, folder.ownerId && ownerId ? [ownerId] : undefined);
       });
     },
 
-    /** Deletes a folder and everything in it. Someone else's files in it need an admin. */
+    /** Puts a folder and everything in it in the trash. Someone else's files in it need an admin. */
     async removeFolder(session: Session | null, id: string): Promise<void> {
       const s = core.allow(session, "editor");
-      const gone = await db.transaction(async (tx) => {
+      await db.transaction(async (tx) => {
         await oneAtATime(tx, s);
         const folder = await mustSeeFolder(tx, s, id);
-        const all = await tree(tx, id);
+        // What was in the trash before it stays there by itself.
+        const all = await tree(tx, id, isNull(folders.deletedAt));
         const ids = all.map((f) => f.id);
-        const inside = await tx.select().from(files).where(inArray(files.folderId, ids)).for("update");
+        const inside = await tx.select().from(files).where(and(inArray(files.folderId, ids), isNull(files.deletedAt))).for("update");
         allowRemove(s, [...all, ...inside]);
+        const gone = { deletedAt: new Date(), deletedBy: s.user.id };
         const fileIds = inside.map((f) => f.id);
-        const versions = fileIds.length ? await tx.select().from(fileVersions).where(inArray(fileVersions.fileId, fileIds)) : [];
-        await leave(tx, s, versions);
-        await core.forget(tx, "file", fileIds);
-        if (fileIds.length) await tx.delete(files).where(inArray(files.id, fileIds));
-        await tx.delete(folders).where(inArray(folders.id, ids));
+        if (fileIds.length) await tx.update(files).set({ ...gone, deletedWith: id }).where(inArray(files.id, fileIds));
+        await tx.update(folders).set({ ...gone, deletedWith: sql`case when ${folders.id} = ${id} then null else ${id} end` }).where(inArray(folders.id, ids));
+        await core.hush(tx, s, "file", fileIds);
+        await core.tellFavourites(tx, s, "file", fileIds);
+        await core.tellFavourites(tx, s, "folder", ids);
         await core.emit(tx, s, "files", undefined, folder.ownerId ? [folder.ownerId] : undefined);
-        return versions;
       });
-      if (gone.length) await tidy(gone.map((v) => v.storageKey));
     },
 
     /** For the worker: finishes deletions that storage didn't manage at the time. */
@@ -403,4 +732,5 @@ export function createFiles(core: Core, { storage, billing, mail }: FilesDeps) {
       return Number(r!.n);
     },
   };
+  return service;
 }

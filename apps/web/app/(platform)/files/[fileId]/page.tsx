@@ -1,6 +1,7 @@
-import { isImage, isPreviewable } from "@platform/team/model";
+import { isImage, isPreviewable, TRASH_DAYS } from "@platform/team/model";
 import type { Metadata } from "next";
 import { ActionButton, ActionForm } from "@/components/forms";
+import { Favourite } from "@/components/favourite";
 import Link from "@/components/link";
 import { Mute } from "@/components/mute";
 import { Linked } from "@/components/record";
@@ -11,9 +12,9 @@ import { fullDate } from "@/lib/dates";
 import { orNotFound, requireSession } from "@/lib/guard";
 import { auth, team } from "@/lib/platform";
 import { timeZone } from "@/lib/time";
-import { markSeen } from "../../inbox/actions";
-import { deleteFile, moveFile, renameFile, restoreFile } from "../actions";
+import { deleteFile, openedFile, moveFile, renameFile, restoreFile } from "../actions";
 import { PlaceOptions } from "../places";
+import { Shown } from "./shown";
 
 type Props = { params: Promise<{ fileId: string }>; searchParams: Promise<Record<string, string | undefined>> };
 
@@ -29,11 +30,13 @@ export default async function FilePage({ params, searchParams }: Props) {
   const canEdit = role !== "viewer";
   const wanted = Number((await searchParams).version);
   const shown = versions.find((v) => v.number === wanted) ?? versions[0]!;
+  // Read here and shown as words, so nothing in the file can run.
+  const words = isPreviewable(shown.mimeType) ? null : await team().files.shown(session, id, shown.number);
   const src = `/api/files/${id}?version=${shown.number}`;
   const back = file.folderId ? `/files?folder=${file.folderId}` : file.ownerId ? "/files?space=private" : file.channelId ? "/files?space=chats" : "/files";
   return (
     <div className="page">
-      <Seen action={markSeen.bind(null, [{ kind: "file", id }])} on={id} />
+      <Seen action={openedFile.bind(null, id)} on={id} />
       <p className="crumb">
         <Link href={back} data-hotkey="u">
           Files
@@ -43,7 +46,10 @@ export default async function FilePage({ params, searchParams }: Props) {
       </p>
       <header className="bar">
         <h1>{file.name}</h1>
-        <a href={src} download className="button button--primary push">
+        <span className="push">
+          <Favourite session={session} about={{ kind: "file", id }} />
+        </span>
+        <a href={src} download className="button button--primary">
           Download
         </a>
       </header>
@@ -61,6 +67,8 @@ export default async function FilePage({ params, searchParams }: Props) {
             <img src={`${src}&view`} alt={`Preview of ${file.name}`} className="preview" />
           ) : isPreviewable(shown.mimeType) ? (
             <iframe src={`${src}&view`} title={`Preview of ${file.name}`} className="preview preview--page" />
+          ) : words ? (
+            <Shown it={words} />
           ) : (
             <div className="empty">
               <p>There&apos;s no preview for this kind of file. Download it to open it.</p>
@@ -113,7 +121,7 @@ export default async function FilePage({ params, searchParams }: Props) {
             </details>
           )}
           {canEdit && (role === "admin" || file.createdBy === session.user.id) && (
-            <ActionButton action={deleteFile.bind(null, id)} className="quiet danger" confirm="Delete this file and all its versions? This can't be undone.">
+            <ActionButton action={deleteFile.bind(null, id)} className="quiet danger" confirm={`Delete this file and all its versions? You can put it back from the trash for ${TRASH_DAYS} days.`}>
               Delete file
             </ActionButton>
           )}

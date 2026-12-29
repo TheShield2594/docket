@@ -126,11 +126,11 @@ stopping sharing ends that at once. Each page says who can see it.
   one usually changes only that one, and it's the same order in every list. It's a way of sorting to choose; what was the default still is.
 - **Labels** are shared by the workspace and made by using them.
 - **Focus** times work on one task. Each session is kept with the task, and only the person who did it sees it.
-- **Favourites** are notes, canvases and databases someone keeps in their own sidebar, up to 50.
+- **Favourites** are notes, canvases, databases, files and folders someone keeps in their own sidebar, up to 50.
 
 ## Trash
 
-Deleted notes, canvases, databases and rows go to the trash, and nothing else shows them. Everything else
+Deleted notes, canvases, databases, rows, files and folders go to the trash, and nothing else shows them. Everything else
 is still deleted at once.
 
 - Putting something back brings its links, discussion, sharing and place with it. Notifications about it
@@ -143,6 +143,10 @@ is still deleted at once.
 - After 30 days the worker deletes things for good. Browsers keep edits made offline for 60, so
   those can still be sent if a note is put back.
 - Files added in a note stay in Files.
+- A folder takes everything in it along, and brings it back. What was deleted before it stays in the trash by
+  itself. If the folder something was in is gone, or is for other people now, it goes back to the top.
+- A deleted file keeps its versions and still counts as storage. When it's deleted for good, its versions, what
+  was read from it and its stored content go with it.
 
 ## Mail
 
@@ -185,9 +189,17 @@ is still deleted at once.
 
 - Files live in storage and their details in the database. Uploading a file again
   adds a version, and older ones can be opened or restored.
-- What a file is comes from its contents, not its name. Only images, PDFs and plain
-  text are shown in the browser. Everything else, HTML and SVG included, is only
-  ever downloaded, so an uploaded file can't run a script here.
+- What a file is comes from its contents, not its name. Only images and PDFs are
+  handed to the browser to show. Everything else, HTML and SVG included, is only
+  ever sent as a download, so an uploaded file can't run a script here.
+- Text, Markdown, CSV and Office files (`docx`, `xlsx`, `pptx`, `odt`, `ods`, `odp`) are read by the server and
+  shown as plain words and tables the page writes itself. HTML and SVG are shown as their source. Office files
+  show without their layout.
+- **Search** finds files by name and by what they say. The worker reads each new version, up to its first part if
+  it's long. A file is only ever found by someone who can open it. What PDFs and pictures say isn't searched.
+- **Starred** and **Recent** are each person's own lists. A file they can no longer see leaves both.
+- Several files and folders can be moved, deleted or downloaded as one zip. Each is tried by itself, and the ones
+  that couldn't be done are listed with why.
 - A file attached to something is seen by the same people. If a note is made private,
   the files added in it go with it, unless they've been moved somewhere since. They
   stay private if the note is shared again. Files added in an event go with it both ways.
@@ -557,7 +569,7 @@ those in its description and comments, and ones added by hand.
 
 ## Not done yet
 
-- A trash for tasks, files, events and contacts
+- A trash for tasks, events and contacts
 - Guests at all-day events
 - Statistics about bookings, tracking time, and a view of who's away
 - Guests in more than one channel at once with one link, files from guests, and mail to invite them

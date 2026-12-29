@@ -925,3 +925,10 @@ button.talk__about:hover { color: var(--text); border-left-color: var(--text); }
 .focus { display: flex; align-items: center; gap: 12px; }
 .focus__left { font-family: var(--mono); font-size: 24px; font-variant-numeric: tabular-nums; }
 .aside__add + h2 { margin-top: 16px; }
+
+/* Files: sorting, and what a file says. */
+.sorts { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 8px 0; font-size: 14px; }
+.sorts a { color: var(--muted); text-decoration: none; }
+.sorts a:hover, .sorts a[aria-current] { color: var(--text); }
+.shown pre { max-height: 75vh; overflow: auto; margin: 0; padding: 16px; border: 1px solid var(--line); font: 13px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.shown section + section { margin-top: 32px; }

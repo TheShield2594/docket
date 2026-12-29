@@ -83,6 +83,9 @@ describe.skipIf(!h)("files", () => {
     expect(await team.files.used(maria)).toBe(await counted());
     await expect(team.files.remove(james, file.id)).rejects.toThrow(AccessDenied);
     await team.files.remove(maria, file.id);
+    // In the trash it's still stored, so it still counts.
+    expect(await counted()).toBe(before + 14);
+    await team.files.erase(maria, file.id);
     expect(await counted()).toBe(before);
     expect(await storage.getObject(versions[0]!.storageKey)).toBeNull();
   });
@@ -112,6 +115,7 @@ describe.skipIf(!h)("files", () => {
     const real = storage.deleteObject;
     storage.deleteObject = () => Promise.reject(new Error("storage is down"));
     await team.files.remove(maria, file.id);
+    await team.files.erase(maria, file.id);
     await expect(team.files.get(maria, file.id)).rejects.toMatchObject(missing);
     expect(await counted()).toBe(before + 5);
     storage.deleteObject = real;

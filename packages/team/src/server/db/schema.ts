@@ -472,10 +472,13 @@ export const folders = pgTable(
     name: text("name").notNull(),
     /** Null when everyone in the workspace can see it; otherwise only this person can. The same for everything inside. */
     ownerId: text("owner_id"),
+    ...trash,
+    /** The folder it went to the trash with, and comes back with. The same on files. */
+    deletedWith: text("deleted_with"),
     createdBy: text("created_by").notNull(),
     createdAt: created(),
   },
-  (t) => [index("team_folders_parent_idx").on(t.workspaceId, t.parentId)],
+  (t) => [index("team_folders_deleted_idx").on(t.deletedAt).where(sql`${t.deletedAt} IS NOT NULL`), index("team_folders_parent_idx").on(t.workspaceId, t.parentId)],
 );
 
 export const files = pgTable(
@@ -498,12 +501,26 @@ export const files = pgTable(
     mimeType: text("mime_type").notNull(),
     size: integer("size").notNull(),
     version: integer("version").notNull().default(1),
+    /** The version whose words can be searched, or that turned out to have none. The worker catches up. */
+    readVersion: integer("read_version"),
+    ...trash,
+    deletedWith: text("deleted_with"),
     createdBy: text("created_by").notNull(),
     createdAt: created(),
     updatedBy: text("updated_by").notNull(),
     updatedAt: at("updated_at").notNull().defaultNow(),
   },
-  (t) => [index("team_files_folder_idx").on(t.workspaceId, t.folderId), index("team_files_channel_idx").on(t.channelId), index("team_files_note_idx").on(t.noteId), searchable("team_files_name_search", t.name), check("team_files_place", sql`${t.channelId} IS NULL OR (${t.folderId} IS NULL AND ${t.ownerId} IS NULL)`), check("team_files_calendar", sql`${t.teamCalendarId} IS NULL OR (${t.folderId} IS NULL AND ${t.ownerId} IS NULL AND ${t.channelId} IS NULL)`)],
+  (t) => [index("team_files_deleted_idx").on(t.deletedAt).where(sql`${t.deletedAt} IS NOT NULL`), index("team_files_unread_idx").on(t.updatedAt).where(sql`${t.readVersion} IS DISTINCT FROM ${t.version}`), index("team_files_folder_idx").on(t.workspaceId, t.folderId), index("team_files_channel_idx").on(t.channelId), index("team_files_note_idx").on(t.noteId), searchable("team_files_name_search", t.name), check("team_files_place", sql`${t.channelId} IS NULL OR (${t.folderId} IS NULL AND ${t.ownerId} IS NULL)`), check("team_files_calendar", sql`${t.teamCalendarId} IS NULL OR (${t.folderId} IS NULL AND ${t.ownerId} IS NULL AND ${t.channelId} IS NULL)`)],
+);
+
+/** The words in a file's newest version, for searching. Always joined to its file, which says who may see it. */
+export const fileTexts = pgTable("team_file_texts", { fileId: text("file_id").primaryKey().references(() => files.id, { onDelete: "cascade" }), text: text("text").notNull() }, (t) => [searchable("team_file_texts_search", t.text)]);
+
+/** When someone last opened or added a file. Only they see it. */
+export const fileOpens = pgTable(
+  "team_file_opens",
+  { workspaceId: workspace(), userId: text("user_id").notNull(), fileId: text("file_id").notNull().references(() => files.id, { onDelete: "cascade" }), openedAt: at("opened_at").notNull().defaultNow() },
+  (t) => [primaryKey({ columns: [t.userId, t.fileId] }), index("team_file_opens_recent_idx").on(t.workspaceId, t.userId, t.openedAt)],
 );
 
 /** Every version kept, the newest included. Each counts towards storage. */

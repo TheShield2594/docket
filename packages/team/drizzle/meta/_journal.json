@@ -288,6 +288,13 @@
       "when": 1798510485924,
       "tag": "0040_task_reminders_sections",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1798510976402,
+      "tag": "0041_file_trash_search",
+      "breakpoints": true
     }
   ]
 }

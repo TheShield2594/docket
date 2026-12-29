@@ -10,6 +10,8 @@
     "./text": "./src/text/index.ts",
     "./model": "./src/model.ts",
     "./tasks": "./src/tasks.ts",
+    "./file-kind": "./src/file-kind.ts",
+    "./trash-rules": "./src/trash-rules.ts",
     "./focus": "./src/focus.ts",
     "./order": "./src/order.ts",
     "./day": "./src/day.ts",

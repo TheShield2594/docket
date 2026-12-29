@@ -10,6 +10,7 @@
  * Tells people about notifications outside the app: pushes to their browsers, and a daily email.
  * Asks GitHub how linked pull requests are going, where an admin has turned that on.
  * Forgets guests whose time is up.
+ * Reads new files, so that what they say can be searched for.
  * Deletes for good what has been in the trash long enough.
  * Deletes old questions to the assistant. It never calls an AI provider.
  * Also finishes deleting files that storage couldn't delete at the time, and removes
@@ -103,6 +104,7 @@ await Promise.all([
   keep("Tidying guests", () => team.guests.tidy(), 3_600_000),
   // Apart from the rest and from each other: a file that can't be deleted mustn't stop mail.
   keep("Emptying the trash", () => team.trash.tidy(), 3_600_000),
+  keep("Reading files", () => team.files.index()),
   keep("Tidying files", () => team.files.tidy(), 60_000),
   keep("Tidying the assistant", () => team.assistant.tidy(), 60_000),
   keep("Tidying attachments", () => team.mail.tidy(), 60_000),
