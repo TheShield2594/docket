@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { ActionForm } from "@/components/forms";
 import Link from "@/components/link";
+import { SettingsFrame } from "@/components/settings-frame";
 import { orNotFound, requireSession } from "@/lib/guard";
 import { auth, team } from "@/lib/platform";
 import { Flash } from "../../flash";
@@ -14,7 +15,7 @@ export default async function GitHubSettings({ searchParams }: { searchParams: P
   if (auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role !== "admin") notFound();
   const s = await orNotFound(team().github.settings(session));
   return (
-    <div className="page page--narrow">
+    <SettingsFrame current="/tasks/github">
       <p className="crumb">
         <Link href="/tasks" data-hotkey="u">
           Tasks
@@ -52,6 +53,6 @@ export default async function GitHubSettings({ searchParams }: { searchParams: P
         <p className="note">That&apos;s the ones added to it or linked in its description. If there are several, it&apos;s once none of them is still open.</p>
         <button className="button--primary">Save</button>
       </ActionForm>
-    </div>
+    </SettingsFrame>
   );
 }

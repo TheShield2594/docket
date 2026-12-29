@@ -47,6 +47,8 @@ export const GO_TO: readonly PaletteCommand[] = [
   { id: "go-companies", label: "Companies", href: "/contacts/companies", kind: "go", key: "o", keywords: ["organisations", "crm", "accounts", "contacts"] },
   { id: "go-trash", label: "Trash", href: "/trash", kind: "go", editors: true, keywords: ["deleted", "bin", "restore", "undelete"] },
   { id: "go-docket", label: "Responses", href: "/docket/responses", kind: "go", key: "d", keywords: ["forms", "submissions"] },
+  { id: "go-settings", label: "Settings", href: "/settings", kind: "go", keywords: ["account", "password", "profile", "picture", "two-step", "2fa", "sign out", "ai provider", "api key", "notifications", "github"] },
+  { id: "go-people", label: "People who can sign in", href: "/settings/people", kind: "go", keywords: ["team", "members", "invite", "add", "users", "roles"] },
 ];
 
 export const CREATE: readonly PaletteCommand[] = [

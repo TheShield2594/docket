@@ -612,8 +612,8 @@ SEARCH_SPEED=1 pnpm --filter @platform/team exec vitest run test/search-speed.te
 
 - Run the worker beside the web app (`pnpm --filter web worker`).
 - A reverse proxy must not buffer `/api/live`, or updates arrive late.
-- The worker and the app still use the development sign-in stand-in. Real sign-in
-  has to be connected before this goes in front of anyone.
+- Without `PLATFORM_PEOPLE_FILE`, the worker and the app use the development sign-in, which
+  has no passwords. Set it before this goes in front of anyone: see [docker.md](../docker.md#people).
 
 ## Guests in channels
 

@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { ActionButton, ActionForm } from "@/components/forms";
 import Link from "@/components/link";
+import { SettingsFrame } from "@/components/settings-frame";
 import { orNotFound, requireSession } from "@/lib/guard";
 import { auth, team } from "@/lib/platform";
 import { addCrmField, removeCrmField, updateCrmField } from "../crm-actions";
@@ -16,7 +17,7 @@ export default async function FieldsPage({ searchParams }: { searchParams: Promi
   if (auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role === "viewer") redirect("/contacts");
   const fields = await orNotFound(team().crm.fields(session, kind));
   return (
-    <div className="page page--narrow">
+    <SettingsFrame current="/contacts/fields">
       <p className="crumb">
         <Link href={kind === "contact" ? "/contacts" : "/contacts/companies"} data-hotkey="u">
           {kind === "contact" ? "Contacts" : "Companies"}
@@ -84,6 +85,6 @@ export default async function FieldsPage({ searchParams }: { searchParams: Promi
           </ActionForm>
         </section>
       )}
-    </div>
+    </SettingsFrame>
   );
 }

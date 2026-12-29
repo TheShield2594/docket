@@ -815,6 +815,38 @@ html[data-pane] .side > :not(dialog), html[data-pane] .skip { display: none; }
 
 .sign-in { max-width: 360px; }
 
+/* People: a picture or initials, beside their name */
+.avatar { display: inline-flex; align-items: center; justify-content: center; flex: none; border-radius: 50%; object-fit: cover; background: var(--raise); box-shadow: inset 0 0 0 1px var(--line); color: var(--muted); font-weight: 500; line-height: 1; vertical-align: middle; }
+:is(.msg__by, .talk__by) > .avatar { margin-right: 8px; }
+.side__who a { display: flex; align-items: center; gap: 10px; min-height: 32px; text-decoration: none; }
+.side__who a:hover { color: var(--text); }
+.aside__alone { margin: 0 0 8px; padding: 0 8px; font-size: 14px; color: var(--muted); }
+
+/* Settings */
+.server__what { white-space: normal; }
+.settings .block > p { max-width: 60ch; }
+.settings .fields { max-width: 420px; }
+.picture + .fields, .sign-in__again { margin-top: 20px; }
+.picture { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; }
+.scan { display: flex; flex-wrap: wrap; align-items: start; gap: 20px 24px; margin: 0 0 20px; }
+.scan svg { flex: none; width: 184px; height: 184px; background: #fff; }
+.scan div { flex: 1 1 220px; min-width: 0; }
+.once { border-left: 3px solid var(--accent); padding: 14px 18px; margin: 0 0 20px; background: var(--surface); }
+.once > :first-child { margin-top: 0; }
+.once > :last-child { margin-bottom: 0; }
+.secret { font-family: var(--mono); font-size: 15px; overflow-wrap: anywhere; user-select: all; }
+.recovery { list-style: none; margin: 0 0 16px; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 4px 20px; font-family: var(--mono); font-size: 14px; }
+.member { padding: 14px 0; border-bottom: 1px solid var(--hair); }
+.member__top { display: flex; align-items: center; gap: 14px; }
+.member__top > div { flex: 1; min-width: 0; }
+.member__top p { margin: 0; overflow-wrap: anywhere; }
+.member__top .note { font-size: 14px; }
+.member > details { margin: 6px 0 0 50px; }
+.member > details > summary { width: fit-content; min-height: 28px; cursor: pointer; font-size: 14px; color: var(--muted); }
+.member > details > summary:hover { color: var(--text); }
+.member > details[open] > summary { margin-bottom: 12px; }
+.member__acts { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 20px 0 8px; }
+
 /* Today */
 .bar > time { color: var(--muted); }
 .today__left { margin-block: 0; color: var(--muted); }

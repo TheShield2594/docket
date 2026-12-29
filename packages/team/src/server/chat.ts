@@ -26,6 +26,7 @@ export interface ChannelView extends ChannelRow {
 }
 export interface MessageView extends MessageRow {
   authorName: string;
+  authorPicture: string | undefined;
   mine: boolean;
   reactions: { emoji: string; count: number; mine: boolean; names: string[] }[];
   replyCount: number;
@@ -131,6 +132,7 @@ export function createChat(core: Core) {
       return {
         ...m,
         authorName: authorOf(s, m),
+        authorPicture: m.guestName ? undefined : core.members(s).find((x) => x.user.id === m.authorId)?.user.picture,
         mine: m.authorId === s.user.id,
         reactions: [...by].map(([emoji, ids]) => ({ emoji, count: ids.length, mine: ids.includes(s.user.id), names: ids.map((id) => core.nameOf(s, id)!) })),
         replyCount: 0,

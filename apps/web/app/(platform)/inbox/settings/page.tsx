@@ -3,6 +3,7 @@ import { kindLabel } from "@platform/team/model";
 import type { Metadata } from "next";
 import { ActionButton, ActionForm } from "@/components/forms";
 import Link from "@/components/link";
+import { SettingsFrame } from "@/components/settings-frame";
 import { brief } from "@/lib/dates";
 import { orNotFound, requireSession } from "@/lib/guard";
 import { team } from "@/lib/platform";
@@ -20,7 +21,7 @@ export default async function NoticesPage() {
   const { settings: v, devices, muted } = await orNotFound(team().notices.settings(session, tz));
   const others = devices.filter((d) => d.id !== here);
   return (
-    <div className="page page--narrow">
+    <SettingsFrame current="/inbox/settings">
       <p className="crumb">
         <Link href="/inbox" data-hotkey="u">
           Inbox
@@ -156,6 +157,6 @@ export default async function NoticesPage() {
           )}
         </section>
       )}
-    </div>
+    </SettingsFrame>
   );
 }

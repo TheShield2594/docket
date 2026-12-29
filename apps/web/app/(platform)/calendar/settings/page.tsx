@@ -2,6 +2,7 @@ import { CALENDAR_COLOURS, REMINDERS, remindText } from "@platform/team/calendar
 import type { Metadata } from "next";
 import Link from "@/components/link";
 import { ActionButton, ActionForm } from "@/components/forms";
+import { SettingsFrame } from "@/components/settings-frame";
 import { fullDate } from "@/lib/dates";
 import { orNotFound, requireSession } from "@/lib/guard";
 import { auth, team } from "@/lib/platform";
@@ -25,7 +26,7 @@ export default async function CalendarSettings({ searchParams }: { searchParams:
   const canEdit = role !== "viewer";
   const providers = team().calendars.providers();
   return (
-    <div className="page page--narrow connected">
+    <SettingsFrame current="/calendar/settings" className="connected">
       <p className="crumb">
         <Link href="/calendar" data-hotkey="u">
           Calendar
@@ -216,6 +217,6 @@ export default async function CalendarSettings({ searchParams }: { searchParams:
           <li>If you change or delete an event that has guests, Google or Outlook may tell them.</li>
         </ul>
       </section>
-    </div>
+    </SettingsFrame>
   );
 }

@@ -1,5 +1,5 @@
 import "server-only";
-import { authFromEnv, SESSION_COOKIE, type Session } from "@platform/auth";
+import { AccountError, authFromEnv, SESSION_COOKIE, type PeopleAuth, type Session } from "@platform/auth";
 import { createMemoryBilling } from "@platform/billing";
 import { ModuleRegistry } from "@platform/core";
 import { connect, type DbHandle } from "@platform/db";
@@ -38,7 +38,7 @@ function required(name: string): string {
   return value;
 }
 
-const g = globalThis as typeof globalThis & { __platformDb?: DbHandle; __platformLive?: LiveBus };
+const g = globalThis as typeof globalThis & { __platformDb?: DbHandle; __platformLive?: LiveBus; __platformAuth?: ReturnType<typeof authFromEnv> };
 
 /** One connection pool per process, kept across dev hot reloads. */
 function database(): DbHandle {
@@ -51,8 +51,19 @@ export const live = (): LiveBus => (g.__platformLive ??= createLiveBus(database(
 
 export const modules = [...teamModules, docketModule].reduce((r, m) => r.register(m), new ModuleRegistry());
 
-let authInstance: ReturnType<typeof authFromEnv> | undefined;
-export const auth = () => (authInstance ??= authFromEnv(process.env));
+/** One per process, so that a new password is known everywhere in it at once. */
+export const auth = () => (g.__platformAuth ??= authFromEnv(process.env));
+/** Where people have accounts of their own, or null with the development stand-in. */
+export const accounts = (): PeopleAuth | null => {
+  const a = auth();
+  return "hasPeople" in a ? a : null;
+};
+/** The same, for changing one. */
+export function mustHaveAccounts(): PeopleAuth {
+  const a = accounts();
+  if (!a) throw new AccountError("Accounts can't be changed with the development sign-in. Set PLATFORM_PEOPLE_FILE: see .env.example.");
+  return a;
+}
 
 export const billing = createMemoryBilling();
 
@@ -195,6 +206,8 @@ export const spamGuard = {
   guests: spam.createRateLimiter(),
   /** Signing in, by visitor, and by visitor and address. */
   signIns: spam.createRateLimiter(),
+  /** Giving a code, or a password again once signed in, by person. */
+  proofs: spam.createRateLimiter(),
   replay: spam.createReplayGuard(),
 };
 

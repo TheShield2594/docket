@@ -37,7 +37,7 @@ To run it on your own server, see [docs/docker.md](docs/docker.md).
   version; the real platform replaces their insides without Docket changing.
 - `apps/web`: the Next.js host. A welcome page at `/` for people who aren't signed in, what's on today at `/today`, team apps at `/inbox`, `/mail`, `/tasks` and so on,
   forms and their responses under `/docket`, respondent forms under `/f/<slug>`, signing in at `/sign-in`:
-  as a seeded person in development, or with a password for people added with `scripts/people.ts`. `scripts/worker.ts` is the worker for mail,
+  as a seeded person in development, or with a password, and a code if they've turned that on, for people added under `/settings/people` or with `scripts/people.ts`. `scripts/worker.ts` is the worker for mail,
   connected calendars, calls and clearing up.
 - `docs/design`: design proposals and decisions
 

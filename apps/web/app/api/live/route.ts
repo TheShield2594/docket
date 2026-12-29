@@ -1,5 +1,7 @@
 import { eventStream } from "@/lib/event-stream";
-import { currentSession, live } from "@/lib/platform";
+import { SESSION_COOKIE } from "@platform/auth";
+import { cookies } from "next/headers";
+import { auth, currentSession, live } from "@/lib/platform";
 
 export const dynamic = "force-dynamic";
 
@@ -7,5 +9,13 @@ export const dynamic = "force-dynamic";
 export async function GET(request: Request) {
   const session = await currentSession();
   if (!session) return new Response("Sign in to continue.", { status: 401 });
-  return eventStream(request, (send) => live().subscribe(session, (e) => send(`data: ${JSON.stringify(e)}\n\n`)));
+  const cookie = (await cookies()).get(SESSION_COOKIE)?.value;
+  return eventStream(
+    request,
+    (send) => live().subscribe(session, (e) => send(`data: ${JSON.stringify(e)}\n\n`)),
+    // Ends once they're signed out elsewhere, or removed.
+    () => {
+      if (!auth().sessionFromCookie(cookie)) throw new Error("Signed out.");
+    },
+  );
 }

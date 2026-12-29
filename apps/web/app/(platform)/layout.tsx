@@ -1,8 +1,10 @@
 import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
+import { Avatar } from "@/components/avatar";
 import { CallToast } from "@/components/call-toast";
 import { Commands } from "@/components/command-palette";
 import { SendLeftovers } from "@/components/leftovers";
+import Link from "@/components/link";
 import { Live, Nav, type NavEntry } from "@/components/shell";
 import { PANE_SCRIPT, Split, SplitButton } from "@/components/split";
 import { UndoToast } from "@/components/undo";
@@ -62,7 +64,16 @@ export default async function PlatformLayout({ children }: { children: ReactNode
               )}
               {canEdit && <Nav items={[{ label: "Trash", href: "/trash" }]} />}
             </nav>
-            <span className="side__who">{session ? <a href="/sign-in">{session.user.name}</a> : <a href="/sign-in">Sign in</a>}</span>
+            <span className="side__who">
+              {session ? (
+                <Link href="/settings" title="Your account and settings">
+                  <Avatar {...session.user} />
+                  <span className="side__label">{session.user.name}</span>
+                </Link>
+              ) : (
+                <a href="/sign-in">Sign in</a>
+              )}
+            </span>
           </header>
           <main id="main" tabIndex={-1}>
             {children}
