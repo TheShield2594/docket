@@ -5,6 +5,9 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 import { AccessDenied, authFromEnv, createPeopleAuth, hashPassword, readPeople, SESSION_DAYS, WORKSPACE_ID, writePeople, type PeopleAuth, type Person } from "../src";
 import { base32, codeAt } from "../src/codes";
 
+// Hashing a password is slow on purpose, and slower beside other tests.
+vi.setConfig({ testTimeout: 30_000 });
+
 const dir = mkdtempSync(join(tmpdir(), "people-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 const secret = "x".repeat(32);
