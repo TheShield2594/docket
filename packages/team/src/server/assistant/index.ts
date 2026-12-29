@@ -90,7 +90,7 @@ interface Source {
   key(): Promise<string | undefined>;
 }
 
-export interface RunView extends Omit<AssistantRunRow, "tz" | "workspaceId" | "userId" | "about" | "basis" | "used"> {
+export interface RunView extends Omit<AssistantRunRow, "tz" | "workspaceId" | "userId" | "about" | "basis" | "used" | "sources"> {
   drafts: DraftView[];
   /** What was open when it was asked, if it can still be seen. */
   about: EntityRef | null;
@@ -209,10 +209,8 @@ export function createAssistant(core: Core, team: Services, deps: { model?: ((co
   /** What was said before, less any answer that used something that's now out of reach. */
   async function earlierTurns(s: Session, r: AssistantSettingsRow, earlier: AssistantRunRow[]): Promise<EarlierTurn[]> {
     if (!earlier.length) return [];
-    const refs = await core.resolve(s, earlier.flatMap((e) => e.used));
+    const refs = await core.resolve(s, earlier.flatMap((e) => e.sources));
     const made = await db.select().from(drafts).where(inArray(drafts.runId, earlier.map((e) => e.id))).orderBy(asc(drafts.createdAt), asc(drafts.id));
-    // An answer had the ones before it to go on, so once one is left out, so are those after it.
-    let open = true;
     return earlier.map((e) => ({
       question: e.question,
       answer: e.answer,
@@ -220,15 +218,15 @@ export function createAssistant(core: Core, team: Services, deps: { model?: ((co
         const { title, text, titles, patch, subject } = d.args as Record<string, unknown>;
         return { what: d.action.replaceAll("_", " "), text: JSON.stringify({ title, subject, text, titles, patch }), status: d.status };
       }),
-      open: (open &&= e.used.every((u) => {
+      open: e.sources.every((u) => {
         const ref = refs.get(itemKey(u));
         return ref !== undefined && !hidden(ref, r);
-      })),
+      }),
     }));
   }
 
   /** Asks the provider for the next part of an answer, or says why not. */
-  async function next(s: Session, run: AssistantRunRow, started: AssistantSettingsRow, from: Source, instructions: string, turns: Turn[], sent: AssistantRunRow["sent"]): Promise<Reply> {
+  async function next(s: Session, run: AssistantRunRow, started: AssistantSettingsRow, from: Source, instructions: string, turns: Turn[], sent: AssistantRunRow["sent"], sources: ReadonlyMap<string, { kind: string; id: string }>): Promise<Reply> {
     core.allow(s, "viewer");
     const now = await load(s.workspaceId);
     if (!now?.enabled || !deps.model) throw off();
@@ -238,7 +236,7 @@ export function createAssistant(core: Core, team: Services, deps: { model?: ((co
     if (!to || to.stamp !== from.stamp) throw new TeamError("conflict", "You changed your provider while it was answering. Ask again.");
     const apiKey = await to.key();
     // Saved first, so there's a record even if the answer never comes. Also finds out if the person stopped it.
-    const [going] = await db.update(runs).set({ sent, sentTo: where(to), basis: basisOf(started, from), updatedAt: new Date() }).where(and(mine(s, run.id), eq(runs.status, "running"))).returning({ id: runs.id });
+    const [going] = await db.update(runs).set({ sent, sources: [...sources.values()], sentTo: where(to), basis: basisOf(started, from), updatedAt: new Date() }).where(and(mine(s, run.id), eq(runs.status, "running"))).returning({ id: runs.id });
     if (!going) throw new Stopped();
     const model = deps.model({ provider: to.provider, model: to.model, baseUrl: to.baseUrl ?? undefined, apiKey, conversation: run.id });
     return model.next({ system: instructions, tools: TOOLS, turns });
@@ -252,7 +250,7 @@ export function createAssistant(core: Core, team: Services, deps: { model?: ((co
 
   /** A question and its answer, with links only to what the person can see now. */
   async function viewOf(s: Session, row: AssistantRunRow): Promise<RunView> {
-    const { tz: _tz, workspaceId: _w, userId: _u, basis: _b, used, about, ...rest } = row;
+    const { tz: _tz, workspaceId: _w, userId: _u, basis: _b, sources: _s, used, about, ...rest } = row;
     const [all, refs] = await Promise.all([
       db.select().from(drafts).where(eq(drafts.runId, row.id)).orderBy(asc(drafts.createdAt), asc(drafts.id)),
       core.resolve(s, [...used, ...citedIn(row.answer), ...(about ? [about] : [])]),
@@ -442,8 +440,11 @@ export function createAssistant(core: Core, team: Services, deps: { model?: ((co
         /** Everything given to the model, which is all an answer can cite. */
         const given = new Set<string>();
         const read: { kind: string; id: string }[] = [];
+        const sources = new Map<string, { kind: string; id: string }>();
         const saw = (r: { kind: string; id: string }, whole: boolean) => {
           given.add(itemKey(r));
+          // Everyone here can see who's here.
+          if (r.kind !== "user") sources.set(itemKey(r), { kind: r.kind, id: r.id });
           if (whole) read.push({ kind: r.kind, id: r.id });
         };
         const { about } = run;
@@ -452,7 +453,10 @@ export function createAssistant(core: Core, team: Services, deps: { model?: ((co
         const action = about && isAssistAction(about.action) ? about.action : null;
         const turnsBefore = await earlierTurns(s, started, earlier);
         // What it knew before can be cited again.
-        for (const [i, e] of earlier.entries()) if (turnsBefore[i]!.open) for (const u of e.used) given.add(itemKey(u));
+        for (const [i, e] of earlier.entries()) if (turnsBefore[i]!.open) {
+          for (const u of e.used) given.add(itemKey(u));
+          for (const u of e.sources) sources.set(itemKey(u), u);
+        }
         const asked = storable(
           questionText({
             question: action ? assistRequest(action, about!.kind, !!about!.selection) : run.question,
@@ -467,7 +471,7 @@ export function createAssistant(core: Core, team: Services, deps: { model?: ((co
         const sent: AssistantRunRow["sent"] = [{ what: "Instructions", text: instructions }, { what: "Tools it can use", text: TOOLS.map((t) => `${t.name}: ${t.description}`).join("\n") }, { what: asked === run.question ? "Your question" : "Your question, with what it's about", text: asked }];
         let kept = 0;
         for (let round = 0; round < ROUNDS; round++) {
-          const reply = await next(s, run, started, from, instructions, turns, sent);
+          const reply = await next(s, run, started, from, instructions, turns, sent, sources);
           turns.push({ role: "model", reply });
           if (reply.end === "refused") throw new ModelProblem("The model declined to answer this.");
           if (reply.end === "cut") throw new ModelProblem("The answer was too long to finish. Ask for something shorter.");

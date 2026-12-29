@@ -8,10 +8,10 @@ import { PickFiles } from "@/components/upload";
 type Choice = "skip" | "add" | "fill";
 const people = (n: number) => `${n.toLocaleString("en-GB")} ${n === 1 ? "person" : "people"}`;
 
-async function send(file: File, choices?: Record<number, Choice>): Promise<ImportReport> {
+async function send(file: File, choices?: Record<number, Choice>, like?: ReadonlyMap<number, string | null>): Promise<ImportReport> {
   const form = new FormData();
   form.set("file", file);
-  if (choices) for (const what of ["add", "fill"]) form.set(what, Object.entries(choices).flatMap(([row, c]) => (c === what ? [row] : [])).join());
+  if (choices) for (const what of ["add", "fill"]) form.set(what, Object.entries(choices).flatMap(([row, c]) => (c !== what ? [] : what === "add" ? [row] : [`${row}:${like?.get(Number(row)) ?? ""}`])).join());
   else form.set("preview", "1");
   let res: Response;
   try {
@@ -40,6 +40,7 @@ export function ImportContacts() {
       <PickFiles
         accept=".csv,.tsv,.vcf,text/csv,text/vcard"
         className={report ? undefined : "button--primary"}
+        disabled={busy}
         onFile={async (f) => {
           setDone(undefined);
           setPlan(undefined);
@@ -130,7 +131,7 @@ export function ImportContacts() {
                   setBusy(true);
                   setError("");
                   try {
-                    setDone(await send(file!, choices));
+                    setDone(await send(file!, choices, new Map(plan!.duplicates.map((d) => [d.row, d.like.id]))));
                   } catch (e) {
                     setError(e instanceof Error ? e.message : "That didn't work. Try again.");
                   }

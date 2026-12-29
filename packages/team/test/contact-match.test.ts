@@ -51,6 +51,18 @@ describe("finding duplicates", () => {
     m.add(who("Bo Smith"));
     expect(m.find(who("bo smith")).map((x) => x.with.name)).toEqual(["Bo Smith"]);
   });
+  it("finds typos in the first letter whichever way round names are", () => {
+    const phones = ["020 7946 0958"];
+    for (const [a, b] of [["Ada Lovelace", "Xovelace Ada"], ["Jane Lovelace", "Ajne Lovelace"], ["Jane Lovelace", "Lovelace Ane"], ["Ada Lovelace", "Oada Lovelace"]] as const) {
+      const [x, y] = [who(a, { phones, company: "Acme" }), who(b, { company: "Acme" })];
+      expect(createMatcher([x]).find(y, 0.5), `${a} / ${b}`).toHaveLength(1);
+      expect(createMatcher([y]).find(x, 0.5), `${b} / ${a}`).toHaveLength(1);
+    }
+    expect(score(["Bo Wynn"], ["Bob Wynn"])).toBe(score(["Bob Wynn"], ["Bo Wynn"]));
+  });
+  it("gives only so many when everyone has one name", () => {
+    expect(findPairs(Array.from({ length: 1500 }, () => who("Ada Lovelace")), 50)).toHaveLength(50);
+  });
   it("copes with thousands of people", () => {
     const people = Array.from({ length: 5000 }, (_, i) => who(`Name${i % 700} Family${i}`, { emails: [`p${i}@x.test`] }));
     expect(findPairs([...people, who("Someone New", { emails: ["p77@x.test"] })])).toHaveLength(1);

@@ -5,14 +5,14 @@ import { useRef, useState, type ReactNode } from "react";
 import { sendFile, uploadUrl, type Uploaded } from "../lib/send-file";
 
 /** A button that opens the file picker and hands over what's chosen, one file at a time. */
-export function PickFiles({ children, onFile, multiple = false, className, accept, onBusy }: { children: ReactNode; onFile: (f: File) => Promise<string | void>; multiple?: boolean; className?: string; accept?: string; onBusy?: (busy: boolean) => void }) {
+export function PickFiles({ children, onFile, multiple = false, disabled = false, className, accept, onBusy }: { children: ReactNode; onFile: (f: File) => Promise<string | void>; multiple?: boolean; disabled?: boolean; className?: string; accept?: string; onBusy?: (busy: boolean) => void }) {
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState("");
   const [said, setSaid] = useState("");
   const [errors, setErrors] = useState<string[]>([]);
   return (
     <>
-      <button type="button" className={className} disabled={!!busy} onClick={() => input.current!.click()}>
+      <button type="button" className={className} disabled={disabled || !!busy} onClick={() => input.current!.click()}>
         {children}
       </button>
       <input

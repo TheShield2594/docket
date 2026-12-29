@@ -36,6 +36,9 @@ export function webAddress(text: string): string | null {
   }
 }
 
+/** What two web addresses have to have alike to be the same. Case matters after the site's name. */
+export const linkKey = (link: string): string => webAddress(link) ?? link.toLowerCase();
+
 /** What someone typed as this field's value. `value` is undefined when it's empty. */
 export function readCrmValue(field: CrmField, typed: string): { value: string | number | boolean | undefined } | { problem: string } {
   const text = typed.trim();
@@ -136,7 +139,7 @@ export function crmViewQuery(view: CrmView, viewId?: string | null): URLSearchPa
   return q;
 }
 export const sameCrmView = (a: CrmView, b: CrmView): boolean => {
-  const key = (v: CrmView) => [...crmViewQuery(cleanCrmView(v))].map((p) => p.join("=")).sort().join("&");
+  const key = (v: CrmView) => [...crmViewQuery(cleanCrmView(v))].map((p) => JSON.stringify(p)).sort().join();
   return key(a) === key(b);
 };
 /** Whether anything is left out. */

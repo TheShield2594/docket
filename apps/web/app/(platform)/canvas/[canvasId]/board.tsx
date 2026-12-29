@@ -31,7 +31,7 @@ const TOOLS: { tool: Tool; label: string; key: string }[] = [
 /** What the pointer is doing. Nothing is written to the document until it's let go. */
 type Drag =
   | { type: "pan"; from: Point; view: View }
-  | { type: "move"; ids: string[]; from: Point; by: Point; guides: Guide[] }
+  | { type: "move"; ids: string[]; /** The ones that were taken hold of, not what moves with them. */ held: string[]; from: Point; by: Point; guides: Guide[] }
   | { type: "marquee"; from: Point; to: Point; had: string[] }
   | { type: "size"; id: string; from: Point; by: Point; free: boolean; guides: Guide[] }
   | { type: "end"; id: string; end: "from" | "to"; at: Point }
@@ -175,7 +175,7 @@ export function Board({ canvasId, sync, undo, items, refs, peers, canEdit, layer
     undo.stopCapturing();
     doc.transact(() => {
       // Arrows left pointing at nothing stay where they were.
-      for (const i of shown) if (i.type === "arrow" && !ids.includes(i.id) && ((i.from && ids.includes(i.from)) || (i.to && ids.includes(i.to)))) changeItem(doc, i.id, { x: i.x, y: i.y, w: i.w, h: i.h, from: i.from && ids.includes(i.from) ? null : i.from, to: i.to && ids.includes(i.to) ? null : i.to });
+      for (const i of byId.values()) if (i.type === "arrow" && !ids.includes(i.id) && ((i.from && ids.includes(i.from)) || (i.to && ids.includes(i.to)))) changeItem(doc, i.id, { x: i.x, y: i.y, w: i.w, h: i.h, from: i.from && ids.includes(i.from) ? null : i.from, to: i.to && ids.includes(i.to) ? null : i.to });
       removeItems(doc, ids);
     }, "local");
     setSelected([]);
@@ -208,7 +208,7 @@ export function Board({ canvasId, sync, undo, items, refs, peers, canEdit, layer
   /** Puts files on the board: pictures as they are, and a card for anything else. */
   async function addFiles(all: File[], at: Point) {
     if (!canEdit || !all.length) return;
-    setAdding({ busy: all.length, errors: [] });
+    setAdding((a) => ({ busy: a.busy + all.length, errors: a.busy ? a.errors : [] }));
     let x = at.x;
     for (const f of all) {
       try {
@@ -284,7 +284,7 @@ export function Board({ canvasId, sync, undo, items, refs, peers, canEdit, layer
       const now = selected.includes(id) ? selected : both;
       setSelected(now);
       const ids = moversOf(now, shown, measure);
-      if (canEdit && ids.length) setDrag({ type: "move", ids, from: at, by: { x: 0, y: 0 }, guides: [] });
+      if (canEdit && ids.length) setDrag({ type: "move", ids, held: now.filter((x) => !byId.get(x)?.locked), from: at, by: { x: 0, y: 0 }, guides: [] });
       return;
     }
     // On a touch screen, dragging the background moves around, as it does everywhere else.
@@ -338,6 +338,8 @@ export function Board({ canvasId, sync, undo, items, refs, peers, canEdit, layer
     const d = drag;
     setDrag(null);
     if (!d) return;
+    // Someone may have locked it meanwhile.
+    if ((d.type === "move" ? d.held : d.type === "size" || d.type === "end" ? [d.id] : []).some((id) => byId.get(id)?.locked)) return;
     if (d.type === "move" && Math.hypot(d.by.x, d.by.y) * view.k > 2) keep(d.ids.flatMap((id) => byId.get(id) ?? []));
     if (d.type === "size" && only) keep([only]);
     if (d.type === "end" && only) keep([{ ...only, [d.end]: under(d.at)?.id ?? null }]);

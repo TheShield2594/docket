@@ -447,8 +447,9 @@ The list is `PROVIDER` in `packages/llm/src/model.ts`. The model has to be able 
   assistant, is checked when they ask and again when it's read. Rewriting part of a note needs
   words selected while writing, that are in it only once.
 - **A follow-up takes the conversation along**, up to ten earlier questions, the newest first if
-  there's too much. An earlier answer is left out once anything it used can't be seen any more,
-  or is now kept from the assistant, and so are the answers after it. If the settings or the provider have changed since, it has to be a new
+  there's too much. An earlier answer, with its drafts, is left out once anything it was
+  told of, even only by title in a list or by an answer before it, can't be seen any more or is now
+  kept from the assistant. If the settings or the provider have changed since, it has to be a new
   question, as what was said was meant for the old ones.
 - **Answers link to what they're from**, and list everything that was read. Only things its
   tools really gave it count, and links and list are worked out each time for what the person
@@ -559,8 +560,9 @@ including the escaping of formulas. A response can be linked from a row.
 - **Bulk changes** do one contact at a time, as the person asking, and list any that couldn't be changed with why.
 - **Import** reads CSV and vCard (2.1, 3 and 4). It first says what it would do. Rows without a name, or with an
   address that can't be right, are skipped and listed. Someone probably here already is never added silently: each can be left out,
-  added anyway, or used to fill in what the contact doesn't have. **Export** writes what's shown, or what's chosen. Cells that a
-  spreadsheet could run as a formula are written so that they can't be.
+  added anyway, or used to fill in what that contact doesn't have. If it's like someone else by the time it's imported, it's listed again. **Export** writes what's shown, or what's chosen. Cells that a
+  spreadsheet could run as a formula are written so that they can't be. A comma or semicolon inside one of several values has a
+  backslash before it, and a field called the same as one of our columns gets "(field)" after its name, so it all reads back.
 - **Likely duplicates** go by addresses, numbers, names and companies, in `contact-match.ts`.
 - **Merging** keeps one contact and gives it what only the other had. Where they differ, the one kept wins and the rest is noted
   under "About". Comments, history, links, rows and notifications move over, and the other's address leads to the one kept, as do

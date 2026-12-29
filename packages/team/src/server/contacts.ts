@@ -2,8 +2,8 @@ import type { Session } from "@platform/auth";
 import { csvText, newId, parseCsv } from "@platform/core";
 import { and, arrayOverlaps, asc, desc, eq, ilike, inArray, ne, or, sql, type SQL } from "drizzle-orm";
 import { contactsFromTable, contactsFromVCards, contactsToCsv, contactsToVCards, type FileContact } from "../contact-files";
-import { createMatcher, findPairs, scoreMatch, type Match } from "../contact-match";
-import { cleanTags, CRM_LIMITS, crmValueText, fitsCrmView, readCrmValue, sortCrm, webAddress, type CrmField, type CrmView } from "../crm";
+import { createMatcher, findPairs, scoreMatch, type Match, nameWords } from "../contact-match";
+import { cleanTags, CRM_LIMITS, crmValueText, fitsCrmView, readCrmValue, sortCrm, linkKey, webAddress, type CrmField, type CrmView } from "../crm";
 import { CONTACT_STAGE_LABEL, CONTACT_STAGES, LIMITS, type ContactStage, type EntityRef } from "../model";
 import { outsideText } from "../text/index";
 import { dayOf, validZone } from "../time";
@@ -59,8 +59,8 @@ export interface ImportReport {
   /** Columns that aren't for anything known here. */
   ignored: string[];
 }
-/** What to do with a likely duplicate, by its row: add it anyway, or give the contact it's like what that doesn't have yet. */
-export type ImportChoices = Record<number, "add" | "fill">;
+/** What to do with a likely duplicate, by its row: add it anyway, or give this contact, which it was shown to be like, what that doesn't have yet. */
+export type ImportChoices = Record<number, "add" | { fill: string }>;
 
 type Checked = Pick<ContactRow, "name" | "email" | "otherEmails" | "phone" | "otherPhones" | "website" | "social" | "company" | "role" | "stage" | "about" | "tags" | "custom">;
 const matchable = <T extends Pick<ContactRow, "name" | "email" | "otherEmails" | "phone" | "otherPhones" | "company">>(c: T) => ({ name: c.name, emails: emailsOf(c), phones: phonesOf(c), company: c.company, of: c });
@@ -92,7 +92,7 @@ export function combine(a: Checked, b: Checked, fields: readonly CrmField[] = []
     phone: phones[0] ?? "",
     otherPhones: phones.slice(1),
     website: a.website || b.website,
-    social: distinct([...a.social, ...b.social]),
+    social: distinct([...a.social, ...b.social], linkKey),
     company: a.company || b.company,
     role: a.role || b.role,
     stage: a.stage,
@@ -132,7 +132,7 @@ export function createContacts(core: Core, comments: Comments, crm: Crm) {
       if (!c) return null;
       const own = (await crm.fieldsOf(tx, s, "contact")).map((f) => [f.name, c.custom[f.id]] as const);
       const facts = { Email: emailsOf(c).join(", "), Phone: phonesOf(c).join(", "), Company: c.company, Role: c.role, Stage: CONTACT_STAGE_LABEL[c.stage], Website: c.website, Tags: c.tags.join(", "), "Follow up on": c.followUpOn };
-      return { text: [c.name, ...[...Object.entries(facts), ...own].flatMap(([k, v]) => (v ? [`${k}: ${v === true ? "Yes" : v}`] : [])), "", outsideText(c.about)].join("\n").trim() };
+      return { text: [c.name, ...[...Object.entries(facts), ...own].flatMap(([k, v]) => (v || v === 0 ? [`${k}: ${v === true ? "Yes" : v}`] : [])), "", outsideText(c.about)].join("\n").trim() };
     },
   });
 
@@ -179,7 +179,7 @@ export function createContacts(core: Core, comments: Comments, crm: Crm) {
     }
     if (input.website !== undefined) set.website = input.website.trim() ? cleanUrl(input.website) : "";
     if (input.social !== undefined) {
-      set.social = distinct(input.social.filter((l) => l.trim()).map(cleanUrl));
+      set.social = distinct(input.social.filter((l) => l.trim()).map(cleanUrl), linkKey);
       if (set.social.length > CRM_LIMITS.links) throw new TeamError("invalid", `Someone can have ${CRM_LIMITS.links} links at most.`);
     }
     if (input.company !== undefined) set.company = optional(input.company, "The company", LIMITS.title);
@@ -208,6 +208,7 @@ export function createContacts(core: Core, comments: Comments, crm: Crm) {
 
   async function change(tx: Tx, s: Session, id: string, input: Partial<ContactInput>): Promise<void> {
     if (input.email !== undefined || input.emails !== undefined) await holdAddresses(tx, s);
+    await crm.holdFields(tx, s, input);
     const [row] = await tx.select().from(contacts).where(mine(s, id)).for("update");
     if (!row) throw notFound();
     const set = { ...clean(s, input, row), ...(await crm.clean(tx, s, "contact", input, row)) };
@@ -290,7 +291,7 @@ export function createContacts(core: Core, comments: Comments, crm: Crm) {
       if (tags.length > CRM_LIMITS.tags || tags.some((t) => t.length > CRM_LIMITS.tag)) return { why: `There are too many tags, or one is longer than ${CRM_LIMITS.tag} characters.` };
       // A web address that isn't one is kept as text, as is anything else there's no room for.
       const website = webAddress(p.website);
-      const social = distinct(p.links.flatMap((l) => webAddress(l) ?? []));
+      const social = distinct(p.links.flatMap((l) => webAddress(l) ?? []), linkKey);
       const aside = [...(p.website && !website ? [`Website: ${p.website}`] : []), ...p.links.filter((l) => !webAddress(l)), ...social.slice(CRM_LIMITS.links)];
       return {
         is: {
@@ -332,7 +333,7 @@ export function createContacts(core: Core, comments: Comments, crm: Crm) {
     async browse(session: Session | null, view: CrmView, o: { tz?: string | undefined; most?: number | undefined; ids?: string[] | undefined } = {}) {
       const s = core.allow(session, "viewer");
       const [rows, fields] = await Promise.all([
-        db.select().from(contacts).where(and(ours(s), view.q ? matching(view.q) : undefined, o.ids ? inArray(contacts.id, o.ids.slice(0, CRM_LIMITS.several)) : undefined)).orderBy(asc(contacts.name)).limit(CRM_LIMITS.rows * 4),
+        db.select().from(contacts).where(and(ours(s), view.q ? matching(view.q) : undefined, o.ids ? inArray(contacts.id, o.ids.slice(0, CRM_LIMITS.several)) : undefined)).orderBy(asc(contacts.name)),
         crm.fieldsOf(db, s, "contact"),
       ]);
       const who = { me: s.user.id, today: dayOf(new Date(), validZone(o.tz)) };
@@ -428,10 +429,13 @@ export function createContacts(core: Core, comments: Comments, crm: Crm) {
       const oldest = (where?: SQL) => db.select().from(contacts).where(and(ours(s), where)).orderBy(asc(contacts.createdAt), asc(contacts.id)).limit(CRM_LIMITS.rows * 4);
       if (!id) return findPairs((await oldest()).map(matchable)).map((p) => ({ ...p, a: p.a.of, b: p.b.of }));
       const [me] = await db.select().from(contacts).where(mine(s, id));
-      const words = me ? me.name.split(/\s+/).filter((w) => w.length > 1).slice(0, 5) : [];
+      const all = me ? nameWords(me.name) : [];
+      const words = all.some((w) => w.length > 1) ? all.filter((w) => w.length > 1) : all;
       if (!me || !words.length) return [];
+      // Without accents and such, as `nameWords` leaves them out.
+      const plain = sql`lower(regexp_replace(normalize(${contacts.name}, NFKD), '[\\u0300-\\u036f''’.]', '', 'g'))`;
       // Without part of the name alike nobody is likely enough, so the rest needn't be read.
-      const near = await oldest(and(ne(contacts.id, id), or(...words.map((w) => ilike(contacts.name, like(w))))));
+      const near = await oldest(and(ne(contacts.id, id), or(...words.map((w) => sql`${plain} like ${like(w)}`))));
       return createMatcher(near.map(matchable)).find(matchable(me)).slice(0, 5).map((m) => ({ a: me, b: m.with.of, score: m.score, why: m.why }));
     },
 
@@ -487,11 +491,15 @@ export function createContacts(core: Core, comments: Comments, crm: Crm) {
       if (!isCard && !table) throw new TeamError("invalid", "That doesn't read as a CSV file: a quotation mark is never closed.");
       return db.transaction(async (tx) => {
         await holdAddresses(tx, s);
+        await crm.oneAtATime(tx, s, "crm-fields");
         const fields = await crm.fieldsOf(tx, s, "contact");
         const read = isCard ? contactsFromVCards(text) : contactsFromTable(table!, fields);
         if ("problem" in read) throw new TeamError("invalid", read.problem);
         if (read.people.length > CRM_LIMITS.rows) throw new TeamError("invalid", `Import ${CRM_LIMITS.rows.toLocaleString("en-GB")} people at a time at most. That file has ${read.people.length.toLocaleString("en-GB")}.`);
 
+        // Held before they're read, so nothing that's changed about them meanwhile is lost.
+        const filling = Object.values(input.choices ?? {}).flatMap((c) => (typeof c === "object" ? [c.fill] : []));
+        if (filling.length && !input.preview) await tx.select({ id: contacts.id }).from(contacts).where(and(ours(s), inArray(contacts.id, filling))).orderBy(asc(contacts.id)).for("update");
         const here = await tx.select().from(contacts).where(ours(s));
         type Known = Checked & { id: string | null; row?: number };
         const matcher = createMatcher(here.map((c) => matchable<Known>(c)));
@@ -510,8 +518,9 @@ export function createContacts(core: Core, comments: Comments, crm: Crm) {
           const best: Match<ReturnType<typeof matchable<Known>>> | undefined = matcher.find(matchable(got.is))[0];
           const canAdd = !emailsOf(got.is).some((e) => emails.has(e));
           const choice = input.choices?.[p.row];
-          if (best && choice === "fill" && best.with.of.id) {
-            const id = best.with.of.id;
+          // Only who it was shown to be like. If that's someone else by now, it's for a person to look at again.
+          if (best && typeof choice === "object" && choice.fill === best.with.of.id) {
+            const id = choice.fill;
             const before = fill.get(id) ?? byId.get(id)!;
             const all = combine(before, got.is, fields);
             // Someone else may have one of the addresses, and there's only room for so many.
@@ -520,11 +529,16 @@ export function createContacts(core: Core, comments: Comments, crm: Crm) {
             const next: Checked = { ...all, email: free[0] ?? null, otherEmails: free.slice(1), otherPhones: all.otherPhones.slice(0, CRM_LIMITS.methods - 1), social: all.social.slice(0, CRM_LIMITS.links), tags: all.tags.slice(0, CRM_LIMITS.tags), about: all.about.length > LIMITS.body ? before.about : all.about };
             for (const e of free) emails.add(e);
             fill.set(id, next);
+            matcher.add(matchable<Known>({ ...next, id }));
             continue;
           }
           if (best && !(choice === "add" && canAdd)) {
             const { of } = best.with;
             report.duplicates.push({ row: p.row, name: got.is.name, like: { id: of.id, name: of.name, ...(of.row ? { row: of.row } : {}) }, why: best.why, canAdd });
+            continue;
+          }
+          if (!canAdd) {
+            report.skipped.push({ row: p.row, name: got.is.name, why: "Another contact already has that email address." });
             continue;
           }
           add.push(got.is);

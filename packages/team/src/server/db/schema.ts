@@ -1664,6 +1664,8 @@ export const assistantRuns = pgTable(
     basis: text("basis"),
     /** What the answer used. Shown only as far as the person can see it now. */
     used: jsonb("used").$type<{ kind: string; id: string; cited: boolean }[]>().notNull().default([]),
+    /** Everything it was told of, by a tool or in earlier answers. If any of it is out of reach, a follow-up doesn't get this answer or its drafts. */
+    sources: jsonb("sources").$type<{ kind: string; id: string }[]>().notNull().default([]),
     createdAt: created(),
     updatedAt: at("updated_at").notNull().defaultNow(),
   },

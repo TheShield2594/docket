@@ -41,7 +41,7 @@ export function ItemList({ canvasId, doc, items, refs, canEdit }: { canvasId: st
   const EndSelect = ({ item, end }: { item: CanvasItem; end: "from" | "to" }) => (
     <label>
       {end === "from" ? "From" : "To"}
-      <select value={item[end] ?? ""} disabled={!canEdit} onChange={(e) => changeItem(doc, item.id, { [end]: e.target.value || null })}>
+      <select value={item[end] ?? ""} disabled={!canEdit || item.locked} onChange={(e) => changeItem(doc, item.id, { [end]: e.target.value || null })}>
         <option value="">Nothing</option>
         {ends.map((o) => (
           <option key={o.id} value={o.id}>

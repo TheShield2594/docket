@@ -14,6 +14,7 @@ import type { AssistantSettingsRow } from "../db/schema";
 import { answerTo } from "../mail/index";
 import { TeamError, type Core } from "../core";
 import { emailsOf } from "../contacts";
+import { sameValue } from "../../table";
 import type { Services } from "./index";
 
 export const ACTIONS = ["create_task", "update_task", "create_subtasks", "create_note", "append_note", "rewrite_note", "chat_message", "mail_reply", "compose_mail", "create_event", "update_event", "answer_event", "create_row", "update_row", "snooze_notifications", "archive_notifications"] as const;
@@ -89,6 +90,9 @@ export const own = (v: string) => outsideText(v);
 
 /** Notes have links in them. Only ones that were there already are kept. */
 export const ownIn = (v: string, source: string) => linksFrom(v, source).trim();
+
+/** New words with the space the old ones had around them, so what's next to them stays apart. */
+export const spacedLike = (was: string, words: string): string => `${/^\s*/.exec(was)![0]}${words.trim()}${/\s*$/.exec(was)![0]}`;
 
 export interface Draft {
   action: Action;
@@ -289,8 +293,7 @@ export async function useTool({ core, team, s, settings, tz, keep, saw, typed, s
       const at = note.text.indexOf(find);
       if (at < 0 || note.text.indexOf(find, at + 1) >= 0) throw bad("find has to be in the note exactly as given, and only once.");
       const words = ownIn(str(input, "text", LIMITS.body * 5), find);
-      // What's around the passage stays apart from it.
-      const next = `${/^\s*/.exec(find)![0]}${words}${/\s*$/.exec(find)![0]}`;
+      const next = spacedLike(find, words);
       if (next === find) throw bad("That wouldn't change anything.");
       return drafted({ action: name, args: { id: note.id, was: find, text: next } });
     }
@@ -298,7 +301,9 @@ export async function useTool({ core, team, s, settings, tz, keep, saw, typed, s
       let place: { channelId: string; parentId?: string };
       if (typeof input.message_id === "string" && input.message_id) {
         const { id } = await look("message", input.message_id);
-        const at = (await team.chat.whereIs(s, id))!;
+        const at = await team.chat.whereIs(s, id);
+        // Deleted just now.
+        if (!at) throw new TeamError("not_found", "That message isn't there any more.");
         place = { channelId: at.channelId, parentId: at.root };
       } else place = { channelId: (await look("channel", str(input, "channel_id", 200))).id };
       return drafted({ action: name, args: { ...place, text: own(str(input, "text", LIMITS.body)), ...named() } });
@@ -342,7 +347,7 @@ export async function useTool({ core, team, s, settings, tz, keep, saw, typed, s
       core.allow(s, "editor");
       const ref = await look("row", str(input, "id", 200));
       const databaseId = await team.databases.whereIs(s, ref.id);
-      const changes = (await rowValues(databaseId, ref.id)).filter((v) => v.text !== v.wasText);
+      const changes = (await rowValues(databaseId, ref.id)).filter((v) => !sameValue(v.value ?? undefined, v.was ?? undefined));
       if (!changes.length) throw bad("That wouldn't change anything.");
       return drafted({ action: name, args: { id: ref.id, databaseId, values: changes } });
     }

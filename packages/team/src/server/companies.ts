@@ -80,7 +80,7 @@ export function createCompanies(core: Core, comments: Comments, crm: Crm, { mail
       const people = (await peopleAt(s, c)).map((p) => (p.role ? `${p.name} (${p.role})` : p.name));
       const own = (await crm.fieldsOf(tx, s, "company")).map((f) => [f.name, c.custom[f.id]] as const);
       const facts = { Domain: c.domain, Stage: CONTACT_STAGE_LABEL[c.stage], People: people.join(", "), Tags: c.tags.join(", "), "Follow up on": c.followUpOn };
-      return { text: [c.name, ...[...Object.entries(facts), ...own].flatMap(([k, v]) => (v ? [`${k}: ${v === true ? "Yes" : v}`] : [])), "", outsideText(c.about)].join("\n").trim() };
+      return { text: [c.name, ...[...Object.entries(facts), ...own].flatMap(([k, v]) => (v || v === 0 ? [`${k}: ${v === true ? "Yes" : v}`] : [])), "", outsideText(c.about)].join("\n").trim() };
     },
   });
 
@@ -162,12 +162,16 @@ export function createCompanies(core: Core, comments: Comments, crm: Crm, { mail
       .from(events)
       .leftJoin(bookings, eq(bookings.eventId, events.id))
       .where(inArray(events.id, ids));
+    const series = rows.flatMap((e) => (e.rule ? [e.id] : []));
+    // Ones that were changed by themselves happen when they were moved to, not when they would have.
+    const moved = series.length ? await db.select({ seriesId: events.seriesId, slot: events.slot, startsAt: events.startsAt }).from(events).where(inArray(events.seriesId, series)) : [];
     return new Map(
       rows.map((e) => {
         let at = e.startsAt;
         if (e.rule) {
-          const off = new Set(e.exdates.map((x) => new Date(x).getTime()));
-          const all = times(e.startsAt, e.tz, e.rule).filter((t) => !off.has(t.getTime()));
+          const own = moved.filter((m) => m.seriesId === e.id);
+          const off = new Set([...e.exdates.map((x) => new Date(x).getTime()), ...own.map((m) => m.slot!.getTime())]);
+          const all = [...times(e.startsAt, e.tz, e.rule).filter((t) => !off.has(t.getTime())), ...own.map((m) => m.startsAt)].sort((a, b) => a.getTime() - b.getTime());
           at = all.filter((t) => t <= now).at(-1) ?? all[0] ?? at;
         }
         return [e.id, { at, allDay: e.allDay, cancelled: e.cancelledAt !== null }];
@@ -176,6 +180,7 @@ export function createCompanies(core: Core, comments: Comments, crm: Crm, { mail
   }
 
   async function change(tx: Tx, s: Session, id: string, input: Partial<CompanyInput>): Promise<void> {
+    await crm.holdFields(tx, s, input);
     const [row] = await tx.select().from(companies).where(mine(s, id)).for("update");
     if (!row) throw notFound();
     const set = { ...clean(s, input), ...(await crm.clean(tx, s, "company", input, row)) };
@@ -207,7 +212,7 @@ export function createCompanies(core: Core, comments: Comments, crm: Crm, { mail
     /** Companies as a view shows them. */
     async browse(session: Session | null, view: CrmView, o: { tz?: string | undefined } = {}) {
       const s = core.allow(session, "viewer");
-      const [rows, fields] = await Promise.all([db.select().from(companies).where(and(eq(companies.workspaceId, s.workspaceId), view.q ? matching(view.q) : undefined)).orderBy(asc(companies.name)).limit(CRM_LIMITS.rows), crm.fieldsOf(db, s, "company")]);
+      const [rows, fields] = await Promise.all([db.select().from(companies).where(and(eq(companies.workspaceId, s.workspaceId), view.q ? matching(view.q) : undefined)).orderBy(asc(companies.name)), crm.fieldsOf(db, s, "company")]);
       const who = { me: s.user.id, today: dayOf(new Date(), validZone(o.tz)) };
       const shown = sortCrm(rows.filter((c) => fitsCrmView(c, view, fields, who)), view, fields);
       return { rows: shown.slice(0, 500).map((c) => ({ ...c, ownerName: core.nameOf(s, c.ownerId) })), total: shown.length, fields: fields as CrmField[] };

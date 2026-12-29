@@ -1,6 +1,6 @@
 /** Contacts in files: CSV as spreadsheets and other address books write it, and vCard. Pure: no database. */
 import { toCsv } from "@platform/core";
-import { crmValueText, splitTags, webAddress, type CrmField } from "./crm";
+import { crmValueText, linkKey, webAddress, type CrmField } from "./crm";
 import { CONTACT_STAGE_LABEL, CONTACT_STAGES, type ContactStage } from "./model";
 
 /** Someone as a file describes them. Nothing here has been checked yet. */
@@ -30,7 +30,7 @@ const unique = (list: readonly string[], key: (x: string) => string = (x) => x.t
 const digits = (p: string): string => p.replace(/[^\d+]/g, "") || p;
 const tidy = (c: FileContact): FileContact => {
   const emails = unique(c.emails.map((e) => e.replace(/^mailto:/i, "").toLowerCase()));
-  return { ...c, name: one(c.name) || one(c.company) || emails[0] || "", emails, phones: unique(c.phones.map((p) => one(p.replace(/^tel:/i, ""))), digits), company: one(c.company), role: one(c.role), links: unique(c.links), tags: unique(c.tags.map(one)), about: c.about.trim() };
+  return { ...c, name: one(c.name) || one(c.company) || emails[0] || "", emails, phones: unique(c.phones.map((p) => one(p.replace(/^tel:/i, ""))), digits), company: one(c.company), role: one(c.role), links: unique(c.links, linkKey), tags: unique(c.tags.map(one)), about: c.about.trim() };
 };
 
 /* ---- CSV ---- */
@@ -54,18 +54,31 @@ const COLUMNS: Record<Part, string[]> = {
 };
 const PART = new Map(Object.entries(COLUMNS).flatMap(([part, names]) => names.map((n) => [n, part as Part])));
 const headerKey = (h: string): string => h.toLowerCase().replace(/[^\p{L}]+/gu, "");
-/** Several in one cell. Google puts `:::` between them. */
-const several = (cell: string): string[] => cell.split(/:::|[,;\n]/).map((x) => x.trim()).filter(Boolean);
+/** Several in one cell. Google puts `:::` between them. Ours have a backslash before anything in a value that would part it. */
+function several(cell: string, by = ",;\n"): string[] {
+  const out = [""];
+  for (let i = 0; i < cell.length; i++) {
+    if (cell[i] === "\\" && ",;:\\".includes(cell[i + 1] ?? " ")) out[out.length - 1] += cell[++i]!;
+    else if (cell.startsWith(":::", i)) out.push(""), (i += 2);
+    else if (by.includes(cell[i]!)) out.push("");
+    else out[out.length - 1] += cell[i]!;
+  }
+  return out.map((x) => x.trim()).filter(Boolean);
+}
 /** Numbers can have commas and brackets in them, so those don't part them. */
-const phonesIn = (cell: string): string[] => cell.split(/:::|[;\n]/).map((x) => x.trim()).filter(Boolean);
+const phonesIn = (cell: string): string[] => several(cell, ";\n");
+const inCell = (list: readonly string[], by = "; "): string => list.map((x) => x.replace(/[\\,;]|:(?=::)/g, "\\$&")).join(by);
+/** What one of the team's own fields is called in a file when one of our columns could be called that too. */
+const ownHeader = (name: string): string => (PART.has(headerKey(name)) ? `${name} (field)` : name);
 
 /** The people in a table whose first row says what the columns are. `ignored` has the columns nothing was made of. */
 export function contactsFromTable(table: readonly string[][], fields: readonly CrmField[] = []): { people: FileContact[]; ignored: string[] } | { problem: string } {
   const [head, ...lines] = table;
   if (!head) return { problem: "That file is empty." };
-  const columns = head.map((h): { part?: Part; field?: string } => {
-    // A field of the team's own comes first: it was given that name on purpose.
-    const own = fields.find((f) => f.name.toLowerCase() === one(h).toLowerCase());
+  const heads = head.map((h) => one(h).toLowerCase());
+  const columns = head.map((h, i): { part?: Part; field?: string } => {
+    // A field of the team's own comes first: it was given that name on purpose. Unless it's there under its longer name, as in our own files.
+    const own = fields.find((f) => heads[i] === ownHeader(f.name).toLowerCase()) ?? fields.find((f) => heads[i] === f.name.toLowerCase() && !heads.includes(ownHeader(f.name).toLowerCase()));
     return own ? { field: own.id } : { part: PART.get(headerKey(h))! };
   });
   if (!columns.some((c) => c.part && ["name", "first", "last", "emails", "company"].includes(c.part))) return { problem: "None of its columns are for a name or an email address. The first row has to say what each column is." };
@@ -81,7 +94,7 @@ export function contactsFromTable(table: readonly string[][], fields: readonly C
       else if (part === "emails") c.emails.push(...several(cell));
       else if (part === "phones") c.phones.push(...phonesIn(cell));
       else if (part === "links") c.links.push(...several(cell));
-      else if (part === "tags") c.tags.push(...splitTags(cell.replaceAll(":::", ",")).map((t) => t.replace(/^\*\s*/, "")).filter((t) => !/^my ?contacts$/i.test(t)));
+      else if (part === "tags") c.tags.push(...several(cell).map((t) => t.replace(/^\*\s*/, "")).filter((t) => !/^my ?contacts$/i.test(t)));
       else if (part === "stage") c.stage = CONTACT_STAGES.find((s) => s === cell.toLowerCase() || CONTACT_STAGE_LABEL[s].toLowerCase() === cell.toLowerCase());
       else if (part) c[part] ||= cell;
     });
@@ -108,8 +121,8 @@ export interface OutContact {
 /** Can be imported again as it is. */
 export function contactsToCsv(people: readonly OutContact[], fields: readonly CrmField[]): string {
   return toCsv([
-    ["Name", "Email", "Other emails", "Phone", "Other phones", "Company", "Role", "Stage", "Website", "Links", "Tags", "About", ...fields.map((f) => f.name)],
-    ...people.map((p) => [p.name, p.emails[0] ?? "", p.emails.slice(1).join("; "), p.phones[0] ?? "", p.phones.slice(1).join("; "), p.company, p.role, CONTACT_STAGE_LABEL[p.stage], p.website, p.links.join("; "), p.tags.join(", "), p.about, ...fields.map((f) => crmValueText(p.custom[f.id]))]),
+    ["Name", "Email", "Other emails", "Phone", "Other phones", "Company", "Role", "Stage", "Website", "Links", "Tags", "About", ...fields.map((f) => ownHeader(f.name))],
+    ...people.map((p) => [p.name, inCell(p.emails.slice(0, 1)), inCell(p.emails.slice(1)), inCell(p.phones.slice(0, 1)), inCell(p.phones.slice(1)), p.company, p.role, CONTACT_STAGE_LABEL[p.stage], p.website, inCell(p.links), inCell(p.tags, ", "), p.about, ...fields.map((f) => crmValueText(p.custom[f.id]))]),
   ]);
 }
 
@@ -124,12 +137,18 @@ interface Line {
 function readLine(text: string): Line | null {
   let quoted = false;
   let at = -1;
+  let from = 0;
+  const before: string[] = [];
   for (let i = 0; i < text.length && at < 0; i++) {
     if (text[i] === '"') quoted = !quoted;
-    else if (text[i] === ":" && !quoted) at = i;
+    else if (!quoted && (text[i] === ":" || text[i] === ";")) {
+      before.push(text.slice(from, i));
+      from = i + 1;
+      if (text[i] === ":") at = i;
+    }
   }
   if (at < 1) return null;
-  const [name, ...params] = text.slice(0, at).split(/;(?=(?:[^"]*"[^"]*")*[^"]*$)/);
+  const [name, ...params] = before;
   return {
     // `item1.EMAIL` is Apple's way to say which label goes with it.
     name: name!.replace(/^[\w-]+\./, "").toUpperCase(),

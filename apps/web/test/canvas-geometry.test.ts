@@ -67,6 +67,13 @@ describe("lining things up", () => {
     expect(resized(item({}), { x: -900, y: -900 })).toEqual({ w: 40, h: 20 });
     expect(pictureSize(4000, 2000)).toEqual({ w: 480, h: 240 });
     expect(pictureSize(30, 40)).toEqual({ w: 30, h: 40 });
+    expect(pictureSize(4800, 60)).toEqual({ w: 480, h: 6 });
+    // One that's small already isn't made bigger by taking hold of it.
+    expect(resized(item({ type: "image", w: 30, h: 10 }), { x: 0, y: 0 })).toEqual({ w: 30, h: 10 });
+  });
+  it("brings along what's grouped with something in a frame", () => {
+    const all = [item({ id: "f", type: "frame", w: 200, h: 200 }), item({ id: "in", x: 10, y: 10, w: 50, h: 50, group: "g" }), item({ id: "out", x: 400, group: "g" }), item({ id: "held", x: 600, group: "g", locked: true })];
+    expect(moversOf(["f"], all, ten).sort()).toEqual(["f", "in", "out"]);
   });
 });
 

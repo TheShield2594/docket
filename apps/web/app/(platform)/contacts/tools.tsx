@@ -26,7 +26,15 @@ const options = (all: Record<string, string>) =>
 export function CrmFilters({ kind, home, view, saved, fields, tags, people, canEdit, placeholder }: { kind: CrmKind; home: string; view: CrmView; saved: SavedCrmView | undefined; fields: CrmField[]; tags: string[]; people: { id: string; name: string }[]; canEdit: boolean; placeholder: string }) {
   const router = useRouter();
   const [pending, start] = useTransition();
-  const go = (change: Partial<Record<keyof CrmView, unknown>>) => start(() => router.push(`${home}?${crmViewQuery(cleanCrmView({ ...view, ...change }), saved?.id)}`, { scroll: false }));
+  // What was asked for last, which may not be on the page yet, so choosing two things quickly keeps both.
+  const latest = useRef(view);
+  useEffect(() => {
+    latest.current = view;
+  }, [view]);
+  const go = (change: Partial<Record<keyof CrmView, unknown>>) => {
+    latest.current = cleanCrmView({ ...latest.current, ...change });
+    start(() => router.push(`${home}?${crmViewQuery(latest.current, saved?.id)}`, { scroll: false }));
+  };
   const pick = (label: string, value: string | undefined, change: (v: string) => void, children: ReactNode) => (
     <label key={label}>
       {label}
@@ -35,7 +43,7 @@ export function CrmFilters({ kind, home, view, saved, fields, tags, people, canE
       </select>
     </label>
   );
-  const byField = (id: string, v: string) => go({ fields: { ...view.fields, [id]: v } });
+  const byField = (id: string, v: string) => go({ fields: { ...latest.current.fields, [id]: v } });
   const gone = view.tag && !tags.some((t) => t.toLowerCase() === view.tag!.toLowerCase());
   const { company, ...rest } = CRM_SORTS;
   return (
@@ -72,7 +80,7 @@ export function CrmFilters({ kind, home, view, saved, fields, tags, people, canE
             className="pop__body fields"
             onSubmit={(e) => {
               e.preventDefault();
-              go({ fields: { ...view.fields, ...Object.fromEntries(new FormData(e.currentTarget)) } });
+              go({ fields: { ...latest.current.fields, ...Object.fromEntries(new FormData(e.currentTarget)) } });
             }}
           >
             {fields.filter((f) => f.type !== "choice" && f.type !== "check").map((f) => (

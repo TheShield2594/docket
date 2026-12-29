@@ -176,8 +176,8 @@ export const Drawn = memo(function Drawn({ item: i, card, editing, canvasId }: {
   }
 });
 
-/** The drawing as a file of its own: what's on screen, for the person exporting it, without the controls. */
-export async function toSvg(layer: SVGGElement, area: Rect, title: string): Promise<string> {
+/** The drawing as a file of its own: what's on screen, for the person exporting it, without the controls. `missing` is how many pictures couldn't be loaded, and aren't in it. */
+export async function toSvg(layer: SVGGElement, area: Rect, title: string): Promise<{ svg: string; missing: number }> {
   const ns = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(ns, "svg");
   svg.setAttribute("xmlns", ns);
@@ -193,10 +193,14 @@ export async function toSvg(layer: SVGGElement, area: Rect, title: string): Prom
   copy.querySelectorAll("[data-hit]").forEach((e) => e.remove());
   copy.querySelectorAll("[data-id]").forEach((e) => e.removeAttribute("data-id"));
   // A file of its own can't look anything up here, so pictures go in it whole.
+  let missing = 0;
   await Promise.all(
     [...copy.querySelectorAll("image")].map(async (e) => {
       const res = await fetch(e.getAttribute("href")!);
-      if (!res.ok) return e.remove();
+      if (!res.ok) {
+        missing++;
+        return e.remove();
+      }
       const blob = await res.blob();
       const data = await new Promise<string>((ok, no) => {
         const r = new FileReader();
@@ -210,7 +214,7 @@ export async function toSvg(layer: SVGGElement, area: Rect, title: string): Prom
   svg.append(name, back, copy);
   // Some characters can be typed but not put in an XML file.
   // eslint-disable-next-line no-control-regex
-  return new XMLSerializer().serializeToString(svg).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, "");
+  return { svg: new XMLSerializer().serializeToString(svg).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, ""), missing };
 }
 
 export async function toPng(svg: string, area: Rect): Promise<Blob> {

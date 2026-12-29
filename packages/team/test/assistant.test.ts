@@ -434,6 +434,30 @@ describe.skipIf(!h)("the assistant", () => {
     expect(everything()).not.toContain("CURLEW");
   });
 
+  it("reads a zero in a field of the team's own", async () => {
+    const size = await team.crm.addField(maria, "contact", { name: "Children", type: "number" });
+    const contact = await team.contacts.create(maria, { name: "Zero Zed", custom: { [size.id]: "0" } });
+    await ask(maria, use("read", { kind: "contact", id: contact.id }));
+    expect(results(heard.at(-1)!)[0]!.text).toContain("Children: 0");
+  });
+
+  it("remembers what an answer was only shown, or got from an earlier one, even if it failed", async () => {
+    const note = await team.notes.create(maria, { title: "DUNLIN", text: "DUNLIN text" });
+    // It only saw the title, in a list, and doesn't cite it.
+    const first = await ask(james, use("search", { words: "DUNLIN" }), () => ({ text: "There's one called DUNLIN." }));
+    expect(first.used).toEqual([]);
+    script = [use("create_task", { title: "DUNLIN task" }), () => ({ end: "refused" })];
+    const failed = await team.assistant.ask(james, "Draft it", "UTC", { follows: first.id });
+    await team.assistant.answer(james, failed);
+    expect((await team.assistant.run(james, failed)).status).toBe("failed");
+    await team.notes.setPrivate(maria, note.id, true);
+    heard = [];
+    script = [];
+    await team.assistant.answer(james, await team.assistant.ask(james, "More?", "UTC", { follows: first.id }));
+    expect(heard).toHaveLength(1);
+    expect(everything()).not.toContain("DUNLIN");
+  });
+
   it("offers several replies, of which one can be approved", async () => {
     const thread = await mail(james.user.id, "Can you come?");
     const run = await askAbout(james, { kind: "thread", id: thread, action: "reply" }, ...["Yes", "No", "Later"].map((v) => use("mail_reply", { thread_id: thread, text: v, variant: v })), use("mail_reply", { thread_id: thread, text: "Apart" }));
@@ -449,6 +473,26 @@ describe.skipIf(!h)("the assistant", () => {
     expect(everything()).toMatch(/Shall we.*Hm/);
     const made = await team.assistant.approve(james, talk.drafts[0]!.id);
     expect((await team.chat.thread(james, c.id, root.id)).replies.map((m) => m.id)).toEqual([reply.id, made.id]);
+  });
+
+  it("changes nothing in a draft but what was changed", async () => {
+    const project = await team.tasks.createProject(maria, "Shed");
+    const d = await team.databases.create(maria, "Sums");
+    const sum = await team.databases.addField(maria, d.id, { name: "Sum", type: "number", format: "percent" });
+    const text = "Start.\n\nMiddle.\n\nEnd.";
+    const note = await team.notes.create(maria, { title: "Spaces", text });
+    const run = await ask(maria, use("create_task", { title: "In it", project_id: project.id }), use("create_row", { database_id: d.id, name: "One", values: { Sum: "0.123456" } }), use("rewrite_note", { note_id: note.id, find: "Middle.\n\n", text: "Centre." }));
+    const [task, row, rewrite] = run.drafts.map((x) => ({ id: x.id, input: Object.fromEntries(x.lines.flatMap((l) => (l.field ? [[l.field.name, l.field.value]] : []))) }));
+    await team.tasks.archiveProject(maria, project.id);
+    const now = (await team.assistant.run(maria, run.id)).drafts[0]!.lines.find((l) => l.field?.name === "project_id")!.field!;
+    expect(now.options).toContainEqual({ value: project.id, label: "Another project" });
+    await team.assistant.change(maria, row!.id, { ...row!.input, "value:name": "Two" });
+    await team.assistant.approve(maria, row!.id);
+    expect((await team.databases.open(maria, d.id)).rows[0]).toMatchObject({ name: "Two", data: { [sum.id]: 0.123456 } });
+    await team.assistant.change(maria, rewrite!.id, { text: "Heart." });
+    await team.assistant.approve(maria, rewrite!.id);
+    expect((await noteText(note.id)).trim()).toBe("Start.\n\nHeart.\n\nEnd.");
+    expect(task!.input.project_id).toBe(project.id);
   });
 
   it("lets a draft be changed before it's approved, by whoever it's for, and checks it again", async () => {

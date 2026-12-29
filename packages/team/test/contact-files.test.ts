@@ -24,6 +24,12 @@ describe("contacts in CSV", () => {
     const outlook = "First Name,Middle Name,Last Name,Company,Job Title,E-mail Address,E-mail 2 Address,Mobile Phone,Business Phone,Notes,Web Page\nBo,B.,Smith,City,Clerk,bo@city.test,,111 2222,333 4444,Hello,city.test";
     expect(ok(contactsFromTable(parseCsv(outlook)!)).people[0]).toMatchObject({ name: "Bo B. Smith", role: "Clerk", emails: ["bo@city.test"], phones: ["111 2222", "333 4444"], about: "Hello", website: "city.test" });
   });
+  it("keeps values with separators in them, and fields called the same as our columns", () => {
+    const odd: OutContact = { ...ada, tags: ["a;b", "C:\\x", "x:::y"], links: ["https://x.test/a,b;c"], custom: { fld_1: "own" } };
+    const { people } = ok(contactsFromTable(parseCsv(contactsToCsv([odd], fields))!, fields));
+    expect(people).toEqual([{ ...odd, row: 2, custom: { fld_1: "own" } }]);
+    expect(ok(contactsFromTable([["Name", "Links"], ["Ada", "https://x.test/A, https://x.test/a, HTTPS://X.test/a"]])).people[0]!.links).toEqual(["https://x.test/A", "https://x.test/a"]);
+  });
   it("puts a column in the team's own field before one of ours", () => {
     expect(ok(contactsFromTable([["Name", "role", "Title"], ["Ada", "own", "ours"]], fields)).people[0]).toMatchObject({ role: "ours", custom: { fld_1: "own" } });
   });
@@ -43,6 +49,11 @@ describe("contacts in vCards", () => {
     const { stage: _, custom: __, ...rest } = ada;
     expect(people[0]).toEqual({ ...rest, row: 1, custom: {} });
     expect(people[1]!.name).toBe("🎉".repeat(60));
+  });
+  it("read a line of nothing but parameters quickly", () => {
+    const began = performance.now();
+    contactsFromVCards(`BEGIN:VCARD\nTEL${';A="b;c:d"'.repeat(100_000)}:1\nFN:Ada\nEND:VCARD`);
+    expect(performance.now() - began).toBeLessThan(2000);
   });
   it("read versions 2.1, 3 and 4", () => {
     const v2 = "BEGIN:VCARD\r\nVERSION:2.1\r\nN;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:M=C3=BCller;J=C3=B6=\r\nrg\r\nTEL;CELL:0151 234567\r\nEMAIL;INTERNET;PREF:j@x.test\r\nEND:VCARD\r\n";

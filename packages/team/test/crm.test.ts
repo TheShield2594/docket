@@ -30,6 +30,10 @@ describe("views", () => {
     expect(sameCrmView(view, { ...view })).toBe(true);
     expect(sameCrmView(view, { ...view, desc: false })).toBe(false);
   });
+  it("aren't the same only because they read the same in a row", () => {
+    expect(sameCrmView(cleanCrmView({ q: "a&stage=lead" }), cleanCrmView({ q: "a", stage: "lead" }))).toBe(false);
+    expect(sameCrmView(cleanCrmView({ q: "a" }), cleanCrmView({ q: " a " }))).toBe(true);
+  });
   it("make the best of nonsense", () => {
     for (const x of [null, 5, "x", { stage: "boss", followUp: "constructor", fields: [], sort: 9 }]) expect(cleanCrmView(x)).toMatchObject({ stage: undefined, followUp: undefined, fields: {}, sort: "name", desc: false });
   });

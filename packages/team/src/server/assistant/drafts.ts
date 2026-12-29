@@ -8,7 +8,7 @@ import { TeamError, type Core } from "../core";
 import type { AssistantDraftRow } from "../db/schema";
 import type { Revision } from "../events";
 import type { Services } from "./index";
-import { eventPatch, MOST_SUBTASKS, own, ownIn, str, taskPatch, type Action, type Input } from "./tools";
+import { eventPatch, MOST_SUBTASKS, own, ownIn, spacedLike, str, taskPatch, type Action, type Input } from "./tools";
 
 /** How a line of a draft can be changed before it's approved. */
 export interface DraftField {
@@ -69,6 +69,8 @@ export function createDrafts(core: Core, team: Services) {
     const say = (k: string, v: unknown): string =>
       v === null || v === undefined || v === "" ? "None" : k === "assigneeId" ? (core.nameOf(s, String(v)) ?? "") : k === "status" ? TASK_STATUS_LABEL[v as TaskStatus] : k === "priority" ? PRIORITIES[v as number]! : k === "projectId" ? project(v) : String(v);
     const none = { value: "", label: "None" };
+    /** With what's chosen, even if it can't be any more, or saving something else would quietly take it away. */
+    const withNow = (v: unknown, label: string, all: { value: string; label: string }[]) => (!v || all.some((o) => o.value === v) ? all : [...all, { value: String(v), label }]);
     const taskField = (k: string, v: unknown) => {
       switch (k) {
         case "title":
@@ -82,9 +84,9 @@ export function createDrafts(core: Core, team: Services) {
         case "priority":
           return field("priority", "select", v, PRIORITIES.map((label, i) => ({ value: String(i), label })));
         case "assigneeId":
-          return field("assignee_id", "select", v, [none, ...core.members(s).map((m) => ({ value: m.user.id, label: m.user.name }))]);
+          return field("assignee_id", "select", v, withNow(v, say(k, v), [none, ...core.members(s).map((m) => ({ value: m.user.id, label: m.user.name }))]));
         case "projectId":
-          return field("project_id", "select", v, [none, ...projects.map((p) => ({ value: p.id, label: p.name }))]);
+          return field("project_id", "select", v, withNow(v, say(k, v), [none, ...projects.map((p) => ({ value: p.id, label: p.name }))]));
       }
       return {};
     };
@@ -225,8 +227,9 @@ export function createDrafts(core: Core, team: Services) {
         return { ...a, patch: { ...taskPatch(core, s, input, String((a.patch as { body?: string }).body ?? "")), ...(input.status ? { status: input.status } : {}) } };
       case "create_note":
         return { ...a, title: own(str(input, "title", LIMITS.title)), text: own(str(input, "text", LIMITS.body * 5)) };
-      case "append_note":
       case "rewrite_note":
+        return { ...a, text: spacedLike(String(a.was ?? ""), ownIn(str(input, "text", LIMITS.body * 5), `${String(a.text)}\n${String(a.was ?? "")}`)) };
+      case "append_note":
         return { ...a, text: ownIn(str(input, "text", LIMITS.body * 5), `${String(a.text)}\n${String(a.was ?? "")}`) };
       case "create_subtasks": {
         const titles = String(input.titles).split("\n").map((t) => own(t.replace(/^\s*(?:[-*]|\d+[.)])\s+/, ""))).filter(Boolean);
@@ -244,8 +247,11 @@ export function createDrafts(core: Core, team: Services) {
         return { ...a, patch: eventPatch(input, String(a.tz)) };
       case "create_row":
       case "update_row": {
-        const values = Object.fromEntries(Object.entries(input).map(([k, v]) => [k.slice("value:".length), own(String(v))]));
-        return { ...a, values: await team.databases.readValues(s, String(a.databaseId), d.action === "update_row" ? String(a.id) : null, values).then((all) => all.map((v) => ({ ...v, ...wasIn(a.values as RowValue[], v.id) }))) };
+        const now = a.values as RowValue[];
+        // As it's shown isn't always all of it, so what wasn't touched isn't read again.
+        const touched = fields.filter((f) => input[f.name] !== f.value).map((f) => [f.name.slice("value:".length), own(String(input[f.name]))]);
+        const read = await team.databases.readValues(s, String(a.databaseId), d.action === "update_row" ? String(a.id) : null, Object.fromEntries(touched));
+        return { ...a, values: now.map((v) => ({ ...(read.find((r) => r.id === v.id) ?? v), was: v.was, wasText: v.wasText })) };
       }
       case "snooze_notifications": {
         const until = fromLocal(str(input, "until", 40), String(a.tz));
@@ -258,10 +264,4 @@ export function createDrafts(core: Core, team: Services) {
   }
 
   return { show, carryOut, revise };
-}
-
-/** What a row had when this was first drafted, so a change since is still noticed. */
-function wasIn(values: RowValue[], id: string): Pick<RowValue, "was" | "wasText"> {
-  const v = values.find((x) => x.id === id)!;
-  return { was: v.was, wasText: v.wasText };
 }

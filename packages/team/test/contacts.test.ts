@@ -192,6 +192,25 @@ describe.skipIf(!h)("contacts", () => {
     await expect(team.contacts.get(lena, gone.id)).rejects.toMatchObject(missing);
   });
 
+  it("are found under names written another way", async () => {
+    const anne = await team.contacts.create(james, { name: "Anne-Marie O'Brién" });
+    const same = await team.contacts.create(james, { name: "ANNEMARIE OBrien Anne Marie" });
+    const twin = await team.contacts.create(james, { name: "Obrien, Anne Marie" });
+    expect((await team.contacts.duplicates(james, anne.id)).map((d) => d.b.id)).toEqual([twin.id]);
+    for (const c of [anne, same, twin]) await team.contacts.remove(james, c.id);
+  });
+
+  it("keep a change made while a file is being read", async () => {
+    const eve = await team.contacts.create(james, { name: "Eve Moneypenny", email: "eve@m.test" });
+    const file = bytes("Name,Email,Company,Phone\nEve Moneypenny,eve@m.test,Universal,020 555 1212\nMoneypenny,eve@m.test,,020 555 1313");
+    await Promise.all([
+      team.contacts.update(james, eve.id, { role: "Secretary" }),
+      team.contacts.importFile(james, { bytes: file, choices: { 2: { fill: eve.id }, 3: { fill: eve.id } } }),
+    ]);
+    expect((await team.contacts.get(james, eve.id)).contact).toMatchObject({ role: "Secretary", company: "Universal", phone: "020 555 1212", otherPhones: ["020 555 1313"] });
+    await team.contacts.remove(james, eve.id);
+  });
+
   it("come from a file, with skipped rows and likely duplicates reported", async () => {
     const zoe = await team.contacts.create(james, { name: "Zoe Quinn", email: "zoe@q.test" });
     const csv = bytes(["Name,Email,Company,Phone,Size,Shoe", "Zoë Quinn,,Quinn Ltd,020 111 2222,4,9", "Other Name,ZOE@q.test,,,,", "New Person,new@p.test,,,3,", ",,,,,1", "Bad Size,,,,huge,", "New Person,,,,,", `"Sneaky @[Maria](user:${maria.user.id})",s@p.test,,,,`].join("\n"));
@@ -203,8 +222,12 @@ describe.skipIf(!h)("contacts", () => {
     expect(said.duplicates.map((d) => [d.row, d.like.id ?? d.like.row, d.canAdd])).toEqual([[2, zoe.id, true], [3, zoe.id, false], [7, 4, true]]);
     expect((await team.contacts.list(james)).length).toBe(before);
 
+    // Shown to be like someone else, it's asked about again rather than put on them.
+    const wrong = await team.contacts.importFile(james, { bytes: csv, preview: true, choices: { 2: { fill: "con_other" } } });
+    expect(wrong).toMatchObject({ filled: 0, duplicates: [{ row: 2, like: { id: zoe.id } }, { row: 3 }, { row: 7 }] });
+
     // One with an address that's taken can't be added whatever is asked for.
-    const did = await team.contacts.importFile(james, { bytes: csv, choices: { 2: "fill", 3: "add", 7: "add" } });
+    const did = await team.contacts.importFile(james, { bytes: csv, choices: { 2: { fill: zoe.id }, 3: "add", 7: "add" } });
     expect(did).toMatchObject({ added: 3, filled: 1, duplicates: [{ row: 3 }] });
     expect((await team.contacts.list(james)).length).toBe(before + 3);
     expect((await team.contacts.get(lena, zoe.id)).contact).toMatchObject({ name: "Zoe Quinn", email: "zoe@q.test", company: "Quinn Ltd", phone: "020 111 2222" });

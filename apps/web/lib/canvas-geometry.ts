@@ -162,7 +162,16 @@ export function moversOf(ids: readonly string[], items: readonly CanvasItem[], m
     if (f) inside.set(f.id, [...(inside.get(f.id) ?? []), i.id]);
   }
   const todo = [...moving];
-  while (todo.length) for (const id of inside.get(todo.pop()!) ?? []) if (!moving.has(id)) moving.add(id), todo.push(id);
+  const take = (id: string) => {
+    if (!moving.has(id)) moving.add(id), todo.push(id);
+  };
+  while (todo.length)
+    for (const id of inside.get(todo.pop()!) ?? []) {
+      take(id);
+      // What it's grouped with keeps its place beside it, in the frame or not.
+      const { group } = items.find((i) => i.id === id)!;
+      if (group) for (const i of items) if (i.group === group && !i.locked) take(i.id);
+    }
   // One that only happens to lie in the frame stays attached to what's outside it.
   const by = new Map(items.map((i) => [i.id, i]));
   for (const id of moving) {
@@ -210,19 +219,20 @@ export function snap(moving: Rect, still: readonly Rect[], o: { slack: number; g
 
 /** A new size for something whose corner has been dragged. Pictures keep their shape unless `free`. */
 export function resized(i: CanvasItem, by: Point, free = false): { w: number; h: number } {
-  const least = i.type === "frame" ? 80 : 40;
+  // Something smaller already can stay as small as it is.
+  const least = Math.min(i.type === "frame" ? 80 : 40, i.w, i.type === "image" || i.type === "frame" ? i.h : Infinity);
   if (i.type === "image" && !free) {
     // By whichever way it was dragged further, for its shape.
     const k = Math.max(least / Math.min(i.w, i.h), Math.abs(by.x) / i.w > Math.abs(by.y) / i.h ? (i.w + by.x) / i.w : (i.h + by.y) / i.h);
     return { w: i.w * k, h: i.h * k };
   }
-  return { w: Math.max(least, i.w + by.x), h: Math.max(i.type === "frame" || i.type === "image" ? least : LINE, i.h + by.y) };
+  return { w: Math.max(least, i.w + by.x), h: Math.max(i.type === "frame" || i.type === "image" ? least : Math.min(LINE, i.h), i.h + by.y) };
 }
 
 /** How big a picture is on the board at first: its own size, unless that's a lot. */
 export function pictureSize(w: number, h: number, most = 480): { w: number; h: number } {
   const k = Math.min(1, most / Math.max(w, h, 1));
-  return { w: Math.max(20, Math.round(w * k)), h: Math.max(20, Math.round(h * k)) };
+  return { w: Math.max(1, Math.round(w * k)), h: Math.max(1, Math.round(h * k)) };
 }
 
 /** How an arrow gets from one end to the other: as SVG, with where its middle is and the point each end comes from, for its heads. */

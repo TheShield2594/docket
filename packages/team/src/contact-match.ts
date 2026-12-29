@@ -60,7 +60,8 @@ const shares = (a: Set<string>, b: Set<string>): boolean => [...a].some((x) => b
 
 function similarNames(a: Ready<unknown>, b: Ready<unknown>): boolean {
   if (a.words.length < 2 || b.words.length < 2) return false;
-  if (a.key.length >= 8 && oneTypo(a.key, b.key)) return true;
+  // As they're written too, as a typo in a first letter can change which part comes first.
+  if (Math.min(a.key.length, b.key.length) >= 8 && (oneTypo(a.key, b.key) || oneTypo(a.words.join(" "), b.words.join(" ")))) return true;
   // "A. Lovelace" or "Ade Lovelace" for "Adelaide Lovelace".
   const [x, y] = [a.words[0]!, b.words[0]!];
   return a.words.at(-1) === b.words.at(-1) && (x.startsWith(y) || y.startsWith(x));
@@ -82,14 +83,17 @@ function compare(a: Ready<unknown>, b: Ready<unknown>): { score: number; why: st
 /** How likely two contacts are the same person, and why. */
 export const scoreMatch = (a: Matchable, b: Matchable): { score: number; why: string[] } => compare(ready(a), ready(b));
 
+/** One word as it is, with what the other has in common with itself after a typo: its first letter, or all but that. */
+const near = (w: string): string[] => [w[0]!, `~${w}`, `~${w.slice(1)}`, `~${w[1] ?? ""}${w[0]}${w.slice(2)}`];
 /** Everything that could make two match shares one of these, so not every pair has to be compared. */
 const blocks = (r: Ready<unknown>): string[] => {
-  const [first, last] = [r.words[0], r.words.at(-1)];
+  // Whichever order they're in. A name of more than five words is told by some of them.
+  const words = [...new Set(r.words.length > 5 ? [...r.words.slice(0, 4), r.words.at(-1)!] : r.words)];
   return [
     ...[...r.emails].map((e) => `e:${e}`),
     ...[...r.phones].map((p) => `p:${p}`),
     ...(r.key ? [`n:${r.key}`] : []),
-    ...(r.words.length > 1 ? [`l:${last}:${first![0]}`, `f:${first}:${last![0]}`] : []),
+    ...words.flatMap((a) => words.flatMap((b) => (a === b ? [] : near(b).map((n) => `w:${a}:${n}`)))),
   ];
 };
 
@@ -119,10 +123,13 @@ export function createMatcher<T extends Matchable>(people: Iterable<T> = []) {
 /** Every pair that's likely the same person, best first, each once. */
 export function findPairs<T extends Matchable>(people: readonly T[], most = 200): { a: T; b: T; score: number; why: string[] }[] {
   const seen = createMatcher<T>();
-  const pairs: { a: T; b: T; score: number; why: string[] }[] = [];
+  let pairs: { a: T; b: T; score: number; why: string[] }[] = [];
+  const best = () => pairs.sort((x, y) => y.score - x.score).slice(0, most);
   for (const p of people) {
     for (const m of seen.find(p)) pairs.push({ a: m.with, b: p, score: m.score, why: m.why });
     seen.add(p);
+    // Many can have one name, so only the best are held on to.
+    if (pairs.length > most * 4) pairs = best();
   }
-  return pairs.sort((x, y) => y.score - x.score).slice(0, most);
+  return best();
 }

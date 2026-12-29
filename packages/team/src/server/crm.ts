@@ -38,6 +38,10 @@ export function createCrm(core: Core) {
     return kind;
   };
   const oneAtATime = (tx: Tx, s: Session, what: string) => tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`${what}:${s.workspaceId}`}))`);
+  /** Keeps fields and their choices as they are until this is done. Before holding any contact or company, or it could wait on a change to a field that's waiting on it. */
+  const holdFields = async (tx: Tx, s: Session, input: CrmInput): Promise<void> => {
+    if (input.custom && Object.keys(input.custom).length) await tx.execute(sql`select pg_advisory_xact_lock_shared(hashtext(${`crm-fields:${s.workspaceId}`}))`);
+  };
   const fieldsOf = (tx: Tx, s: Session, kind: CrmKind): Promise<CrmFieldRow[]> => tx.select().from(crmFields).where(and(eq(crmFields.workspaceId, s.workspaceId), eq(crmFields.kind, kind))).orderBy(asc(crmFields.createdAt), asc(crmFields.id));
   /** Every tag in use, the most used first. */
   async function tagsOf(tx: Tx, s: Session, kind: CrmKind): Promise<string[]> {
@@ -67,6 +71,7 @@ export function createCrm(core: Core) {
       set.tags = tags;
     }
     if (input.custom !== undefined && Object.keys(input.custom).length) {
+      await holdFields(tx, s, input);
       const custom = { ...has.custom };
       const fields = await fieldsOf(tx, s, kind);
       for (const [id, typed] of Object.entries(input.custom)) {
@@ -219,6 +224,7 @@ export function createCrm(core: Core) {
     fieldsOf,
     tagsOf,
     oneAtATime,
+    holdFields,
 
     /** Sets the day to get in touch again, or with null takes it away. The caller has checked that `s` may change `id`. */
     async followUp(tx: Tx, s: Session, about: { kind: CrmKind; id: string }, on: string | null, tz?: string, now = new Date()): Promise<void> {

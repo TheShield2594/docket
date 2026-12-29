@@ -281,7 +281,7 @@ export function createCore({ db, auth }: { db: Database; auth: Auth }) {
       }
       for (const [key, ref] of seen) {
         if (own.has(`${ref.kind}:${ref.id}`) || refs.size >= limit || refs.has(ref.href)) continue;
-        refs.set(ref.href, { ref, at: since.get(key) ?? rows[0]!.createdAt });
+        refs.set(ref.href, { ref, at: since.get(`${ref.kind}:${ref.id}`) ?? since.get(key) ?? rows[0]!.createdAt });
       }
       if (rows.length < LINK_BATCH) break;
     }

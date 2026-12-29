@@ -79,7 +79,8 @@ export function Canvas({ id, title, start, user, canEdit }: { id: string; title:
     setError(undefined);
     const name = title.replace(/[^\p{L}\p{N} _-]+/gu, " ").trim() || "canvas";
     try {
-      const svg = await toSvg(layer.current, area, title);
+      const { svg, missing } = await toSvg(layer.current, area, title);
+      if (missing && !window.confirm(`${missing === 1 ? "An image" : `${missing} images`} couldn't be loaded. Export without ${missing === 1 ? "it" : "them"}?`)) return;
       download(as === "svg" ? svg : await toPng(svg, area), `${name}.${as}`);
     } catch {
       setError("Couldn't make the picture. Try SVG instead.");
