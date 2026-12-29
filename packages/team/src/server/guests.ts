@@ -189,9 +189,8 @@ export function createGuests(core: Core, chat: Chat) {
         }
         await tx.insert(messages).values({ id: newId("msg"), workspaceId: g.workspaceId, channelId: g.channelId, parentId: root?.id ?? null, authorId: g.id, guestName: g.name, body: text, createdAt: new Date() });
         if (root) {
-          const others = await tx.selectDistinct({ id: messages.authorId }).from(messages).where(and(eq(messages.parentId, root.id), isNull(messages.deletedAt)));
           // Those who aren't members, or can't see the channel any more, are left out there.
-          for (const who of new Set([root.authorId, ...others.map((o) => o.id)])) await core.notify(tx, { workspaceId: g.workspaceId }, who, "reply", { kind: "message", id: root.id }, `${g.name} (guest): ${text}`);
+          for (const who of await chat.followers(tx, root)) await core.notify(tx, { workspaceId: g.workspaceId }, who, "reply", { kind: "message", id: root.id }, `${g.name} (guest): ${text}`);
         }
         await changed(tx, g, g.channelId);
       });

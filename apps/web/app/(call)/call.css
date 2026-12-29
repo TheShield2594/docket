@@ -28,3 +28,37 @@ main.call { max-width: none; min-height: 100dvh; padding: 24px; display: flex; f
 .room__devices > div { position: absolute; bottom: calc(100% + 8px); right: 0; width: 320px; display: grid; gap: 12px; padding: 16px; border: 1px solid var(--line); border-radius: 2px; background: var(--surface); z-index: 2; }
 @media (max-width: 760px) { .ready { grid-template-columns: minmax(0, 1fr); } main.call { padding: 16px; } .room__devices > div { right: auto; left: 0; width: min(320px, calc(100vw - 32px)); } }
 .room__tiles:has(.is-screen) { grid-template-columns: repeat(auto-fit, minmax(160px, 240px)); justify-content: center; }
+.push { margin-left: auto; }
+.ready--small { max-width: 340px; grid-template-columns: minmax(0, 1fr); }
+.ready--small h1 { font-size: 20px; }
+.room__main { flex: 1; min-height: 0; display: flex; gap: 16px; }
+.room__top .note { white-space: nowrap; }
+.room__door { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0; padding: 8px 12px; border: 1px solid var(--accent); border-radius: 2px; }
+.room__n { color: var(--accent); font-family: var(--mono); font-size: 13px; }
+.room__reactions { position: fixed; left: 24px; bottom: 96px; display: grid; gap: 4px; justify-items: start; pointer-events: none; z-index: 3; }
+.room__reactions span { padding: 4px 10px; border: 1px solid var(--line); border-radius: 2px; background: var(--raise); font-size: 22px; }
+.room__reactions small { font-size: 13px; color: var(--muted); }
+.room__devices > div.room__reacts { display: flex; width: auto; gap: 4px; padding: 8px; right: auto; left: 0; }
+.room__bar .room__reacts button { min-height: 40px; padding: 0 10px; font-size: 20px; }
+.tile__hand { position: absolute; right: 8px; top: 8px; padding: 2px 8px; border: 1px solid var(--accent); border-radius: 2px; background: var(--bg); color: var(--accent); font-size: 13px; }
+.panel { flex: none; width: 320px; max-height: calc(100dvh - 190px); overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 16px; border: 1px solid var(--hair); border-radius: 2px; background: var(--surface); }
+.panel :is(h2, h3, p, ul) { margin: 0; }
+.panel h2 { font-size: 16px; }
+.panel h3 { margin-top: 8px; font-size: 13px; font-weight: 500; color: var(--muted); }
+.panel ul { list-style: none; padding: 0; display: grid; gap: 8px; font-size: 14px; }
+.panel li { overflow-wrap: anywhere; }
+.panel__acts { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 13px; color: var(--muted); }
+.panel__rules { border: 0; margin: 0; padding: 0; display: grid; gap: 8px; font-size: 14px; }
+.panel__said { flex: 1; min-height: 120px; overflow-y: auto; align-content: start; }
+.panel__said p { white-space: pre-wrap; }
+.panel__said time { font-family: var(--mono); font-size: 12px; color: var(--faint); }
+.panel__send { display: flex; gap: 8px; align-items: end; }
+.panel__send textarea { flex: 1; min-width: 0; font: inherit; font-size: 14px; }
+/* A huddle, in a window of its own beside whatever else is on screen. */
+.room--small .room__tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); align-content: start; }
+.room--small .room__tiles .tile__face { font-size: 24px; }
+.room--small .room__main, .room--small .room__bar { gap: 8px; }
+.room--small .room__main { flex-direction: column; }
+.room--small .room__bar :is(button, summary) { min-height: 40px; padding: 0 12px; font-size: 14px; }
+.room--small .panel { width: auto; max-height: 45dvh; }
+@media (max-width: 760px) { .room__main { flex-direction: column; } .panel { width: auto; max-height: 45dvh; } }

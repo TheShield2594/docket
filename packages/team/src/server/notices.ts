@@ -14,7 +14,7 @@ import { newId } from "@platform/core";
 import { MailError, writeNotice, type PlatformMail } from "@platform/mail";
 import { and, asc, desc, eq, inArray, isNotNull, isNull, lte, ne, or } from "drizzle-orm";
 import type { EntityRef } from "../model";
-import { digestDay, FIRST_KINDS, GENERIC, kindOf, NOTICE_KIND_LABEL, NOTICE_KINDS, quietEnds, quietStarts, reachesInbox, sentence, waiting, type NoticeKind } from "../notices";
+import { ASKED_FOR, digestDay, FIRST_KINDS, GENERIC, kindOf, NOTICE_KIND_LABEL, NOTICE_KINDS, quietEnds, quietStarts, reachesInbox, sentence, waiting, type NoticeKind } from "../notices";
 import { validZone } from "../time";
 import { TeamError, type Core, type Pointer } from "./core";
 import { messages, mutes, noticeSettings, notifications, pushDevices, type NoticeSettingsRow, type NotificationRow, type PushDeviceRow } from "./db/schema";
@@ -130,10 +130,10 @@ export function createNotices(core: Core, deps?: NoticeDeps) {
     return open.flatMap((row) => {
       const about = refs.get(`${row.kind}:${row.entityId}`);
       const m = where.find((x) => row.kind === "message" && x.id === row.entityId);
-      const names = [`${row.kind}:${row.entityId}`, ...(m ? [`channel:${m.channelId}`, `message:${m.parentId ?? m.id}`] : [])];
+      const names = [`${row.kind}:${row.entityId}`, ...(row.kind === "call" ? [`channel:${row.entityId}`] : []), ...(m ? [`channel:${m.channelId}`, `message:${m.parentId ?? m.id}`] : [])];
       // What's finished isn't waiting for anyone any more.
       if (row.type === "assigned" && about?.done) return [];
-      return about && !names.some((n) => isMuted.has(n)) ? [{ row, about }] : [];
+      return about && (ASKED_FOR.includes(row.type) || !names.some((n) => isMuted.has(n))) ? [{ row, about }] : [];
     });
   }
 

@@ -49,9 +49,11 @@ interface Props {
   category?: string;
   /** Those used already, to choose from. */
   categories?: string[];
+  /** For a new event: whether it starts out with a link to its call. Left out where that can't be offered. */
+  callLink?: boolean | undefined;
 }
 
-export function EventForm({ id, at = null, value, allDay: wasAllDay = false, canSwitch = false, exact, isPrivate = false, canHide = true, series = { repeat: null, guests: "", mailbox: null }, members, tz, boxes, calendars = [], fixed, teams = [], team = null, category = "", categories = [] }: Props) {
+export function EventForm({ id, at = null, value, allDay: wasAllDay = false, canSwitch = false, exact, isPrivate = false, canHide = true, series = { repeat: null, guests: "", mailbox: null }, members, tz, boxes, calendars = [], fixed, teams = [], team = null, category = "", categories = [], callLink }: Props) {
   /** `everyone`, `me`, or `team:` and which. */
   const [seenBy, setSeenBy] = useState(isPrivate ? "me" : team ? `team:${team}` : "everyone");
   const hidden = seenBy === "me";
@@ -128,6 +130,11 @@ export function EventForm({ id, at = null, value, allDay: wasAllDay = false, can
               ))}
             </datalist>
           </label>
+          {callLink !== undefined && !allDay && (
+            <label className="check">
+              <input type="checkbox" name="callLink" defaultChecked={callLink} /> Add a link to a call here
+            </label>
+          )}
           {!allDay && <p className="note">Times are in {tz.replaceAll("_", " ")}.</p>}
         </>
       )}

@@ -85,7 +85,7 @@ export default async function CompanyPage({ params, searchParams }: Props) {
           </section>
           <AroundRecords around={around} about={{ kind: "company", id }} databases={databases} canEdit={canEdit} />
           <AroundMail around={around} tz={tz} shown={shown} href={`/contacts/companies/${id}`} none="No mail with anyone here in the mailboxes you can see." />
-          <Discussion items={history} tz={tz} members={members} comment={commentOnCompany.bind(null, id)} />
+          <Discussion items={history} tz={tz} me={session.user.id} canEdit={canEdit} members={members} comment={commentOnCompany.bind(null, id)} />
         </div>
         <aside className="record__side" aria-label="Details">
           <ActionForm action={updateCompany.bind(null, id)} auto className="fields block" key={version}>

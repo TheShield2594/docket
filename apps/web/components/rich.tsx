@@ -6,15 +6,15 @@ import { PullLink } from "./pull-link";
 import { TaskMark } from "./task-mark";
 
 /** Links go through /go, which finds the page as the person clicking. */
-function inline(nodes: Inline[], outside = false): ReactNode {
+function inline(nodes: Inline[], outside = false, refs?: Refs): ReactNode {
   return nodes.map((n, i) => {
     switch (n.type) {
       case "text":
         return <Fragment key={i}>{n.text}</Fragment>;
       case "strong":
-        return <strong key={i}>{inline(n.children, outside)}</strong>;
+        return <strong key={i}>{inline(n.children, outside, refs)}</strong>;
       case "em":
-        return <em key={i}>{inline(n.children, outside)}</em>;
+        return <em key={i}>{inline(n.children, outside, refs)}</em>;
       case "code":
         return <code key={i}>{n.text}</code>;
       case "link": {
@@ -31,13 +31,16 @@ function inline(nodes: Inline[], outside = false): ReactNode {
           </a>
         );
       }
-      case "mention":
+      case "mention": {
+        const icon = refs?.get(`${n.kind}:${n.id}`)?.icon;
         return (
           <a key={i} href={`/go/${n.kind}/${n.id}`} className={`chip chip--${n.kind === "user" ? "user" : "thing"}`}>
             {n.kind === "user" ? "@" : ""}
+            {icon && `${icon} `}
             {n.label}
           </a>
         );
+      }
     }
   });
 }
@@ -57,21 +60,57 @@ function block(b: Block, i: number, base: number, refs?: Refs, show?: (e: Embed)
       const H = `h${Math.min(6, b.level + base)}` as "h2";
       return (
         <H key={i} data-level={b.level}>
-          {inline(b.children, outside)}
+          {inline(b.children, outside, refs)}
         </H>
       );
     }
     case "paragraph":
-      return <p key={i}>{inline(b.children, outside)}</p>;
+      return <p key={i}>{inline(b.children, outside, refs)}</p>;
     case "quote":
-      return <blockquote key={i}>{inline(b.children, outside)}</blockquote>;
+      return <blockquote key={i}>{inline(b.children, outside, refs)}</blockquote>;
     case "callout":
       return (
         <aside key={i} className={`callout callout--${b.tone}`} aria-label={`${b.tone} callout`}>
           <span className="callout__label">{b.tone}</span>
-          <div className="callout__body">{inline(b.children, outside)}</div>
+          <div className="callout__body">{inline(b.children, outside, refs)}</div>
         </aside>
       );
+    case "toggle":
+      return (
+        <details key={i} className="toggle">
+          <summary>{b.title.length ? inline(b.title, outside, refs) : "More"}</summary>
+          <div>{b.blocks.map((x, j) => block(x, j, base, refs, show, outside))}</div>
+        </details>
+      );
+    case "table": {
+      const side = (n: number) => (b.align[n] ? { textAlign: b.align[n] } : undefined);
+      return (
+        <div key={i} className="rich__table" tabIndex={0} role="region" aria-label="Table">
+          <table>
+            <thead>
+              <tr>
+                {b.head.map((c, n) => (
+                  <th key={n} scope="col" style={side(n)}>
+                    {inline(c, outside, refs)}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {b.rows.map((r, j) => (
+                <tr key={j}>
+                  {r.map((c, n) => (
+                    <td key={n} style={side(n)}>
+                      {inline(c, outside, refs)}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      );
+    }
     case "code":
       return (
         <pre key={i} tabIndex={0}>
@@ -96,7 +135,7 @@ function block(b: Block, i: number, base: number, refs?: Refs, show?: (e: Embed)
                     <span className="sr-only">{item.checked ? "Done: " : "To do: "}</span>
                   </span>
                 )}
-                {task?.done ? <span className="is-done">{inline(item.children, outside)}</span> : inline(item.children, outside)}
+                {task?.done ? <span className="is-done">{inline(item.children, outside, refs)}</span> : inline(item.children, outside, refs)}
               </li>
             );
           })}
@@ -110,6 +149,8 @@ const bare = (nodes: Inline[]): Inline[] =>
   nodes.map((n) => (n.type === "link" ? { type: "text", text: n.text === n.href ? n.href : `${n.text} (${n.href})` } : n.type === "strong" || n.type === "em" ? { ...n, children: bare(n.children) } : n));
 function unlink(b: Block): Block {
   if (b.type === "list") return { ...b, items: b.items.map((i) => ({ ...i, children: bare(i.children) })) };
+  if (b.type === "toggle") return { ...b, title: bare(b.title), blocks: b.blocks.map(unlink) };
+  if (b.type === "table") return { ...b, head: b.head.map(bare), rows: b.rows.map((r) => r.map(bare)) };
   return "children" in b ? { ...b, children: bare(b.children) } : b;
 }
 

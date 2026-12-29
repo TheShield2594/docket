@@ -219,11 +219,11 @@ export function createCompanies(core: Core, comments: Comments, { mail, database
       }
     },
 
-    async comment(session: Session | null, id: string, body: string) {
+    async comment(session: Session | null, id: string, body: string, parentId?: string) {
       const s = core.allow(session, "viewer");
       const [row] = await db.select().from(companies).where(mine(s, id));
       if (!row) throw notFound();
-      return comments.add(s, { kind: "company", id }, body, [row.ownerId], "contacts");
+      return comments.add(s, { kind: "company", id }, body, [row.ownerId], "contacts", undefined, { parentId });
     },
 
     /** Deletes the company and its discussion. The people at it, and their mail, stay. */

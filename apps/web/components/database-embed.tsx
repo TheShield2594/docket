@@ -4,6 +4,7 @@ import type { LiveTopic } from "@platform/team/model";
 import { kindOf, NAME, type TableField } from "@platform/team/table";
 import type { Embed } from "@platform/team/text";
 import { useEffect, useId, useState } from "react";
+import { Cell } from "@/app/(platform)/databases/cell";
 import { Words } from "@/app/(platform)/databases/words";
 import type { EmbeddedView } from "@/lib/embed";
 import Link from "./link";
@@ -57,10 +58,11 @@ function useView(id: string, query: string): State {
   return state;
 }
 
-/** A database view inside a note: to read, with links to where it can be changed. */
+/** A database view inside a note. Its cells can be changed there by whoever could change them in the database. */
 export function DatabaseEmbed({ label, id, query }: Embed) {
   const { view: v, error } = useView(id, query);
   const heading = useId();
+  const [bad, setBad] = useState<string>();
   if (!v) return <p className="embed note">{error ?? `Loading ${label}…`}</p>;
   const by = v.config.layout === "board" ? v.fields.find((f) => f.id === v.config.groupBy) : undefined;
   const href = `/databases/${id}${query && !v.lostView ? `?${query}` : ""}`;
@@ -76,7 +78,12 @@ export function DatabaseEmbed({ label, id, query }: Embed) {
           {v.lostView && ". The view this showed was deleted, so this is every row"}
         </span>
       </p>
-      {v.rows.length === 0 ? <p className="note">{v.config.filters.length ? "No rows match its filters." : "No rows yet."}</p> : by ? <Columns id={id} v={v} by={by} /> : <Rows id={id} v={v} heading={heading} />}
+      {v.rows.length === 0 ? <p className="note">{v.config.filters.length ? "No rows match its filters." : "No rows yet."}</p> : by ? <Columns id={id} v={v} by={by} onError={setBad} /> : <Rows id={id} v={v} heading={heading} onError={setBad} />}
+      {bad && (
+        <p className="form-error" role="alert">
+          {bad}
+        </p>
+      )}
       {v.total > v.rows.length && (
         <p className="note">
           These are the first {v.rows.length}. <Link href={href}>See them all</Link>
@@ -88,10 +95,12 @@ export function DatabaseEmbed({ label, id, query }: Embed) {
 
 const titled = (name: string) => name || "Untitled";
 
-function Rows({ id, v, heading }: { id: string; v: EmbeddedView; heading: string }) {
+type OnError = (message: string | undefined) => void;
+
+function Rows({ id, v, heading, onError }: { id: string; v: EmbeddedView; heading: string; onError: OnError }) {
   const sort = v.config.sort;
   return (
-    <div className="grid" role="region" aria-labelledby={heading} tabIndex={0}>
+    <div className={v.canEdit ? "grid is-open" : "grid"} role="region" aria-labelledby={heading} tabIndex={0}>
       <table>
         <thead>
           <tr>
@@ -110,7 +119,7 @@ function Rows({ id, v, heading }: { id: string; v: EmbeddedView; heading: string
               </th>
               {v.fields.map((f) => (
                 <td key={f.id} className={`is-${kindOf(f)}`}>
-                  <Words field={f} value={r.data[f.id]} refs={v.refs} people={v.people} />
+                  {v.canEdit ? <Cell databaseId={id} rowId={r.id} field={f} value={r.data[f.id]} refs={v.refs} people={v.people} label={`${f.name}, ${titled(r.name)}`} onError={onError} /> : <Words field={f} value={r.data[f.id]} refs={v.refs} people={v.people} />}
                 </td>
               ))}
             </tr>
@@ -121,7 +130,7 @@ function Rows({ id, v, heading }: { id: string; v: EmbeddedView; heading: string
   );
 }
 
-function Columns({ id, v, by }: { id: string; v: EmbeddedView; by: TableField }) {
+function Columns({ id, v, by, onError }: { id: string; v: EmbeddedView; by: TableField; onError: OnError }) {
   const known = by.type === "choice" ? (by.options ?? []) : v.people;
   const at = (r: EmbeddedView["rows"][number]) => {
     const value = String(r.data[by.id] ?? "");
@@ -151,6 +160,7 @@ function Columns({ id, v, by }: { id: string; v: EmbeddedView; by: TableField })
                       </span>
                     ))}
                 </p>
+                {v.canEdit && <Cell databaseId={id} rowId={r.id} field={by} value={r.data[by.id]} refs={v.refs} people={v.people} label={`${by.name}, ${titled(r.name)}`} onError={onError} />}
               </li>
             ))}
           </ul>

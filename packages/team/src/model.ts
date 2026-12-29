@@ -29,6 +29,8 @@ export interface EntityRef {
   join?: string | undefined;
   /** Set when not everyone in the workspace can see it. */
   isPrivate?: boolean | undefined;
+  /** The emoji someone gave a note. */
+  icon?: string | undefined;
 }
 
 export const TASK_STATUSES = ["backlog", "todo", "doing", "done", "cancelled"] as const;
@@ -59,7 +61,7 @@ export const isPreviewable = (mime: string): boolean => mime === "application/pd
 export const isImage = (mime: string): boolean => ["image/png", "image/jpeg", "image/gif", "image/webp"].includes(mime);
 
 /** What a live event is about. Events carry IDs only; pages re-read what they may see. */
-export type LiveTopic = "tasks" | "notes" | "canvas" | "chat" | "mail" | "events" | "contacts" | "files" | "databases" | "inbox" | "assistant" | "pulls" | "favourites";
+export type LiveTopic = "tasks" | "notes" | "canvas" | "chat" | "mail" | "events" | "contacts" | "files" | "databases" | "inbox" | "assistant" | "pulls" | "favourites" | "calls";
 export interface LiveEvent {
   topic: LiveTopic;
   id?: string | undefined;

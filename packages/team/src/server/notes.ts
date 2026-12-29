@@ -9,9 +9,12 @@ import { newId } from "@platform/core";
 import { and, asc, desc, eq, gt, ilike, inArray, isNotNull, isNull, lt, or, sql, type SQL } from "drizzle-orm";
 import * as Y from "yjs";
 import { CANVAS_LIMITS, canvasText, itemsOf, readItems } from "../canvas";
-import { LIMITS, NOTE_DEPTH, type EntityRef, type LiveTopic } from "../model";
+import { diffText } from "../diff";
+import { isImage, LIMITS, NOTE_DEPTH, type EntityRef, type LiveTopic } from "../model";
+import { findAnchor, readAnchor } from "../note-anchor";
+import { readCover, readIcon } from "../note-look";
 import { excerptAroundMention, outsideText } from "../text/index";
-import type { Comments } from "./comments";
+import type { CommentMore, Comments } from "./comments";
 import { like, required, TeamError, type Core, type Pointer, type Tx } from "./core";
 import { comments as commentsTable, companies, contacts, databases, events, files, links, mailThreads, messages, notes, noteUpdates, noteVersions, tableRows, tasks, type NoteRow } from "./db/schema";
 import type { Trashed } from "./trash";
@@ -34,6 +37,7 @@ export interface NoteLine {
   id: string;
   title: string;
   isPrivate: boolean;
+  icon?: string | null;
 }
 
 function createDocuments(core: Core, comments: Comments, kind: "note" | "canvas") {
@@ -46,7 +50,7 @@ function createDocuments(core: Core, comments: Comments, kind: "note" | "canvas"
   const canChange = (s: Session, n: NoteRow) => !n.isPrivate || n.createdBy === s.user.id;
   /** Its maker can delete it, and admins what everyone can see. */
   const canRemove = (s: Session, n: Pick<NoteRow, "createdBy" | "isPrivate">) => n.createdBy === s.user.id || (!n.isPrivate && core.isAdmin(s));
-  const ref = (n: Pick<NoteRow, "id" | "title" | "isPrivate" | "isTemplate">): EntityRef => ({ kind, id: n.id, title: n.title, detail: [n.isTemplate && "Template", n.isPrivate && "Private"].filter(Boolean).join(", ") || undefined, isPrivate: n.isPrivate, href: `/${topic}/${n.id}` });
+  const ref = (n: Pick<NoteRow, "id" | "title" | "isPrivate" | "isTemplate" | "icon">): EntityRef => ({ kind, id: n.id, title: n.title, detail: [n.isTemplate && "Template", n.isPrivate && "Private"].filter(Boolean).join(", ") || undefined, isPrivate: n.isPrivate, icon: n.icon ?? undefined, href: `/${topic}/${n.id}` });
   const audience = async (tx: Tx, n: Pick<NoteRow, "id" | "isPrivate" | "createdBy">) => (n.isPrivate ? [n.createdBy, ...(await core.shareAudience(tx, kind, n.id))] : undefined);
 
   core.register({
@@ -94,8 +98,8 @@ function createDocuments(core: Core, comments: Comments, kind: "note" | "canvas"
   async function above(s: Session, parentId: string | null): Promise<NoteLine[]> {
     const path: NoteLine[] = [];
     for (let id = parentId; id; ) {
-      const [p] = await db.select({ id: notes.id, title: notes.title, isPrivate: notes.isPrivate, parentId: notes.parentId }).from(notes).where(and(eq(notes.id, id), visible(s)));
-      if (p) path.unshift({ id: p.id, title: p.title, isPrivate: p.isPrivate });
+      const [p] = await db.select({ id: notes.id, title: notes.title, icon: notes.icon, isPrivate: notes.isPrivate, parentId: notes.parentId }).from(notes).where(and(eq(notes.id, id), visible(s)));
+      if (p) path.unshift({ id: p.id, title: p.title, icon: p.icon, isPrivate: p.isPrivate });
       id = p?.parentId ?? null;
     }
     return path;
@@ -169,9 +173,9 @@ function createDocuments(core: Core, comments: Comments, kind: "note" | "canvas"
     return seq;
   }
 
-  async function make(tx: Tx, s: Session, input: { title: string; text?: string | undefined; isPrivate?: boolean | undefined; parentId?: string | null | undefined }, quiet = false): Promise<NoteRow> {
+  async function make(tx: Tx, s: Session, input: { title: string; text?: string | undefined; isPrivate?: boolean | undefined; parentId?: string | null | undefined; icon?: string | null; cover?: string | null }, quiet = false): Promise<NoteRow> {
     const now = new Date();
-    const [row] = await tx.insert(notes).values({ id: newId(kind === "note" ? "nte" : "cnv"), type: kind, workspaceId: s.workspaceId, title: required(input.title, "The title", LIMITS.title), isPrivate: input.isPrivate ?? false, parentId: input.parentId ?? null, createdBy: s.user.id, updatedBy: s.user.id, createdAt: now, updatedAt: now }).returning();
+    const [row] = await tx.insert(notes).values({ id: newId(kind === "note" ? "nte" : "cnv"), type: kind, workspaceId: s.workspaceId, title: required(input.title, "The title", LIMITS.title), isPrivate: input.isPrivate ?? false, parentId: input.parentId ?? null, icon: input.icon ?? null, cover: input.cover ?? null, createdBy: s.user.id, updatedBy: s.user.id, createdAt: now, updatedAt: now }).returning();
     if (input.text && kind === "note") {
       const doc = new Y.Doc();
       doc.getText(NOTE_FIELD).insert(0, input.text);
@@ -298,7 +302,7 @@ function createDocuments(core: Core, comments: Comments, kind: "note" | "canvas"
       const s = core.allow(session, "viewer");
       const find = (where: SQL | undefined) =>
         db
-          .select({ id: notes.id, title: notes.title, isPrivate: notes.isPrivate, isTemplate: notes.isTemplate, parentId: notes.parentId, createdBy: notes.createdBy, updatedAt: notes.updatedAt, updatedBy: notes.updatedBy, start: sql<string>`left(${notes.text}, 400)` })
+          .select({ id: notes.id, title: notes.title, icon: notes.icon, isPrivate: notes.isPrivate, isTemplate: notes.isTemplate, parentId: notes.parentId, createdBy: notes.createdBy, updatedAt: notes.updatedAt, updatedBy: notes.updatedBy, start: sql<string>`left(${notes.text}, 400)` })
           .from(notes)
           .where(and(visible(s), where))
           .orderBy(desc(notes.updatedAt));
@@ -325,9 +329,9 @@ function createDocuments(core: Core, comments: Comments, kind: "note" | "canvas"
         if (input.parentId) await oneAtATime(tx, s);
         const parent = input.parentId ? await lockParent(tx, s, input.parentId) : null;
         if (parent) await fits(tx, parent.id, 1);
-        const [template] = input.templateId ? await tx.select({ text: notes.text }).from(notes).where(and(past(s, input.templateId), eq(notes.isTemplate, true))) : [];
+        const [template] = input.templateId ? await tx.select({ text: notes.text, icon: notes.icon, cover: notes.cover }).from(notes).where(and(past(s, input.templateId), eq(notes.isTemplate, true))) : [];
         if (input.templateId && !template) throw new TeamError("not_found", "That template doesn't exist any more, or you can't use it.");
-        return make(tx, s, { title: input.title, text: template?.text ?? input.text, isPrivate: input.isPrivate ?? parent?.isPrivate, parentId: parent?.id }, !!template);
+        return make(tx, s, { title: input.title, text: template?.text ?? input.text, isPrivate: input.isPrivate ?? parent?.isPrivate, parentId: parent?.id, icon: template?.icon ?? null, cover: template?.cover ?? null }, !!template);
       });
     },
 
@@ -389,7 +393,7 @@ function createDocuments(core: Core, comments: Comments, kind: "note" | "canvas"
         core.linked(s, { kind, id }),
         comments.history(s, { kind, id }),
         above(s, note.parentId),
-        db.select({ id: notes.id, title: notes.title, isPrivate: notes.isPrivate }).from(notes).where(and(visible(s), eq(notes.parentId, id), eq(notes.isTemplate, false))).orderBy(asc(sql`lower(${notes.title})`), asc(notes.id)),
+        db.select({ id: notes.id, title: notes.title, icon: notes.icon, isPrivate: notes.isPrivate }).from(notes).where(and(visible(s), eq(notes.parentId, id), eq(notes.isTemplate, false))).orderBy(asc(sql`lower(${notes.title})`), asc(notes.id)),
         inside(db, s, id),
         inside(db, s, id, { every: true }),
         backlinksFor(s, id),
@@ -398,13 +402,47 @@ function createDocuments(core: Core, comments: Comments, kind: "note" | "canvas"
       return { note: { ...note, parentId: path.at(-1)?.id ?? null }, canChange: canChange(s, note), canRemove: canChange(s, note) && canRemove(s, note), linked, history, backlinks, path, children, /** How many notes inside it, templates too, are deleted or made private with it. Ones in the trash are made private too. */ along: { removed: within.filter((n) => canRemove(s, n)).length, hidden: hideWith(s, every).length } };
     },
 
-    /** Whoever can read it can say something about it. */
-    async comment(session: Session | null, id: string, body: string) {
+    /** Which discussions were about a part of the note that has since been deleted. */
+    async detached(session: Session | null, id: string): Promise<string[]> {
+      const s = core.allow(session, "viewer");
+      const [note] = await db.select({ id: notes.id }).from(notes).where(and(eq(notes.id, id), visible(s)));
+      if (!note) throw notFound();
+      const about = await db.select({ id: commentsTable.id, anchor: commentsTable.anchor }).from(commentsTable).where(and(eq(commentsTable.kind, kind), eq(commentsTable.entityId, id), isNotNull(commentsTable.anchor)));
+      if (!about.length) return [];
+      const text = (await load(db, id)).doc.getText(NOTE_FIELD);
+      return about.filter((c) => !findAnchor(text, c.anchor!)).map((c) => c.id);
+    },
+
+    /** Sets the emoji before its title, or what's across the top. Null takes it away. A picture is shown only to those who can see that file. */
+    async setLook(session: Session | null, id: string, look: { icon?: string | null; cover?: string | null }): Promise<void> {
+      const s = core.allow(session, "editor");
+      if (kind !== "note") throw new TeamError("invalid", "Only notes have icons and covers.");
+      const icon = look.icon ? readIcon(look.icon) : null;
+      if (look.icon && !icon) throw new TeamError("invalid", "The icon has to be one emoji.");
+      const cover = look.cover ? readCover(look.cover) : null;
+      if (look.cover && !cover) throw new TeamError("invalid", "Choose one of the covers shown, or a picture.");
+      await db.transaction(async (tx) => {
+        const note = await lock(tx, s, id);
+        if (cover?.type === "file") {
+          await core.mustSee(s, { kind: "file", id: cover.id }, tx);
+          const [f] = await tx.select({ mime: files.mimeType }).from(files).where(eq(files.id, cover.id));
+          if (!f || !isImage(f.mime)) throw new TeamError("invalid", "A cover has to be a PNG, JPEG, GIF or WebP picture.");
+        }
+        await tx.update(notes).set({ ...(look.icon !== undefined ? { icon } : {}), ...(look.cover !== undefined ? { cover: look.cover } : {}), updatedAt: new Date(), updatedBy: s.user.id }).where(eq(notes.id, id));
+        await core.emit(tx, s, topic, id, await audience(tx, note));
+        await core.tellFavourites(tx, s, kind, [id]);
+      });
+    },
+
+    /** Whoever can read it can say something about it, or about a part of it. */
+    async comment(session: Session | null, id: string, body: string, more: Pick<CommentMore, "parentId"> & { anchor?: unknown } = {}) {
       const s = core.allow(session, "viewer");
       const [note] = await db.select().from(notes).where(and(eq(notes.id, id), visible(s)));
       if (!note) throw notFound();
       const about = { kind, id };
-      return comments.add(s, about, body, [note.createdBy, ...(await comments.authors(about))], topic, await audience(db, note));
+      const anchor = more.anchor === undefined ? undefined : readAnchor(more.anchor);
+      if (anchor === null) throw new TeamError("invalid", "Couldn't tell what the comment is about. Select it again.");
+      return comments.add(s, about, body, [note.createdBy, ...(await comments.authors(about))], topic, await audience(db, note), { parentId: more.parentId, anchor });
     },
 
     async rename(session: Session | null, id: string, title: string): Promise<void> {
@@ -562,7 +600,7 @@ function createDocuments(core: Core, comments: Comments, kind: "note" | "canvas"
         // Beside the original, if that's somewhere this person can put things.
         const [parent] = note.parentId ? await tx.select().from(notes).where(and(eq(notes.id, note.parentId), visible(s))).for("update") : [];
         const beside = parent && canChange(s, parent) && !parent.isTemplate ? parent : undefined;
-        return make(tx, s, { title: `${note.title.slice(0, LIMITS.title - 7)} (copy)`, text: version.text, isPrivate: note.isPrivate, parentId: beside?.id }, true);
+        return make(tx, s, { title: `${note.title.slice(0, LIMITS.title - 7)} (copy)`, text: version.text, isPrivate: note.isPrivate, parentId: beside?.id, icon: note.icon, cover: note.cover }, true);
       });
     },
 
@@ -577,8 +615,15 @@ function createDocuments(core: Core, comments: Comments, kind: "note" | "canvas"
         const before = Y.encodeStateVector(doc);
         const text = doc.getText(NOTE_FIELD);
         doc.transact(() => {
-          text.delete(0, text.length);
-          text.insert(0, version.text);
+          // Only what differs, so that what stays is still the same text to whoever is writing in it or has commented on it.
+          let at = 0;
+          for (const p of diffText(text.toString(), version.text)) {
+            if (p.type === "removed") text.delete(at, p.text.length);
+            else {
+              if (p.type === "added") text.insert(at, p.text);
+              at += p.text.length;
+            }
+          }
         });
         await append(tx, s, note, doc, count, Y.encodeStateAsUpdate(doc, before), { keep: true });
       });

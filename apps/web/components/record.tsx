@@ -1,10 +1,13 @@
 import type { Member } from "@platform/auth";
 import { CONTACT_STAGE_LABEL, TASK_STATUS_LABEL, PRIORITIES, kindLabel, type EntityRef, type TaskStatus } from "@platform/team/model";
 import type { HistoryItem } from "@platform/team/server";
+import { plainText } from "@platform/team/text";
 import Link from "./link";
 import type { ReactNode } from "react";
 import { brief, dayLabel, fullDate } from "@/lib/dates";
-import { ActionForm } from "./forms";
+import { resolveDiscussion } from "@/app/(platform)/comment-actions";
+import { About, AnchorField, Answer, Comment } from "./comment";
+import { ActionButton, ActionForm } from "./forms";
 import { MentionInput, type Attach } from "./mention-input";
 import { Rich } from "./rich";
 
@@ -22,7 +25,10 @@ export function Linked({ items, children, id = "linked", title = "Linked", empty
             <li key={l.href}>
               <Link href={l.href}>
                 <span className="kind">{kindLabel(l.kind)}</span>
-                <span className={l.done ? "is-done" : undefined}>{l.title}</span>
+                <span className={l.done ? "is-done" : undefined}>
+                  {l.icon && `${l.icon} `}
+                  {l.title}
+                </span>
                 {l.detail && <span className="linked__detail">{l.detail}</span>}
               </Link>
             </li>
@@ -81,30 +87,92 @@ function change(h: Extract<HistoryItem, { type: "change" }>, names: (id: string 
   }
 }
 
-export function Discussion({ items, tz, members, comment, attach }: { items: HistoryItem[]; tz: string; members: Member[]; comment: (data: FormData) => Promise<{ error?: string }>; attach?: Attach | undefined }) {
+type Said = Extract<HistoryItem, { type: "comment" }>;
+
+export function Discussion({ items, tz, members, me, canEdit, comment, attach, about }: { items: HistoryItem[]; tz: string; members: Member[]; /** Who's looking. */ me: string; canEdit: boolean; comment: (data: FormData) => Promise<{ error?: string }>; attach?: Attach | undefined; /** On a note, comments can be about a part of it. `gone` has the ones whose part has been deleted. */ about?: { gone: string[] } }) {
   const names = (id: string | null | undefined) => members.find((m) => m.user.id === id)?.user.name ?? "a former member";
+  const answers = new Map<string, Said[]>();
+  for (const h of items) if (h.type === "comment" && h.row.parentId) answers.set(h.row.parentId, [...(answers.get(h.row.parentId) ?? []), h]);
+  const when = (at: Date) => (
+    <time dateTime={at.toISOString()} title={fullDate(at, tz)}>
+      {brief(at, tz)}
+    </time>
+  );
+  const one = (h: Said, hasAnswers = false) =>
+    h.row.deletedAt ? (
+      <p className="note">This comment was deleted.</p>
+    ) : (
+      <>
+        <p className="talk__by">
+          <strong>{h.name}</strong> {when(h.at)}
+          {h.row.editedAt && (
+            <span className="note" title={fullDate(h.row.editedAt, tz)}>
+              {" "}
+              edited
+            </span>
+          )}
+        </p>
+        <Comment id={h.row.id} body={h.row.body} mine={h.row.authorId === me} hasAnswers={hasAnswers}>
+          <Rich text={h.row.body} />
+        </Comment>
+      </>
+    );
+  const whole = (h: Said) => {
+    const under = answers.get(h.row.id) ?? [];
+    const done = !!h.row.resolvedAt;
+    const settle = (canEdit || h.row.authorId === me) && (
+      <ActionButton action={resolveDiscussion.bind(null, h.row.id, !done)} className="linky">
+        {done ? "Open again" : "Resolve"}
+      </ActionButton>
+    );
+    const all = (
+      <>
+        {h.row.anchor && <About id={h.row.id} quote={h.row.anchor.quote} gone={!!about?.gone.includes(h.row.id)} />}
+        {one(h, under.length > 0)}
+        {under.length > 0 && (
+          <ol className="talk__under">
+            {under.map((r) => (
+              <li key={r.row.id}>{one(r)}</li>
+            ))}
+          </ol>
+        )}
+        <div className="talk__acts">
+          <Answer to={h.row.id} comment={comment} />
+          {settle}
+        </div>
+      </>
+    );
+    if (!done) return all;
+    return (
+      <details className="talk__done">
+        <summary>
+          <span className="kind">resolved</span> {h.row.deletedAt ? "A deleted comment" : `${h.name}: ${plainText(h.row.body, 80)}`}
+          <span className="note"> by {names(h.row.resolvedBy)}</span>
+        </summary>
+        {all}
+      </details>
+    );
+  };
   return (
     <section className="talk" aria-labelledby="talk-h">
       <h2 id="talk-h">Discussion</h2>
       <ol>
-        {items.map((h) => (
-          <li key={h.row.id} className={`talk__${h.type}`}>
-            {h.type === "change" ? (
-              <p>
-                <strong>{h.name}</strong> {change(h, names)} <time dateTime={h.at.toISOString()} title={fullDate(h.at, tz)}>{brief(h.at, tz)}</time>
-              </p>
-            ) : (
-              <>
-                <p className="talk__by">
-                  <strong>{h.name}</strong> <time dateTime={h.at.toISOString()} title={fullDate(h.at, tz)}>{brief(h.at, tz)}</time>
+        {items
+          .filter((h) => h.type === "change" || !h.row.parentId)
+          .map((h) => (
+            <li key={h.row.id} className={`talk__${h.type}`}>
+              {h.type === "change" ? (
+                <p>
+                  <strong>{h.name}</strong> {change(h, names)} {when(h.at)}
                 </p>
-                <Rich text={h.row.body} />
-              </>
-            )}
-          </li>
-        ))}
+              ) : (
+                whole(h)
+              )}
+            </li>
+          ))}
       </ol>
       <ActionForm action={comment} reset className="talk__form">
+        {about && <AnchorField />}
         <MentionInput name="body" label="Comment" placeholder="Comment. @ links people, tasks, notes, mail…" rows={2} required attach={attach} />
         <button type="submit">Comment</button>
       </ActionForm>

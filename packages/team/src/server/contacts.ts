@@ -128,11 +128,11 @@ export function createContacts(core: Core, comments: Comments) {
       }
     },
 
-    async comment(session: Session | null, id: string, body: string) {
+    async comment(session: Session | null, id: string, body: string, parentId?: string) {
       const s = core.allow(session, "viewer");
       const [row] = await db.select().from(contacts).where(mine(s, id));
       if (!row) throw notFound();
-      return comments.add(s, { kind: "contact", id }, body, [row.ownerId], "contacts");
+      return comments.add(s, { kind: "contact", id }, body, [row.ownerId], "contacts", undefined, { parentId });
     },
 
     async remove(session: Session | null, id: string): Promise<void> {

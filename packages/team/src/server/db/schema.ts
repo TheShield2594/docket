@@ -9,6 +9,8 @@ import { PROVIDERS, type Provider } from "@platform/llm/model";
 import { sql, type SQL } from "drizzle-orm";
 import { bigint, bigserial, boolean, check, customType, date, foreignKey, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, type AnyPgColumn } from "drizzle-orm/pg-core";
 import type { PullChecks, PullState } from "../../model";
+import type { CallState } from "../../call-rules";
+import type { NoteAnchor } from "../../note-anchor";
 import type { BookingMode, BookingQuestion, SpecialHours, WeekHours } from "../../booking";
 import { DEFAULT_REMINDER, type CalendarColour, type EventTemplate } from "../../calendar";
 import { CONTACT_STAGES, TASK_STATUSES } from "../../model";
@@ -109,8 +111,21 @@ export const calls = pgTable("team_calls", {
   createdAt: created(),
   /** When someone was last known to be in it. */
   seenAt: at("seen_at").notNull().defaultNow(),
+  /** Runs the call beside whoever started it: someone they chose, or who took over when neither was there. */
+  hostId: text("host_id"),
+  /** People wait until a host lets them in. */
+  lobby: boolean("lobby").notNull().default(false),
+  /** Nobody new gets in. */
+  locked: boolean("locked").notNull().default(false),
 });
 export type CallRow = typeof calls.$inferSelect;
+
+/** Who has come to a call, for as long as it lasts, and whether they may be in it. */
+export const callPeople = pgTable(
+  "team_call_people",
+  { callId: text("call_id").notNull().references(() => calls.id, { onDelete: "cascade" }), userId: text("user_id").notNull(), state: text("state").$type<CallState>().notNull(), updatedAt: at("updated_at").notNull().defaultNow() },
+  (t) => [primaryKey({ columns: [t.callId, t.userId] })],
+);
 
 /** A saved way of looking at tasks, shared with everyone. "Mine" in one means whoever is looking. */
 export const taskViews = pgTable(
@@ -122,8 +137,25 @@ export const taskViews = pgTable(
 /** Discussion on a record (a task, a note or a contact). */
 export const comments = pgTable(
   "team_comments",
-  { id: text("id").primaryKey(), workspaceId: workspace(), kind: text("kind").notNull(), entityId: text("entity_id").notNull(), authorId: text("author_id").notNull(), body: text("body").notNull(), createdAt: created() },
-  (t) => [index("team_comments_entity_idx").on(t.kind, t.entityId, t.createdAt)],
+  {
+    id: text("id").primaryKey(),
+    workspaceId: workspace(),
+    kind: text("kind").notNull(),
+    entityId: text("entity_id").notNull(),
+    /** The comment this answers. That one never answers another. */
+    parentId: text("parent_id").references((): AnyPgColumn => comments.id, { onDelete: "cascade" }),
+    authorId: text("author_id").notNull(),
+    body: text("body").notNull(),
+    /** The part of a note it's about. Kept here, so the note's own text says nothing of it. */
+    anchor: jsonb("anchor").$type<NoteAnchor>(),
+    createdAt: created(),
+    editedAt: at("edited_at"),
+    /** Its text is gone, but it keeps its place for as long as it has answers. */
+    deletedAt: at("deleted_at"),
+    resolvedAt: at("resolved_at"),
+    resolvedBy: text("resolved_by"),
+  },
+  (t) => [index("team_comments_entity_idx").on(t.kind, t.entityId, t.createdAt), index("team_comments_parent_idx").on(t.parentId)],
 );
 
 /** What changed on a record, and who changed it. */
@@ -152,6 +184,10 @@ export const notes = pgTable(
     /** "note" or "canvas": both are documents people edit together, kept the same way. */
     type: text("type").notNull().default("note"),
     title: text("title").notNull(),
+    /** An emoji shown before its title. */
+    icon: text("icon"),
+    /** What's across the top of its page: `tone:<name>`, or `file:<id>` for a picture. */
+    cover: text("cover"),
     /** The document as text, kept in step with the updates, for reading and search. */
     text: text("text").notNull().default(""),
     /** Private notes are visible only to `createdBy`. */
@@ -240,6 +276,58 @@ export const reactions = pgTable(
   { messageId: text("message_id").notNull().references(() => messages.id, { onDelete: "cascade" }), userId: text("user_id").notNull(), emoji: text("emoji").notNull(), createdAt: created() },
   (t) => [primaryKey({ columns: [t.messageId, t.userId, t.emoji] })],
 );
+
+/** Messages kept at hand for everyone who can see the channel. */
+export const messagePins = pgTable(
+  "team_message_pins",
+  {
+    messageId: text("message_id").primaryKey().references(() => messages.id, { onDelete: "cascade" }),
+    channelId: text("channel_id").notNull().references(() => channels.id, { onDelete: "cascade" }),
+    pinnedBy: text("pinned_by").notNull(),
+    createdAt: created(),
+  },
+  (t) => [index("team_message_pins_channel_idx").on(t.channelId, t.createdAt)],
+);
+
+/** Messages someone keeps for themselves. Nobody else sees that they did. */
+export const savedMessages = pgTable(
+  "team_saved_messages",
+  { userId: text("user_id").notNull(), messageId: text("message_id").notNull().references(() => messages.id, { onDelete: "cascade" }), workspaceId: workspace(), createdAt: created() },
+  (t) => [primaryKey({ columns: [t.userId, t.messageId] }), index("team_saved_messages_list_idx").on(t.workspaceId, t.userId, t.createdAt)],
+);
+
+/** When someone wants to be reminded of a message. One each, gone once it's given. */
+export const messageReminders = pgTable(
+  "team_message_reminders",
+  { userId: text("user_id").notNull(), messageId: text("message_id").notNull().references(() => messages.id, { onDelete: "cascade" }), workspaceId: workspace(), remindAt: at("remind_at").notNull(), createdAt: created() },
+  (t) => [primaryKey({ columns: [t.userId, t.messageId] }), index("team_message_reminders_due_idx").on(t.remindAt)],
+);
+
+/** Whether someone hears of replies in a thread, where they've said so. Without a row, those who've written in it do. */
+export const threadFollows = pgTable(
+  "team_thread_follows",
+  { userId: text("user_id").notNull(), messageId: text("message_id").notNull().references(() => messages.id, { onDelete: "cascade" }), following: boolean("following").notNull(), createdAt: created() },
+  (t) => [primaryKey({ columns: [t.userId, t.messageId] }), index("team_thread_follows_message_idx").on(t.messageId)],
+);
+
+/** Messages waiting for their time. Only whoever wrote one sees it. Sending it deletes the row in the same transaction, so it's sent once. */
+export const scheduledMessages = pgTable(
+  "team_scheduled_messages",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: workspace(),
+    channelId: text("channel_id").notNull().references(() => channels.id, { onDelete: "cascade" }),
+    parentId: text("parent_id").references(() => messages.id, { onDelete: "cascade" }),
+    authorId: text("author_id").notNull(),
+    body: text("body").notNull(),
+    sendAt: at("send_at").notNull(),
+    /** Why it couldn't be sent. It isn't tried again until its author changes it. */
+    problem: text("problem"),
+    createdAt: created(),
+  },
+  (t) => [index("team_scheduled_messages_author_idx").on(t.workspaceId, t.authorId, t.sendAt), index("team_scheduled_messages_due_idx").on(t.sendAt).where(sql`${t.problem} IS NULL`)],
+);
+export type ScheduledMessageRow = typeof scheduledMessages.$inferSelect;
 
 /**
  * People from outside who can read and write in one channel, and nothing else. They aren't
@@ -1012,6 +1100,8 @@ export const calendarPrefs = pgTable(
     remindSynced: boolean("remind_synced").notNull().default(true),
     /** Whether colleagues can see when events only they can see take their time. Never what they are. */
     shareBusy: boolean("share_busy").notNull().default(false),
+    /** Whether events they make start out with a link to a call. */
+    callLinks: boolean("call_links").notNull().default(false),
     tz: text("tz").notNull().default("UTC"),
   },
   (t) => [primaryKey({ columns: [t.workspaceId, t.userId] })],

@@ -34,7 +34,8 @@ optional assistant, in one package
 | Private notes and canvases | The person who made them, and whoever they share them with |
 | Something in the trash | Whoever could delete it: the person who made it and, unless it was private, admins |
 | Favourites | Only the person whose they are |
-| Private channels and direct messages | Their members, admins included only if added |
+| Private channels and direct messages, and what's pinned there | Their members, admins included only if added |
+| Saved messages, reminders and scheduled messages | Only the person whose they are |
 | A channel with guests | Its guests too, from when they were invited unless they're given all of it. Nothing else here |
 | Titles and states of linked GitHub pull requests | Everyone in the workspace, whatever the repository. Never guests |
 | Personal mailboxes | Their owner, and for single conversations, whoever they share them with |
@@ -62,9 +63,21 @@ stopping sharing ends that at once. Each page says who can see it.
 - **Templates** are notes marked as such. A new note can start with what one says. The notes inside a
   template aren't copied, and nobody mentioned in it is told again. People are offered everyone's templates and
   their own private ones.
-- **Comments** are under the note, for whoever can read it, viewers included. What's selected can be quoted
-  in one. The quote is a copy: it doesn't follow the text, or mark it. Whoever started the note and
-  everyone in the discussion hear of new ones.
+- **Comments** are under the note, for whoever can read it, viewers included. Whoever started the note and
+  everyone in the discussion hear of new ones. Only the person who wrote a comment can change or delete it. A deleted
+  one with answers leaves its place behind. Whoever started a discussion, or can change what it's about, can
+  resolve it and open it again, and so does answering it. Tasks, contacts, companies and rows have the same.
+- **Comments on a part of a note** stay with it. Every character in a Yjs text has an identity of its own, and the
+  comment keeps those of what was selected (`note-anchor.ts`), so it's found again whatever is written
+  around it. That's kept with the comment, never in the note's text. Once all of it has been deleted, the
+  comment says so and shows what it was. Putting an earlier version back changes only what differs, so
+  comments stay with the rest. Selected while reading, words that are in the text more than once, or have formatting in
+  the middle, are quoted instead.
+- **Icon and cover.** A note can have one emoji, shown wherever its title is, and a colour or a picture across the
+  top. The picture is a file: whoever can't see that file sees the note without it.
+- **Toggles and tables** are Markdown like the rest. A toggle is a quote that starts `> [!toggle] Title`, with
+  others inside it up to four deep. Tables are GitHub's, with `\|` for a bar in a cell. In a table, Tab goes to
+  the next cell and makes a new row after the last.
 - **Versions.** At most every ten minutes while a note is being changed, what it said before is
   kept. A slider goes through them, showing what changed in each, how it differs from now, or
   how it looked. Any can be put back, which is itself an edit that others' work merges with, or
@@ -80,7 +93,7 @@ stopping sharing ends that at once. Each page says who can see it.
   `!@[Name](database:id){view=…}`, or with filters in the braces as they are in the address. Rows
   are read as whoever is looking and again whenever something changes, up to 100 of them. A link
   to something they may not see says so without naming it, and so does a database that's gone.
-  Rows are changed in the database itself.
+  Cells can be changed there by whoever could change them in the database, which is checked for each change.
 
 ## Getting around
 
@@ -298,11 +311,33 @@ The drawing is our own, in SVG. What was compared:
 
 It can do less than those: no freeform styling, images or export yet.
 
+## Chat
+
+- **Search.** `from:`, `in:`, `before:`, `after:`, `has:file`, `has:link` and `is:thread` narrow a search
+  down. What isn't one of them, or makes no sense as one, is searched for as it was typed. Channels someone
+  isn't in are left out of the query itself, so `in:` a private one finds the same as `in:` one that
+  doesn't exist.
+- **Links to a message** (`/chat/…?at=…`) open its channel there, or its thread. They never give
+  access: whoever isn't in the channel gets the same page as for one that doesn't exist.
+- **Pins** are the channel's: anyone in it can add and remove them, and it says who did. **Saved** messages
+  and **reminders** are each person's own. A reminder comes to the inbox once, also for someone who keeps
+  chat out of it. All of them go when the message is deleted, and out of sight for whoever leaves its channel.
+- **Scheduled messages** are sent by the worker, as their author, with what they may do by then. One is deleted
+  in the same step that posts it, so it's sent once however many workers there are. If it
+  can't be sent, it stays with its author, with the reason.
+- **Forwarding** repeats the words, without mentioning people again, and links back for those who can open the
+  original. Something said in private has to be confirmed first, and where it was said isn't named.
+- **Threads** tell whoever wrote in them or follows them. Someone who stopped following hears nothing more
+  until they write there again.
+
 ## Calls
 
 Held through a [LiveKit](https://livekit.io) server the workspace runs, and not offered
 without one. Why LiveKit, how to run it, and which ports and how much bandwidth it needs are in
-[calls.md](../calls.md).
+[calls.md](../calls.md). So is who can get in, and what whoever runs a call can do.
+
+A huddle is the same call with sound only, in a small window of its own. Someone who opens the call the usual
+way is in it with them.
 
 ## The assistant
 
@@ -514,7 +549,6 @@ those in its description and comments, and ones added by hand.
 
 ## Not done yet
 
-- Comments that stay with a part of a note, resolving discussions, and editing or deleting a comment
 - A trash for tasks, files, events and contacts
 - Guests at all-day events
 - Statistics about bookings, tracking time, and a view of who's away

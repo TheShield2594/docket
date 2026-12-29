@@ -1690,7 +1690,7 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
     async notes(session: Session | null, id: string): Promise<HistoryItem[]> {
       const s = core.allow(session, "viewer");
       const { b } = await mustSeeThread(db, s, id);
-      return b.ownerId ? [] : (await comments.history(s, { kind: "thread", id })).filter((h) => h.type === "comment");
+      return b.ownerId ? [] : (await comments.history(s, { kind: "thread", id })).filter((h) => h.type === "comment" && !h.row.deletedAt);
     },
     async addNote(session: Session | null, id: string, body: string): Promise<void> {
       const s = core.allow(session, "viewer");

@@ -73,7 +73,7 @@ export async function point(id: string, rowId: string, fieldId: string, to: stri
   return attempt((s) => team().databases.point(s, id, rowId, fieldId, to, on));
 }
 export async function commentOnRow(id: string, rowId: string, data: FormData) {
-  return attempt((s) => team().databases.comment(s, id, rowId, text(data, "body")));
+  return attempt((s) => team().databases.comment(s, id, rowId, text(data, "body"), text(data, "parent") || undefined));
 }
 export async function deleteRow(id: string, rowId: string) {
   const result = await attempt((s) => team().databases.removeRow(s, id, rowId));

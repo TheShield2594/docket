@@ -63,6 +63,7 @@ export async function saveEvent(id: string | null, at: string | null, data: Form
       category: maybe(data, "category"),
       calendarId: text(data, "calendar") || undefined,
       uploads: data.getAll("uploaded").map(String),
+      callLink: data.has("callLink"),
     };
     if (id) {
       const now = await team().events.update(s, id, input, { scope: scopeOf(text(data, "scope")), at: at ? new Date(at) : undefined });
@@ -139,7 +140,7 @@ export async function remindMe(id: string, minutes: number[] | "usual") {
 }
 export async function saveSettings(data: FormData) {
   const tz = await timeZone();
-  return attempt((s) => team().events.saveSettings(s, { remind: text(data, "remind") === "none" ? null : Number(text(data, "remind")), remindSynced: data.has("remindSynced"), shareBusy: data.has("shareBusy"), tz }));
+  return attempt((s) => team().events.saveSettings(s, { remind: text(data, "remind") === "none" ? null : Number(text(data, "remind")), remindSynced: data.has("remindSynced"), shareBusy: data.has("shareBusy"), ...(data.has("callsOffered") ? { callLinks: data.has("callLinks") } : {}), tz }));
 }
 /** Moves what someone set for themselves to the zone they're in now. Nine o'clock stays nine o'clock. */
 export async function switchZone(zone: string) {

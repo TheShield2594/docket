@@ -1,6 +1,6 @@
 {
   "name": "@platform/team",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "private": true,
   "type": "module",
   "exports": {
@@ -14,6 +14,11 @@
     "./event-input": "./src/event-input.ts",
     "./snooze": "./src/snooze.ts",
     "./mail-search": "./src/mail-search.ts",
+    "./chat-search": "./src/chat-search.ts",
+    "./note-anchor": "./src/note-anchor.ts",
+    "./note-look": "./src/note-look.ts",
+    "./call-rules": "./src/call-rules.ts",
+    "./call-talk": "./src/call-talk.ts",
     "./mail-rules": "./src/mail-rules.ts",
     "./canvas": "./src/canvas.ts",
     "./diff": "./src/diff.ts",

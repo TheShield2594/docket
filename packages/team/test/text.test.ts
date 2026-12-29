@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { embedToken, findMentions, mentionToken, outsideText, parse, parseInline, plainText, readEmbed, shorten } from "../src/text";
+import { embedToken, findMentions, mentionToken, outsideText, parse, parseInline, plainText, readEmbed, shorten, tableCells } from "../src/text";
 
 describe("mentions", () => {
   it("round-trips a label with brackets and newlines", () => {
@@ -72,5 +72,36 @@ describe("databases shown in a note", () => {
     expect(outsideText(`See\n${token}\nok`)).toBe("See\nSuppliers\nok");
     expect(readEmbed(`look ${token}`)).toBe(null);
     expect(readEmbed("!@[Ada](user:usr_1)")).toBe(null);
+  });
+});
+
+describe("toggles", () => {
+  it("holds blocks, other toggles too, up to a limit", () => {
+    const blocks = parse("> [!toggle] More *here*\n> - one\n> - two\n> > [!toggle] Inner\n> > deep\n\nafter");
+    expect(blocks).toMatchObject([
+      { type: "toggle", title: [{ text: "More " }, { type: "em" }], blocks: [{ type: "list", items: [{}, {}] }, { type: "toggle", title: [{ text: "Inner" }], blocks: [{ type: "paragraph" }] }] },
+      { type: "paragraph" },
+    ]);
+    const nested = Array.from({ length: 7 }, (_, i) => `${"> ".repeat(i + 1)}[!toggle] ${i}`).join("\n");
+    expect(JSON.stringify(parse(nested)).match(/"type":"toggle"/g)).toHaveLength(4);
+    expect(parse("> [!toggle]")).toEqual([{ type: "toggle", title: [], blocks: [] }]);
+    expect(plainText("> [!toggle] More\n> body\n> > [!toggle] Inner\n> > deep")).toBe("More body Inner deep");
+  });
+});
+
+describe("tables", () => {
+  const who = mentionToken({ label: "A | B", kind: "company", id: "cmp_1" });
+  it("reads cells with their alignment, mentions whole and escaped bars", () => {
+    const [before, table, after] = parse(`Costs:\n| Item | Price | Who |\n|:---|---:|:-:|\n| **Paint** | 10 | ${who} |\n| a \\| b | 3 |\n\nEnd`);
+    expect([before!.type, after!.type]).toEqual(["paragraph", "paragraph"]);
+    expect(table).toMatchObject({ type: "table", align: ["left", "right", "center"], head: [[{ text: "Item" }], [{ text: "Price" }], [{ text: "Who" }]], rows: [[[{ type: "strong" }], [{ text: "10" }], [{ type: "mention", label: "A | B" }]], [[{ text: "a | b" }], [{ text: "3" }], []]] });
+    expect(tableCells("| 😀 |  | x |")).toEqual(["😀", "", "x"]);
+    expect(plainText("| Item | Price |\n|---|---|\n| Paint | 10 |")).toBe("Item Price Paint 10");
+  });
+  it("leaves alone what isn't one", () => {
+    expect(parse("a | b\nc | d")).toMatchObject([{ type: "paragraph" }]);
+    expect(parse("a | b\n---\nc")).toMatchObject([{ type: "paragraph" }, { type: "rule" }, { type: "paragraph" }]);
+    expect(parse("| a | b |\n|---|")).toMatchObject([{ type: "paragraph" }]);
+    expect(parse("```\n| a |\n|---|\n```")).toMatchObject([{ type: "code" }]);
   });
 });

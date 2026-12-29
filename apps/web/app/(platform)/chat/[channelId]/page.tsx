@@ -2,16 +2,19 @@ import type { Metadata } from "next";
 import Link from "@/components/link";
 import { notFound } from "next/navigation";
 import { CallLink } from "@/components/call-link";
+import { Huddle } from "@/components/huddle";
 import { ActionButton, ActionForm } from "@/components/forms";
 import { Mute } from "@/components/mute";
 import { MentionInput } from "@/components/mention-input";
-import { dayOf } from "@/lib/dates";
+import { brief, dayOf } from "@/lib/dates";
+import { plainText } from "@platform/team/text";
 import { orNotFound, requireSession } from "@/lib/guard";
 import { auth, team } from "@/lib/platform";
 import { timeZone } from "@/lib/time";
-import { addMembers, leave, post } from "../actions";
+import { addMembers, followThread, leave, pinMessage, post } from "../actions";
 import { ReadUpTo, Stream } from "../client";
 import { Guests } from "../guests";
+import { SendLater } from "../later";
 import { Message } from "../message";
 import { ChatSidebar } from "../sidebar";
 
@@ -28,22 +31,33 @@ const dayName = (d: Date, tz: string) => new Intl.DateTimeFormat("en-GB", { week
 export default async function ChannelPage({ params, searchParams }: Props) {
   const session = await requireSession();
   const { channelId } = await params;
-  const { thread: threadId, before } = await searchParams;
-  const [channels, page, thread, tz, calling, guests] = await Promise.all([
+  const { thread: asked, before, at: wanted } = await searchParams;
+  const place = wanted ? await orNotFound(team().chat.place(session, channelId, wanted)) : null;
+  const threadId = asked ?? (place?.isReply ? place.root : undefined);
+  const at = place ? wanted : undefined;
+  const [channels, newestPage, thread, tz, calling, guests, pins, waiting] = await Promise.all([
     team().chat.channels(session),
     orNotFound(team().chat.messages(session, channelId, before)),
     threadId ? orNotFound(team().chat.thread(session, channelId, threadId)) : null,
     timeZone(),
     team().calls.underWay(session, channelId),
     orNotFound(team().guests.list(session, channelId)),
+    orNotFound(team().chat.pins(session, channelId)),
+    team().chat.scheduled(session),
   ]);
+  // Only as far back as the link needs, so a recent message is shown with the rest of today and the box to answer in.
+  const around = place && !before && !newestPage.messages.some((m) => m.id === place.root) ? place.root : undefined;
+  const page = around ? await orNotFound(team().chat.messages(session, channelId, undefined, around)) : newestPage;
+  const old = !!before || (!!around && page.newer);
   const channel = channels.find((c) => c.id === channelId);
   if (!channel) notFound();
   const members = auth().listWorkspaceMembers(session.workspaceId);
   const role = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role;
   const approvals = await team().assistant.approvals(session, "message", [...page.messages, ...(thread ? [thread.root, ...thread.replies] : [])].flatMap((m) => [m.id, ...m.replies.map((r) => r.id)]));
-  const common = { approvals, tz, canEdit: role !== "viewer", isAdmin: role === "admin", open: channel.type === "public" };
-  const href = (q: Record<string, string>) => `/chat/${channelId}?${new URLSearchParams({ ...(before ? { before } : {}), ...q })}`;
+  const common = { approvals, tz, canEdit: role !== "viewer", isAdmin: role === "admin", open: channel.type === "public", at };
+  const here: Record<string, string> | undefined = before ? { before } : around ? { at: around } : undefined;
+  const href = (q: Record<string, string>) => `/chat/${channelId}?${new URLSearchParams({ ...here, ...q })}`;
+  const later = (parentId: string | null) => waiting.filter((x) => x.channelId === channelId && (parentId ? x.parentId === parentId : !x.parentId)).length;
   const title = channel.type === "dm" ? channel.label : `#${channel.name}`;
   const newest = page.messages.at(-1);
   // Everything on screen counts as seen, including the thread that's open.
@@ -52,13 +66,14 @@ export default async function ChannelPage({ params, searchParams }: Props) {
 
   return (
     <div className="chat">
-      <ReadUpTo channelId={channelId} newest={before ? undefined : newest?.id} seen={seen} />
+      <ReadUpTo channelId={channelId} newest={old ? undefined : newest?.id} seen={seen} />
       <ChatSidebar channels={channels} current={channelId} members={members} session={session} canCreate={role !== "viewer"} />
       <section className="chat__main" aria-labelledby="chat-h">
         <header className="chat__head">
           <h1 id="chat-h">{title}</h1>
           {channel.topic && <p className="note">{channel.topic}</p>}
           {team().calls.offered && <CallLink id={channelId} underWay={calling} className="push" />}
+          {team().calls.offered && <Huddle id={channelId} underWay={calling} />}
           {channel.type !== "dm" && (
             <details className={team().calls.offered ? "pop" : "pop push"}>
               <summary>
@@ -93,10 +108,37 @@ export default async function ChannelPage({ params, searchParams }: Props) {
               </div>
             </details>
           )}
+          {pins.length > 0 && (
+            <details className="pop">
+              <summary>
+                {pins.length} pinned<span className="sr-only"> {pins.length === 1 ? "message" : "messages"}</span>
+              </summary>
+              <div className="pop__body pins">
+                <ul>
+                  {pins.map((p) => (
+                    <li key={p.id}>
+                      <Link href={p.href}>{plainText(p.body, 140)}</Link>
+                      <span className="note">
+                        {p.authorName}, {brief(p.createdAt, tz)}. Pinned by {p.pinnedBy}.{" "}
+                        <ActionButton action={pinMessage.bind(null, p.id, false)} className="linky" aria-label={`Unpin: ${plainText(p.body, 60)}`}>
+                          Unpin
+                        </ActionButton>
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </details>
+          )}
           <Mute session={session} about={{ kind: "channel", id: channelId }} />
         </header>
         {guests.length > 0 && <p className="chat__guests">Guests from outside can read this channel: {guests.map((g) => g.name).join(", ")}.</p>}
-        <Stream newest={before ? undefined : newest?.id} key={`${channelId}:${before ?? ""}`}>
+        {wanted && !place && (
+          <p className="chat__guests" role="status">
+            The message this link goes to isn&apos;t here. It may have been deleted.
+          </p>
+        )}
+        <Stream newest={old ? undefined : newest?.id} at={place?.root} key={`${channelId}:${before ?? around ?? ""}`}>
           {page.more && (
             <p className="stream__more">
               <Link href={`/chat/${channelId}?before=${page.messages[0]?.id ?? ""}`}>Older messages</Link>
@@ -126,7 +168,7 @@ export default async function ChannelPage({ params, searchParams }: Props) {
             );
           })}
         </Stream>
-        {before ? (
+        {old ? (
           <p className="stream__more">
             <Link href={`/chat/${channelId}`}>Back to the newest messages</Link>
           </p>
@@ -134,6 +176,7 @@ export default async function ChannelPage({ params, searchParams }: Props) {
           <ActionForm action={post.bind(null, channelId, undefined)} reset className="send">
             <MentionInput name="body" label={`Message ${title}`} placeholder={`Message ${title}`} rows={2} required enterSends attach={role === "viewer" ? undefined : channelId} autoFocus={!thread} key={channelId} />
             <button>Send</button>
+            <SendLater waiting={later(null)} />
           </ActionForm>
         )}
       </section>
@@ -142,12 +185,17 @@ export default async function ChannelPage({ params, searchParams }: Props) {
           <header className="chat__head">
             <h2 id="thread-h">Thread</h2>
             {/* Direct messages are heard about as a whole. */}
-            {channel.type !== "dm" && <Mute session={session} about={{ kind: "message", id: thread.root.id }} />}
-            <Link href={before ? `/chat/${channelId}?before=${before}` : `/chat/${channelId}`} className="push" scroll={false} data-hotkey="u">
+            {channel.type !== "dm" && (
+              <ActionButton action={followThread.bind(null, thread.root.id, !thread.following)} className="quiet" title={thread.following ? "New replies come to your inbox" : "Have new replies come to your inbox"}>
+                {thread.following ? "Stop following" : "Follow"}
+              </ActionButton>
+            )}
+            {channel.type !== "dm" && thread.following && <Mute session={session} about={{ kind: "message", id: thread.root.id }} />}
+            <Link href={here ? href({}) : `/chat/${channelId}`} className="push" scroll={false} data-hotkey="u">
               Close
             </Link>
           </header>
-          <Stream newest={thread.replies.at(-1)?.id ?? thread.root.id} key={thread.root.id}>
+          <Stream newest={thread.replies.at(-1)?.id ?? thread.root.id} at={at} key={thread.root.id}>
             <Message m={thread.root} {...common} />
             <div className="replies replies--open">
               {thread.replies.map((r) => (
@@ -158,6 +206,7 @@ export default async function ChannelPage({ params, searchParams }: Props) {
           <ActionForm action={post.bind(null, channelId, thread.root.id)} reset className="send">
             <MentionInput name="body" label="Reply" placeholder="Reply" rows={2} required enterSends attach={role === "viewer" ? undefined : channelId} autoFocus key={thread.root.id} />
             <button>Reply</button>
+            <SendLater waiting={later(thread.root.id)} />
           </ActionForm>
         </section>
       )}

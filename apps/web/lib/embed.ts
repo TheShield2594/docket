@@ -15,6 +15,8 @@ export interface EmbeddedView {
   refs: Record<string, EntityRef>;
   total: number;
   people: { id: string; name: string }[];
+  /** Whether the person looking may change its rows. Each change is checked again as it's made. */
+  canEdit: boolean;
 }
 
 /** The parts of a database page's address that say which rows, in what order. */

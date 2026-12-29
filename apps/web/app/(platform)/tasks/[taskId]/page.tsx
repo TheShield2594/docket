@@ -108,7 +108,7 @@ export default async function TaskPage({ params }: Props) {
               </ActionForm>
             </details>
           )}
-          <Discussion items={history} tz={tz} members={members} comment={commentOnTask.bind(null, id)} attach={canEdit ? "shared" : undefined} />
+          <Discussion items={history} tz={tz} me={session.user.id} canEdit={canEdit} members={members} comment={commentOnTask.bind(null, id)} attach={canEdit ? "shared" : undefined} />
         </div>
         <aside className="record__side" aria-label="Details">
           <ActionForm action={update} auto className="fields block" key={version}>

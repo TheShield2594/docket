@@ -882,12 +882,12 @@ export function createDatabases(core: Core, comments: Comments) {
       return { database: d, row: r, title: titled(r.name), history, linked, refs: Object.fromEntries(refs) };
     },
 
-    async comment(session: Session | null, id: string, rowId: string, body: string) {
+    async comment(session: Session | null, id: string, rowId: string, body: string, parentId?: string) {
       const s = core.allow(session, "viewer");
       const d = await one(s, id);
       const [r] = await db.select().from(tableRows).where(liveRow(id, rowId));
       if (!r) throw noRow();
-      return comments.add(s, { kind: "row", id: rowId }, body, [r.createdBy, ...d.fields.flatMap((f) => (f.type === "person" && r.data[f.id] ? [String(r.data[f.id])] : []))], "databases");
+      return comments.add(s, { kind: "row", id: rowId }, body, [r.createdBy, ...d.fields.flatMap((f) => (f.type === "person" && r.data[f.id] ? [String(r.data[f.id])] : []))], "databases", undefined, { parentId });
     },
 
     /** Puts a row in the trash. Whoever added it can, and admins. */

@@ -8,6 +8,7 @@ import { createBookings } from "./bookings";
 import { createCalendars } from "./calendars/index";
 import { createCalls, type CallServer } from "./calls";
 import { createChat } from "./chat";
+import { createMessageTools } from "./message-tools";
 import { createComments } from "./comments";
 import { createCompanies } from "./companies";
 import { createContacts } from "./contacts";
@@ -50,7 +51,7 @@ export interface TeamDeps {
 
 export function createTeam({ db, auth, mail, calendars, calls: callServer, model, billing, fetch, notices, entities = [] }: TeamDeps) {
   const core = createCore({ db, auth });
-  const comments = createComments(core);
+  const { service: discussions, ...comments } = createComments(core);
   const { service: mailService, invitations } = createMail(core, mail, comments);
   const chat = createChat(core);
   const calls = createCalls(core, chat, callServer);
@@ -59,6 +60,8 @@ export function createTeam({ db, auth, mail, calendars, calls: callServer, model
   const notes = createNotes(core, comments);
   const canvases = createCanvases(core, comments);
   const team = {
+    /** Changing, deleting and settling what people said, on anything. */
+    comments: discussions,
     tasks: createTasks(core, comments),
     notes,
     canvases,
@@ -66,6 +69,7 @@ export function createTeam({ db, auth, mail, calendars, calls: callServer, model
     favourites: createFavourites(core),
     chat: {
       ...chat.service,
+      ...createMessageTools(core, chat),
       async leave(session: Session | null, channelId: string): Promise<void> {
         await chat.service.leave(session, channelId);
         await calls.left(channelId);
@@ -100,7 +104,7 @@ export * as tables from "./db/schema";
 export type * from "./db/schema";
 export { TeamError, type EntityProvider, type Pointer } from "./core";
 export type { TeamCalendarInput, TeamCalendarView } from "./team-calendars";
-export { callServerFromEnv, type CallServer } from "./calls";
+export { callServerFromEnv, type CallJoin, type CallServer, type CallView } from "./calls";
 export { createLiveBus, type LiveBus } from "./live";
 export { answerTo, createMailTransport, createSecretBox, MailProblem, oauthFromEnv, SIGN_IN_MINUTES, type MailboxView, type OAuthOptions, type SignInInput, type AccountChange, type FolderCopy, type FolderNews, type FolderState, type FolderWatcher, type MailTransport, type MailRuleInput, type MailRuleView, type MailState, type MailView, type MailLabel, type MailSnippet, type ScheduledMail, type Filing, type Several, FILINGS, originalCsp, type DraftKey, type DraftListItem, type DraftView as MailDraftView, type ThreadListItem, type ThreadMessage } from "./mail/index";
 export type { DatabaseItem, RowView } from "./databases";
@@ -114,6 +118,7 @@ export type { Trashed } from "./trash";
 export { newPushKeys, pushFromEnv, type NoticeDeps, type NoticeSettings } from "./notices";
 export type { Around } from "./companies";
 export type { ChannelView, MessageView } from "./chat";
+export type { FoundMessage, ScheduledView } from "./message-tools";
 export type { GuestPage, GuestSaid, GuestView as ChannelGuest } from "./guests";
 export type { GitHubSettings, TaskPull } from "./github";
 export type { HistoryItem } from "./comments";

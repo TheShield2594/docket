@@ -64,7 +64,7 @@ export default async function NewEvent({ searchParams }: { searchParams: Promise
   }
   // The form asks for the last day, and an all-day event ends at the midnight after it.
   if (allDay) [from, to] = [from.slice(0, 10), addDays(to.slice(0, 10), -1)];
-  const [mailboxes, calendars] = await Promise.all([team().mail.mailboxes(session), team().calendars.list(session)]);
+  const [mailboxes, calendars, own] = await Promise.all([team().mail.mailboxes(session), team().calendars.list(session), team().events.settings(session)]);
   const boxes = mailboxes.filter((b) => b.transport === "imap");
   return (
     <div className="page page--narrow">
@@ -94,6 +94,7 @@ export default async function NewEvent({ searchParams }: { searchParams: Promise
         allDay={allDay}
         canSwitch
         series={series}
+        callLink={team().events.linksCalls ? own.callLinks : undefined}
         value={{ ...value, starts: from, ends: to }}
       />
     </div>

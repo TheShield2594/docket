@@ -57,6 +57,14 @@ export default async function CalendarSettings({ searchParams }: { searchParams:
             <input type="checkbox" name="shareBusy" defaultChecked={own.shareBusy} /> Count my private events when colleagues look for a time
           </label>
           <p className="note">They only see that you&apos;re busy, never what with.</p>
+          {team().events.linksCalls && (
+            <>
+              <input type="hidden" name="callsOffered" value="1" />
+              <label className="check">
+                <input type="checkbox" name="callLinks" defaultChecked={own.callLinks} /> Add a link to a call to events I make
+              </label>
+            </>
+          )}
           <button>Save</button>
         </ActionForm>
       </section>

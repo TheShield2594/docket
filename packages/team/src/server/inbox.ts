@@ -1,8 +1,8 @@
 /** One list of everything waiting for a person, whichever app it came from. */
 import type { Session } from "@platform/auth";
-import { and, count, desc, eq, gt, inArray, isNotNull, isNull, lte, notInArray, or, type SQL } from "drizzle-orm";
+import { and, count, desc, eq, gt, inArray, isNotNull, isNull, lte, notInArray, or, sql, type SQL } from "drizzle-orm";
 import type { EntityRef } from "../model";
-import { cleanRules, INBOX_SOURCES, offKinds, type InboxRules, type InboxSource } from "../notices";
+import { ASKED_FOR, cleanRules, INBOX_SOURCES, offKinds, type InboxRules, type InboxSource } from "../notices";
 import { TeamError, type Core, type Pointer, type Tx } from "./core";
 import { inboxRules, notifications, type NotificationRow } from "./db/schema";
 
@@ -49,7 +49,7 @@ export function createInbox(core: Core) {
   /** Leaves out what this person keeps out of their inbox, including what arrived before they said so. */
   const allowed = (rules: InboxRules): SQL | undefined => {
     const kinds = offKinds(rules);
-    return and(rules.offTypes.length ? notInArray(notifications.type, rules.offTypes) : undefined, kinds.length ? notInArray(notifications.kind, kinds) : undefined);
+    return or(inArray(notifications.type, [...ASKED_FOR]), and(rules.offTypes.length ? notInArray(notifications.type, rules.offTypes) : sql`true`, kinds.length ? notInArray(notifications.kind, kinds) : undefined));
   };
   const stateOf = ({ id, createdAt, readAt, doneAt, snoozedUntilAt }: NotificationRow): InboxState => ({ id, createdAt, readAt, doneAt, snoozedUntilAt });
 

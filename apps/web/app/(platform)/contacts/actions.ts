@@ -30,7 +30,7 @@ export async function updateContact(id: string, data: FormData) {
   return attempt((s) => team().contacts.update(s, id, fields(data)));
 }
 export async function commentOnContact(id: string, data: FormData) {
-  return attempt((s) => team().contacts.comment(s, id, text(data, "body")));
+  return attempt((s) => team().contacts.comment(s, id, text(data, "body"), text(data, "parent") || undefined));
 }
 export async function deleteContact(id: string) {
   const result = await attempt((s) => team().contacts.remove(s, id));

@@ -260,6 +260,27 @@
       "when": 1798500949075,
       "tag": "0036_team_calendars",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1798506428180,
+      "tag": "0037_chat_utilities",
+      "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1798507303477,
+      "tag": "0038_call_hosts",
+      "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1798507972768,
+      "tag": "0039_notes_discussions",
+      "breakpoints": true
     }
   ]
 }

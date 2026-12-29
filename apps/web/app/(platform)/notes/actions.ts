@@ -30,7 +30,20 @@ export async function setTemplate(id: string, isTemplate: boolean) {
   return attempt((s) => team().notes.setTemplate(s, id, isTemplate));
 }
 export async function commentOnNote(id: string, data: FormData) {
-  return attempt((s) => team().notes.comment(s, id, text(data, "body")));
+  const anchor = text(data, "anchor");
+  return attempt((s) => team().notes.comment(s, id, text(data, "body"), { parentId: text(data, "parent") || undefined, ...(anchor ? { anchor: readJson(anchor) } : {}) }));
+}
+/** Null for what isn't JSON, which is refused like anything else that isn't a part of a note. */
+function readJson(s: string): unknown {
+  try {
+    return JSON.parse(s);
+  } catch {
+    return null;
+  }
+}
+/** An emoji and a cover for a note. Leaves out what isn't given. */
+export async function setLook(id: string, look: { icon?: string | null; cover?: string | null }) {
+  return attempt((s) => team().notes.setLook(s, id, look));
 }
 export async function setPrivate(id: string, isPrivate: boolean) {
   return attempt((s) => team().notes.setPrivate(s, id, isPrivate));

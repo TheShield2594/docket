@@ -42,7 +42,7 @@ export function readEmbed(line: string): Embed | null {
   return m && { label: m[2]!, id: m[3]!, query: m[4] ?? "" };
 }
 /** The same text with a plain link where a database is shown. */
-const unembed = (text: string): string => text.replace(new RegExp(EMBED, "gm"), "$1");
+export const unembed = (text: string): string => text.replace(new RegExp(EMBED, "gm"), "$1");
 
 /** Every distinct thing a text mentions, in order. */
 export function findMentions(text: string): Mention[] {
@@ -65,12 +65,20 @@ export function shorten(text: string, max: number): string {
   return `${text.slice(0, cut(text, end)).trimEnd()}…`;
 }
 
+/** The text with people named instead of mentioned, for repeating what someone said without calling anyone again. */
+export const unmention = (text: string): string => text.replace(new RegExp(MENTION, "g"), (all, label: string, kind: string) => (kind === "user" ? label : all));
+
 /** The text as one plain line, for previews and notifications. */
 export function plainText(text: string, max = 160): string {
   let inQuote = false;
-  const lines = unembed(text)
-    .split(/\r?\n/)
-    .map((line) => {
+  let inTable = false;
+  const all = unembed(text).split(/\r?\n/);
+  const lines = all
+    .map((line, i) => {
+      // A table reads as its cells, one after another.
+      if (inTable && i > 0 && readTable(all[i - 1]!, line)) return "";
+      inTable = line.includes("|") && (inTable || !!readTable(line, all[i + 1]));
+      if (inTable) return tableCells(line).map(unescape).join(" ");
       const quote = /^(\s*)>\s?(.*)$/.exec(line);
       if (!quote) {
         inQuote = false;
@@ -78,7 +86,9 @@ export function plainText(text: string, max = 160): string {
       }
       let rest = quote[2]!;
       // Only the first line of a blockquote with a real callout marker loses it.
-      if (!inQuote) rest = rest.replace(/^\[!(?:note|tip|warning)\](?=\s|$)\s*/i, "");
+      if (!inQuote) rest = rest.replace(/^\[!(?:note|tip|warning|toggle)\](?=\s|$)\s*/i, "");
+      // Nor do toggles inside others.
+      rest = rest.replace(/^(?:>\s?)+(?:\[!toggle\]\s*)?/i, "");
       inQuote = true;
       return `${quote[1]}${rest}`;
     });
@@ -109,10 +119,13 @@ export type Inline =
   | ({ type: "mention" } & Mention);
 
 export type CalloutTone = "note" | "tip" | "warning";
+export type Align = "left" | "center" | "right" | null;
 export type Block =
   | { type: "heading"; level: 1 | 2 | 3 | 4 | 5 | 6; children: Inline[] }
   | { type: "paragraph" | "quote"; children: Inline[] }
   | { type: "callout"; tone: CalloutTone; children: Inline[] }
+  | { type: "toggle"; title: Inline[]; blocks: Block[] }
+  | { type: "table"; align: Align[]; head: Inline[][]; rows: Inline[][][] }
   | { type: "code"; text: string }
   | { type: "rule" }
   | ({ type: "embed" } & Embed)
@@ -148,7 +161,38 @@ export function parseInline(text: string): Inline[] {
   return out;
 }
 
-export function parse(source: string): Block[] {
+/** Where the cells of a line of a table are, without the space around them. A `|` inside a mention is part of its name, and `\|` is a `|` in the text. */
+export function cellSpans(line: string): { from: number; to: number }[] {
+  const start = /^\s*\|?/.exec(line)![0].length;
+  const bars: number[] = [];
+  for (const m of line.slice(start).matchAll(new RegExp(`${MENTION.source}|\\\\\\||\\|`, "g"))) if (m[0] === "|") bars.push(start + m.index);
+  // The one at the end of the line closes the last cell.
+  const last = bars.at(-1);
+  if (last === undefined || line.slice(last + 1).trim()) bars.push(line.length);
+  return bars.map((end, i) => {
+    const from = i ? bars[i - 1]! + 1 : start;
+    const cell = line.slice(from, end);
+    const text = cell.trim();
+    // In an empty one, one space in.
+    const at = text ? cell.length - cell.trimStart().length : Math.min(1, cell.length);
+    return { from: from + at, to: from + at + text.length };
+  });
+}
+export const tableCells = (line: string): string[] => cellSpans(line).map((c) => line.slice(c.from, c.to));
+const DELIMITER = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/;
+/** How a table's columns are aligned, if this line and the next start one. */
+export function readTable(head: string, under: string | undefined): Align[] | null {
+  if (!head.includes("|") || !under?.includes("|") || !DELIMITER.test(under)) return null;
+  const align = tableCells(under).map((c): Align => (c.startsWith(":") ? (c.endsWith(":") && c.length > 1 ? "center" : "left") : c.endsWith(":") ? "right" : null));
+  return tableCells(head).length === align.length ? align : null;
+}
+const unescape = (cell: string): string => cell.replace(/\\\|/g, "|");
+
+/** How many toggles can be inside each other. Further down they're quotes. */
+const TOGGLE_DEPTH = 4;
+export const TOGGLE = /^\s*\[!toggle\](?:\s+(.*))?$/i;
+
+export function parse(source: string, depth = 0): Block[] {
   const lines = source.replace(/\r\n?/g, "\n").split("\n");
   const blocks: Block[] = [];
   let para: string[] = [];
@@ -182,6 +226,19 @@ export function parse(source: string): Block[] {
       blocks.push({ type: "rule" });
       continue;
     }
+    const align = readTable(line, lines[i + 1]);
+    if (align) {
+      flush();
+      const cells = (l: string) => {
+        const has = tableCells(l);
+        return align.map((_, n) => parseInline(unescape(has[n] ?? "")));
+      };
+      const rows: Inline[][][] = [];
+      const head = cells(line);
+      for (i++; i + 1 < lines.length && lines[i + 1]!.includes("|") && !/^>/.test(lines[i + 1]!); ) rows.push(cells(lines[++i]!));
+      blocks.push({ type: "table", align, head, rows });
+      continue;
+    }
     const embed = readEmbed(line);
     if (embed) {
       flush();
@@ -193,6 +250,11 @@ export function parse(source: string): Block[] {
       flush();
       const text = [quote[1]!];
       while (i + 1 < lines.length && /^>/.test(lines[i + 1]!)) text.push(lines[++i]!.replace(/^>\s?/, ""));
+      const toggle = depth < TOGGLE_DEPTH ? TOGGLE.exec(text[0]!) : null;
+      if (toggle) {
+        blocks.push({ type: "toggle", title: parseInline(toggle[1]?.trim() ?? ""), blocks: parse(text.slice(1).join("\n"), depth + 1) });
+        continue;
+      }
       const marker = /^\s*\[!(note|tip|warning)\](?:\s+(.*))?$/i.exec(text[0] ?? "");
       if (marker) {
         const rest = marker[2]?.trim();

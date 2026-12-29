@@ -129,7 +129,7 @@ export function createTasks(core: Core, comments: Comments) {
       if (!t) return null;
       const said = await comments.history(s, { kind: "task", id });
       const facts = [`${taskRef(t)}: ${t.title}`, `Status: ${TASK_STATUS_LABEL[t.status]}`, `Assigned to: ${core.nameOf(s, t.assigneeId) ?? "nobody"}`, `Due: ${t.dueOn ?? "no date"}`];
-      return { text: [...facts, "", outsideText(t.body), ...said.flatMap((h) => (h.type === "comment" ? [`${h.name}: ${outsideText(h.row.body)}`] : []))].join("\n").trim() };
+      return { text: [...facts, "", outsideText(t.body), ...said.flatMap((h) => (h.type === "comment" && !h.row.deletedAt ? [`${h.name}: ${outsideText(h.row.body)}`] : []))].join("\n").trim() };
     },
   });
 
@@ -385,11 +385,11 @@ export function createTasks(core: Core, comments: Comments) {
       });
     },
 
-    async comment(session: Session | null, id: string, body: string) {
+    async comment(session: Session | null, id: string, body: string, parentId?: string) {
       const s = core.allow(session, "viewer");
       const [row] = await db.select().from(tasks).where(mine(s, id));
       if (!row) throw notFound();
-      return comments.add(s, { kind: "task", id }, body, [row.assigneeId, row.createdBy], "tasks");
+      return comments.add(s, { kind: "task", id }, body, [row.assigneeId, row.createdBy], "tasks", undefined, { parentId });
     },
 
     /** Deletes a task and its discussion. Whoever made it can, and admins. */
