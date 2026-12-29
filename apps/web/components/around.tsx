@@ -1,44 +1,8 @@
 import type { Around, Pointer } from "@platform/team/server";
 import { addRecord, startDeals } from "@/app/(platform)/contacts/companies/actions";
-import { brief } from "@/lib/dates";
 import { ActionButton, ActionForm } from "./forms";
 import Link from "./link";
 import { Linked } from "./record";
-
-/** Conversations shown at first, and how many more each time. */
-const STEP = 20;
-/** How many conversations a page was asked for. */
-export const mailWanted = (v: string | undefined): number => Math.min(500, Math.max(STEP, Math.floor(Number(v)) || STEP));
-
-export function AroundMail({ around, tz, shown, href, none }: { around: Around; tz: string; shown: number; href: string; none: string }) {
-  return (
-    <section aria-labelledby="mail-h">
-      <h2 id="mail-h">Mail</h2>
-      {around.threads.length === 0 ? (
-        <p className="note">{none}</p>
-      ) : (
-        <ul className="rows">
-          {around.threads.map((t) => (
-            <li key={t.id} className="row" data-row>
-              <Link href={`/mail/${t.id}`} className="row__main">
-                <span className="row__line">{t.subject}</span>
-                <span className="row__sub">{t.snippet}</span>
-              </Link>
-              <time dateTime={t.lastAt.toISOString()}>{brief(t.lastAt, tz)}</time>
-            </li>
-          ))}
-        </ul>
-      )}
-      {around.more && shown < 500 && (
-        <p>
-          <Link href={`${href}?mail=${Math.min(500, shown + STEP * 2)}`} scroll={false}>
-            Show older mail
-          </Link>
-        </p>
-      )}
-    </section>
-  );
-}
 
 /** Deals, and rows of any other database that link here. */
 export function AroundRecords({ around, about, databases, canEdit }: { around: Around; about: Pointer; databases: { id: string; name: string }[]; canEdit: boolean }) {

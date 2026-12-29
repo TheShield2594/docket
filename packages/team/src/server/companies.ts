@@ -11,13 +11,19 @@ import { newId } from "@platform/core";
 import { and, asc, desc, eq, ilike, inArray, isNotNull, isNull, or, sql, type SQL } from "drizzle-orm";
 import { CONTACT_STAGE_LABEL, CONTACT_STAGES, LIMITS, type ContactStage, type EntityRef } from "../model";
 import { outsideText } from "../text/index";
+import { lastContacted, orderTimeline, timelineKind, type TimelineItem } from "../timeline";
+import { CRM_LIMITS, fitsCrmView, sortCrm, type CrmField, type CrmView } from "../crm";
+import { times } from "../repeat";
+import { dayOf, validZone } from "../time";
 import type { Comments } from "./comments";
-import { like, optional, required, TeamError, type Core, type Pointer } from "./core";
+import { emailsOf } from "./contacts";
+import { like, optional, required, TeamError, type Core, type Pointer, type Tx } from "./core";
+import type { Crm, CrmChange, CrmInput, CrmSeveral } from "./crm";
 import type { createDatabases } from "./databases";
-import { companies, contacts, eventGuests, events, type CompanyRow, type ContactRow } from "./db/schema";
+import { bookings, companies, contacts, eventGuests, events, type CompanyRow, type ContactRow } from "./db/schema";
 import type { createMail } from "./mail/index";
 
-export interface CompanyInput {
+export interface CompanyInput extends CrmInput {
   name: string;
   domain?: string | undefined;
   stage?: string | undefined;
@@ -39,6 +45,10 @@ export interface Around {
   records: Awaited<ReturnType<ReturnType<typeof createDatabases>["facts"]>>;
   /** Anything else: notes, events and so on. */
   others: EntityRef[];
+  /** All of the above by when it happened, newest first. */
+  timeline: TimelineItem[];
+  /** The last mail with them or meeting with them that this person can see. */
+  lastContact: Date | null;
 }
 
 /** Addresses here say nothing about where someone works. */
@@ -49,13 +59,15 @@ const DOMAIN = /^(?=.{3,253}$)(?:[\p{L}\p{N}](?:[\p{L}\p{N}-]{0,61}[\p{L}\p{N}])
 /** Conversations looked through for what's linked to them. */
 const MOST = 500;
 
-export function createCompanies(core: Core, comments: Comments, { mail, databases }: { mail: Pick<ReturnType<typeof createMail>["service"], "withPeople" | "filesIn">; databases: Pick<ReturnType<typeof createDatabases>, "facts"> }) {
+export function createCompanies(core: Core, comments: Comments, crm: Crm, { mail, databases }: { mail: Pick<ReturnType<typeof createMail>["service"], "withPeople" | "filesIn">; databases: Pick<ReturnType<typeof createDatabases>, "facts"> }) {
   const { db } = core;
   const notFound = () => new TeamError("not_found", "That company doesn't exist, or it's in another workspace.");
   const mine = (s: Session, id: string) => and(eq(companies.id, id), eq(companies.workspaceId, s.workspaceId));
   const ref = (c: CompanyRow): EntityRef => ({ kind: "company", id: c.id, title: c.name, detail: c.domain ?? "Company", href: `/contacts/companies/${c.id}` });
   const matching = (q: string) => or(ilike(companies.name, like(q)), ilike(companies.domain, like(q)));
   const domainOf = sql<string>`split_part(${contacts.email}, '@', 2)`;
+  /** Whether any address of a contact is there. */
+  const isAt = (domain: string) => or(eq(domainOf, domain), sql`exists (select 1 from unnest(${contacts.otherEmails}) as e where split_part(e, '@', 2) = ${domain})`);
   const sameName = (a: SQL | typeof contacts.company, b: string) => sql`lower(${a}) = lower(${b})`;
 
   core.register({
@@ -66,8 +78,9 @@ export function createCompanies(core: Core, comments: Comments, { mail, database
       const [c] = await tx.select().from(companies).where(mine(s, id));
       if (!c) return null;
       const people = (await peopleAt(s, c)).map((p) => (p.role ? `${p.name} (${p.role})` : p.name));
-      const facts = { Domain: c.domain, Stage: CONTACT_STAGE_LABEL[c.stage], People: people.join(", ") };
-      return { text: [c.name, ...Object.entries(facts).flatMap(([k, v]) => (v ? [`${k}: ${v}`] : [])), "", outsideText(c.about)].join("\n").trim() };
+      const own = (await crm.fieldsOf(tx, s, "company")).map((f) => [f.name, c.custom[f.id]] as const);
+      const facts = { Domain: c.domain, Stage: CONTACT_STAGE_LABEL[c.stage], People: people.join(", "), Tags: c.tags.join(", "), "Follow up on": c.followUpOn };
+      return { text: [c.name, ...[...Object.entries(facts), ...own].flatMap(([k, v]) => (v ? [`${k}: ${v === true ? "Yes" : v}`] : [])), "", outsideText(c.about)].join("\n").trim() };
     },
   });
 
@@ -100,7 +113,7 @@ export function createCompanies(core: Core, comments: Comments, { mail, database
     db
       .select()
       .from(contacts)
-      .where(and(eq(contacts.workspaceId, s.workspaceId), or(c.domain ? eq(domainOf, c.domain) : undefined, sameName(contacts.company, c.name))))
+      .where(and(eq(contacts.workspaceId, s.workspaceId), or(c.domain ? isAt(c.domain) : undefined, sameName(contacts.company, c.name))))
       .orderBy(asc(contacts.name))
       .limit(500);
 
@@ -112,9 +125,21 @@ export function createCompanies(core: Core, comments: Comments, { mail, database
       guest ? db.selectDistinct({ id: events.id, startsAt: events.startsAt }).from(eventGuests).innerJoin(events, eq(events.id, eventGuests.eventId)).where(and(eq(events.workspaceId, s.workspaceId), guest)).orderBy(desc(events.startsAt)).limit(100) : [],
     ]);
     const conversations = threads.map((t) => ({ kind: "thread", id: t.id }));
-    const [linked, invited, attachments] = await Promise.all([core.linkedToAny(s, [...about, ...conversations]), core.resolve(s, meetings.map((m) => ({ kind: "event", id: m.id }))), mail.filesIn(s, threads.map((t) => t.id))]);
-    const all = [...new Map([...linked, ...invited.values()].map((r) => [r.href, r])).values()];
+    const [linked, invited, attachments] = await Promise.all([core.linksOf(s, [...about, ...conversations]), core.resolve(s, meetings.map((m) => ({ kind: "event", id: m.id }))), mail.filesIn(s, threads.map((t) => t.id))]);
+    const at = new Map([...linked.map((l) => [l.ref.href, l.at] as const)]);
+    const all = [...new Map([...linked.map((l) => l.ref), ...invited.values()].map((r) => [r.href, r])).values()];
     const of = (...kinds: string[]) => all.filter((r) => kinds.includes(r.kind));
+    const held = await meetingTimes(of("event").map((e) => e.id));
+    const timeline = orderTimeline([
+      ...threads.map((t): TimelineItem => ({ kind: "thread", at: t.lastAt, title: t.subject, href: `/mail/${t.id}`, detail: t.snippet })),
+      ...attachments.map((a): TimelineItem => ({ kind: "file", at: a.sentAt, title: a.name, href: `/api/mail/attachments/${a.id}`, detail: "From mail", download: true })),
+      ...all.flatMap((r): TimelineItem[] => {
+        const when = r.kind === "event" ? held.get(r.id) : undefined;
+        if (r.kind === "event" && !when) return [];
+        return [{ kind: timelineKind(r.kind), what: r.kind, at: when?.at ?? at.get(r.href)!, title: r.title, href: r.href, detail: r.kind === "event" ? (when!.cancelled ? "Cancelled" : r.detail === "repeats" ? "Repeats" : undefined) : r.detail, done: r.done || when?.cancelled || undefined, allDay: when?.allDay || undefined, only: r.kind === "thread" || when?.cancelled || undefined }];
+      }),
+    ]);
+    const lastContact = lastContacted(timeline, new Date());
     return {
       threads: threads.slice(0, limit),
       more: threads.length > limit,
@@ -124,7 +149,52 @@ export function createCompanies(core: Core, comments: Comments, { mail, database
       messages: of("message", "channel"),
       records: await databases.facts(s, of("row").map((r) => r.id), about[0]!),
       others: all.filter((r) => !["file", "task", "message", "channel", "row"].includes(r.kind)),
+      timeline,
+      lastContact,
     };
+  }
+
+  /** When these events are, or for ones that repeat the last time there was one, else the next. The caller has checked they can be seen. */
+  async function meetingTimes(ids: string[], now = new Date()): Promise<Map<string, { at: Date; allDay: boolean; cancelled: boolean }>> {
+    if (!ids.length) return new Map();
+    const rows = await db
+      .select({ id: events.id, startsAt: events.startsAt, allDay: events.allDay, tz: events.tz, rule: events.rule, exdates: events.exdates, cancelledAt: bookings.cancelledAt })
+      .from(events)
+      .leftJoin(bookings, eq(bookings.eventId, events.id))
+      .where(inArray(events.id, ids));
+    return new Map(
+      rows.map((e) => {
+        let at = e.startsAt;
+        if (e.rule) {
+          const off = new Set(e.exdates.map((x) => new Date(x).getTime()));
+          const all = times(e.startsAt, e.tz, e.rule).filter((t) => !off.has(t.getTime()));
+          at = all.filter((t) => t <= now).at(-1) ?? all[0] ?? at;
+        }
+        return [e.id, { at, allDay: e.allDay, cancelled: e.cancelledAt !== null }];
+      }),
+    );
+  }
+
+  async function change(tx: Tx, s: Session, id: string, input: Partial<CompanyInput>): Promise<void> {
+    const [row] = await tx.select().from(companies).where(mine(s, id)).for("update");
+    if (!row) throw notFound();
+    const set = { ...clean(s, input), ...(await crm.clean(tx, s, "company", input, row)) };
+    await tx.update(companies).set({ ...set, updatedAt: new Date() }).where(eq(companies.id, id));
+    const about = { kind: "company", id };
+    if (set.stage && set.stage !== row.stage) await core.log(tx, s, about, "stage", { from: CONTACT_STAGE_LABEL[row.stage], to: CONTACT_STAGE_LABEL[set.stage] });
+    if (set.about !== undefined && set.about !== row.about) await core.recordText(tx, s, about, set.about);
+    if (set.ownerId && set.ownerId !== row.ownerId) await core.notify(tx, s, set.ownerId, "assigned", about, set.name ?? row.name);
+    await core.emit(tx, s, "contacts", id);
+  }
+
+  async function removeOne(tx: Tx, s: Session, id: string): Promise<void> {
+    const [row] = await tx.select().from(companies).where(mine(s, id)).for("update");
+    if (!row) throw notFound();
+    if (row.createdBy !== s.user.id) core.allow(s, "admin");
+    await comments.removeAll(tx, { kind: "company", id });
+    await core.forget(tx, "company", [id]);
+    await tx.delete(companies).where(eq(companies.id, id));
+    await core.emit(tx, s, "contacts", id);
   }
 
   return {
@@ -132,6 +202,15 @@ export function createCompanies(core: Core, comments: Comments, { mail, database
       const s = core.allow(session, "viewer");
       const rows = await db.select().from(companies).where(and(eq(companies.workspaceId, s.workspaceId), query.q?.trim() ? matching(query.q) : undefined)).orderBy(asc(sql`lower(${companies.name})`)).limit(500);
       return rows.map((c) => ({ ...c, ownerName: core.nameOf(s, c.ownerId) }));
+    },
+
+    /** Companies as a view shows them. */
+    async browse(session: Session | null, view: CrmView, o: { tz?: string | undefined } = {}) {
+      const s = core.allow(session, "viewer");
+      const [rows, fields] = await Promise.all([db.select().from(companies).where(and(eq(companies.workspaceId, s.workspaceId), view.q ? matching(view.q) : undefined)).orderBy(asc(companies.name)).limit(CRM_LIMITS.rows), crm.fieldsOf(db, s, "company")]);
+      const who = { me: s.user.id, today: dayOf(new Date(), validZone(o.tz)) };
+      const shown = sortCrm(rows.filter((c) => fitsCrmView(c, view, fields, who)), view, fields);
+      return { rows: shown.slice(0, 500).map((c) => ({ ...c, ownerName: core.nameOf(s, c.ownerId) })), total: shown.length, fields: fields as CrmField[] };
     },
 
     /** Domains several contacts, or one, have an address at, and no company stands for yet. The most used come first. */
@@ -164,7 +243,7 @@ export function createCompanies(core: Core, comments: Comments, { mail, database
       const people = await peopleAt(s, company);
       const [history, everything] = await Promise.all([
         comments.history(s, about),
-        around(s, [about, ...people.map((p) => ({ kind: "contact", id: p.id }))], { addresses: people.flatMap((p) => (p.email ? [p.email] : [])), domain: company.domain }, o.mail ?? 20),
+        around(s, [about, ...people.map((p) => ({ kind: "contact", id: p.id }))], { addresses: people.flatMap(emailsOf), domain: company.domain }, o.mail ?? 20),
       ]);
       return { company, people, history, around: everything };
     },
@@ -174,13 +253,14 @@ export function createCompanies(core: Core, comments: Comments, { mail, database
       const s = core.allow(session, "viewer");
       const [c] = await db.select().from(contacts).where(and(eq(contacts.id, contactId), eq(contacts.workspaceId, s.workspaceId)));
       if (!c) throw new TeamError("not_found", "That contact doesn't exist, or it's in another workspace.");
-      const domain = c.email?.split("@")[1] ?? "";
+      const domains = [...new Set(emailsOf(c).map((e) => e.split("@")[1]!))];
       const [found, everything] = await Promise.all([
-        db.select().from(companies).where(and(eq(companies.workspaceId, s.workspaceId), or(eq(companies.domain, domain), c.company ? sameName(sql`${companies.name}`, c.company) : undefined))),
-        around(s, [{ kind: "contact", id: c.id }], { addresses: c.email ? [c.email] : [], domain: null }, o.mail ?? 20),
+        db.select().from(companies).where(and(eq(companies.workspaceId, s.workspaceId), or(domains.length ? inArray(companies.domain, domains) : undefined, c.company ? sameName(sql`${companies.name}`, c.company) : undefined))),
+        around(s, [{ kind: "contact", id: c.id }], { addresses: emailsOf(c), domain: null }, o.mail ?? 20),
       ]);
-      const company = found.find((x) => x.domain === domain) ?? found[0] ?? null;
-      return { company, around: everything, suggested: !company && domain && !PROVIDERS.has(domain) ? domain : null };
+      // By the main address first.
+      const company = domains.map((d) => found.find((x) => x.domain === d)).find(Boolean) ?? found[0] ?? null;
+      return { company, around: everything, suggested: company ? null : (domains.find((d) => !PROVIDERS.has(d)) ?? null) };
     },
 
     async create(session: Session | null, input: CompanyInput): Promise<CompanyRow> {
@@ -188,7 +268,7 @@ export function createCompanies(core: Core, comments: Comments, { mail, database
       const set = clean(s, input);
       try {
         return await db.transaction(async (tx) => {
-          const [row] = await tx.insert(companies).values({ ...set, name: set.name!, id: newId("cmp"), workspaceId: s.workspaceId, createdBy: s.user.id }).returning();
+          const [row] = await tx.insert(companies).values({ ...set, ...(await crm.clean(tx, s, "company", input)), name: set.name!, id: newId("cmp"), workspaceId: s.workspaceId, createdBy: s.user.id }).returning();
           const about = { kind: "company", id: row!.id };
           await core.log(tx, s, about, "created");
           await core.recordText(tx, s, about, row!.about);
@@ -202,21 +282,41 @@ export function createCompanies(core: Core, comments: Comments, { mail, database
 
     async update(session: Session | null, id: string, input: Partial<CompanyInput>): Promise<void> {
       const s = core.allow(session, "editor");
-      const set = clean(s, input);
       try {
-        await db.transaction(async (tx) => {
-          const [row] = await tx.select().from(companies).where(mine(s, id)).for("update");
-          if (!row) throw notFound();
-          await tx.update(companies).set({ ...set, updatedAt: new Date() }).where(eq(companies.id, id));
-          const about = { kind: "company", id };
-          if (set.stage && set.stage !== row.stage) await core.log(tx, s, about, "stage", { from: CONTACT_STAGE_LABEL[row.stage], to: CONTACT_STAGE_LABEL[set.stage] });
-          if (set.about !== undefined && set.about !== row.about) await core.recordText(tx, s, about, set.about);
-          if (set.ownerId && set.ownerId !== row.ownerId) await core.notify(tx, s, set.ownerId, "assigned", about, set.name ?? row.name);
-          await core.emit(tx, s, "contacts", id);
-        });
+        await db.transaction((tx) => change(tx, s, id, input));
       } catch (e) {
         throw isDuplicate(e) ? taken() : e;
       }
+    },
+
+    /** Sets the day to get in touch again, or with null takes it away. */
+    async followUp(session: Session | null, id: string, on: string | null, tz?: string): Promise<void> {
+      const s = core.allow(session, "editor");
+      await db.transaction(async (tx) => {
+        const [row] = await tx.select({ id: companies.id }).from(companies).where(mine(s, id)).for("update");
+        if (!row) throw notFound();
+        await crm.followUp(tx, s, { kind: "company", id }, on, tz);
+        await core.emit(tx, s, "contacts", id);
+      });
+    },
+
+    /** Does the same to several. Each is done by itself, and the ones that couldn't be are listed with why. */
+    async several(session: Session | null, ids: string[], what: CrmChange, tz?: string): Promise<CrmSeveral> {
+      const s = core.allow(session, "editor");
+      return crm.several(
+        ids,
+        async (all) => new Map((await db.select({ id: companies.id, name: companies.name }).from(companies).where(and(eq(companies.workspaceId, s.workspaceId), inArray(companies.id, all)))).map((c) => [c.id, c.name])),
+        (id) =>
+          db.transaction(async (tx) => {
+            if (what.remove) return removeOne(tx, s, id);
+            const [row] = await tx.select({ tags: companies.tags }).from(companies).where(mine(s, id)).for("update");
+            if (!row) throw notFound();
+            const tags = what.addTag || what.takeTag ? [...row.tags.filter((t) => t.toLowerCase() !== what.takeTag?.toLowerCase()), ...(what.addTag ? [what.addTag] : [])] : undefined;
+            if (tags || what.stage !== undefined || what.ownerId !== undefined) await change(tx, s, id, { tags, stage: what.stage, ownerId: what.ownerId });
+            if (what.followUpOn !== undefined) await crm.followUp(tx, s, { kind: "company", id }, what.followUpOn, tz);
+            await core.emit(tx, s, "contacts", id);
+          }),
+      );
     },
 
     async comment(session: Session | null, id: string, body: string, parentId?: string) {
@@ -229,15 +329,7 @@ export function createCompanies(core: Core, comments: Comments, { mail, database
     /** Deletes the company and its discussion. The people at it, and their mail, stay. */
     async remove(session: Session | null, id: string): Promise<void> {
       const s = core.allow(session, "editor");
-      await db.transaction(async (tx) => {
-        const [row] = await tx.select().from(companies).where(mine(s, id)).for("update");
-        if (!row) throw notFound();
-        if (row.createdBy !== s.user.id) core.allow(s, "admin");
-        await comments.removeAll(tx, { kind: "company", id });
-        await core.forget(tx, "company", [id]);
-        await tx.delete(companies).where(eq(companies.id, id));
-        await core.emit(tx, s, "contacts", id);
-      });
+      await db.transaction((tx) => removeOne(tx, s, id));
     },
   };
 }

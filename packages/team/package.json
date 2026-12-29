@@ -12,6 +12,8 @@
     "./tasks": "./src/tasks.ts",
     "./file-kind": "./src/file-kind.ts",
     "./trash-rules": "./src/trash-rules.ts",
+    "./crm": "./src/crm.ts",
+    "./timeline": "./src/timeline.ts",
     "./focus": "./src/focus.ts",
     "./order": "./src/order.ts",
     "./day": "./src/day.ts",

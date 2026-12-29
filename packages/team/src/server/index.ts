@@ -13,6 +13,7 @@ import { createComments } from "./comments";
 import { createCompanies } from "./companies";
 import { createContacts } from "./contacts";
 import { createCore, type EntityProvider } from "./core";
+import { createCrm } from "./crm";
 import { createDatabases } from "./databases";
 import { createEvents } from "./events";
 import { createTeamCalendars } from "./team-calendars";
@@ -60,6 +61,7 @@ export function createTeam({ db, auth, mail, calendars, calls: callServer, model
   const notes = createNotes(core, comments);
   const canvases = createCanvases(core, comments);
   const files = createFiles(core, { storage: mail.storage, billing, mail: mailService });
+  const { service: crmService, ...crm } = createCrm(core);
   const team = {
     /** Changing, deleting and settling what people said, on anything. */
     comments: discussions,
@@ -82,8 +84,10 @@ export function createTeam({ db, auth, mail, calendars, calls: callServer, model
     shares: createShares(core, chat),
     mail: mailService,
     files,
-    contacts: createContacts(core, comments),
-    companies: createCompanies(core, comments, { mail: mailService, databases }),
+    contacts: createContacts(core, comments, crm),
+    /** What contacts and companies have alike: fields of the team's own, tags, views and follow-ups. */
+    crm: crmService,
+    companies: createCompanies(core, comments, crm, { mail: mailService, databases }),
     databases,
     events,
     day: createDay(core, events),
@@ -119,6 +123,8 @@ export { NOTE_FIELD, type NoteLine } from "./notes";
 export type { Trashed } from "./trash";
 export { newPushKeys, pushFromEnv, type NoticeDeps, type NoticeSettings } from "./notices";
 export type { Around } from "./companies";
+export { emailsOf, phonesOf, type ImportChoices, type ImportMatch, type ImportReport } from "./contacts";
+export type { CrmChange, CrmSeveral } from "./crm";
 export type { ChannelView, MessageView } from "./chat";
 export type { FoundMessage, ScheduledView } from "./message-tools";
 export type { GuestPage, GuestSaid, GuestView as ChannelGuest } from "./guests";

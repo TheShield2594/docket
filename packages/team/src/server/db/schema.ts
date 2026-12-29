@@ -17,6 +17,7 @@ import { CONTACT_STAGES, TASK_STATUSES } from "../../model";
 import { NOTIFICATION_TYPES, type InboxSource, type NoticeKind, type NotificationType } from "../../notices";
 import type { PlanKind } from "../../day";
 import type { TaskView } from "../../tasks";
+import type { CrmData, CrmFieldType, CrmKind, CrmView } from "../../crm";
 import type { RowData, RowTemplate, SavedConfig, TableField } from "../../table";
 
 const at = (name: string) => timestamp(name, { withTimezone: true, mode: "date", precision: 3 });
@@ -895,6 +896,19 @@ export const mailAttachments = pgTable(
 
 /* ---- Contacts and calendar ---- */
 
+/** What contacts and companies have alike. */
+const crm = () => ({
+  tags: text("tags").array().notNull().default([]),
+  /** Values of the team's own fields, by their ID. */
+  custom: jsonb("custom").$type<CrmData>().notNull().default({}),
+  /** The day to get in touch again, and that day at 09:00 on the clock of whoever chose it. */
+  followUpOn: date("follow_up_on", { mode: "string" }),
+  followUpAt: at("follow_up_at"),
+  followUpBy: text("follow_up_by"),
+  /** Someone has been told, so nobody is told again. */
+  followUpGivenAt: at("follow_up_given_at"),
+});
+
 export const contacts = pgTable(
   "team_contacts",
   {
@@ -903,17 +917,26 @@ export const contacts = pgTable(
     name: text("name").notNull(),
     /** Lowercase. Mail to and from this address shows on the contact. */
     email: text("email"),
+    /** Any others, lowercase too. Mail with those shows as well. */
+    otherEmails: text("other_emails").array().notNull().default([]),
     phone: text("phone").notNull().default(""),
+    otherPhones: text("other_phones").array().notNull().default([]),
+    website: text("website").notNull().default(""),
+    /** Web addresses of their pages elsewhere. */
+    social: text("social").array().notNull().default([]),
+    /** Everything else a search finds them by: other addresses, phone numbers and tags. */
+    search: text("search").notNull().default(""),
     company: text("company").notNull().default(""),
     role: text("role").notNull().default(""),
     stage: text("stage", { enum: CONTACT_STAGES }).notNull().default("lead"),
     ownerId: text("owner_id"),
     about: text("about").notNull().default(""),
+    ...crm(),
     createdBy: text("created_by").notNull(),
     createdAt: created(),
     updatedAt: at("updated_at").notNull().defaultNow(),
   },
-  (t) => [uniqueIndex("team_contacts_email_key").on(t.workspaceId, t.email), searchable("team_contacts_name_search", t.name), searchable("team_contacts_email_search", t.email), searchable("team_contacts_company_search", t.company), check("team_contacts_stage", sql`${t.stage} IN ('lead', 'talking', 'active', 'past')`)],
+  (t) => [uniqueIndex("team_contacts_email_key").on(t.workspaceId, t.email), searchable("team_contacts_name_search", t.name), searchable("team_contacts_email_search", t.email), searchable("team_contacts_company_search", t.company), searchable("team_contacts_search", t.search), index("team_contacts_other_emails_idx").using("gin", t.otherEmails), index("team_contacts_follow_up_idx").on(t.followUpAt).where(sql`${t.followUpGivenAt} IS NULL`), check("team_contacts_stage", sql`${t.stage} IN ('lead', 'talking', 'active', 'past')`)],
 );
 
 /** An organisation, and everyone whose address is at its domain. Contacts aren't joined to one: it's worked out. */
@@ -928,11 +951,44 @@ export const companies = pgTable(
     stage: text("stage", { enum: CONTACT_STAGES }).notNull().default("lead"),
     ownerId: text("owner_id"),
     about: text("about").notNull().default(""),
+    ...crm(),
     createdBy: text("created_by").notNull(),
     createdAt: created(),
     updatedAt: at("updated_at").notNull().defaultNow(),
   },
-  (t) => [uniqueIndex("team_companies_domain_key").on(t.workspaceId, t.domain), searchable("team_companies_name_search", t.name), searchable("team_companies_domain_search", t.domain), check("team_companies_stage", sql`${t.stage} IN ('lead', 'talking', 'active', 'past')`)],
+  (t) => [uniqueIndex("team_companies_domain_key").on(t.workspaceId, t.domain), searchable("team_companies_name_search", t.name), searchable("team_companies_domain_search", t.domain), index("team_companies_follow_up_idx").on(t.followUpAt).where(sql`${t.followUpGivenAt} IS NULL`), check("team_companies_stage", sql`${t.stage} IN ('lead', 'talking', 'active', 'past')`)],
+);
+
+/** Fields a team gave its contacts or companies, in the order they're shown. */
+export const crmFields = pgTable(
+  "team_crm_fields",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: workspace(),
+    kind: text("kind").$type<CrmKind>().notNull(),
+    name: text("name").notNull(),
+    type: text("type").$type<CrmFieldType>().notNull(),
+    options: jsonb("options").$type<string[]>().notNull().default([]),
+    createdBy: text("created_by").notNull(),
+    createdAt: created(),
+  },
+  (t) => [uniqueIndex("team_crm_fields_name_key").on(t.workspaceId, t.kind, sql`lower(${t.name})`), check("team_crm_fields_kind", sql`${t.kind} IN ('contact', 'company')`)],
+);
+export type CrmFieldRow = typeof crmFields.$inferSelect;
+
+/** Saved ways of looking at contacts or companies, shared by everyone. */
+export const crmViews = pgTable(
+  "team_crm_views",
+  { id: text("id").primaryKey(), workspaceId: workspace(), kind: text("kind").$type<CrmKind>().notNull(), name: text("name").notNull(), config: jsonb("config").$type<CrmView>().notNull(), createdBy: text("created_by").notNull(), createdAt: created() },
+  (t) => [index("team_crm_views_workspace_idx").on(t.workspaceId, t.kind), check("team_crm_views_kind", sql`${t.kind} IN ('contact', 'company')`)],
+);
+export type CrmViewRow = typeof crmViews.$inferSelect;
+
+/** Contacts that were merged into another. Texts that mention the old one, and its address, still lead somewhere. */
+export const mergedContacts = pgTable(
+  "team_merged_contacts",
+  { id: text("id").primaryKey(), workspaceId: workspace(), intoId: text("into_id").notNull().references(() => contacts.id, { onDelete: "cascade" }), mergedBy: text("merged_by").notNull(), createdAt: created() },
+  (t) => [index("team_merged_contacts_into_idx").on(t.intoId)],
 );
 
 /** What another calendar says about an event. Times are ISO strings; an all-day event goes from midnight to midnight UTC. */

@@ -38,6 +38,7 @@ optional assistant, in one package
 | Saved messages, reminders and scheduled messages | Only the person whose they are |
 | A channel with guests | Its guests too, from when they were invited unless they're given all of it. Nothing else here |
 | Titles and states of linked GitHub pull requests | Everyone in the workspace, whatever the repository. Never guests |
+| Views, tags and fields of contacts and companies | Everyone in the workspace |
 | Personal mailboxes | Their owner, and for single conversations, whoever they share them with |
 | Shared mailboxes | Everyone in the workspace |
 | Calls | Whoever can see the channel, direct message or event they're in |
@@ -509,7 +510,25 @@ including the escaping of formulas. A response can be linked from a row.
   that mention them or their mail. All of it is looked up as the person reading, so mail in someone's
   own mailbox only shows to them and whoever they shared it with. Two people can see different things on one page.
 - What's linked is worked out from the newest 500 conversations.
-- **Deals and a team's own fields are databases.** Rows with a link to a contact or company show on its
+- **The timeline** puts all of that in one order, newest first, and can show one kind at a time. Something
+  linked goes by when it was linked, a conversation by its last mail and a meeting by when it was. "Last
+  contacted" is the last mail with them, or meeting, that the person reading can see: writing about someone doesn't count.
+- **A follow-up** is a day to get in touch again. At 09:00 that day, by the clock of whoever set it, whoever looks after
+  them is told once in their inbox, or whoever set it if nobody does. The worker does that.
+- **Several addresses, numbers and links.** Any of a contact's addresses finds their mail and company. No address can be on two contacts.
+  Web addresses can only be http or https.
+- **Tags, and a team's own fields** (text, number, date, one choice, checkbox, web address), for contacts and for companies.
+  A list can be filtered and sorted by any of them. What's shown is in the page's address, and can be saved as a view for everyone.
+- **Bulk changes** do one contact at a time, as the person asking, and list any that couldn't be changed with why.
+- **Import** reads CSV and vCard (2.1, 3 and 4). It first says what it would do. Rows without a name, or with an
+  address that can't be right, are skipped and listed. Someone probably here already is never added silently: each can be left out,
+  added anyway, or used to fill in what the contact doesn't have. **Export** writes what's shown, or what's chosen. Cells that a
+  spreadsheet could run as a formula are written so that they can't be.
+- **Likely duplicates** go by addresses, numbers, names and companies, in `contact-match.ts`.
+- **Merging** keeps one contact and gives it what only the other had. Where they differ, the one kept wins and the rest is noted
+  under "About". Comments, history, links, rows and notifications move over, and the other's address leads to the one kept, as do
+  mentions of it. It can't be undone.
+- **Deals, and anything with rows of its own, are databases.** Rows with a link to a contact or company show on its
   page. "Start a database for deals" makes one with stages, a value and a date, shown as a board. From
   then on it's like any other, so a team changes its stages and fields as it likes.
 
@@ -599,4 +618,5 @@ those in its description and comments, and ones added by hand.
 - Follow-up questions to the assistant, and changing a draft before approving it
 - Changing how an event repeats, or which day it's on every time, in a connected calendar
 - Notifications on iPhones and iPads, which need an app on the home screen
-- Merging two contacts or companies, and contacts with more than one address
+- Merging two companies, and importing or exporting them
+- Undoing a merge of two contacts

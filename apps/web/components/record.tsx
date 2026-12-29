@@ -86,6 +86,10 @@ function change(h: Extract<HistoryItem, { type: "change" }>, names: (id: string 
       return to ? `set ${from} to “${to}”` : `cleared ${from}`;
     case "linked":
       return `${to} in ${from}`;
+    case "followUp":
+      return to ? `set a follow-up for ${dayLabel(to)}` : "cleared the follow-up";
+    case "merged":
+      return `merged ${from} into this`;
     case "projectId":
       return to ? "changed the project" : "took it out of its project";
     default:

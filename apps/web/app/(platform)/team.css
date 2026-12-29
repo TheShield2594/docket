@@ -953,3 +953,13 @@ button.talk__about:hover { color: var(--text); border-left-color: var(--text); }
 .cell__address > a { flex: none; padding: 8px 10px; color: var(--muted); font-size: 13px; }
 .stars { letter-spacing: 1px; white-space: nowrap; }
 .facts__why { display: block; font-size: 13px; color: var(--faint); }
+
+/* Contacts: several addresses or numbers in one form, and two contacts side by side. */
+.fields .several-values { gap: 6px; align-content: start; justify-items: start; }
+.fields .several-values input { width: 100%; }
+.several__acts .inline input { min-height: 36px; width: auto; max-width: 160px; }
+.compare { width: 100%; border-collapse: collapse; margin: 16px 0; font-size: 14px; }
+.compare :is(th, td) { padding: 8px 12px 8px 0; border-bottom: 1px solid var(--hair); text-align: left; vertical-align: top; white-space: pre-line; overflow-wrap: anywhere; min-width: 110px; }
+.compare tbody th { color: var(--muted); font-weight: 400; }
+.scroll-x { overflow-x: auto; }
+.facts__one { display: block; overflow-wrap: anywhere; }
