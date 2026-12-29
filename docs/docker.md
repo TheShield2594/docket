@@ -62,7 +62,7 @@ choose a light or dark look, a 12-hour or 24-hour clock and a time zone, and tur
 out, and people with two-step sign-in need a recovery code or `people codes-off`.
 
 There's no signing in with Google or your organisation's accounts. If that's not enough for who can reach the server, put it behind a VPN, or a proxy that asks
-people to sign in first. Such a proxy has to let `/f/`, `/book/`, `/guest/` and `/_next/` through for forms,
+people to sign in first. Such a proxy has to let `/f/`, `/embed/`, `/book/`, `/guest/` and `/_next/` through for forms,
 booking pages and guests to work, and uploads to forms also need `/api/`. So it's a second lock, and
 passwords here still matter.
 

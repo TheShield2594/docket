@@ -55,6 +55,7 @@
 .dk-field { margin: 0 0 24px; }
 .dk-field--error { border-left: 4px solid var(--dk-error); padding-left: 14px; }
 .dk-fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+legend.dk-label { padding: 0; }
 .dk-label { display: block; font-weight: 600; margin: 0 0 4px; }
 .dk-label--small { font-weight: 500; font-size: 16px; }
 .dk-label--group { font-size: 19px; margin-bottom: 8px; }
@@ -82,6 +83,35 @@
 .dk-choice__input { width: 24px; height: 24px; margin: 2px 0 0; accent-color: var(--dk-primary); }
 .dk-choice__label { cursor: pointer; padding-top: 1px; }
 .dk-choice__other { grid-column: 2; margin-top: 4px; }
+
+/* A score. The radio covers its box, so the whole of it can be pressed and focus shows around it. */
+.dk-rating { display: inline-block; max-width: 100%; }
+.dk-rating__scores { display: flex; flex-wrap: wrap; gap: 6px; }
+.dk-score { position: relative; display: grid; place-items: center; min-width: 44px; min-height: 44px; font-weight: 600; background: #fff; border: 2px solid var(--dk-border); border-radius: var(--dk-radius); }
+.dk-score--on { color: #fff; background: var(--dk-primary); border-color: var(--dk-primary); }
+/* Named in full to win over the styles of the page around the builder's preview. */
+input.dk-score__input[type="radio"] { position: absolute; inset: -2px; width: calc(100% + 4px); height: calc(100% + 4px); margin: 0; padding: 0; border: 0; background: none; appearance: none; border-radius: var(--dk-radius); cursor: pointer; }
+.dk-rating--stars .dk-score { font-size: 32px; line-height: 1; color: transparent; -webkit-text-stroke: 1.5px var(--dk-border); background: none; border-color: transparent; }
+.dk-rating--stars .dk-score--on { color: var(--dk-primary); -webkit-text-stroke-color: var(--dk-primary); }
+.dk-rating__ends { display: flex; justify-content: space-between; gap: 16px; margin: 6px 0 0; font-size: 15px; }
+
+.dk-ranking__list { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 6px; }
+.dk-ranking__item { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 4px 4px 12px; background: var(--dk-surface); border-radius: var(--dk-radius); }
+.dk-ranking__name { overflow-wrap: anywhere; min-width: 0; }
+.dk-ranking__tools { display: flex; flex: none; gap: 4px; }
+.dk-tool { min-width: 44px; min-height: 44px; font: inherit; font-size: 20px; color: var(--dk-primary); background: #fff; border: 2px solid var(--dk-primary); border-radius: var(--dk-radius); cursor: pointer; }
+.dk-tool:disabled { opacity: 0.4; cursor: default; }
+.dk-ranking__left { display: flex; flex-wrap: wrap; gap: 8px; }
+
+.dk-parts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 20px; }
+.dk-part { grid-column: 1 / -1; }
+@media (min-width: 560px) { .dk-part--region, .dk-part--postcode { grid-column: auto; align-self: end; } }
+
+.dk-signature__or { margin: 12px 0 6px; }
+/* Dragging draws here instead of scrolling the page. */
+.dk-pad { display: block; width: 100%; max-width: 600px; background: #fff; border: 2px dashed var(--dk-border); border-radius: var(--dk-radius); touch-action: none; cursor: crosshair; }
+.dk-drawing { display: block; width: 100%; max-width: 300px; margin-top: 6px; background: #fff; }
+.dk-pad path, .dk-drawing path { fill: none; stroke: #111; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
 
 .dk-calculated__value { display: block; font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .dk-content { margin: 0 0 24px; padding: 14px 16px; background: var(--dk-surface); border: 1px solid #d5d8d4; border-radius: var(--dk-radius); }
@@ -125,7 +155,7 @@
 .dk-honey { position: absolute; left: -10000px; top: auto; width: 1px; height: 1px; overflow: hidden; }
 
 @media (prefers-reduced-motion: reduce) { .dk-root * { scroll-behavior: auto !important; transition: none !important; } }
-@media (forced-colors: active) { .dk-field--error { border-left-color: CanvasText; } .dk-button { border-color: ButtonText; } }
+@media (forced-colors: active) { .dk-score--on { outline: 3px solid Highlight; } .dk-rating--stars .dk-score { color: ButtonText; } .dk-pad path, .dk-drawing path { stroke: CanvasText; } .dk-field--error { border-left-color: CanvasText; } .dk-button { border-color: ButtonText; } }
 
 /* Save and finish later */
 .dk-actions .dk-button--link { margin-left: auto; }
@@ -151,7 +181,7 @@
 .dk-receipt__list { margin: 0; }
 .dk-receipt__item { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 4px 20px; padding: 10px 0; border-top: 1px solid #d5d8d4; }
 .dk-receipt__item dt { font-weight: 600; }
-.dk-receipt__item dd { margin: 0; overflow-wrap: anywhere; }
+.dk-receipt__item dd { margin: 0; overflow-wrap: anywhere; white-space: pre-line; }
 .dk-receipt__item--group { grid-template-columns: 1fr; }
 .dk-receipt__row { margin: 4px 0 8px; }
 .dk-receipt__row-name { margin: 0; font-weight: 600; color: var(--dk-muted); }

@@ -167,6 +167,24 @@ describe.skipIf(!h)("outbox", () => {
     expect(sent[0]!.text).not.toContain("Red");
   });
 
+  it("puts answers in the receipt's own words, as people read them", async () => {
+    const intro = "You chose {{ colour }}, from {{ web }}.";
+    const form = await publish({ settings: { receipt: { includeAnswers: false, email: { fieldId: "mail", intro } } } });
+    await service().submit(form, { answers, today });
+    await outbox.deliver();
+    expect(sent[0]!.text).toContain(`You chose Red & round, from ${answers.web}.`);
+    expect(sent[0]!.html).toContain("You chose Red &#38; round");
+    expect(sent[0]!.html).not.toMatch(/<img/i);
+  });
+
+  it("only warns about words in the receipt that can't be filled in", () => {
+    for (const intro of ["Hello {{ nobody }}", "Hello {{ mail"]) {
+      const out = validateFormDefinition(formInput([{ id: "mail", type: "email", label: "Email" }], { settings: { receipt: { email: { fieldId: "mail", intro } } } }));
+      expect(out.ok).toBe(true);
+      expect(out.warnings.some((w) => w.path.includes("intro"))).toBe(true);
+    }
+  });
+
   it("emails a resume link without keeping the address or the link", async () => {
     const form = await publish();
     const saved = await service().saveProgress(form, { answers: { colour: "r" }, today });

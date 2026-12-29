@@ -1,11 +1,12 @@
 import { evaluateSource, type Environment } from "../logic/evaluator";
 import { checkPattern } from "../schema/safe-pattern";
 import type { Field, FileField } from "../schema/fields";
-import { isChoiceField } from "../schema/fields";
-import { OTHER_OPTION_VALUE, ROW_ID_KEY, isIsoDate, otherTextKey } from "../schema/ids";
-import { fileRefSchema } from "../schema/response";
+import { isChoiceField, ratingScale } from "../schema/fields";
+import { OTHER_OPTION_VALUE, ROW_ID_KEY, TIME_PATTERN, isIsoDate, otherTextKey } from "../schema/ids";
+import { ADDRESS_PARTS, MAX_ADDRESS_PART, fileRefSchema, readAddress, readRanking, readSignature } from "../schema/response";
 import { looksLikeDate } from "../schema/structure";
 import type { FieldState, FormState, PreparedForm } from "./evaluate";
+import { timeText } from "./text";
 
 export interface AnswerError {
   fieldId: string;
@@ -36,6 +37,11 @@ export type AnswerErrorCode =
   | "invalid_date"
   | "date_too_early"
   | "date_too_late"
+  | "invalid_time"
+  | "time_too_early"
+  | "time_too_late"
+  /** Part of an address, ranking or signature is missing. */
+  | "incomplete"
   | "unknown_option"
   | "other_text_required"
   | "too_few_selected"
@@ -122,10 +128,12 @@ export function checkAnswers(form: PreparedForm, state: FormState, answers: unkn
 type Report = (code: AnswerErrorCode, message: string) => void;
 
 function checkField(field: Field, s: FieldState, source: Record<string, unknown>, env: Environment, add: Report): void {
-  if (field.type === "content" || field.type === "calculated" || field.type === "group") return;
+  if (field.type === "content" || field.type === "calculated" || field.type === "group" || field.type === "hidden") return;
   const value = source[field.id];
+  const blank =
+    isEmpty(value) || (isPlainObject(value) && ((field.type === "address" && !readAddress(value)) || (field.type === "signature" && !readSignature(value) && isEmpty(value.drawing))));
 
-  if (isEmpty(value)) {
+  if (blank) {
     if (s.required) add("required", requiredMessage(field));
     return;
   }
@@ -171,6 +179,40 @@ function checkField(field: Field, s: FieldState, source: Record<string, unknown>
       const max = dateBound(field.max, env);
       if (min && value < min) return add("date_too_early", `Enter a date on or after ${readableDate(min)}.`);
       if (max && value > max) return add("date_too_late", `Enter a date on or before ${readableDate(max)}.`);
+      break;
+    }
+    case "time": {
+      if (typeof value !== "string" || !TIME_PATTERN.test(value)) return add("invalid_time", "Enter a real time.");
+      if (field.min && value < field.min) return add("time_too_early", `Enter a time no earlier than ${timeText(field.min)}.`);
+      if (field.max && value > field.max) return add("time_too_late", `Enter a time no later than ${timeText(field.max)}.`);
+      break;
+    }
+    case "rating": {
+      const { min, max } = ratingScale(field);
+      if (typeof value !== "number" || !Number.isInteger(value) || value < min || value > max) return add("invalid_type", `Choose from ${min} to ${max}.`);
+      break;
+    }
+    case "ranking": {
+      if (!Array.isArray(value)) return add("invalid_type", "Put the options in order.");
+      const ranked = readRanking(value, field.options).length;
+      if (ranked < field.options.length) return add("incomplete", `Put all ${field.options.length} in order. There ${ranked === 1 ? "is" : "are"} ${ranked} so far.`);
+      break;
+    }
+    case "address": {
+      const address = readAddress(value);
+      if (!address) return add("invalid_type", "Enter an address.");
+      if (!address.line1) return add("incomplete", "Enter the first line of the address.");
+      if (!address.city) return add("incomplete", "Enter the town or city.");
+      if (field.askCountry && !address.country) return add("incomplete", "Enter the country.");
+      if (ADDRESS_PARTS.some((p) => (address[p]?.length ?? 0) > MAX_ADDRESS_PART)) return add("too_long", `Keep each part of the address to ${MAX_ADDRESS_PART} characters or fewer.`);
+      break;
+    }
+    case "signature": {
+      if (!isPlainObject(value)) return add("invalid_type", "Type your name to sign.");
+      const signature = readSignature(value);
+      if (!isEmpty(value.drawing) && !signature?.drawing) return add("invalid_type", "Clear the drawing and draw your signature again.");
+      if (!signature?.name) return add("incomplete", "Type your name as well as drawing your signature.");
+      if (signature.name.length > MAX_ADDRESS_PART) return add("too_long", `Enter a name of ${MAX_ADDRESS_PART} characters or fewer.`);
       break;
     }
     case "single_choice":
@@ -295,6 +337,16 @@ function requiredMessage(field: Field): string {
       return "Upload a file.";
     case "date":
       return "Enter a date.";
+    case "time":
+      return "Enter a time.";
+    case "rating":
+      return "Choose a score.";
+    case "ranking":
+      return "Put the options in order.";
+    case "address":
+      return "Enter an address.";
+    case "signature":
+      return "Type your name to sign.";
     default:
       return "Answer this question.";
   }

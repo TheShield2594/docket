@@ -1,11 +1,15 @@
 import type { Metadata } from "next";
+import { headers } from "next/headers";
 import Link from "next/link";
 import type { Change } from "@platform/docket/schema";
 import { Flash } from "@/app/(platform)/flash";
 import { orNotFound, requireSession } from "@/lib/guard";
-import { auth, docketMail, formsService } from "@/lib/platform";
+import { findPublishedForm } from "@platform/docket/server";
+import { embedCode } from "@/lib/embed-code";
+import { auth, db, docketMail, formsService } from "@/lib/platform";
 import { changeSlug, deleteForm, publishForm, setClosed, setWatchers } from "../../actions";
 import { BuilderHost } from "./builder-host";
+import { EmbedCode } from "./embed-code";
 import "@platform/docket/ui/renderer.css";
 import "@platform/docket/ui/builder.css";
 
@@ -36,6 +40,10 @@ export default async function FormPage({ params, searchParams }: Props) {
   const preview = canEdit ? await svc.previewPublish(session, formId) : null;
   const publishedIds = canEdit ? await svc.publishedFieldIds(session, formId) : [];
   const watchers = canEdit ? await docketMail()?.watchers(session, formId) : undefined;
+  const embeddable = canEdit && form.publishedVersion ? !!(await findPublishedForm(db(), form.slug))?.definition.settings.embed?.enabled : false;
+  const asked = await headers();
+  // As people type it, if whoever runs the server said. Only ever shown to the person asking.
+  const base = process.env.APP_URL ?? `${asked.get("x-forwarded-proto") ?? "http"}://${asked.get("host")}`;
   const versions = Array.from({ length: form.publishedVersion ?? 0 }, (_, i) => i + 1).reverse();
 
   return (
@@ -118,6 +126,25 @@ export default async function FormPage({ params, searchParams }: Props) {
                   <button type="submit">{form.closed ? "Reopen the form" : "Close the form"}</button>
                 </p>
               </form>
+            </section>
+          )}
+
+          {canEdit && (
+            <section className="panel" aria-labelledby="embed-h">
+              <h2 id="embed-h">Embed</h2>
+              {embeddable ? (
+                <>
+                  <p className="note">Paste this into a page on another site to show the form there. Change the height to suit.</p>
+                  <EmbedCode code={embedCode(base, form.slug, form.draft.title)} />
+                  <p className="note">
+                    Hidden fields read the frame&apos;s address, not the page&apos;s. Add what they need to it, such as <code>?utm_source=website</code>.
+                  </p>
+                </>
+              ) : (
+                <p className="note">
+                  {form.draft.settings.embed.enabled ? "Publish the form to let other sites show it." : "Other sites can't show this form. To let them, turn it on under Settings in the draft below, then publish."}
+                </p>
+              )}
             </section>
           )}
 

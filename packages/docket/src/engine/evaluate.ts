@@ -1,11 +1,14 @@
 import { evaluateSource, type Diagnostic, type Environment } from "../logic/evaluator";
 import { renderTemplate } from "../logic/template";
+import { compile } from "../logic/parser";
 import { toValue, truthy, type Value } from "../logic/values";
 import type { Field, GroupField } from "../schema/fields";
 import type { FormDefinition, Page, Section } from "../schema/form";
 import { OTHER_OPTION_VALUE, ROW_ID_KEY, otherTextKey } from "../schema/ids";
-import type { ResponseData, Row } from "../schema/response";
+import { readAddress, readRanking, readSignature, type ResponseData, type Row } from "../schema/response";
 import type { FormIndex } from "../schema/structure";
+import { hiddenValue } from "./prefill";
+import { addressText, pipedText } from "./text";
 
 /** A form that passed `validateFormDefinition`, with its index and evaluation order. */
 export interface PreparedForm {
@@ -166,6 +169,11 @@ export function evaluateForm(form: PreparedForm, answers: unknown, options: Eval
     const { field, group } = entry;
     if (!group) {
       const s = top.get(id)!;
+      // Nobody sees a hidden field, so where it is and what's been answered make no difference to it.
+      if (field.type === "hidden") {
+        s.visible = true;
+        continue;
+      }
       s.visible = containerVisible(entry.page, entry.section, id) && condition(field.visibleIf, () => envFor(id, "visibleIf"));
       if (s.visible && field.type === "calculated") s.value = calculate(field, envFor(id, "expr"));
       continue;
@@ -174,7 +182,7 @@ export function evaluateForm(form: PreparedForm, answers: unknown, options: Eval
     rows.get(group.id)!.forEach((row, rowIndex) => {
       const s = row.fields[id]!;
       const at = { group, rowIndex };
-      s.visible = groupVisible && condition(field.visibleIf, () => envFor(id, "visibleIf", at));
+      s.visible = groupVisible && condition("visibleIf" in field ? field.visibleIf : undefined, () => envFor(id, "visibleIf", at));
       if (s.visible && field.type === "calculated") s.value = calculate(field, envFor(id, "expr", at));
     });
   }
@@ -206,6 +214,11 @@ export function evaluateForm(form: PreparedForm, answers: unknown, options: Eval
     // Unanswered means absent (DECIDE-6): blank text and empty lists aren't stored either.
     if (stored === undefined || stored === null || (typeof stored === "string" && stored.trim() === "") || (Array.isArray(stored) && stored.length === 0)) return;
     if (field.type === "email" && typeof stored === "string") stored = normaliseEmail(stored);
+    else if (field.type === "address") stored = readAddress(stored);
+    else if (field.type === "signature") stored = readSignature(stored);
+    else if (field.type === "hidden") stored = hiddenValue(stored);
+    else if (field.type === "ranking") stored = readRanking(stored, field.options);
+    if (stored === null || (Array.isArray(stored) && !stored.length)) return;
     out[field.id] = stored;
     if ((field.type === "single_choice" || field.type === "multi_choice") && field.allowOther) {
       const chose = Array.isArray(stored) ? stored.includes(OTHER_OPTION_VALUE) : stored === OTHER_OPTION_VALUE;
@@ -245,7 +258,25 @@ export function evaluateForm(form: PreparedForm, answers: unknown, options: Eval
     const groupEntry = at && index.fields.get(at.group);
     return groupEntry && groupEntry.field.type === "group" && rows.get(at.group)?.[at.rowIndex] ? { group: groupEntry.field, rowIndex: at.rowIndex } : undefined;
   };
-  const render = (text: string, at?: RowRef) => renderTemplate(text, (source) => evaluateSource(source, envFor("", "template", scopeOf(at))));
+  /** What a placeholder that's just one question says, where that isn't simply its value. */
+  const answerInWords = (source: string, at?: { group: GroupField; rowIndex: number }): string | null => {
+    let id: string;
+    try {
+      const node = compile(source);
+      if (node.type !== "ref" || node.path.length !== 1) return null;
+      id = node.path[0]!;
+    } catch {
+      return null;
+    }
+    const entry = index.fields.get(id);
+    if (!entry || (entry.group && entry.group.id !== at?.group.id)) return null;
+    const s = entry.group ? rows.get(entry.group.id)![at!.rowIndex]!.fields[id]! : top.get(id)!;
+    return s.visible ? pipedText(entry.field, entry.group ? rawRows.get(entry.group.id)![at!.rowIndex]! : raw) : null;
+  };
+  const render = (text: string, at?: RowRef) => {
+    const scope = scopeOf(at);
+    return renderTemplate(text, (source) => answerInWords(source, scope) ?? evaluateSource(source, envFor("", "template", scope)));
+  };
   const environment = (at?: RowRef): Environment => {
     const { report: _ignored, ...env } = envFor("", "check", scopeOf(at));
     return env;
@@ -264,6 +295,19 @@ function answerValue(field: Field, value: unknown): Value {
       return typeof value === "boolean" ? value : null;
     case "multi_choice":
       return Array.isArray(value) && value.every((v) => typeof v === "string") ? value : null;
+    case "rating":
+      return typeof value === "number" && Number.isInteger(value) ? value : null;
+    case "ranking": {
+      const ranked = readRanking(value, field.options);
+      return ranked.length ? ranked : null;
+    }
+    // On one line, so it can be joined, searched and checked for being empty like any text.
+    case "address":
+      return addressText(value) || null;
+    case "signature":
+      return readSignature(value)?.name || null;
+    case "hidden":
+      return hiddenValue(value);
     case "file":
       // Logic sees the number of files, so `proof_files > 0` and `if(proof_files, …)` both work.
       return Array.isArray(value) ? value.length : null;

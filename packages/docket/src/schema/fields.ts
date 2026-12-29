@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ID_PATTERN, OPTION_VALUE_PATTERN, RESERVED_IDS } from "./ids";
+import { ID_PATTERN, OPTION_VALUE_PATTERN, RESERVED_IDS, TIME_PATTERN } from "./ids";
 
 /** A logic expression, e.g. `age >= 65 and state == "IN"`. Parsed and checked by the logic module. */
 export const expressionSchema = z.string().min(1, "Expression can't be empty.").max(1000, "Expression is longer than 1,000 characters.");
@@ -132,6 +132,45 @@ export const dateFieldSchema = z.strictObject({
   max: dateBoundSchema.optional(),
 });
 
+const timeSchema = z.string().regex(TIME_PATTERN, "Use a 24-hour time, e.g. 09:30.");
+
+export const timeFieldSchema = z.strictObject({
+  ...answerableBase,
+  type: z.literal("time"),
+  min: timeSchema.optional(),
+  max: timeSchema.optional(),
+});
+
+/** A score on a short scale: stars, 1 to 5, or 0 to 10 for "how likely are you to recommend us". */
+export const ratingFieldSchema = z.strictObject({
+  ...answerableBase,
+  type: z.literal("rating"),
+  /** Defaults to 1. Stars always start at 1. */
+  min: z.int().min(0).max(1).optional(),
+  /** Defaults to 5. */
+  max: z.int().min(2).max(10).optional(),
+  look: z.enum(["numbers", "stars"]).optional(),
+  /** What the ends of the scale mean, e.g. "Not at all likely". */
+  lowLabel: z.string().max(200).optional(),
+  highLabel: z.string().max(200).optional(),
+});
+
+export const addressFieldSchema = z.strictObject({
+  ...answerableBase,
+  type: z.literal("address"),
+  askCountry: z.boolean().optional(),
+  /** Lets browsers fill in the person's own address. Leave off for someone else's. */
+  autofill: z.boolean().optional(),
+});
+
+/** A typed name, and a drawing for those who want to add one. Never only a drawing: not everyone can draw. */
+export const signatureFieldSchema = z.strictObject({
+  ...answerableBase,
+  type: z.literal("signature"),
+  /** Leaves out the box to draw in. */
+  typedOnly: z.boolean().optional(),
+});
+
 const choiceProps = {
   options: z.array(optionSchema).min(1).max(500),
 };
@@ -157,6 +196,12 @@ export const dropdownFieldSchema = z.strictObject({
   type: z.literal("dropdown"),
   ...choiceProps,
   searchable: z.boolean().optional(),
+});
+
+export const rankingFieldSchema = z.strictObject({
+  ...answerableBase,
+  type: z.literal("ranking"),
+  options: z.array(optionSchema).min(2).max(20),
 });
 
 export const checkboxFieldSchema = z.strictObject({
@@ -194,7 +239,20 @@ export const contentFieldSchema = z.strictObject({
   width: z.enum(["full", "half"]).optional(),
 });
 
-/** Every field type that can appear inside a repeating group (all but `group` in v1). */
+/**
+ * Never shown to the respondent: filled from the form's link, such as `?utm_source=…`, and
+ * kept with the response. Whoever fills in the form could change it, so it's no proof of anything.
+ */
+export const hiddenFieldSchema = z.strictObject({
+  id: idSchema,
+  type: z.literal("hidden"),
+  /** What the team sees it called. */
+  label: z.string().min(1).max(1000),
+  /** The query parameter to read. Defaults to the field's ID. */
+  prefill: prefillSchema.pick({ param: true }).optional(),
+});
+
+/** Every field type that can appear inside a repeating group (all but `group` and `hidden`). */
 export const leafFieldSchema = z.discriminatedUnion("type", [
   textFieldSchema,
   longTextFieldSchema,
@@ -207,6 +265,11 @@ export const leafFieldSchema = z.discriminatedUnion("type", [
   dropdownFieldSchema,
   checkboxFieldSchema,
   fileFieldSchema,
+  timeFieldSchema,
+  ratingFieldSchema,
+  rankingFieldSchema,
+  addressFieldSchema,
+  signatureFieldSchema,
   calculatedFieldSchema,
   contentFieldSchema,
 ]);
@@ -240,8 +303,14 @@ export const fieldSchema = z.discriminatedUnion("type", [
   dropdownFieldSchema,
   checkboxFieldSchema,
   fileFieldSchema,
+  timeFieldSchema,
+  ratingFieldSchema,
+  rankingFieldSchema,
+  addressFieldSchema,
+  signatureFieldSchema,
   calculatedFieldSchema,
   contentFieldSchema,
+  hiddenFieldSchema,
   groupFieldSchema,
 ]);
 
@@ -258,6 +327,12 @@ export type MultiChoiceField = z.infer<typeof multiChoiceFieldSchema>;
 export type DropdownField = z.infer<typeof dropdownFieldSchema>;
 export type CheckboxField = z.infer<typeof checkboxFieldSchema>;
 export type FileField = z.infer<typeof fileFieldSchema>;
+export type TimeField = z.infer<typeof timeFieldSchema>;
+export type RatingField = z.infer<typeof ratingFieldSchema>;
+export type RankingField = z.infer<typeof rankingFieldSchema>;
+export type AddressField = z.infer<typeof addressFieldSchema>;
+export type SignatureField = z.infer<typeof signatureFieldSchema>;
+export type HiddenField = z.infer<typeof hiddenFieldSchema>;
 export type CalculatedField = z.infer<typeof calculatedFieldSchema>;
 export type ContentField = z.infer<typeof contentFieldSchema>;
 export type GroupField = z.infer<typeof groupFieldSchema>;
@@ -278,13 +353,29 @@ export const FIELD_TYPES = [
   "dropdown",
   "checkbox",
   "file",
+  "time",
+  "rating",
+  "ranking",
+  "address",
+  "signature",
   "calculated",
   "content",
+  "hidden",
   "group",
 ] as const satisfies readonly FieldType[];
 
 export function isChoiceField(field: Field): field is ChoiceField {
   return field.type === "single_choice" || field.type === "multi_choice" || field.type === "dropdown";
+}
+
+/** Fields with a list of options: choices, and rankings, whose answer is all of them in order. */
+export function hasOptions(field: Field): field is ChoiceField | RankingField {
+  return isChoiceField(field) || field.type === "ranking";
+}
+
+/** The lowest and highest score someone can give. */
+export function ratingScale(field: RatingField): { min: number; max: number } {
+  return { min: field.look === "stars" ? 1 : (field.min ?? 1), max: field.max ?? 5 };
 }
 
 /** Fields whose value is stored in a response (everything but `content`). */

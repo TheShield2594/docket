@@ -111,6 +111,7 @@ export function newField(type: FieldType, id: string): Field {
     case "single_choice":
     case "multi_choice":
     case "dropdown":
+    case "ranking":
       return { id, type, label, options: [option(1), option(2)] } as Field;
     case "calculated":
       return { id, type, label: "Calculated value", expr: "0" };
@@ -120,6 +121,8 @@ export function newField(type: FieldType, id: string): Field {
       return { id, type, label: "Repeating group", fields: [{ id: `${id}_item`, type: "text", label: "Untitled question" }] };
     case "checkbox":
       return { id, type, label: "Untitled checkbox" };
+    case "hidden":
+      return { id, type, label: "Hidden field" };
     default:
       return { id, type, label } as Field;
   }
@@ -137,10 +140,21 @@ export const FIELD_TYPE_LABELS: Record<FieldType, string> = {
   dropdown: "Dropdown",
   checkbox: "Checkbox",
   file: "File upload",
+  time: "Time",
+  rating: "Rating or score",
+  ranking: "Put in order",
+  address: "Address",
+  signature: "Signature",
   calculated: "Calculated",
   content: "Text block (no answer)",
+  hidden: "Hidden (from the link)",
   group: "Repeating group",
 };
+
+/** Types that can't go inside a repeating group. */
+const HIDDEN_IN_GROUP = "A hidden field can't go in a repeating group: the link fills it in once.";
+const topOnly = (type: FieldType) => type === "group" || type === "hidden";
+export const typesFor = (types: readonly FieldType[], inGroup: boolean): FieldType[] => types.filter((t) => !inGroup || !topOnly(t));
 
 /** Adds a field to a section, or inside a repeating group when `groupId` is given. Returns the new field's ID. */
 export function addField(def: Def, sectionId: string, type: FieldType, opts: { groupId?: string; index?: number } = {}): { def: Def; id: string } {
@@ -149,6 +163,7 @@ export function addField(def: Def, sectionId: string, type: FieldType, opts: { g
   let list: Field[];
   if (opts.groupId) {
     if (type === "group") throw new BuilderError("A repeating group can't contain another repeating group.");
+    if (type === "hidden") throw new BuilderError(HIDDEN_IN_GROUP);
     const loc = mustLocate(next, opts.groupId);
     const group = container(next, loc)[loc.index]!;
     if (group.type !== "group") throw new BuilderError(`"${opts.groupId}" isn't a repeating group.`);
@@ -206,10 +221,11 @@ export function changeFieldType(def: Def, id: string, type: FieldType): Def {
   const old = list[loc.index]! as Record<string, unknown>;
   if (old.type === type) return def;
   if (type === "group" && loc.groupIndex !== null) throw new BuilderError("A repeating group can't contain another repeating group.");
+  if (type === "hidden" && loc.groupIndex !== null) throw new BuilderError(HIDDEN_IN_GROUP);
   if (old.type === "group") throw new BuilderError("A repeating group can't be changed to another type. Remove it and add a new question.");
   const fresh = newField(type, id) as Record<string, unknown>;
   const shared =
-    type === "content" ? ["label", "visibleIf", "width"] : type === "calculated" ? ["label", "description", "visibleIf", "width"] : ["label", "description", "visibleIf", "width", "required", "requiredIf", "validations"];
+    type === "hidden" ? ["label"] : type === "content" ? ["label", "visibleIf", "width"] : type === "calculated" ? ["label", "description", "visibleIf", "width"] : ["label", "description", "visibleIf", "width", "required", "requiredIf", "validations"];
   for (const key of shared) if (old[key] !== undefined) fresh[key] = old[key];
   if ("options" in old && "options" in fresh) fresh.options = old.options;
   list[loc.index] = fresh as Field;

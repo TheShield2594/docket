@@ -1,10 +1,12 @@
 import type { FormState, PreparedForm } from "../../engine/evaluate";
-import { NO_ROWS, receiptSections, type ReceiptItem } from "./receipt-text";
+import { NO_ROWS, receiptSections, teamItems, type ReceiptItem } from "./receipt-text";
+import { SignatureDrawing } from "./drawing";
 
 export { answerText } from "./receipt-text";
 
-/** The answers as sent, for the confirmation page's printable copy. */
-export function AnswerList({ prepared, state }: { prepared: PreparedForm; state: FormState }) {
+/** The answers as sent: for the confirmation page's printable copy, and for the team with `team`, which adds what the respondent wasn't shown. */
+export function AnswerList({ prepared, state, team = false }: { prepared: PreparedForm; state: FormState; team?: boolean }) {
+  const unseen = team ? teamItems(prepared, state) : [];
   return (
     <div className="dk-receipt">
       {receiptSections(prepared, state).map((s) => (
@@ -13,6 +15,12 @@ export function AnswerList({ prepared, state }: { prepared: PreparedForm; state:
           <Items items={s.items} />
         </section>
       ))}
+      {unseen.length > 0 && (
+        <section className="dk-receipt__section">
+          <h3 className="dk-receipt__heading">Not shown to the respondent</h3>
+          <Items items={unseen} />
+        </section>
+      )}
     </div>
   );
 }
@@ -24,16 +32,21 @@ function Items({ items }: { items: ReceiptItem[] }) {
         <div key={i.id} className={"rows" in i ? "dk-receipt__item dk-receipt__item--group" : "dk-receipt__item"}>
           <dt>{i.label}</dt>
           <dd>
-            {"text" in i
-              ? i.text
-              : i.rows.length === 0
-                ? NO_ROWS
-                : i.rows.map((row) => (
+            {"text" in i ? (
+              <>
+                {i.text}
+                {i.drawing && <SignatureDrawing path={i.drawing} />}
+              </>
+            ) : i.rows.length === 0 ? (
+              NO_ROWS
+            ) : (
+              i.rows.map((row) => (
                     <div key={row.id} className="dk-receipt__row">
                       <p className="dk-receipt__row-name">{row.name}</p>
                       <Items items={row.items} />
                     </div>
-                  ))}
+                  ))
+            )}
           </dd>
         </div>
       ))}

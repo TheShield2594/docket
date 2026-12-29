@@ -15,6 +15,7 @@ import type { Database } from "@platform/db";
 import { and, eq, gt, inArray, isNull, lte, notExists, notInArray, or, sql } from "drizzle-orm";
 import type { AnswerError } from "../engine/check";
 import type { FormState, PreparedForm } from "../engine/evaluate";
+import { prefilledFields } from "../engine/prefill";
 import { processSubmission } from "../engine/submit";
 import { evaluateForm } from "../engine/evaluate";
 import type { FileRef, Participant, ResponseData, Row } from "../schema/response";
@@ -122,6 +123,7 @@ export function createResponseService({ db, billing, outbox, now = () => new Dat
           state: "submitted" as const,
           status,
           data: settled.data,
+          prefilledFields: prefilledFields(prepared.definition, settled.data),
           submittedAt: at,
           lastSavedAt: at,
           updatedAt: at,
@@ -182,7 +184,7 @@ export function createResponseService({ db, billing, outbox, now = () => new Dat
           await tx.insert(responses).values({ id, workspaceId: form.workspaceId, formId: form.id, formVersion: form.version, state: "partial", participants: [participant], data: {}, startedAt: at });
         }
         const settled = await settleFiles(tx, form, prepared, data, id, false);
-        await tx.update(responses).set({ formVersion: form.version, data: settled.data, lastPageId, lastSavedAt: at, updatedAt: at }).where(eq(responses.id, id));
+        await tx.update(responses).set({ formVersion: form.version, data: settled.data, prefilledFields: prefilledFields(prepared.definition, settled.data), lastPageId, lastSavedAt: at, updatedAt: at }).where(eq(responses.id, id));
         await attachFiles(tx, id, settled.fileIds);
 
         // One live link per attempt: saving again replaces it, so an old copy of the link stops working.

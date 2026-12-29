@@ -53,7 +53,7 @@ describe("form definition shape", () => {
   });
 
   it("rejects unknown field types", () => {
-    expect(parse(formInput([{ id: "a", type: "signature", label: "A" } as never])).success).toBe(false);
+    expect(parse(formInput([{ id: "a", type: "mind_reading", label: "A" } as never])).success).toBe(false);
   });
 });
 
@@ -79,7 +79,7 @@ describe("IDs", () => {
 });
 
 describe("field types", () => {
-  it("accepts every Phase 1 type", () => {
+  it("accepts every type", () => {
     const def = form([
       { id: "t", type: "text", label: "T", minLength: 1, maxLength: 10, pattern: "^[a-z]+$", patternMessage: "Lowercase only" },
       { id: "lt", type: "long_text", label: "LT", rows: 5 },
@@ -95,8 +95,14 @@ describe("field types", () => {
       { id: "c", type: "calculated", label: "C", expr: "n * 2", format: "currency", currency: "USD", display: "shown" },
       { id: "txt", type: "content", body: "Hello" },
       { id: "g", type: "group", label: "G", minRows: 1, maxRows: 3, addLabel: "Add", rowLabel: "Row {{$index + 1}}", fields: [{ id: "g_a", type: "text", label: "A" }] },
+      { id: "ti", type: "time", label: "TI", min: "09:00", max: "17:30" },
+      { id: "ra", type: "rating", label: "RA" },
+      { id: "rk", type: "ranking", label: "RK", options: [{ value: "a", label: "A" }, { value: "b", label: "B" }] },
+      { id: "ad", type: "address", label: "AD" },
+      { id: "si", type: "signature", label: "SI" },
+      { id: "h", type: "hidden", label: "H", prefill: { param: "utm_source" } },
     ]);
-    expect(def.pages[0]!.sections[0]!.fields.map((f) => f.type)).toEqual([...FIELD_TYPES]);
+    expect(def.pages[0]!.sections[0]!.fields.map((f) => f.type).sort()).toEqual([...FIELD_TYPES].sort());
   });
 
   it("doesn't allow a repeating group inside a repeating group (v1)", () => {

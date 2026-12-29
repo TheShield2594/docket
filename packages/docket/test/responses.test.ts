@@ -274,6 +274,32 @@ describe.skipIf(!h)("response service", () => {
     });
   });
 
+  describe("hidden fields", () => {
+    const fields: Fields = [
+      { id: "name", type: "text", label: "Name" },
+      { id: "source", type: "hidden", label: "Source", prefill: { param: "utm_source" } },
+      { id: "campaign", type: "hidden", label: "Campaign" },
+    ];
+
+    it("notes which answers came from the link, through saving, resuming and submitting", async () => {
+      const form = await publish(fields);
+      const saved = (await svc.saveProgress(form, { answers: { name: "Ada", source: "newsletter" }, today })) as { token: string };
+      const resumed = (await svc.resume(form, saved.token))!;
+      expect(resumed.answers).toMatchObject({ name: "Ada", source: "newsletter" });
+      expect((await response(resumed.responseId))!.prefilledFields).toEqual(["source"]);
+
+      const out = await svc.submit(form, { answers: { ...resumed.answers, campaign: "  spring\nsale " }, resumeToken: saved.token, today });
+      if (!out.ok) throw new Error(out.reason);
+      expect(await response(out.id)).toMatchObject({ data: { name: "Ada", source: "newsletter", campaign: "spring sale" }, prefilledFields: ["source", "campaign"] });
+    });
+
+    it("notes nothing when the link had nothing", async () => {
+      const out = await svc.submit(await publish(fields), { answers: { name: "Ada" }, today });
+      if (!out.ok) throw new Error(out.reason);
+      expect((await response(out.id))!.prefilledFields).toEqual([]);
+    });
+  });
+
   describe("clean-up", () => {
     it("removes expired links and their unfinished responses, detaching their uploads", async () => {
       const form = await publish([{ id: "name", type: "text", label: "Name" }, { id: "proof", type: "file", label: "Proof" }], {

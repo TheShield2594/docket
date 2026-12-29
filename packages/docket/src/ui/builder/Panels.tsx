@@ -17,12 +17,15 @@ const settingIssues = (issues: IssueIndex, block: string): Issue[] | undefined =
   return own?.filter((i) => i.path[1] === block);
 };
 
+/** Problems with one part of the emailed receipt. */
+const settingWarnings = (issues: IssueIndex, part: string): Issue[] | undefined => settingIssues(issues, "receipt")?.filter((i) => i.path[3] === part);
+
 /** Everything about the form that isn't a question: workflow, saving, receipts, spam, retention. */
 export function SettingsPanel({ def, issues, apply, canEmail = false }: { def: FormDefinition; issues: IssueIndex; apply: Apply; /** The platform can send mail. */ canEmail?: boolean }) {
   const s = def.settings;
   const email = s.receipt.email;
   const emailFields = def.pages.flatMap((p) => p.sections.flatMap((x) => x.fields.filter((f) => f.type === "email")));
-  const emailIssues = settingIssues(issues, "receipt");
+  const emailIssues = settingIssues(issues, "receipt")?.filter((i) => i.path[3] !== "intro");
   return (
     <div className="bd-inspector">
       <div className="bd-inspector__head">
@@ -113,7 +116,8 @@ export function SettingsPanel({ def, issues, apply, canEmail = false }: { def: F
                 <TextProp
                   label="Opening words"
                   multiline
-                  hint="Said before the reference and the answers. Plain text."
+                  hint="Said before the reference and the answers. Plain text. Use {{ question_id }} to include an answer."
+                  issues={settingWarnings(issues, "intro")}
                   value={email.intro}
                   onChange={(v) => apply((d) => ops.updateSettings(d, "receipt", { email: { ...email, intro: v || undefined } }), "settings.eintro")}
                 />
@@ -171,6 +175,16 @@ export function SettingsPanel({ def, issues, apply, canEmail = false }: { def: F
             { value: "altcha", label: "On" },
           ]}
           onChange={(v) => apply((d) => ops.updateSettings(d, "spam", { captcha: v ?? "none" }))}
+        />
+      </fieldset>
+
+      <fieldset className="bd-fieldset">
+        <legend className="bd-legend">Other websites</legend>
+        <BoolProp
+          label="Let other websites show this form in their pages"
+          hint="Publish, then copy the code from this form's Embed panel. Turning it off and publishing stops it straight away. The form's own link always works."
+          value={s.embed.enabled}
+          onChange={(v) => apply((d) => ops.updateSettings(d, "embed", { enabled: v }))}
         />
       </fieldset>
 

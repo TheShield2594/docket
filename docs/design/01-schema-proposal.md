@@ -85,7 +85,7 @@ Every field has:
 | `requiredIf` | expr? | Required only when the expression is true. If both are set, `required: true` wins |
 | `visibleIf` | expr? | Hidden fields are not validated, and their values are dropped on submit **[DECIDE-4]** |
 | `validations` | `{ expr, message }[]`? | Cross-field rules, e.g. `end_date >= start_date` |
-| `prefill` | `{ param?, user? }`? | Phase 2. URL parameter name and/or signed-in user attribute (`email`, `name`) |
+| `prefill` | `{ param?, user? }`? | URL parameter name and/or signed-in user attribute (`email`, `name`). `hidden` fields read their parameter; for questions people see it's kept but not used yet |
 | `width` | `"full" \| "half"`? | Layout hint only |
 
 **How IDs work in the builder:** when you add a field, the builder suggests an
@@ -94,7 +94,7 @@ ID from the label (`"First name"` becomes `first_name`). You can edit it
 that refers to it. After that it is frozen. Renaming the label never touches
 the ID.
 
-### 2.4 Field types (Phase 1)
+### 2.4 Field types
 
 | `type` | Extra properties | Stored value |
 |---|---|---|
@@ -112,6 +112,19 @@ the ID.
 | `group` | `fields`, `minRows`, `maxRows`, `addLabel`, `rowLabel` | `Row[]` (see below) |
 | `calculated` | `expr`, `format` (`number`/`currency`/`percent`/`date`/`text`), `currency`, `display` (`shown`/`hidden`) | the computed value |
 | `content` | `body` (markdown subset + piping) | nothing stored (display only) |
+| `time` | `min`, `max` (24-hour `HH:MM`) | `"HH:MM"` string, no time zone |
+| `rating` | `min` (0 or 1), `max` (2 to 10), `look` (`numbers`/`stars`), `lowLabel`, `highLabel` | number |
+| `ranking` | `options` (2 to 20) | string[] of every option value, first choice first |
+| `address` | `askCountry`, `autofill` | `{ line1, line2?, city, region?, postcode?, country? }` |
+| `signature` | `typedOnly` | `{ name, drawing? }`: the typed name, always asked for, and an SVG path of straight lines |
+| `hidden` | `prefill.param` (defaults to the field's ID) | string, up to 500 characters |
+
+**Hidden fields** are never shown to the respondent. They're filled from the
+form's link (`/f/apply?utm_source=news`), saved with the response, and shown to
+the team apart from the answers, under "Not shown to the respondent". Their IDs
+are listed in the response's `prefilledFields`. Anyone can change a link, so
+they say where someone probably came from and prove nothing. They can't go in a
+repeating group.
 
 **Options.** `{ "value": "in", "label": "Indiana" }`. The `value` is the stored
 data and follows the same freeze rule as field IDs. Only the label is free to
@@ -119,7 +132,7 @@ change. With `allowOther`, the stored value is `"_other"` and the free text
 goes in `<fieldId>_other`, a reserved sibling key.
 
 **Repeating groups.** A `group` field contains its own `fields` list (any type
-except `group` in v1; nested groups can come later without changing the format).
+except `group` and `hidden` in v1; nested groups can come later without changing the format).
 Each row is stored as an object with a stable row ID, so notes, revisions and
 diffs can point at a row even after rows are reordered or deleted:
 
@@ -221,6 +234,11 @@ that's saved):
   only when it comes out exactly `false`. Comparisons with an empty field are
   `false`, so a rule that reads another optional field should guard it:
   `start == null or end >= start`. The logic tester points this out.
+- **Answers in text.** `{{ first_name }}` works in labels, help text, content
+  blocks, row names, the confirmation and the receipt email's introduction. A
+  placeholder that's just a question's ID reads as people do: a choice's label
+  instead of its value, a time as `2:30 PM`, an address on one line.
+  Expressions such as `{{ len(name) }}` still see the stored value.
 - **One page at a time.** "Continue" checks just that page's fields; Submit
   checks everything visible.
 
@@ -236,6 +254,7 @@ that's saved):
   "saveAndResume": { "enabled": true, "expiresDays": 30 },
   "respondentEdit": { "enabled": false, "untilStatus": "in_review" },  // phase 2
   "receipt": { "enabled": false, "includeAnswers": true, "email": null },  // printable copy on the confirmation; email: { fieldId, subject?, intro? }
+  "embed": { "enabled": false },       // whether other sites can show the form in a frame, at /embed/<slug>
   "confirmation": {
     "title": "Thanks, {{first_name}}",
     "message": "We'll review your application within 5 working days.",

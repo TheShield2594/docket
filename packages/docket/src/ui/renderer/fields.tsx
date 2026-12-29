@@ -6,6 +6,7 @@ import type { FileRef } from "../../schema/response";
 import { getAnswer, rowsOf, type Answers, type Slot } from "./answers";
 import { domId, errorKey } from "./dom";
 import { formatCalculated, parseNumberInput } from "./format";
+import { AddressInput, RankingInput, RatingInput, SignatureInput } from "./special";
 
 /** What every control needs from the form. */
 export interface FieldContext {
@@ -72,6 +73,7 @@ export function FieldView({ field, ctx, at }: ControlProps) {
   if (!s.visible) return null;
   const width = "width" in field && field.width === "half" ? " dk-field--half" : "";
 
+  if (field.type === "hidden") return null;
   if (field.type === "content") return <ContentView field={field} ctx={ctx} at={at} width={width} />;
   if (field.type === "calculated") return <CalculatedView field={field} ctx={ctx} at={at} value={s.value} width={width} />;
   if (field.type === "group") return <GroupView field={field} ctx={ctx} required={s.required} />;
@@ -166,6 +168,18 @@ export function FieldView({ field, ctx, at }: ControlProps) {
           onChange={(e) => ctx.set(slot, e.target.value)}
         />,
       );
+    case "time":
+      return wrap(
+        <input {...common} className="dk-input dk-input--date" type="time" value={typeof value === "string" ? value : ""} onChange={(e) => ctx.set(slot, e.target.value)} />,
+      );
+    case "rating":
+      return wrap(<RatingInput field={field} common={common} value={value} onChange={(v) => ctx.set(slot, v)} />, true);
+    case "ranking":
+      return wrap(<RankingInput field={field} common={common} value={value} onChange={(v) => ctx.set(slot, v)} />, true);
+    case "address":
+      return wrap(<AddressInput field={field} common={common} value={value} onChange={(v) => ctx.set(slot, v)} />, true);
+    case "signature":
+      return wrap(<SignatureInput field={field} common={common} value={value} onChange={(v) => ctx.set(slot, v)} />, true);
     case "dropdown":
       return wrap(
         <select {...common} className="dk-input dk-select" value={typeof value === "string" ? value : ""} onChange={(e) => ctx.set(slot, e.target.value)}>
@@ -273,7 +287,7 @@ function CharactersLeft({ text, max }: { text: string; max: number }) {
   );
 }
 
-type Common = { id: string; name: string; "aria-describedby"?: string | undefined; "aria-invalid"?: true | undefined; "aria-required"?: true | undefined };
+export type Common = { id: string; name: string; "aria-describedby"?: string | undefined; "aria-invalid"?: true | undefined; "aria-required"?: true | undefined };
 
 /** A text box for numbers: avoids the browser's number spinner and keeps what was typed while it's being typed. */
 function NumberInput({ common, value, prefix, suffix, onChange }: { common: Common; value: unknown; prefix?: string | undefined; suffix?: string | undefined; onChange(v: unknown): void }) {
