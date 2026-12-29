@@ -48,7 +48,7 @@ export function answerText(field: Field, holder: Record<string, unknown>): strin
 /** Fields that belong on a receipt: everything answerable, and calculated values that are shown. */
 const listed = (f: Field) => f.type !== "content" && f.type !== "group" && f.type !== "hidden" && !(f.type === "calculated" && f.display === "hidden");
 
-export type ReceiptItem = { id: string; label: string; text: string; /** A signature's drawing, as an SVG path. */ drawing?: string; /** Where it came from, for the team. */ note?: string } | { id: string; label: string; rows: { id: string; name: string; items: ReceiptItem[] }[] };
+export type ReceiptItem = { id: string; label: string; text: string; /** A signature's drawing, as an SVG path. */ drawing?: string; /** Where it came from, for the team. */ note?: string; /** The answer was taken out for good. */ redacted?: boolean } | { id: string; label: string; rows: { id: string; name: string; items: ReceiptItem[] }[] };
 export interface ReceiptSection {
   id: string;
   title: string | null;
@@ -74,7 +74,7 @@ export function receiptSections({ definition }: PreparedForm, state: FormState):
       const at = { group: g.id, rowIndex };
       return {
         id: row._rowId,
-        name: g.rowLabel ? state.render(g.rowLabel, at) : `${g.label} ${rowIndex + 1}`,
+        name: (g.rowLabel && state.render(g.rowLabel, at).trim()) || `${g.label} ${rowIndex + 1}`,
         items: g.fields.filter((f) => listed(f) && state.rows[g.id]?.[rowIndex]?.fields[f.id]?.visible).map((f) => answer(f, row, at)),
       };
     }),
@@ -91,9 +91,9 @@ export function receiptSections({ definition }: PreparedForm, state: FormState):
 }
 
 /** What the form kept that the respondent wasn't shown: hidden fields, and calculated values only the team sees. */
-export function teamItems({ index }: PreparedForm, state: FormState): ReceiptItem[] {
+export function teamItems({ index }: PreparedForm, state: FormState, redacted: readonly string[] = []): ReceiptItem[] {
   return [...index.fields.values()].flatMap(({ field, group }) =>
-    !group && (field.type === "hidden" || (field.type === "calculated" && field.display === "hidden")) && state.data[field.id] !== undefined
+    !group && (field.type === "hidden" || (field.type === "calculated" && field.display === "hidden")) && (state.data[field.id] !== undefined || redacted.includes(field.id))
       ? [{ id: field.id, label: state.render(field.label), text: answerText(field, state.data) }]
       : [],
   );
@@ -104,6 +104,14 @@ export function originNote({ index }: PreparedForm, id: string, prefilled: reado
   const field = index.fields.get(id)?.field;
   if (!field || !prefilled.includes(id)) return undefined;
   return isLocked(field) ? "From a signed link" : field.type === "hidden" ? undefined : "Prefilled";
+}
+
+/** The same items with "Redacted" for the questions given, in groups too. */
+export function markRedacted(items: ReceiptItem[], ids: readonly string[]): ReceiptItem[] {
+  return items.map((i) => {
+    if (ids.includes(i.id)) return { id: i.id, label: i.label, text: "Redacted", redacted: true };
+    return "rows" in i ? { ...i, rows: i.rows.map((r) => ({ ...r, items: markRedacted(r.items, ids) })) } : i;
+  });
 }
 
 /** What a group with no rows says. */

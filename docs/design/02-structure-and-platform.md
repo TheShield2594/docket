@@ -303,6 +303,15 @@ while §4 is decided.
   change their note.
 - Deleting (admins) removes the response, notes and activity. Its uploads are
   detached and marked stale, and the clean-up job deletes them from storage.
+- Redacting (admins, `/docket/responses/<id>/redact`): `inbox.redact(session, id,
+  { fields: ids | "all", notes })` takes answers out of the response and its
+  earlier revisions and detaches their files as deleting does, while the stage,
+  decision and history stay. Calculated values worked out from a redacted answer
+  go with it, as they can say what it was. `redactionPlan` says what will go, for
+  the confirmation. The `redacted` activity entry has question IDs only. After
+  that the response is shown as stored (`evaluateForm`'s `redacted` option), not
+  worked out again, and a receipt still waiting to go out is dropped. The reason
+  for a decision isn't redacted, since the log that has it is write-once.
 - Retention: `applyRetention(db)` deletes submitted responses older than the
   form's `retention.deleteAfterDays`; `pnpm --filter web db:cleanup` runs it.
 - Over-limit responses are counted in a banner on the inbox and tagged on
@@ -314,7 +323,7 @@ while §4 is decided.
 - Status shapes never rely on colour: filled amber circle = first stage (new),
   ring = later stage, square = decided, box with a bar = closed.
 - Left for later (GitHub issues): sortable columns, keyboard shortcuts, bulk
-  actions, redacting answers, "waiting" days and target times.
+  actions, "waiting" days and target times.
 
 **Step 10 notes**
 
@@ -323,7 +332,7 @@ while §4 is decided.
   filters) and in the form's Export panel. Editors and admins only. Each
   exported response gets an `exported` activity entry naming who took it.
 - CSV columns: `reference, response_id, submitted_at, form_version, status,
-  outcome, outcome_reason, closed_at, assignee, over_limit`, then one column
+  outcome, outcome_reason, closed_at, assignee, over_limit, redacted_fields`, then one column
   per field ID. Fields from every published version are included (newest
   version's order, then fields only older versions had), so old responses
   never lose a column. Questions with "Other" get an `<id>_other` column.

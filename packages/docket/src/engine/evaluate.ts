@@ -22,6 +22,11 @@ export interface EvaluateOptions {
   today: string;
   /** Receives problems found while running logic, e.g. for the logic tester. */
   report?: (problem: LogicProblem) => void;
+  /**
+   * Questions whose answers were redacted since. The rest is then shown as it was stored: with
+   * answers missing, working it out again would hide some and give others a different result.
+   */
+  redacted?: readonly string[] | undefined;
 }
 
 export interface LogicProblem extends Diagnostic {
@@ -82,6 +87,9 @@ export function evaluateForm(form: PreparedForm, answers: unknown, options: Eval
   const { definition: def, index, order } = form;
   const raw: Raw = isPlainObject(answers) ? answers : {};
   const today = options.today;
+  const redacted = options.redacted?.length ? new Set(options.redacted) : null;
+  /** Was asked, whatever the logic makes of what's left. */
+  const wasAsked = (id: string, holder: Raw) => redacted !== null && (redacted.has(id) || holder[id] !== undefined);
 
   const top = new Map<string, FieldState>();
   const rows = new Map<string, RowState[]>();
@@ -157,8 +165,9 @@ export function evaluateForm(form: PreparedForm, answers: unknown, options: Eval
     return sectionVisible.get(section)!;
   };
 
-  const calculate = (field: Field, env: Environment): Value => {
+  const calculate = (field: Field, env: Environment, holder: Raw): Value => {
     if (field.type !== "calculated") return null;
+    if (redacted) return storable(toValue(holder[field.id]));
     return storable(evaluateSource(field.expr, env));
   };
 
@@ -173,16 +182,17 @@ export function evaluateForm(form: PreparedForm, answers: unknown, options: Eval
         s.visible = true;
         continue;
       }
-      s.visible = containerVisible(entry.page, entry.section, id) && condition(field.visibleIf, () => envFor(id, "visibleIf"));
-      if (s.visible && field.type === "calculated") s.value = calculate(field, envFor(id, "expr"));
+      s.visible = (containerVisible(entry.page, entry.section, id) && condition(field.visibleIf, () => envFor(id, "visibleIf"))) || wasAsked(id, raw);
+      if (s.visible && field.type === "calculated") s.value = calculate(field, envFor(id, "expr"), raw);
       continue;
     }
     const groupVisible = top.get(group.id)!.visible;
     rows.get(group.id)!.forEach((row, rowIndex) => {
       const s = row.fields[id]!;
       const at = { group, rowIndex };
-      s.visible = groupVisible && condition("visibleIf" in field ? field.visibleIf : undefined, () => envFor(id, "visibleIf", at));
-      if (s.visible && field.type === "calculated") s.value = calculate(field, envFor(id, "expr", at));
+      const holder = rawRows.get(group.id)![rowIndex]!;
+      s.visible = groupVisible && (condition("visibleIf" in field ? field.visibleIf : undefined, () => envFor(id, "visibleIf", at)) || wasAsked(id, holder));
+      if (s.visible && field.type === "calculated") s.value = calculate(field, envFor(id, "expr", at), holder);
     });
   }
 
@@ -244,11 +254,12 @@ export function evaluateForm(form: PreparedForm, answers: unknown, options: Eval
   const fields: Record<string, FieldState> = Object.fromEntries(top);
   const pages: Record<string, { visible: boolean }> = {};
   const sections: Record<string, { visible: boolean }> = {};
+  const holdsSome = (section: Section) => section.fields.some((f) => f.type !== "hidden" && wasAsked(f.id, raw));
   for (const page of def.pages) {
-    const pv = pageVisible.get(page) ?? condition(page.visibleIf, () => envFor("", "page.visibleIf"));
+    const pv = (pageVisible.get(page) ?? condition(page.visibleIf, () => envFor("", "page.visibleIf"))) || page.sections.some(holdsSome);
     pages[page.id] = { visible: pv };
     for (const section of page.sections) {
-      const sv = pv && (sectionVisible.get(section) ?? condition(section.visibleIf, () => envFor("", "section.visibleIf")));
+      const sv = pv && ((sectionVisible.get(section) ?? condition(section.visibleIf, () => envFor("", "section.visibleIf"))) || holdsSome(section));
       sections[section.id] = { visible: sv };
     }
   }

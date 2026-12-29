@@ -118,11 +118,12 @@ export function createOutbox({ db, auth, mail, baseUrl, secret, allowReceipt = (
   async function write(row: OutboxRow): Promise<Omit<Message, "id"> | null> {
     if (row.kind === "receipt") {
       const [r] = await db
-        .select({ id: responses.id, data: responses.data, submittedAt: responses.submittedAt, formId: responses.formId, version: responses.formVersion, definition: formVersions.definition })
+        .select({ id: responses.id, data: responses.data, submittedAt: responses.submittedAt, formId: responses.formId, version: responses.formVersion, redacted: responses.redactedFields, definition: formVersions.definition })
         .from(responses)
         .innerJoin(formVersions, and(eq(formVersions.formId, responses.formId), eq(formVersions.version, responses.formVersion)))
         .where(eq(responses.id, row.responseId!));
-      return r?.submittedAt ? writeReceipt({ id: r.formId, version: r.version, definition: r.definition }, { id: r.id, data: r.data, submittedAt: r.submittedAt }) : null;
+      // Once some answers have been redacted, a copy would be both late and incomplete.
+      return r?.submittedAt && !r.redacted.length ? writeReceipt({ id: r.formId, version: r.version, definition: r.definition }, { id: r.id, data: r.data, submittedAt: r.submittedAt }) : null;
     }
     // People leave, and turn mail off, while it waits.
     const who = member(row.workspaceId, row.userId!);

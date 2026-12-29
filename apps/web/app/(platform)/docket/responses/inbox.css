@@ -107,6 +107,12 @@ main:has(> .ib), main:has(> .rd) { max-width: 1320px; }
 .rd-activity time { color: var(--muted); font-family: var(--mono); font-size: 12px; padding-top: 2px; }
 .rd-decide fieldset { border: 0; padding: 0; margin: 0; display: grid; gap: 6px; }
 .rd-choice { display: flex; align-items: center; gap: 8px; }
+.rd-choice--in { margin-left: 26px; }
+.rd-redact fieldset { border: 0; padding: 0; margin: 0 0 20px; display: grid; gap: 8px; }
+.rd-redact legend, .rd-redact h3 { font-size: 15px; font-weight: 600; margin: 0 0 8px; padding: 0; }
+.rd-redact h3 { margin-top: 20px; }
+.rd-redact .panel { max-width: 720px; }
+.rd-redact li { overflow-wrap: anywhere; }
 .rd-reason { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted); }
 .rd-case .panel { padding: 16px 20px; margin-bottom: 16px; }
 .rd-case select { width: 100%; }

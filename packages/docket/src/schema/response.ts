@@ -84,6 +84,8 @@ export const responseMetaSchema = z.strictObject({
   lastSavedAt: z.iso.datetime(),
   lastPageId: z.string().nullable(),
   prefilledFields: z.array(z.string()),
+  /** Questions whose answers were taken out for good, e.g. for a privacy request. */
+  redactedFields: z.array(z.string()).default([]),
   /** True if the response was saved after the workspace passed a plan limit. It is still saved and visible. */
   overLimit: z.boolean(),
 });

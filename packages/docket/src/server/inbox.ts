@@ -8,11 +8,15 @@ import type { Auth, Member, Role, Session } from "@platform/auth";
 import { newId } from "@platform/core";
 import type { Database } from "@platform/db";
 import { and, asc, count, desc, eq, ilike, inArray, isNotNull, isNull, lt, or, sql, type SQL } from "drizzle-orm";
+import { evaluateForm, type PreparedForm } from "../engine/evaluate";
+import { heldFields, redactionReach, withoutAnswers } from "../engine/redact";
+import { todayIn } from "../logic/dates";
 import type { DocketSettings, FormDefinition } from "../schema/form";
 import type { ResponseData } from "../schema/response";
 import { indexForm } from "../schema/structure";
 import { decisionProblem } from "../schema/workflow";
-import { files, formVersions, forms, responseActivity, responseNotes, responses, type ActivityRow, type FileRow, type NoteRow, type ResponseRow } from "./db/schema";
+import { files, formVersions, forms, responseActivity, responseNotes, responseRevisions, responses, type ActivityRow, type FileRow, type NoteRow, type ResponseRow } from "./db/schema";
+import { preparePublished } from "./forms";
 import { answerColumns, exportFilename, toCsv, type ExportFormat } from "./export";
 import { toResponseRecord } from "./records";
 import { responseReference } from "./responses";
@@ -91,6 +95,27 @@ export const INBOX_PAGE_SIZE = 50;
 export const MAX_NOTE_LENGTH = 10_000;
 export const MAX_REASON_LENGTH = 2_000;
 
+export interface RedactionChoice {
+  /** Question IDs, or every answer. */
+  fields: string[] | "all";
+  /** Also blank the internal notes. */
+  notes?: boolean | undefined;
+}
+
+export interface RedactionPlan {
+  /** What will go, in the form's order. `because` marks a calculated value that goes as it was worked out from another. */
+  fields: { id: string; label: string; group: string | null; because: boolean }[];
+  /** Questions inside those groups that have answers, which can go on their own. */
+  inGroups: { id: string; label: string; groupId: string }[];
+  files: { id: string; name: string }[];
+  /** How many notes will be blanked. */
+  notes: number;
+}
+
+/** What a redacted note says instead. */
+export const REDACTED_NOTE = "[redacted]";
+
+type Tx = Parameters<Parameters<Database["transaction"]>[0]>[0];
 type Change = { type: string; detail: Record<string, unknown>; set: Partial<ResponseRow> };
 
 export function createInboxService({ db, auth }: { db: Database; auth: Auth }) {
@@ -143,6 +168,38 @@ export function createInboxService({ db, auth }: { db: Database; auth: Auth }) {
       await tx.insert(responseActivity).values({ id: newId("act"), responseId: id, at, actorType: "user", actorId: s.user.id, type, detail });
       return updated!;
     });
+  }
+
+  /** What redacting this would take out, from the answers, their earlier revisions, the files and the notes. */
+  async function planFor(tx: Tx | Database, row: ResponseRow, choice: RedactionChoice) {
+    const [version] = await tx.select({ definition: formVersions.definition }).from(formVersions).where(and(eq(formVersions.formId, row.formId), eq(formVersions.version, row.formVersion)));
+    const prepared = preparePublished(row.formId, row.formVersion, version!.definition);
+    const revisions = await tx.select().from(responseRevisions).where(eq(responseRevisions.responseId, row.id));
+    const attached = await tx.select({ id: files.id, name: files.name, fieldId: files.fieldId }).from(files).where(eq(files.responseId, row.id)).orderBy(asc(files.createdAt), asc(files.id));
+    const written = choice.notes ? await tx.select({ id: responseNotes.id, body: responseNotes.body }).from(responseNotes).where(eq(responseNotes.responseId, row.id)) : [];
+
+    const { index } = prepared;
+    const held = heldFields(prepared, [row.data, ...revisions.map((r) => r.data)]);
+    const all = choice.fields === "all";
+    const asked = new Set(choice.fields === "all" ? held : choice.fields);
+    for (const id of asked) if (!index.fields.has(id)) throw new InboxError("invalid", `There's no question with the ID "${id}" on this form.`);
+    const reach = redactionReach(prepared, [...asked]);
+    // A group that goes as a whole takes its questions with it, so only it is named.
+    const going = held.filter((id) => reach.has(id) && !(index.fields.get(id)!.group && reach.has(index.fields.get(id)!.group!.id)));
+    const state = evaluateForm(prepared, row.data, { today: todayIn(version!.definition.settings.timezone ?? "UTC", row.submittedAt!), redacted: row.redactedFields });
+    const plan: RedactionPlan = {
+      fields: going.map((id) => {
+        const { field, group } = index.fields.get(id)!;
+        return { id, label: labelOf(prepared, state, id), group: group ? labelOf(prepared, state, group.id) : null, because: field.type === "calculated" && !asked.has(id) };
+      }),
+      inGroups: held.flatMap((id) => {
+        const { group } = index.fields.get(id)!;
+        return group && going.includes(group.id) ? [{ id, label: labelOf(prepared, state, id), groupId: group.id }] : [];
+      }),
+      files: attached.filter((f) => all || reach.has(f.fieldId)).map(({ id, name }) => ({ id, name })),
+      notes: written.filter((n) => n.body !== REDACTED_NOTE).length,
+    };
+    return { plan, prepared, revisions, reach, all };
   }
 
   /** The inbox's filters as SQL: `scope` without the group, `where` with it. */
@@ -462,6 +519,42 @@ export function createInboxService({ db, auth }: { db: Database; auth: Auth }) {
       });
     },
 
+    /** What there is to redact (`"all"`), or what choosing some of it would take out. Admins only. */
+    async redactionPlan(session: Session | null, id: string, choice: RedactionChoice): Promise<RedactionPlan> {
+      const s = allow(session, "admin");
+      const [row] = await db.select().from(responses).where(mine(s, id));
+      if (!row) throw notFound();
+      return (await planFor(db, row, choice)).plan;
+    },
+
+    /**
+     * Takes answers out for good while the response, its stage, decision and history stay
+     * (admins only, e.g. for a privacy request). They go from earlier revisions too, with
+     * calculated values worked out from them. Files are detached and marked stale, as in
+     * `remove`. The activity log says which questions, never what they said.
+     */
+    async redact(session: Session | null, id: string, choice: RedactionChoice): Promise<RedactionPlan> {
+      const s = allow(session, "admin");
+      return db.transaction(async (tx) => {
+        const [row] = await tx.select().from(responses).where(mine(s, id)).for("update");
+        if (!row) throw notFound();
+        const { plan, prepared, revisions, reach, all } = await planFor(tx, row, choice);
+        if (!plan.fields.length && !plan.files.length && !plan.notes) throw new InboxError("conflict", "There's nothing there to redact.");
+        const without = (data: ResponseData): ResponseData => (all ? {} : withoutAnswers(prepared, data, reach));
+        const fieldIds = plan.fields.map((f) => f.id);
+        const at = new Date();
+        await tx
+          .update(responses)
+          .set({ data: without(row.data), redactedFields: [...new Set([...row.redactedFields, ...fieldIds])], updatedAt: at })
+          .where(eq(responses.id, id));
+        for (const r of revisions) await tx.update(responseRevisions).set({ data: without(r.data) }).where(and(eq(responseRevisions.responseId, id), eq(responseRevisions.revision, r.revision)));
+        if (plan.files.length) await tx.update(files).set({ responseId: null, createdAt: new Date(0) }).where(inArray(files.id, plan.files.map((f) => f.id)));
+        if (plan.notes) await tx.update(responseNotes).set({ body: REDACTED_NOTE }).where(eq(responseNotes.responseId, id));
+        await tx.insert(responseActivity).values({ id: newId("act"), responseId: id, at, actorType: "user", actorId: s.user.id, type: "redacted", detail: { fieldIds, ...(plan.notes ? { notes: true } : {}) } });
+        return plan;
+      });
+    },
+
     /**
      * Every response to a form matching the filters (default: all of them), as
      * CSV or JSON. Editors and admins only. Each exported response gets an
@@ -493,7 +586,7 @@ export function createInboxService({ db, auth }: { db: Database; auth: Auth }) {
           rows.map((r) => r.data),
         );
         const iso = (d: Date | null) => (d ? d.toISOString() : "");
-        const fixed = ["reference", "response_id", "submitted_at", "form_version", "status", "outcome", "outcome_reason", "closed_at", "assignee", "over_limit"];
+        const fixed = ["reference", "response_id", "submitted_at", "form_version", "status", "outcome", "outcome_reason", "closed_at", "assignee", "over_limit", "redacted_fields"];
         body = toCsv([
           [...fixed, ...answers.headers],
           ...rows.map((r) => [
@@ -507,6 +600,7 @@ export function createInboxService({ db, auth }: { db: Database; auth: Auth }) {
             iso(r.closedAt),
             name(r.assigneeId) ?? "",
             String(r.overLimit),
+            r.redactedFields.join("; "),
             ...answers.cells(r.data),
           ]),
         ]);
@@ -567,6 +661,12 @@ export async function applyRetention(db: Database, now = new Date()): Promise<nu
     });
   }
   return removed;
+}
+
+function labelOf({ index }: PreparedForm, state: ReturnType<typeof evaluateForm>, id: string): string {
+  const { field } = index.fields.get(id)!;
+  // Inside a group there's no one row to fill placeholders in from, so those are left blank.
+  return ("label" in field && field.label && state.render(field.label).trim()) || id;
 }
 
 function noteText(body: string): string {

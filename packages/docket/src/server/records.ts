@@ -26,6 +26,7 @@ export function toResponseRecord(row: ResponseRow): ResponseRecord {
       lastSavedAt: row.lastSavedAt.toISOString(),
       lastPageId: row.lastPageId,
       prefilledFields: row.prefilledFields,
+      redactedFields: row.redactedFields,
       overLimit: row.overLimit,
     },
   };
@@ -52,6 +53,7 @@ export function fromResponseRecord(r: ResponseRecord): NewResponseRow {
     lastSavedAt: new Date(r.meta.lastSavedAt),
     lastPageId: r.meta.lastPageId,
     prefilledFields: r.meta.prefilledFields,
+    redactedFields: r.meta.redactedFields,
     overLimit: r.meta.overLimit,
   };
 }

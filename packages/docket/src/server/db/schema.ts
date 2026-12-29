@@ -104,6 +104,8 @@ export const responses = pgTable(
     lastSavedAt: at("last_saved_at").notNull().defaultNow(),
     lastPageId: text("last_page_id"),
     prefilledFields: jsonb("prefilled_fields").$type<string[]>().notNull().default([]),
+    /** Questions whose answers were taken out for good. */
+    redactedFields: jsonb("redacted_fields").$type<string[]>().notNull().default([]),
     /** Saved after the workspace passed a plan limit. Still saved, still visible. */
     overLimit: boolean("over_limit").notNull().default(false),
     updatedAt: at("updated_at").notNull().defaultNow(),
@@ -160,7 +162,7 @@ export const responseActivity = pgTable(
     actorType: text("actor_type", { enum: ACTOR_TYPES }).notNull(),
     /** User or participant ID; null for the system. */
     actorId: text("actor_id"),
-    /** e.g. `submitted`, `status_changed`, `outcome_recorded`, `outcome_undone`, `assigned`, `closed`, `reopened`. */
+    /** e.g. `submitted`, `status_changed`, `outcome_recorded`, `outcome_undone`, `assigned`, `closed`, `reopened`, `redacted`. */
     type: text("type").notNull(),
     detail: jsonb("detail").$type<Record<string, unknown>>().notNull().default({}),
   },
