@@ -2,6 +2,7 @@ import { BOOKING_LIMITS, BOOKING_MODES, OFFICE_HOURS, showHours, showSpecial } f
 import type { Metadata } from "next";
 import { ActionButton, ActionForm } from "@/components/forms";
 import Link from "@/components/link";
+import { SettingsFrame } from "@/components/settings-frame";
 import { orNotFound, requireSession } from "@/lib/guard";
 import { auth, team } from "@/lib/platform";
 import { timeZone } from "@/lib/time";
@@ -24,7 +25,7 @@ export default async function BookingSettings({ searchParams }: { searchParams: 
   const tz = mine?.tz ?? here;
   const hours = mine?.hours ?? OFFICE_HOURS;
   return (
-    <div className="page page--narrow">
+    <SettingsFrame current="/calendar/booking">
       <p className="crumb">
         <Link href="/calendar" data-hotkey="u">
           Calendar
@@ -181,6 +182,6 @@ export default async function BookingSettings({ searchParams }: { searchParams: 
           </section>
         </>
       )}
-    </div>
+    </SettingsFrame>
   );
 }

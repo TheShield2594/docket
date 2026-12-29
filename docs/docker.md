@@ -29,6 +29,8 @@ Nobody can sign in until you add them. This prints a password for them, once:
 docker compose run --rm web people add "Ada Lovelace" ada@example.org admin
 ```
 
+They can add everyone else in the app, under Settings, People.
+
 ## People
 
 | | |
@@ -38,12 +40,28 @@ docker compose run --rm web people add "Ada Lovelace" ada@example.org admin
 | `people role email role` | Changes it |
 | `people password email` | Makes a new password, and signs them out everywhere |
 | `people remove email` | Ends their access. What they made stays |
+| `people codes-off email` | Turns off two-step sign-in, for someone who lost their phone and recovery codes |
+| `people codes-optional` | Stops requiring two-step sign-in of everyone, if an admin has turned that on |
 
 Put `docker compose run --rm web` before each. Changes are noticed within seconds.
 
-Signing in is simple on purpose: an email address and a password, for one workspace. There's no signing in
-with Google or your organisation's accounts, no second step such as a code, and people can't change their
-own password. If that's not enough for who can reach the server, put it behind a VPN, or a proxy that asks
+Once there's an admin, they can do all of this in the app instead, under Settings, People. These commands are
+for adding the first one, and for when no admin can get in.
+
+With [mail from the platform](platform-mail.md) set up, people are sent an invitation to choose their own
+password, and can choose a new one from the sign-in page if they forget it. Without it, an admin is shown a
+password once to pass on, and makes a new one for anyone who forgets theirs.
+
+An admin can name the workspace and give it a logo, require two-step sign-in of everyone, and see who added,
+changed or removed whom, under Settings, Workspace. All of that is kept beside the list of people, in
+`people.workspace.json` and `people.log.jsonl`. Everyone can download all they can see, under Settings, Take
+your data. That isn't a backup: see [Back up](#back-up).
+
+In their settings, everyone can change their name, picture, address and password, see where they're signed in,
+choose a light or dark look and a time zone, and turn on two-step sign-in with an authenticator app. That app's key is kept encrypted with `SESSION_SECRET`: if that changes, everyone is signed
+out, and people with two-step sign-in need a recovery code or `people codes-off`.
+
+There's no signing in with Google or your organisation's accounts. If that's not enough for who can reach the server, put it behind a VPN, or a proxy that asks
 people to sign in first. Such a proxy has to let `/f/`, `/book/`, `/guest/` and `/_next/` through for forms,
 booking pages and guests to work, and uploads to forms also need `/api/`. So it's a second lock, and
 passwords here still matter.

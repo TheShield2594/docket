@@ -26,6 +26,7 @@ export interface ChannelView extends ChannelRow {
 }
 export interface MessageView extends MessageRow {
   authorName: string;
+  authorPicture: string | undefined;
   mine: boolean;
   reactions: { emoji: string; count: number; mine: boolean; names: string[] }[];
   replyCount: number;
@@ -131,6 +132,7 @@ export function createChat(core: Core) {
       return {
         ...m,
         authorName: authorOf(s, m),
+        authorPicture: m.guestName ? undefined : core.members(s).find((x) => x.user.id === m.authorId)?.user.picture,
         mine: m.authorId === s.user.id,
         reactions: [...by].map(([emoji, ids]) => ({ emoji, count: ids.length, mine: ids.includes(s.user.id), names: ids.map((id) => core.nameOf(s, id)!) })),
         replyCount: 0,
@@ -188,6 +190,17 @@ export function createChat(core: Core) {
   }
 
   const service = {
+    /** Every conversation this person can see, and how to read all of one. */
+    async everything(session: Session | null): Promise<{ name: string; direct: boolean; read: () => Promise<{ at: Date; by: string; body: string; isReply: boolean }[]> }[]> {
+      const s = core.allow(session, "viewer");
+      const rows = await db.select().from(channels).where(visible(s)).orderBy(asc(channels.name), asc(channels.id));
+      return rows.map((c) => ({
+        name: label(s, c),
+        direct: c.type === "dm",
+        read: async () => (await db.select({ m: messages }).from(messages).innerJoin(channels, eq(channels.id, messages.channelId)).where(and(visible(s), eq(messages.channelId, c.id), isNull(messages.deletedAt))).orderBy(asc(messages.createdAt), asc(messages.id))).map(({ m }) => ({ at: m.createdAt, by: authorOf(s, m), body: m.body, isReply: m.parentId !== null })),
+      }));
+    },
+
     async channels(session: Session | null): Promise<ChannelView[]> {
       const s = core.allow(session, "viewer");
       const rows = await db.select().from(channels).where(visible(s)).orderBy(asc(channels.name), asc(channels.createdAt));

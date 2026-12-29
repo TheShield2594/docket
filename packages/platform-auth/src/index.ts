@@ -10,6 +10,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { createPeopleAuth, type PeopleAuth } from "./people";
 
 export * from "./people";
+export { newPassword } from "./codes";
 
 export type Role = "viewer" | "editor" | "admin";
 
@@ -17,6 +18,8 @@ export interface User {
   id: string;
   name: string;
   email: string;
+  /** Which picture of them to show, if they've added one. */
+  picture?: string | undefined;
 }
 
 export interface Member {
@@ -27,12 +30,19 @@ export interface Member {
 
 export interface Session {
   user: User;
+  /** Which sign-in of theirs this is, where those are told apart. */
+  id?: string | undefined;
   /** The workspace the person is working in. Forms belong to workspaces, never to a person. */
   workspaceId: string;
 }
 
 export class AccessDenied extends Error {
   override name = "AccessDenied";
+}
+
+/** Something someone asked for about an account that can't be done, in words for them. */
+export class AccountError extends Error {
+  override name = "AccountError";
 }
 
 export interface Auth {

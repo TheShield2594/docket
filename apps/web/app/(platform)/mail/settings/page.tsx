@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "@/components/link";
 import { ActionButton, ActionForm } from "@/components/forms";
+import { SettingsFrame } from "@/components/settings-frame";
 import { fullDate } from "@/lib/dates";
 import { ruleText } from "@platform/team/mail-rules";
 import { orNotFound, requireSession } from "@/lib/guard";
@@ -22,7 +23,7 @@ export default async function MailSettings({ searchParams }: { searchParams: Pro
   const role = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role;
   const editableSignatures = boxes.filter((b) => b.ownerId || role === "admin");
   return (
-    <div className="page page--narrow">
+    <SettingsFrame current="/mail/settings">
       <p className="crumb">
         <Link href="/mail" data-hotkey="u">
           Mail
@@ -257,6 +258,6 @@ export default async function MailSettings({ searchParams }: { searchParams: Pro
           <li>New mail is fetched by the mail worker about once a minute.</li>
         </ul>
       </section>
-    </div>
+    </SettingsFrame>
   );
 }

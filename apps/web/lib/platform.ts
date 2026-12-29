@@ -1,5 +1,5 @@
 import "server-only";
-import { authFromEnv, SESSION_COOKIE, type Session } from "@platform/auth";
+import { AccountError, authFromEnv, SESSION_COOKIE, type PeopleAuth, type Session, type Workspace } from "@platform/auth";
 import { createMemoryBilling } from "@platform/billing";
 import { ModuleRegistry } from "@platform/core";
 import { connect, type DbHandle } from "@platform/db";
@@ -38,7 +38,7 @@ function required(name: string): string {
   return value;
 }
 
-const g = globalThis as typeof globalThis & { __platformDb?: DbHandle; __platformLive?: LiveBus };
+const g = globalThis as typeof globalThis & { __platformDb?: DbHandle; __platformLive?: LiveBus; __platformAuth?: ReturnType<typeof authFromEnv> };
 
 /** One connection pool per process, kept across dev hot reloads. */
 function database(): DbHandle {
@@ -51,8 +51,19 @@ export const live = (): LiveBus => (g.__platformLive ??= createLiveBus(database(
 
 export const modules = [...teamModules, docketModule].reduce((r, m) => r.register(m), new ModuleRegistry());
 
-let authInstance: ReturnType<typeof authFromEnv> | undefined;
-export const auth = () => (authInstance ??= authFromEnv(process.env));
+/** One per process, so that a new password is known everywhere in it at once. */
+export const auth = () => (g.__platformAuth ??= authFromEnv(process.env));
+/** Where people have accounts of their own, or null with the development stand-in. */
+export const accounts = (): PeopleAuth | null => {
+  const a = auth();
+  return "hasPeople" in a ? a : null;
+};
+/** The same, for changing one. */
+export function mustHaveAccounts(): PeopleAuth {
+  const a = accounts();
+  if (!a) throw new AccountError("Accounts can't be changed with the development sign-in. Set PLATFORM_PEOPLE_FILE: see .env.example.");
+  return a;
+}
 
 export const billing = createMemoryBilling();
 
@@ -61,6 +72,13 @@ export async function currentSession(): Promise<Session | null> {
   const jar = await cookies();
   return auth().sessionFromCookie(jar.get(SESSION_COOKIE)?.value);
 }
+/** Someone who has to turn on two-step sign-in before they're signed in for anything else. */
+export async function heldSession(): Promise<Session | null> {
+  const jar = await cookies();
+  return accounts()?.heldUp(jar.get(SESSION_COOKIE)?.value) ?? null;
+}
+/** What the workspace is called, and looks like. */
+export const workspace = (): Workspace => accounts()?.workspace() ?? {};
 
 let formService: FormService | undefined;
 export function formsService(): FormService {
@@ -97,7 +115,7 @@ function unlessWrong<T>(what: string, read: () => T): T | null {
 }
 let platformMailInstance: PlatformMail | null | undefined;
 /** The platform's own mail, or null when it sends none. */
-const platformMail = (): PlatformMail | null => (platformMailInstance === undefined ? (platformMailInstance = unlessWrong("Mail is", () => mailFromEnv(process.env))) : platformMailInstance);
+export const platformMail = (): PlatformMail | null => (platformMailInstance === undefined ? (platformMailInstance = unlessWrong("Mail is", () => mailFromEnv(process.env))) : platformMailInstance);
 
 let docketMailInstance: Outbox | null | undefined;
 /** Mail about form responses, or null when the platform sends none. */
@@ -195,6 +213,10 @@ export const spamGuard = {
   guests: spam.createRateLimiter(),
   /** Signing in, by visitor, and by visitor and address. */
   signIns: spam.createRateLimiter(),
+  /** Giving a code, or a password again once signed in, by person. */
+  proofs: spam.createRateLimiter(),
+  /** Asking for a new password, by visitor and by address. */
+  forgotten: spam.createRateLimiter(),
   replay: spam.createReplayGuard(),
 };
 

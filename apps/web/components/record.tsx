@@ -2,6 +2,7 @@ import type { Member } from "@platform/auth";
 import { CONTACT_STAGE_LABEL, TASK_STATUS_LABEL, PRIORITIES, kindLabel, type EntityRef, type TaskStatus } from "@platform/team/model";
 import type { HistoryItem } from "@platform/team/server";
 import { plainText } from "@platform/team/text";
+import { Avatar } from "./avatar";
 import Link from "./link";
 import type { ReactNode } from "react";
 import { brief, dayLabel, fullDate } from "@/lib/dates";
@@ -114,6 +115,7 @@ export function Discussion({ items, tz, members, me, canEdit, comment, attach, a
     ) : (
       <>
         <p className="talk__by">
+          <Avatar name={h.name} picture={members.find((m) => m.user.id === h.row.authorId)?.user.picture} size={20} />
           <strong>{h.name}</strong> {when(h.at)}
           {h.row.editedAt && (
             <span className="note" title={fullDate(h.row.editedAt, tz)}>

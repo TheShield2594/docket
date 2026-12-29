@@ -1,5 +1,6 @@
 import type { Member, Session } from "@platform/auth";
 import type { ChannelView } from "@platform/team/server";
+import { Avatar } from "@/components/avatar";
 import Link from "@/components/link";
 import { ActionForm } from "@/components/forms";
 import { team } from "@/lib/platform";
@@ -10,7 +11,7 @@ export async function ChatSidebar({ channels, current, members, session, canCrea
   const dms = channels.filter((c) => c.type === "dm");
   const others = members.filter((m) => m.user.id !== session.user.id);
   // People first, with the conversation if there is one; then group conversations.
-  const direct = others.map((m) => ({ id: m.user.id, name: m.user.name, c: dms.find((c) => c.memberIds.length === 2 && c.memberIds.includes(m.user.id)) }));
+  const direct = others.map((m) => ({ id: m.user.id, name: m.user.name, user: m.user, c: dms.find((c) => c.memberIds.length === 2 && c.memberIds.includes(m.user.id)) }));
   const groups = dms.filter((c) => c.memberIds.length > 2);
   const waiting = await team().chat.scheduled(session);
   const stuck = waiting.filter((x) => x.problem).length;
@@ -20,9 +21,11 @@ export async function ChatSidebar({ channels, current, members, session, canCrea
         <span className="sr-only">, in a </span>call
       </span>
     );
-  const row = (c: ChannelView, label: string) => (
+  const isAdmin = members.some((m) => m.user.id === session.user.id && m.role === "admin");
+  const row = (c: ChannelView, label: string, who?: Member["user"]) => (
     <li key={c.id}>
       <Link href={`/chat/${c.id}`} aria-current={c.id === current ? "page" : undefined} className={c.unread && c.id !== current ? "is-unread" : undefined}>
+        {who && <Avatar {...who} size={20} />}
         {label}
         {c.type === "private" && <span className="count">private</span>}
         {call(c)}
@@ -102,10 +105,11 @@ export async function ChatSidebar({ channels, current, members, session, canCrea
       <ul>
         {direct.map((d) =>
           d.c ? (
-            row(d.c, d.name)
+            row(d.c, d.name, d.user)
           ) : (
             <li key={d.id}>
               <Link href={`/chat/with/${d.id}`} className="is-quiet">
+                <Avatar {...d.user} size={20} />
                 {d.name}
               </Link>
             </li>
@@ -113,6 +117,12 @@ export async function ChatSidebar({ channels, current, members, session, canCrea
         )}
         {groups.map((c) => row(c, c.label))}
       </ul>
+      {others.length === 0 && <p className="aside__alone">There&apos;s nobody else here yet.{!isAdmin && " An admin can add people."}</p>}
+      {isAdmin && (
+        <Link href="/settings/people" className="aside__more">
+          Add people
+        </Link>
+      )}
     </aside>
   );
 }

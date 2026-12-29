@@ -449,7 +449,7 @@ export function Board({ canvasId, sync, undo, items, refs, peers, canEdit, layer
   const grouped = chosen.length > 1 && chosen.every((i) => i.group && i.group === chosen[0]!.group);
 
   return (
-    <div className="board" hidden={hidden}>
+    <div className="board board--drawn" hidden={hidden}>
       {canEdit && (
         <div className="board__tools" role="toolbar" aria-label="Tools">
           {TOOLS.map((t) => (

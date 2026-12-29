@@ -59,7 +59,12 @@ export function Commands({ canEdit }: { canEdit: boolean }) {
     };
     sync();
     window.addEventListener("storage", sync);
-    return () => window.removeEventListener("storage", sync);
+    // From the settings, in this same page.
+    window.addEventListener("shortcuts-changed", sync);
+    return () => {
+      window.removeEventListener("storage", sync);
+      window.removeEventListener("shortcuts-changed", sync);
+    };
   }, []);
 
   useEffect(() => {

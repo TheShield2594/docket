@@ -1,6 +1,6 @@
 /* Command palette and shortcut sheet. Kept beside the component so the shared
    team stylesheet stays untouched. */
-.cmdk { width: min(680px, calc(100vw - 32px)); max-height: min(70vh, 560px); margin: 12vh auto auto; padding: 0; display: flex; flex-direction: column; overflow: hidden; background: #141515; color: var(--text); border: 1px solid var(--line); border-radius: 2px; box-shadow: 0 24px 80px rgb(0 0 0 / 50%); }
+.cmdk { width: min(680px, calc(100vw - 32px)); max-height: min(70vh, 560px); margin: 12vh auto auto; padding: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--pop); color: var(--text); border: 1px solid var(--line); border-radius: 2px; box-shadow: 0 24px 80px rgb(0 0 0 / 50%); }
 .cmdk:not([open]) { display: none; }
 .cmdk__search { display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--hair); }
 .cmdk__search input { flex: 1; min-width: 0; width: 100%; height: 52px; border: 0; background: none; padding: 0 16px; font-size: 16px; outline-offset: -2px; }
@@ -11,7 +11,7 @@
 .cmdk__group + .cmdk__group { margin-top: 4px; }
 .cmdk__group-title { padding: 8px 8px 4px; font-family: var(--mono); font-size: 11px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
 .cmdk__item { display: flex; align-items: baseline; gap: 10px; padding: 8px; border-radius: 2px; cursor: pointer; font-size: 14px; }
-.cmdk__item[aria-selected="true"] { background: #2a2c2b; }
+.cmdk__item[aria-selected="true"] { background: var(--picked); }
 .cmdk__kind { width: 62px; flex: none; font-family: var(--mono); font-size: 12px; color: var(--faint); }
 .cmdk__title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cmdk__detail { margin-left: auto; max-width: 45%; color: var(--muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

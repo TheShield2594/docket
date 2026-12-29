@@ -1,16 +1,16 @@
 import type { Metadata } from "next";
-import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { DEV_WORKSPACE_ID, SESSION_COOKIE, SESSION_DAYS } from "@platform/auth";
+import { DEV_WORKSPACE_ID } from "@platform/auth";
 import { spam } from "@platform/docket/server";
 import { ActionForm } from "@/components/forms";
-import { forgetDevice } from "@/lib/push-device";
-import { auth, currentSession, spamGuard, visitorIp } from "@/lib/platform";
+import { accounts, auth, currentSession, heldSession, platformMail, spamGuard, visitorIp, workspace } from "@/lib/platform";
+import { readHalfway, setHalfway } from "@/lib/session-cookie";
+import { Codes } from "../settings/account";
+import { signOut } from "../settings/actions";
+import { enter, goOn, userAgent } from "./enter";
 
 export const metadata: Metadata = { title: "Sign in" };
 export const dynamic = "force-dynamic";
-
-const cookie = { httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", path: "/" } as const;
 
 /** STAND-IN: pick a seeded person. Only without a list of people, which it never is in production. */
 async function pick(formData: FormData) {
@@ -18,31 +18,40 @@ async function pick(formData: FormData) {
   const a = auth();
   if ("hasPeople" in a) return;
   const userId = String(formData.get("userId") ?? "");
-  (await cookies()).set(SESSION_COOKIE, a.signIn(userId), cookie);
-  await forgetDevice(userId);
-  redirect("/today");
+  await enter(a.signIn(userId), null);
 }
 
 async function signIn(formData: FormData): Promise<{ error?: string } | void> {
   "use server";
-  const a = auth();
-  if (!("hasPeople" in a)) return;
+  const a = accounts();
+  if (!a) return;
   const email = String(formData.get("email") ?? "").trim().toLowerCase().slice(0, 254);
   const hit = (what: string, who: string, limit: number) => spamGuard.signIns.hit(spam.visitorKey(spamGuard.secret(), what, who), limit).allowed;
   const ip = await visitorIp();
   // By both, so that someone guessing can't lock out the person whose address it is.
   if (!hit("sign-in from", ip, 100) || !hit("sign-in", `${ip} ${email}`, 10)) return { error: "Too many tries. Wait an hour, or ask an admin for a new password." };
-  const value = await a.signIn(email, String(formData.get("password") ?? ""));
-  if (!value) return { error: "That email address and password don't go together." };
-  (await cookies()).set(SESSION_COOKIE, value, { ...cookie, maxAge: SESSION_DAYS * 86_400 });
-  await forgetDevice(a.sessionFromCookie(value)?.user.id);
-  redirect("/today");
+  const done = await a.signIn(email, String(formData.get("password") ?? ""), await userAgent());
+  if (!done) return { error: "That email address and password don't go together." };
+  await goOn(done);
 }
 
-async function signOut() {
+/** The second step, for people who use codes. */
+async function giveCode(formData: FormData): Promise<{ error?: string } | void> {
   "use server";
-  (await cookies()).delete(SESSION_COOKIE);
-  await forgetDevice();
+  const a = accounts();
+  const pending = await readHalfway();
+  const who = a?.halfway(pending);
+  if (!a || !who) redirect("/sign-in");
+  // By person: whoever gets here has the password already, from wherever they are.
+  if (!spamGuard.proofs.hit(spam.visitorKey(spamGuard.secret(), "code", who), 10).allowed) return { error: "Too many tries. Wait an hour." };
+  const value = a.finishSignIn(pending, String(formData.get("code") ?? ""), await userAgent());
+  if (!value) return { error: "That code isn't right, or has been used. Try the next one the app shows." };
+  await setHalfway(null);
+  await enter(value);
+}
+async function startAgain() {
+  "use server";
+  await setHalfway(null);
   redirect("/sign-in");
 }
 
@@ -83,6 +92,35 @@ export default async function SignIn() {
         <LegalLinks />
       </>
     );
+  if (await heldSession())
+    return (
+      <>
+        <h1>Set up two-step sign-in</h1>
+        <p className="note">Everyone in {workspace().name ?? "this workspace"} has to use it. It takes a minute, and an authenticator app on your phone.</p>
+        <Codes on={false} left={0} first />
+        <form action={signOut} className="sign-in__again">
+          <button className="linky">Sign out</button>
+        </form>
+      </>
+    );
+  const who = a.halfway(await readHalfway());
+  if (who)
+    return (
+      <>
+        <h1>Enter your code</h1>
+        <p className="note">Signing in as {who}. Open your authenticator app for a six-digit code, or use one of your recovery codes.</p>
+        <ActionForm action={giveCode} className="fields sign-in">
+          <label>
+            Code
+            <input name="code" required autoComplete="one-time-code" autoCapitalize="none" spellCheck={false} maxLength={40} autoFocus />
+          </label>
+          <button className="button--primary">Sign in</button>
+        </ActionForm>
+        <form action={startAgain} className="sign-in__again">
+          <button className="linky">Start again</button>
+        </form>
+      </>
+    );
   return (
     <>
       <h1>Sign in</h1>
@@ -98,6 +136,9 @@ export default async function SignIn() {
         </label>
         <button className="button--primary">Sign in</button>
       </ActionForm>
+      <p className="sign-in__again">
+        <a href="/sign-in/forgot">Forgotten your password?</a>
+      </p>
       <LegalLinks />
     </>
   );

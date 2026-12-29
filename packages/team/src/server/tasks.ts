@@ -433,6 +433,12 @@ export function createTasks(core: Core, comments: Comments) {
       return listItems(s, rows);
     },
 
+    /** Every one, by number. */
+    async everything(session: Session | null): Promise<TaskListItem[]> {
+      const s = core.allow(session, "viewer");
+      return listItems(s, await select().where(eq(tasks.workspaceId, s.workspaceId)).orderBy(asc(tasks.number)));
+    },
+
     /** Unfinished tasks due in `[from, to)`, for the calendar. */
     async due(session: Session | null, from: string, to: string): Promise<TaskListItem[]> {
       const s = core.allow(session, "viewer");

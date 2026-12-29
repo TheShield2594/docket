@@ -1,18 +1,26 @@
 /* Owner screens. Graphite plate palette from the approved mockups; system fonts until the
    platform self-hosts its typefaces (never loaded from Google). */
-:root {
-  color-scheme: dark;
-  --bg: #0e0f0f;
-  --surface: #151616;
-  --raise: #1a1b1b;
-  --hair: #232524;
-  --line: #6a6d6a;
-  --text: #ecece8;
-  --muted: #a9aca8;
-  --accent: #e8b04a;
+/* .board--drawn too, so that they're worked out again where the page is light but the canvas is dark:
+   the build turns light-dark() into variables that are settled wherever they're declared. */
+:root { color-scheme: dark; }
+:root, .board--drawn {
+  --bg: light-dark(#fafaf8, #0e0f0f);
+  --surface: light-dark(#f1f1ee, #151616);
+  --raise: light-dark(#e8e8e4, #1a1b1b);
+  --hair: light-dark(#dcddd8, #232524);
+  --line: light-dark(#80837f, #6a6d6a);
+  --text: light-dark(#191a1a, #ecece8);
+  --muted: light-dark(#535652, #a9aca8);
+  --accent: light-dark(#8a5a00, #e8b04a);
+  --hint: light-dark(#6a6d69, #8d918c);
+  --bad: light-dark(#a0302a, #f3a59e);
+  --bad-line: light-dark(#c4483e, #e5766c);
   --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }
+/* Only dark unless someone has chosen otherwise. Whatever has to stay dark sets color-scheme: dark for itself. */
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="device"] { color-scheme: light dark; }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 var(--font); }
 a { color: inherit; }
@@ -39,19 +47,19 @@ button:hover { border-color: var(--text); }
 .inline label { color: var(--muted); font-size: 14px; }
 input, textarea { max-width: 100%; font: inherit; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 2px; padding: 8px 10px; }
 select { font: inherit; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 2px; padding: 8px 10px; max-width: 100%; }
-input::placeholder, textarea::placeholder { color: #8d918c; }
+input::placeholder, textarea::placeholder { color: var(--hint); }
 textarea { width: 100%; font-family: var(--mono); font-size: 13px; line-height: 1.5; }
 button:disabled { opacity: 0.5; cursor: not-allowed; }
 button.primary { background: var(--text); color: var(--bg); border-color: var(--text); font-weight: 500; }
-button.danger { border-color: #e5766c; color: #f3a59e; }
+button.danger { border-color: var(--bad-line); color: var(--bad); }
 .flash { border-left: 3px solid var(--accent); padding: 10px 14px; background: var(--surface); }
-.flash--error { border-left-color: #e5766c; }
+.flash--error { border-left-color: var(--bad-line); }
 .panel { border: 1px solid var(--hair); padding: 20px 24px; margin: 0 0 24px; }
 .panel h2 { font-size: 17px; margin: 0 0 12px; }
 .panel h3 { font-size: 14px; margin: 16px 0 6px; color: var(--muted); font-weight: 500; }
 .changes { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .changes li { padding: 8px 12px; background: var(--surface); border-left: 3px solid var(--line); }
-.changes li.blocked { border-left-color: #e5766c; }
+.changes li.blocked { border-left-color: var(--bad-line); }
 .changes li.warning { border-left-color: var(--accent); }
 .issue-path { font-family: var(--mono); font-size: 12px; color: var(--muted); }
 .meta { display: flex; flex-wrap: wrap; gap: 8px 24px; color: var(--muted); margin: -12px 0 24px; }

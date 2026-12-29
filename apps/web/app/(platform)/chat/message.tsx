@@ -1,5 +1,6 @@
 import { REACTIONS } from "@platform/team/model";
 import type { MessageView } from "@platform/team/server";
+import { Avatar } from "@/components/avatar";
 import Link from "@/components/link";
 import { Approved, type Approval } from "@/components/approved";
 import { ActionButton, ActionForm } from "@/components/forms";
@@ -23,6 +24,7 @@ export function Message({ m, approvals, tz, canEdit, isAdmin, open, at, threadHr
   return (
     <div className={m.id === at ? "msg is-here" : "msg"} id={m.id} data-message={m.id}>
       <p className="msg__by">
+        <Avatar name={m.authorName} picture={m.authorPicture} size={20} />
         <strong>{m.authorName}</strong>{" "}
         <time dateTime={m.createdAt.toISOString()} title={fullDate(m.createdAt, tz)}>
           {brief(m.createdAt, tz)}
