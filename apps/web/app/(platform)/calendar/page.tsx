@@ -45,7 +45,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
     timed && canEdit ? team().tasks.list(session, { assignee: "me" }) : [],
   ]);
   // Links to other dates and views keep it.
-  const category = q.category && categories.includes(q.category) ? q.category : undefined;
+  const category = q.category?.slice(0, 40) || undefined;
   const keep = category ? `&category=${encodeURIComponent(category)}` : "";
   const here = `/calendar?view=${view}&day=${day}`;
   const events = found.filter((e) => !category || e.category === category).map(shownTo(session.user.id, canEdit));
@@ -91,7 +91,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
             </Link>
           ))}
         </nav>
-        {(teams.length > 0 || categories.length > 0) && (
+        {(teams.length > 0 || categories.length > 0 || category) && (
           <details className="pop push">
             <summary>{category ? `Showing ${category}` : "Show"}</summary>
             <div className="pop__body cal-show">
@@ -110,7 +110,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
                   </ul>
                 </>
               )}
-              {categories.length > 0 && (
+              {(categories.length > 0 || category) && (
                 <>
                   <h2>Category</h2>
                   <ul>
@@ -132,18 +132,18 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
             </div>
           </details>
         )}
-        <Link href="/calendar/settings" className={teams.length || categories.length ? undefined : "push"}>
+        <Link href="/calendar/settings" className={teams.length || categories.length || category ? undefined : "push"}>
           Settings
         </Link>
         {canEdit && <Link href="/calendar/booking">Booking pages</Link>}
       </div>
       {canEdit && stale.length > 0 && jar.get("zone_kept")?.value !== encodeURIComponent(tz) && <ZoneNotice tz={tz} was={stale} />}
       {view === "month" ? (
-        <Month month={day.slice(0, 7)} weeks={weeks} events={events} tasks={tasks} tz={tz} today={today} canEdit={canEdit} />
+        <Month carry={keep} month={day.slice(0, 7)} weeks={weeks} events={events} tasks={tasks} tz={tz} today={today} canEdit={canEdit} />
       ) : view === "agenda" ? (
         <Agenda days={days} events={events} tasks={tasks} tz={tz} today={today} />
       ) : (
-        <Grid days={days} events={events} tasks={tasks} plan={mine.slice(0, 50).map((t) => ({ id: t.id, title: t.title, ref: t.ref, dueOn: t.dueOn }))} tz={tz} today={today} canEdit={canEdit} />
+        <Grid carry={keep} days={days} events={events} tasks={tasks} plan={mine.slice(0, 50).map((t) => ({ id: t.id, title: t.title, ref: t.ref, dueOn: t.dueOn }))} tz={tz} today={today} canEdit={canEdit} />
       )}
     </div>
   );

@@ -67,9 +67,12 @@ function between(a: Clock, b: Clock, evening: boolean): [number, number] {
   let from = a.minutes;
   if (a.bare && b.half) {
     const same = (a.minutes % (12 * HOUR)) + (b.half === "pm" ? 12 * HOUR : 0);
-    from = a.minutes > 12 * HOUR ? a.minutes : same < b.minutes ? same : a.minutes;
+    // "10 to 6am" starts the evening before.
+    from = a.minutes > 12 * HOUR || same < b.minutes ? (same < b.minutes ? same : a.minutes) : b.half === "am" ? same + 12 * HOUR : a.minutes;
   } else from = guess(a, evening);
   let to = b.minutes;
+  // "11pm to 12" is until midnight, and "11am to 12" until noon.
+  if (b.bare && to === 12 * HOUR && from >= to) return [from, 24 * HOUR];
   // The next time the clock says that, if it doesn't say which.
   if (!b.half && to <= from && to < 12 * HOUR && to + 12 * HOUR > from) to += 12 * HOUR;
   return [from, to];
@@ -143,24 +146,33 @@ export function parseQuickEvent(raw: string, { now, tz, people = [] }: QuickEven
 
   let repeat: Repeat | null = null;
   let days: number[] = [];
-  const listed = (text: string) => [...new Set([...text.matchAll(new RegExp(`\\b(?:${DAY_NAMES})s?\\b`, "giu"))].map((m) => dayNumber(m[0])!))].sort((a, b) => a - b);
+  /** The days in a list. Null if one isn't finished, such as "wedn" on the way to "Wednesday". */
+  const listed = (text: string): number[] | null => {
+    const found = [...text.matchAll(new RegExp(`\\b(?:${DAY_NAMES})s?\\b`, "giu"))].map((m) => dayNumber(m[0]));
+    return found.includes(undefined) ? null : [...new Set(found as number[])].sort((a, b) => a - b);
+  };
   const N = "\\d{1,2}|other|second|third|two|three|four|five|six";
   take("\\b(?:every|each)\\s+weekday\\b|\\bon\\s+weekdays\\b", () => {
     [repeat, days] = [{ freq: "weekly", every: 1 }, [0, 1, 2, 3, 4]];
   }) ||
     take(`\\b(?:every|each)\\s+(?:(${N})\\s+)?(day|week|fortnight|month|year)s?\\b(?:\\s+on\\s+(${LIST})\\b)?`, (m) => {
       const every = numberOf(m[1]) * (m[2]!.toLowerCase() === "fortnight" ? 2 : 1);
-      if (every < 1) return false;
+      const on = m[3] ? listed(m[3]) : [];
+      if (every < 1 || !on) return false;
       repeat = { freq: FREQ[m[2]!.toLowerCase()]!, every };
-      if (m[3] && repeat.freq === "weekly") days = listed(m[3]);
+      if (repeat.freq === "weekly") days = on;
     }) ||
     take(`\\b(?:every|each)\\s+(?:(${N})\\s+)?(${LIST})\\b`, (m) => {
-      [repeat, days] = [{ freq: "weekly", every: numberOf(m[1]) }, listed(m[2]!)];
+      const [every, on] = [numberOf(m[1]), listed(m[2]!)];
+      if (every < 1 || !on) return false;
+      [repeat, days] = [{ freq: "weekly", every }, on];
     }) ||
     take(`\\b(daily|weekly|fortnightly|monthly|yearly|annually)\\b(?:\\s+on\\s+(${LIST})\\b)?`, (m) => {
       const word = m[1]!.toLowerCase();
+      const on = m[2] ? listed(m[2]) : [];
+      if (!on) return false;
       repeat = { freq: word === "fortnightly" ? "weekly" : word === "annually" ? "yearly" : (word as Repeat["freq"]), every: word === "fortnightly" ? 2 : 1 };
-      if (m[2] && repeat.freq === "weekly") days = listed(m[2]);
+      if (repeat.freq === "weekly") days = on;
     });
   const adverb = /^(?:daily|weekly|fortnightly|monthly|yearly|annual)(?:ly)?\b/iu.exec(raw.trim());
   // "Weekly review" is what it's called as well as how often it is.
@@ -172,13 +184,14 @@ export function parseQuickEvent(raw: string, { now, tz, people = [] }: QuickEven
   if (repeat) {
     take(`\\b(?:until|till|ending)\\s+(${DATE})\\b`, (m) => (until = dateOf(m[1]!, today)) !== null) ||
       take("\\b(?:for\\s+)?(\\d{1,3})\\s+times\\b", (m) => {
-        count = Number(m[1]);
-        return count > 0;
+        const n = Number(m[1]);
+        if (n < 1) return false;
+        count = n;
       }) ||
       take("\\bfor\\s+(\\d{1,2}|a|one|two|three|four|five|six)\\s+(day|week|month)s?\\b", (m) => {
         const n = numberOf(m[1]);
+        if (n < 1) return false;
         lasts = m[2]!.toLowerCase() === "month" ? { months: n } : { days: n * (m[2]!.toLowerCase() === "week" ? 7 : 1) };
-        return n > 0;
       });
   }
 
@@ -238,18 +251,21 @@ export function parseQuickEvent(raw: string, { now, tz, people = [] }: QuickEven
   });
   if (!repeat)
     take("\\bfor\\s+(\\d{1,2}|two|three|four|five|six)\\s+days\\b", (m) => {
-      allDays = numberOf(m[1]);
-      return allDays > 0;
+      const n = numberOf(m[1]);
+      if (n < 1) return false;
+      allDays = n;
     });
   take("\\b(?:for\\s+)?half\\s+an\\s+hour\\b", () => void (length = 30)) ||
     take("\\b(?:for\\s+)?(?:an?|one)\\s+hour\\s+and\\s+a\\s+half\\b", () => void (length = 90)) ||
     take("\\b(?:for\\s+)?(\\d{1,2}(?:\\.\\d+)?|an?|one|two|three|four)\\s*(?:hours?|hrs?|h)(?:\\s*(?:and\\s+)?(\\d{1,2})\\s*(?:minutes?|mins?|m)?)?\\b(?!\\s*[ap:]\\.?m?\\b)", (m) => {
-      length = Math.round(numberOf(m[1]) * HOUR) + Number(m[2] ?? 0);
-      return length > 0;
+      const n = Math.round(numberOf(m[1]) * HOUR) + Number(m[2] ?? 0);
+      if (n < 1) return false;
+      length = n;
     }) ||
     take("\\b(?:for\\s+)?(\\d{1,3})[\\s-]*(?:minutes?|mins?)\\b", (m) => {
-      length = Number(m[1]);
-      return length > 0;
+      const n = Number(m[1]);
+      if (n < 1) return false;
+      length = n;
     });
 
   // ---- At what time
@@ -314,7 +330,7 @@ export function parseQuickEvent(raw: string, { now, tz, people = [] }: QuickEven
   const onDays = (d: string): string => {
     if (!days.length) return d;
     let x = d;
-    while (!days.includes(weekday(x))) x = addDays(x, 1);
+    for (let i = 0; i < 7 && !days.includes(weekday(x)); i++) x = addDays(x, 1);
     return x;
   };
   const done = (startsAt: Date, endsAt: Date, allDay: boolean, first: string): ParsedQuickEvent => {

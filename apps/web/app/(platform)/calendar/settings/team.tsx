@@ -6,11 +6,22 @@ import { useState } from "react";
 import { ActionForm } from "@/components/forms";
 import { saveTeamCalendar } from "../actions";
 
+interface Props {
+  calendar?: TeamCalendarView;
+  members: { id: string; name: string }[];
+  me: string;
+}
+
 /** A team calendar's name, colour and people. */
-export function TeamCalendarForm({ calendar: c, members, me }: { calendar?: TeamCalendarView; members: { id: string; name: string }[]; me: string }) {
+export function TeamCalendarForm(props: Props) {
+  // Starts afresh only once one was added. If it couldn't be, everything chosen stays.
+  const [made, setMade] = useState(0);
+  return <Fields key={made} {...props} onDone={() => !props.calendar && setMade((n) => n + 1)} />;
+}
+function Fields({ calendar: c, members, me, onDone }: Props & { onDone: () => void }) {
   const [everyone, setEveryone] = useState(c?.everyone ?? false);
   return (
-    <ActionForm action={saveTeamCalendar.bind(null, c?.id ?? null)} reset={!c} className="fields">
+    <ActionForm action={saveTeamCalendar.bind(null, c?.id ?? null)} onDone={onDone} className="fields">
       <label>
         Name
         <input name="name" required maxLength={60} defaultValue={c?.name} autoComplete="off" />

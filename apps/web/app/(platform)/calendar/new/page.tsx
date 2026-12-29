@@ -1,6 +1,6 @@
 import { mentionToken } from "@platform/team/text";
 import type { Metadata } from "next";
-import { fromRule, toRule, type Repeat } from "@platform/team/repeat";
+import { fromRule, rezone, toRule, type Repeat } from "@platform/team/repeat";
 import Link from "@/components/link";
 import { addDays, dayOf, fromLocal, localInput } from "@/lib/dates";
 import { orNotFound, requireSession } from "@/lib/guard";
@@ -49,7 +49,7 @@ export default async function NewEvent({ searchParams }: { searchParams: Promise
     allDay = e.allDay;
     [from, to] = [localInput(e.startsAt, allDay ? "UTC" : tz), localInput(e.endsAt, allDay ? "UTC" : tz)];
     value = { title: e.title, location: e.location, body: e.body, attendees: e.attendees };
-    series = { repeat: copied.series?.repeat ?? null, guests: copied.guests.map((g) => g.email).join("\n"), mailbox: null };
+    series = { repeat: copied.series && rezone(copied.series.repeat, e.startsAt, copied.series.tz, allDay ? "UTC" : tz), guests: copied.guests.map((g) => g.email).join("\n"), mailbox: null };
     [isPrivate, inTeam, category] = [e.ownerId !== null, e.teamCalendarId, e.category];
   } else if (template) {
     allDay = template.allDay;

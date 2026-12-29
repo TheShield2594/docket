@@ -55,6 +55,9 @@ describe("an event from a line", () => {
     ["Workshop 2pm until 4", "Workshop | 2027-01-13T14:00 16:00"],
     ["Workshop between 10:30 and 11:15 tomorrow", "Workshop | 2027-01-14T10:30 11:15"],
     ["Night shift 10pm to 6am", "Night shift | 2027-01-13T22:00 2027-01-14T06:00"],
+    ["Night shift 10 to 6am", "Night shift | 2027-01-13T22:00 2027-01-14T06:00"],
+    ["Party 11pm to 12", "Party | 2027-01-13T23:00 2027-01-14T00:00"],
+    ["Call 11am to 12", "Call | 2027-01-13T11:00 12:00"],
     // Over for today, so it's the next one.
     ["Call 9am", "Call | 2027-01-14T09:00 10:00"],
     ["Call Wednesday 9am", "Call | 2027-01-20T09:00 10:00"],
@@ -145,6 +148,21 @@ describe("an event from a line", () => {
     expect(long.endsAt.getTime() - long.startsAt.getTime()).toBe(5 * 3_600_000);
     expect(read("Brunch tomorrow 11am", "America/New_York", autumn).startsAt.toISOString()).toBe("2027-11-07T16:00:00.000Z");
     expect(read("Walk tomorrow", "America/New_York", autumn)).toMatchObject({ allDay: true, from: "2027-11-07T00:00", to: "2027-11-08T00:00" });
+  });
+});
+
+describe("a line that isn't finished", () => {
+  it("never repeats on a day there isn't, whatever's typed", () => {
+    for (const text of ["Gym every wednesday", "Gym every mon, thurs and sun 7am", "Gym weekly on thur", "Gym every week on tues"])
+      for (let i = 1; i <= text.length; i++) {
+        const e = parseQuickEvent(text.slice(0, i), { now: NOW, tz: "Europe/London", people });
+        for (const d of e?.repeat?.days ?? []) expect([0, 1, 2, 3, 4, 5, 6]).toContain(d);
+      }
+  });
+  it("takes no notice of none of something", () => {
+    expect(brief("Chat 2pm for 0 minutes")).toMatch(/2027-01-13T14:00 15:00$/);
+    expect(brief("Chat 2pm for 0 hours")).toMatch(/2027-01-13T14:00 15:00$/);
+    expect(read("Gym daily 7pm 0 times").repeat).not.toHaveProperty("count", 0);
   });
 });
 

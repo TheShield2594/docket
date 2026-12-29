@@ -87,7 +87,10 @@ export interface MailRuleView extends MailRuleRow {
 }
 export type MailRuleInput = Partial<MailRuleParts> & { mailboxId: string | null; tz?: string | undefined };
 /** How a conversation was, to put it back that way. */
-export type MailState = Pick<MailThreadRow, "id" | "unread" | "flagged" | "archivedAt" | "trashedAt" | "snoozedUntil" | "mutedAt" | "lastAt">;
+export type MailState = Pick<MailThreadRow, "id" | "unread" | "flagged" | "archivedAt" | "trashedAt" | "snoozedUntil" | "snoozedBy" | "mutedAt" | "lastAt"> & {
+  /** How many messages had come in. */
+  came: number;
+};
 export interface ThreadQuery {
   mailboxId?: string | undefined;
   view?: MailView | undefined;
@@ -552,7 +555,7 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
     if (set.archivedAt || set.trashedAt) there.push("place");
     if (set.unread === false) there.push("seen");
     await alsoThere(tx, box, thread.id, there);
-    if (set.assigneeId) await core.notify(tx, { workspaceId: box.workspaceId }, set.assigneeId, "assigned", { kind: "thread", id: thread.id }, thread.subject);
+    if (set.assigneeId && !muted) await core.notify(tx, { workspaceId: box.workspaceId }, set.assigneeId, "assigned", { kind: "thread", id: thread.id }, thread.subject);
     return { quiet: o.block || muted || !!set.archivedAt || !!set.snoozedUntil || set.unread === false, assigneeId: set.assigneeId ?? null };
   }
 
@@ -581,7 +584,7 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
       const wasUnread = parent?.unread ?? false;
       // Rules are for mail that comes in, not for what was in the account before or was filed there.
       const arrives = !found && !quiet;
-      const prior = arrives && parent ? (await tx.select().from(mailThreads).where(eq(mailThreads.id, threadId)))[0] : undefined;
+      const prior = arrives && parent ? (await tx.select().from(mailThreads).where(eq(mailThreads.id, threadId)).for("update"))[0] : undefined;
       // An answer arriving settles any "remind me if no reply" reminder on the conversation.
       const cleared = followUpAfterReply({ remindIfNoReplyAt: parent?.remindIfNoReplyAt ?? null, remindIfNoReplySetAt: parent?.remindIfNoReplySetAt ?? null }, !found?.sent);
       let thread: MailThreadRow;
@@ -894,14 +897,17 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
       .where(inArray(mailThreads.id, [threadId].flat()));
   }
 
+  type Filed = { set: Partial<MailThreadRow>; there: AccountChangeKind[] };
+  /** How many messages came into each conversation. Unlike the time of the last, that goes up when an old one arrives late. */
+  const cameTo = async (tx: typeof db | Tx, ids: string[]) => new Map((await tx.select({ id: mailMessages.threadId, n: sql<number>`count(*)::int` }).from(mailMessages).where(and(inArray(mailMessages.threadId, ids), eq(mailMessages.state, "received"))).groupBy(mailMessages.threadId)).map((r) => [r.id, r.n]));
   /** Changes a thread this person may file, here and, where that's wanted, in the account. */
-  async function file(session: Session | null, id: string, how: (t: MailThreadRow) => { set: Partial<MailThreadRow>; there: AccountChangeKind[] } | null): Promise<boolean> {
+  async function file(session: Session | null, id: string, how: (t: MailThreadRow, tx: Tx) => Filed | null | Promise<Filed | null>): Promise<boolean> {
     const s = core.allow(session, "editor");
     return db.transaction(async (tx) => {
       const { b } = await mustSeeThread(tx, s, id);
       // Held, so that two people filing it at once both count.
       const [t] = await tx.select().from(mailThreads).where(eq(mailThreads.id, id)).for("update");
-      const what = t && how(t);
+      const what = t && (await how(t, tx));
       if (!what) return false;
       await tx.update(mailThreads).set(what.set).where(eq(mailThreads.id, id));
       await alsoThere(tx, b, id, what.there);
@@ -1619,7 +1625,10 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
     async statesOf(session: Session | null, ids: string[]): Promise<MailState[]> {
       const s = core.allow(session, "editor");
       if (!ids.length) return [];
-      return (await find(db).where(and(canSeeBox(s), inArray(mailThreads.id, ids.slice(0, MAX_AT_ONCE))))).map(({ t }) => ({ id: t.id, unread: t.unread, flagged: t.flagged, archivedAt: t.archivedAt, trashedAt: t.trashedAt, snoozedUntil: t.snoozedUntil, mutedAt: t.mutedAt, lastAt: t.lastAt }));
+      const some = ids.slice(0, MAX_AT_ONCE);
+      // Counted first: one that arrives in between then stops the undo, rather than being hidden by it.
+      const came = await cameTo(db, some);
+      return (await find(db).where(and(canSeeBox(s), inArray(mailThreads.id, some)))).map(({ t }) => ({ id: t.id, unread: t.unread, flagged: t.flagged, archivedAt: t.archivedAt, trashedAt: t.trashedAt, snoozedUntil: t.snoozedUntil, snoozedBy: t.snoozedBy, mutedAt: t.mutedAt, lastAt: t.lastAt, came: came.get(t.id) ?? 0 }));
     },
 
     /** Undo: puts conversations back as they were. One that mail has come into since is left alone. Returns how many it put back. */
@@ -1630,11 +1639,11 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
       return (
         await forEach(states.map((x) => x.id), (id) => {
           const was = states.find((x) => x.id === id)!;
-          return file(s, id, (t) => {
-            if (!same(t.lastAt, was.lastAt)) return null;
+          return file(s, id, async (t, tx) => {
+            if (!same(t.lastAt, was.lastAt) || ((await cameTo(tx, [id])).get(id) ?? 0) !== was.came) return null;
             const place = !same(t.archivedAt, was.archivedAt) || !same(t.trashedAt, was.trashedAt);
             return {
-              set: { unread: was.unread, flagged: was.flagged, archivedAt: was.archivedAt, trashedAt: was.trashedAt, snoozedUntil: was.snoozedUntil, mutedAt: was.mutedAt, ...(was.snoozedUntil ? { snoozedBy: s.user.id } : {}) },
+              set: { unread: was.unread, flagged: was.flagged, archivedAt: was.archivedAt, trashedAt: was.trashedAt, snoozedUntil: was.snoozedUntil, mutedAt: was.mutedAt, ...(was.snoozedUntil ? { snoozedBy: was.snoozedBy && core.canStill(s.workspaceId, was.snoozedBy, "viewer") ? was.snoozedBy : s.user.id } : {}) },
               there: [...(t.unread !== was.unread ? (["seen"] as const) : []), ...(t.flagged !== was.flagged ? (["flagged"] as const) : []), ...(place ? (["place"] as const) : []), ...(t.trashedAt && !was.trashedAt ? (["restored"] as const) : [])],
             };
           });
@@ -1647,7 +1656,7 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
       const s = core.allow(session, "editor");
       const search = searchOf(query);
       const where = and(listed(s, query, search, new Date()), eq(mailThreads.unread, true));
-      const rows = search.text ? await searchThreads(where, search.text, THREADS) : await find(db).where(where).orderBy(desc(mailThreads.lastAt)).limit(MAX_MARKED);
+      const rows = search.text ? await searchThreads(where, search.text, MAX_MARKED) : await find(db).where(where).orderBy(desc(mailThreads.lastAt)).limit(MAX_MARKED);
       return service.markSeveral(s, rows.map((r) => r.t.id), false);
     },
 
@@ -1691,10 +1700,10 @@ export function createMail(core: Core, { storage, secrets, transport, oauth: oau
       await comments.add(s, about, body, [t.assigneeId, ...(await comments.authors(about))], "mail");
     },
     /** Tells others with this conversation open that someone is looking at it, answering it, or has left. Nothing is kept. */
-    async here(session: Session | null, id: string, doing: "looking" | "writing" | "gone"): Promise<void> {
+    async here(session: Session | null, id: string, doing: "looking" | "writing" | "gone", /** They may have it open more than once. */ tab = ""): Promise<void> {
       const s = core.allow(session, "viewer");
       const { b } = await mustSeeThread(db, s, id);
-      if (!b.ownerId) await core.emit(db, s, "mail", id, undefined, JSON.stringify({ who: s.user.id, name: s.user.name, doing }));
+      if (!b.ownerId) await core.emit(db, s, "mail", id, undefined, JSON.stringify({ who: s.user.id, name: s.user.name, doing, tab: tab.slice(0, 40) }));
     },
 
     // ---- Rules

@@ -34,6 +34,8 @@ export interface InboxState {
   readAt: Date | null;
   doneAt: Date | null;
   snoozedUntilAt: Date | null;
+  /** How the change left it. Whatever has changed again since then isn't put back. */
+  now?: Pick<InboxState, "readAt" | "doneAt" | "snoozedUntilAt"> | undefined;
 }
 
 const MOST = 200;
@@ -61,7 +63,11 @@ export function createInbox(core: Core) {
       if (!rows.length) return [];
       await run(tx, s, rows);
       await core.emit(tx, s, "inbox", undefined, [s.user.id]);
-      return rows.map(stateOf);
+      const now = new Map((await tx.select().from(notifications).where(inArray(notifications.id, rows.map((r) => r.id)))).map((r) => [r.id, r]));
+      return rows.map((r) => {
+        const { readAt, doneAt, snoozedUntilAt } = now.get(r.id)!;
+        return { ...stateOf(r), now: { readAt, doneAt, snoozedUntilAt } };
+      });
     });
   }
   /** Whether there's a newer open one of the same type about the same thing. That one stands. */
@@ -153,11 +159,15 @@ export function createInbox(core: Core) {
     /** Puts notifications back exactly as they were. One that's had news since is left alone, so the news isn't lost. */
     async restore(session: Session | null, states: InboxState[]): Promise<void> {
       const isTime = (v: unknown) => v === null || (v instanceof Date && !Number.isNaN(v.getTime()));
-      if (states.some((x) => !isTime(x.readAt) || !isTime(x.doneAt) || !isTime(x.snoozedUntilAt) || !x.createdAt || !isTime(x.createdAt))) throw new TeamError("invalid", "That can't be undone.");
+      const areTimes = (x: Pick<InboxState, "readAt" | "doneAt" | "snoozedUntilAt">) => isTime(x.readAt) && isTime(x.doneAt) && isTime(x.snoozedUntilAt);
+      if (states.some((x) => !areTimes(x) || (x.now && !areTimes(x.now)) || !x.createdAt || !isTime(x.createdAt))) throw new TeamError("invalid", "That can't be undone.");
       const was = new Map(states.map((x) => [x.id, x]));
       await change(session, [...was.keys()], async (tx, s, rows) => {
         for (const r of rows) {
-          const { createdAt, readAt, doneAt, snoozedUntilAt } = was.get(r.id)!;
+          const x = was.get(r.id)!;
+          const back = (k: "readAt" | "doneAt" | "snoozedUntilAt") => (x.now && x.now[k]?.getTime() !== r[k]?.getTime() ? r[k] : x[k]);
+          const { createdAt } = x;
+          const [readAt, doneAt, snoozedUntilAt] = [back("readAt"), back("doneAt"), back("snoozedUntilAt")];
           if (createdAt.getTime() !== r.createdAt.getTime() || (!doneAt && r.doneAt && (await taken(tx, s, r)))) continue;
           await tx.update(notifications).set({ readAt, doneAt, snoozedUntilAt }).where(eq(notifications.id, r.id));
         }

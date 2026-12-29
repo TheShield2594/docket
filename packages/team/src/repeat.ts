@@ -3,7 +3,7 @@
  * is worked out on the clock of the event's own time zone, so a weekly 10:00
  * stays at 10:00 when the clocks change.
  */
-import { DAY, dayOf, fromLocal, fromWallClock, wallClock } from "./time";
+import { addDays, DAY, dayOf, fromLocal, fromWallClock, wallClock } from "./time";
 
 export const FREQUENCIES = ["daily", "weekly", "monthly", "yearly"] as const;
 export type Frequency = (typeof FREQUENCIES)[number];
@@ -194,3 +194,8 @@ export function describeRule(rule: string, start: Date, tz: string): string {
 }
 /** The same, before there's a rule. */
 export const describeRepeat = (r: Repeat, start: Date, tz: string): string => describeRule(toRule(r, tz, start), start, tz);
+/** The same repeat by the clock of another time zone, for a new event there that starts at that moment. It can be another day there already. */
+export function rezone(r: Repeat, start: Date, from: string, to: string): Repeat {
+  const by = Math.round((Date.parse(dayOf(start, to)) - Date.parse(dayOf(start, from))) / DAY);
+  return { ...r, ...(r.days ? { days: r.days.map((d) => (d + by + 7) % 7).sort((a, b) => a - b) } : {}), ...(r.until ? { until: addDays(r.until, by) } : {}) };
+}

@@ -12,8 +12,20 @@ interface Box {
   shared: boolean;
 }
 
+interface RuleProps {
+  rule?: MailRuleView;
+  boxes: Box[];
+  labels: MailLabel[];
+  members: { id: string; name: string }[];
+}
+
 /** Which mail a rule is for and what to do with it. What can be chosen depends on whose mailbox it's for. */
-export function RuleForm({ rule, boxes, labels, members }: { rule?: MailRuleView; boxes: Box[]; labels: MailLabel[]; members: { id: string; name: string }[] }) {
+export function RuleForm(props: RuleProps) {
+  // Starts afresh for the next rule only once one was added. If it couldn't be, everything chosen stays.
+  const [made, setMade] = useState(0);
+  return <Fields key={made} {...props} onDone={() => !props.rule && setMade((n) => n + 1)} />;
+}
+function Fields({ rule, boxes, labels, members, onDone }: RuleProps & { onDone: () => void }) {
   const hasOwn = boxes.some((b) => !b.shared);
   const [box, setBox] = useState(rule ? (rule.mailboxId ?? "") : hasOwn ? "" : (boxes[0]?.id ?? ""));
   const shared = boxes.find((b) => b.id === box)?.shared ?? false;
@@ -24,11 +36,12 @@ export function RuleForm({ rule, boxes, labels, members }: { rule?: MailRuleView
     </option>
   ));
   return (
-    <ActionForm action={saveRule.bind(null, rule?.id ?? null)} reset={!rule} className="fields">
+    <ActionForm action={saveRule.bind(null, rule?.id ?? null)} onDone={onDone} className="fields">
       <label>
         In
         <select name="box" value={box} onChange={(e) => setBox(e.target.value)}>
-          {hasOwn && <option value="">All my own mailboxes</option>}
+          {/* A rule for all of them outlives the last one. */}
+          {(hasOwn || rule?.mailboxId === null) && <option value="">All my own mailboxes</option>}
           {boxes.map((b) => (
             <option key={b.id} value={b.id}>
               {b.name}

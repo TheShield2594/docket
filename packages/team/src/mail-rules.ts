@@ -89,8 +89,8 @@ export function ruleError(r: MailRuleParts): string | null {
 
 /** A rule in words. `label` and `person` give the name of one. */
 export function ruleText(r: MailRuleParts, label: (id: string) => string, person: (id: string) => string): string {
-  if (r.block) return `Mail from ${r.from} goes to the trash`;
   const when = [r.from && `from ${r.from}`, r.subject && `with “${r.subject}” in the subject`, r.labelId && `labelled ${label(r.labelId)}`].filter(Boolean).join(" and ");
+  if (r.block) return `Mail ${when} goes to the trash`;
   const then = [r.archive && "is archived", r.read && "is marked read", r.addLabelId && `gets the label ${label(r.addLabelId)}`, r.assigneeId && `is given to ${person(r.assigneeId)}`, r.snooze && `is snoozed: ${SNOOZES.find((s) => s.id === r.snooze)?.label.toLowerCase()}`].filter(Boolean);
   return `Mail ${when} ${then.length > 1 ? `${then.slice(0, -1).join(", ")} and ${then.at(-1)}` : then[0]}`;
 }

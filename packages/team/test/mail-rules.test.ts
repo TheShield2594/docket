@@ -129,6 +129,38 @@ describe.skipIf(!h)("rules, notes, muting and searching in mail", () => {
     await expect(team.mail.putBack(maria, before)).rejects.toThrow("can't see");
   });
 
+  it("doesn't put back over mail that arrived late, and keeps who snoozed it", async () => {
+    const t = (await find(james, mine, "Long thread"))!;
+    const before = await team.mail.statesOf(james, [t.id]);
+    await team.mail.fileAll(james, [t.id], "trash");
+    // An older message, so the last one is still the last.
+    await h!.pool.query("insert into team_mail_messages select (jsonb_populate_record(m, jsonb_build_object('id', 'mlm_late', 'message_id', '<late@example.test>', 'sent_at', m.sent_at - interval '1 day'))).* from team_mail_messages m where m.thread_id = $1 and m.state = 'received' limit 1", [t.id]);
+    expect(await team.mail.putBack(james, before)).toBe(0);
+    await h!.pool.query("delete from team_mail_messages where id = 'mlm_late'");
+    expect(await team.mail.putBack(james, before)).toBe(1);
+
+    await send("desk", "Whose snooze");
+    const w = (await find(maria, desk, "Whose snooze"))!;
+    await team.mail.fileAll(maria, [w.id], { until: new Date(Date.now() + 3_600_000) });
+    const snoozed = await team.mail.statesOf(james, [w.id]);
+    expect(snoozed[0]!.snoozedBy).toBe(maria.user.id);
+    await team.mail.fileAll(james, [w.id], "trash");
+    await team.mail.putBack(james, snoozed);
+    expect(await team.mail.statesOf(james, [w.id])).toEqual(snoozed);
+  });
+
+  it("tells nobody they were given a muted conversation", async () => {
+    await send("desk", "Noisy");
+    const t = (await find(maria, desk, "Noisy"))!;
+    await team.inbox.setDone(james, (await team.inbox.list(james)).map((n) => n.id), true);
+    await team.mail.setMuted(maria, t.id, true);
+    const id = await team.mail.saveRule(maria, null, { mailboxId: desk, subject: "noisy", assigneeId: james.user.id });
+    const [theirs] = await team.mail.threads(maria, { mailboxId: outside, view: "sent", q: "subject:noisy" });
+    await send("desk", "Re: Noisy", "More", theirs!.id);
+    expect(await told(james, t.id)).toEqual([]);
+    await team.mail.removeRule(maria, id);
+  });
+
   it("marks all of a list read, and only those unread again", async () => {
     await send("desk", "One");
     await send("desk", "Two");

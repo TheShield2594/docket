@@ -10,11 +10,16 @@ import { timeZone } from "@/lib/time";
 import { isMyEvent } from "@/lib/today";
 
 const todayHere = async () => dayOf(new Date(), await timeZone());
-const read = (keys: string[]) => keys.slice(0, 200).flatMap((k) => readKey(String(k)) ?? []);
+const read = (keys: string[]) => keys.flatMap((k) => readKey(String(k)) ?? []);
+/** As many as can be planned at once. */
+const AT_ONCE = 200;
 
-/** Puts tasks and events on the plan for today, or for so many days from now. */
-export async function planFor(keys: string[], inDays = 0, evening?: boolean) {
-  return attempt(async (s) => team().day.plan(s, read(keys).map((p) => ({ ...p, evening })), addDays(await todayHere(), inDays)));
+/** Puts tasks and events on the plan for a day, or without one for today. `blockId` is the time a task had before it was taken off. */
+export async function planFor(keys: string[], day?: string, evening?: boolean, blockId?: string) {
+  return attempt(async (s) => {
+    const [list, on] = [read(keys).map((p) => ({ ...p, evening, blockId })), day ?? (await todayHere())];
+    for (let i = 0; i < list.length; i += AT_ONCE) await team().day.plan(s, list.slice(i, i + AT_ONCE), on);
+  });
 }
 export async function takeOff(keys: string[]) {
   return attempt((s) => team().day.unplan(s, read(keys)));

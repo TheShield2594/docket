@@ -47,7 +47,8 @@ export default async function MailPage({ searchParams }: { searchParams: Promise
     for (const [k, v] of Object.entries({ view: view === "inbox" || (view === "all" && p.label) ? undefined : view, label: p.label, box: p.box, q: p.q, ...change })) if (v) q.set(k, v);
     return q.size ? `/mail?${q}` : "/mail";
   };
-  const kept = searches.find((x) => x.q === p.q && x.view === view && (x.mailboxId ?? undefined) === query.mailboxId);
+  // Searches are kept without a label.
+  const kept = p.label ? undefined : searches.find((x) => x.q === p.q && x.view === view && (x.mailboxId ?? undefined) === query.mailboxId);
   const find = (
     <div className="mails__find push">
     <form action="/mail" role="search">
@@ -59,7 +60,9 @@ export default async function MailPage({ searchParams }: { searchParams: Promise
       <details className="pop">
         <summary>{p.q ? "Keep, or search better" : "How to search"}</summary>
         <div className="mail-help">
+          {p.q && p.label && <p className="note">To keep this search, look in all mail instead of in one label.</p>}
           {p.q &&
+            !p.label &&
             (kept ? (
               <p className="note">You keep this search as “{kept.name}”.</p>
             ) : (

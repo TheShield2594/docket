@@ -251,7 +251,7 @@ export function createTasks(core: Core, comments: Comments) {
     async some(session: Session | null, ids: string[]): Promise<TaskListItem[]> {
       const s = core.allow(session, "viewer");
       if (!ids.length) return [];
-      return listItems(s, await select().where(and(eq(tasks.workspaceId, s.workspaceId), inArray(tasks.id, ids.slice(0, 500)))));
+      return listItems(s, await select().where(and(eq(tasks.workspaceId, s.workspaceId), inArray(tasks.id, ids))));
     },
 
     /** A person's unfinished tasks due by `today`. One that's nobody's is on the list of whoever made it. */

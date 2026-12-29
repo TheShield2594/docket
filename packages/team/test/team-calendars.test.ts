@@ -101,6 +101,37 @@ describe.skipIf(!h)("team calendars, templates and several reminders", () => {
     support = await team.teamCalendars.save(maria, null, { name: "Support", colour: "teal", everyone: false, members: [maria.user.id, lena.user.id] });
   });
 
+  it("let only the person who added a file take it out, and refuse a file for people who couldn't open it", async () => {
+    const id = (await team.files.upload(maria, { name: "rota.txt", bytes: new TextEncoder().encode("rota"), home: "private" })).file.id;
+    const body = mentionToken({ kind: "file", id, label: "rota.txt" });
+    const a = await make(maria, "One with it", "2027-04-21T09:00", { teamCalendarId: support, body, uploads: [id] });
+    await make(maria, "Another with it", "2027-04-22T09:00", { teamCalendarId: support, body, uploads: [id] });
+    const people = (...who: Who[]) => team.teamCalendars.save(maria, support, { name: "Support", colour: "teal", everyone: false, members: who.map((w) => w.user.id) });
+    await people(maria, lena, james);
+    await expect(team.files.move(james, id, { home: "shared" })).rejects.toThrow("Only the person who added");
+    await people(maria, lena);
+    const priv = async () => (await team.search(maria, "rota.txt")).find((r) => r.id === id)!.isPrivate;
+    expect(await priv()).toBe(true);
+    const input = { title: "One with it", body, startsAt: a.startsAt, endsAt: a.endsAt };
+    await expect(team.events.update(maria, a.id, { ...input, teamCalendarId: null })).rejects.toThrow("another event in the same calendar");
+    await team.teamCalendars.save(maria, support, { name: "Support", colour: "teal", everyone: true, members: [] });
+    expect(await priv()).toBe(false);
+    await team.teamCalendars.save(maria, support, { name: "Support", colour: "teal", everyone: false, members: [maria.user.id, lena.user.id] });
+    await team.files.move(maria, id, { home: "shared" });
+    expect((await team.files.get(james, id)).file.id).toBe(id);
+  });
+
+  it("keep one time's own category when only its hour changes", async () => {
+    const e = await make(maria, "Weekly", "2027-06-07T09:00", { category: "Team", repeat: { freq: "daily", every: 1, count: 3 } });
+    const slot = at("2027-06-08T09:00");
+    const { id } = await team.events.update(maria, e.id, { title: "Weekly", startsAt: slot, endsAt: at("2027-06-08T10:00"), category: "Special" }, { scope: "this", at: slot });
+    await team.events.move(maria, id, { startsAt: at("2027-06-08T11:00"), endsAt: at("2027-06-08T12:00") });
+    expect((await team.events.get(maria, id)).event.category).toBe("Special");
+    const t = await team.events.saveTemplate(maria, e.id, "That time", "UTC", slot);
+    expect((await team.events.templates(maria)).find((x) => x.id === t)!.event).toMatchObject({ time: "11:00", category: "Special" });
+    await team.events.removeTemplate(maria, t);
+  });
+
   it("can be left out of someone's own view", async () => {
     await make(maria, "Quiet", "2027-04-25T09:00", { teamCalendarId: support });
     await team.teamCalendars.setShown(lena, support, false);

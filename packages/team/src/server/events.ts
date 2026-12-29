@@ -12,7 +12,7 @@ import { and, asc, desc, eq, gt, ilike, inArray, isNotNull, isNull, lt, ne, notE
 import type { Busy } from "../booking";
 import { DEFAULT_REMINDER, isAnswer, meetingLink, MOST_REMINDERS, REMINDERS, type Answer, type CalendarColour, type EventTemplate } from "../calendar";
 import { LIMITS, type EntityRef } from "../model";
-import { describeRule, firstTime, fromRule, monthlyShift, repeatProblem, times, toRule, wallTimes, weekdayOf, type Repeat } from "../repeat";
+import { describeRule, firstTime, fromRule, monthlyShift, repeatProblem, rezone, times, toRule, wallTimes, weekdayOf, type Repeat } from "../repeat";
 import { outsideText } from "../text/index";
 import { DAY, dayOf, fromWallClock, localInput, validZone, wallClock } from "../time";
 import { like, optional, required, TeamError, type Core, type Tx } from "./core";
@@ -215,11 +215,14 @@ export function createEvents(core: Core, mail: Invitations, /** Where this platf
   const guestsOf = (tx: Tx, id: string) => tx.select().from(eventGuests).where(eq(eventGuests.eventId, id)).orderBy(asc(eventGuests.email));
 
   /** Holds the event, or the repeating one it's a time of, so changes happen one after another. */
-  async function open(tx: Tx, s: Session, id: string) {
-    const [found] = await tx.select({ seriesId: events.seriesId, mailboxId: events.mailboxId, calendarId: events.calendarId }).from(events).where(mine(s, id));
+  async function open(tx: Tx, s: Session, id: string, /** The team calendar it may go to. */ into?: string | null) {
+    const [found] = await tx.select({ teamCalendarId: events.teamCalendarId, seriesId: events.seriesId, mailboxId: events.mailboxId, calendarId: events.calendarId }).from(events).where(mine(s, id));
     if (!found) throw notFound();
     // The calendar before the event, as disconnecting it does.
     const calendar = found.calendarId ? await holdCalendar(tx, found.calendarId, s) : undefined;
+    // The same goes for team calendars: changing who is in one goes on to its events. In one order, so two moves can't wait for each other.
+    const teams = [...new Set([found.teamCalendarId, into].flatMap((c) => c || []))].sort();
+    if (teams.length) await tx.select({ id: teamCalendars.id }).from(teamCalendars).where(inArray(teamCalendars.id, teams)).orderBy(teamCalendars.id).for("share");
     const [box] = found.seriesId ? await tx.select({ id: events.mailboxId }).from(events).where(eq(events.id, found.seriesId)) : [{ id: found.mailboxId }];
     // The mailbox first, as arriving mail does: the other way round, a change and an answer could each wait for the other.
     if (box?.id) await tx.select({ id: mailboxes.id }).from(mailboxes).where(eq(mailboxes.id, box.id)).for("key share");
@@ -392,6 +395,13 @@ export function createEvents(core: Core, mail: Invitations, /** Where this platf
     if (!to.ownerId) {
       const now = used.filter((f) => !was || was.ownerId || added.includes(f));
       if (now.length) moved.push(...(await tx.update(files).set(to).where(and(loose(now), eq(files.ownerId, s.user.id))).returning({ id: files.id })));
+    }
+    if (was?.teamCalendarId && moves && !to.ownerId && used.length) {
+      // What stayed for the other event's people has one place to be seen from, and can't be in both.
+      const [stays] = await tx.select({ name: files.name }).from(files).where(and(loose(used), eq(files.teamCalendarId, was.teamCalendarId))).limit(1);
+      const there = stays && (await peopleIn(tx, was.teamCalendarId));
+      const here = there && to.teamCalendarId ? await peopleIn(tx, to.teamCalendarId) : undefined;
+      if (stays && there && (!here || here.some((p) => !there.includes(p)))) throw new TeamError("invalid", `“${stays.name}” is in another event in the same calendar too, so people outside it couldn't open the file here. Take it out of one of the two events first.`);
     }
     for (const f of moved) await core.emit(tx, s, "files", f.id);
   }
@@ -672,15 +682,17 @@ export function createEvents(core: Core, mail: Invitations, /** Where this platf
 
   /** `wanted` can be worked out from the event as it is once nobody else can change it: the time that's meant, and its guests. */
   async function change(tx: Tx, s: Session, id: string, wanted: EventInput | Revision, which: Which = {}): Promise<{ id: string; at: Date | null }> {
-    const { main, row } = await open(tx, s, id);
+    const { main, row } = await open(tx, s, id, typeof wanted === "function" ? undefined : wanted.teamCalendarId);
     const had = await guestsOf(tx, main.id);
     const asItIs = async () => {
       if (row.seriesId || !main.rule) return row;
       const slot = slotOf(main, which.at);
       return (which.scope === "this" && (await changedOnes(tx, id)).find((o) => iso(o.slot!) === iso(slot))) || at(main, slot);
     };
-    const input = typeof wanted === "function" ? wanted(await asItIs(), had) : wanted;
-    const set = clean(s, input, main);
+    const its = await asItIs();
+    const input = typeof wanted === "function" ? wanted(its, had) : wanted;
+    // One time can have a category of its own.
+    const set = clean(s, input.category === undefined ? { ...input, category: its.category } : input, main);
     if (set.allDay !== main.allDay && main.rule) throw new TeamError("invalid", "A repeating event can't be changed to all day, or back. Make a new one instead.");
     mustFit({ ...main, ownerId: set.ownerId, teamCalendarId: set.teamCalendarId, allDay: set.allDay }, input, had);
     mustBeAllowed(row, set);
@@ -951,14 +963,12 @@ export function createEvents(core: Core, mail: Invitations, /** Where this platf
 
     // ---- Starting from another event
 
-    /** Keeps what an event is, without its day, for new ones to start from. The time of day is by the clock in `tz`. */
-    async saveTemplate(session: Session | null, id: string, name: string, tz: string): Promise<string> {
+    /** Keeps what an event is, without its day, for new ones to start from. The time of day is by the clock in `tz`. `at` is which time of one that repeats. */
+    async saveTemplate(session: Session | null, id: string, name: string, tz: string, at?: Date): Promise<string> {
       const s = core.allow(session, "editor");
-      const [e] = await db.select().from(events).where(mine(s, id));
-      if (!e) throw notFound();
-      const [main] = e.seriesId ? await db.select().from(events).where(eq(events.id, e.seriesId)) : [e];
+      const { event: e, series } = await service.get(s, id, at);
       if ((await service.templates(s)).length >= 100) throw new TeamError("invalid", "Keep 100 templates at most. Remove one first.");
-      const event: EventTemplate = { title: e.title, body: e.body, location: e.location, category: e.category, allDay: e.allDay, time: e.allDay ? "00:00" : localInput(e.startsAt, validZone(tz)).slice(11), minutes: Math.round(length(e) / 60_000), attendees: e.attendees, repeat: main?.rule ? fromRule(main.rule, main.tz) : null, isPrivate: e.ownerId !== null, teamCalendarId: e.teamCalendarId };
+      const event: EventTemplate = { title: e.title, body: e.body, location: e.location, category: e.category, allDay: e.allDay, time: e.allDay ? "00:00" : localInput(e.startsAt, validZone(tz)).slice(11), minutes: Math.round(length(e) / 60_000), attendees: e.attendees, repeat: series && rezone(series.repeat, e.startsAt, series.tz, e.allDay ? "UTC" : validZone(tz)), isPrivate: e.ownerId !== null, teamCalendarId: e.teamCalendarId };
       // The day it stops belongs to that event, not to the next.
       if (event.repeat?.until) delete event.repeat.until;
       const made = newId("evp");

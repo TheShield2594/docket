@@ -322,7 +322,7 @@ export default async function EventPage(props: Props) {
               </Link>
               <details className="edit">
                 <summary>Save as a template</summary>
-                <ActionForm action={saveTemplate.bind(null, e.id)} reset className="fields">
+                <ActionForm action={saveTemplate.bind(null, e.id, at ?? undefined)} reset className="fields">
                   <label>
                     Name
                     <input name="name" required maxLength={60} defaultValue={e.title.slice(0, 60)} autoComplete="off" />

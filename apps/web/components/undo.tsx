@@ -18,8 +18,14 @@ export const offerUndo = (offer: Offer): void => void window.dispatchEvent(new C
 export function UndoToast() {
   const [offer, setOffer] = useState<Offer | null>(null);
   const [error, setError] = useState<string>();
-  const [held, setHeld] = useState(false);
-  const busy = useRef(false);
+  // It stays while the pointer is over it, something in it has focus, or it's being undone.
+  const [over, setOver] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const [undoing, setUndoing] = useState<Offer | null>(null);
+  const held = over || focused || undoing === offer;
+  const busy = useRef<Offer | null>(null);
+  const current = useRef(offer);
+  current.current = offer;
 
   useEffect(() => {
     const on = (e: Event) => {
@@ -37,16 +43,22 @@ export function UndoToast() {
 
   const close = () => {
     setOffer(null);
-    setHeld(false);
+    setError(undefined);
+    setOver(false);
+    setFocused(false);
   };
   const undo = async () => {
-    if (!offer?.undo || busy.current) return;
-    busy.current = true;
-    const failed = await reach(offer.undo).finally(() => (busy.current = false));
-    // Something else may have been done while that was under way.
+    if (!offer?.undo || busy.current === offer) return;
+    busy.current = offer;
+    setUndoing(offer);
+    const failed = await reach(offer.undo).finally(() => {
+      if (busy.current === offer) busy.current = null;
+      setUndoing((now) => (now === offer ? null : now));
+    });
+    // Something else may have been done while that was under way. Then this one's outcome isn't about what's shown.
+    if (current.current !== offer) return;
     if (failed?.error) setError(failed.error);
-    else setOffer((now) => (now === offer ? null : now));
-    if (!failed?.error) setHeld(false);
+    else close();
   };
   const latest = useRef(undo);
   latest.current = undo;
@@ -63,7 +75,7 @@ export function UndoToast() {
   }, [can]);
 
   return (
-    <div className="toast" data-open={offer ? "" : undefined} onMouseEnter={() => setHeld(true)} onMouseLeave={() => setHeld(false)} onFocus={() => setHeld(true)} onBlur={() => setHeld(false)}>
+    <div className="toast" data-open={offer ? "" : undefined} onMouseEnter={() => setOver(true)} onMouseLeave={() => setOver(false)} onFocus={() => setFocused(true)} onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && setFocused(false)}>
       <span role="status">{offer?.text}</span>
       {offer?.undo && (
         <button type="button" onClick={() => void undo()} title="Ctrl Z or ⌘Z">

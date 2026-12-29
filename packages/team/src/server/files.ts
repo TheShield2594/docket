@@ -8,13 +8,14 @@
 import type { Session } from "@platform/auth";
 import type { Billing } from "@platform/billing";
 import { newId } from "@platform/core";
+import type { Database } from "@platform/db";
 import { cleanFileName, sniffType, type Storage } from "@platform/storage";
 import { and, asc, desc, eq, exists, ilike, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { LIMITS, type EntityRef } from "../model";
 import { like, required, TeamError, type Core, type Tx } from "./core";
 import { channelMembers, channels, fileLeftovers, files, fileVersions, folders, notes, type FileRow, type FileVersionRow, type FolderRow } from "./db/schema";
 import type { createMail } from "./mail/index";
-import { openTo, peopleIn } from "./team-calendars";
+import { closedOnes, openTo, peopleIn } from "./team-calendars";
 
 export type FileSpace = "shared" | "private" | "chats";
 export interface FileItem extends FileRow {
@@ -43,12 +44,16 @@ export function createFiles(core: Core, { storage, billing, mail }: FilesDeps) {
   const inChannel = (s: Session) => exists(db.select({ x: sql`1` }).from(channelMembers).where(and(eq(channelMembers.channelId, files.channelId), eq(channelMembers.userId, s.user.id))));
   const visible = (s: Session) => and(eq(files.workspaceId, s.workspaceId), or(and(isNull(files.ownerId), isNull(files.channelId), openTo(db, s, files.teamCalendarId)), eq(files.ownerId, s.user.id), inChannel(s)));
   const visibleFolder = (s: Session) => and(eq(folders.workspaceId, s.workspaceId), or(isNull(folders.ownerId), eq(folders.ownerId, s.user.id)));
-  const ref = (f: FileRow): EntityRef => ({ kind: "file", id: f.id, title: f.name, detail: f.ownerId ? "Only you" : f.channelId ? "From a private conversation" : f.teamCalendarId ? "From a team calendar" : undefined, isPrivate: f.ownerId !== null || f.channelId !== null || f.teamCalendarId !== null, href: `/files/${f.id}` });
+  const refs = async (tx: Database | Tx, rows: FileRow[]): Promise<EntityRef[]> => {
+    const closed = await closedOnes(tx, rows.map((f) => f.teamCalendarId));
+    return rows.map((f) => ref(f, closed.has(f.teamCalendarId ?? "")));
+  };
+  const ref = (f: FileRow, closed: boolean): EntityRef => ({ kind: "file", id: f.id, title: f.name, detail: f.ownerId ? "Only you" : f.channelId ? "From a private conversation" : f.teamCalendarId ? "From a team calendar" : undefined, isPrivate: f.ownerId !== null || f.channelId !== null || closed, href: `/files/${f.id}` });
 
   core.register({
     kind: "file",
-    resolve: async (tx, s, ids) => (await tx.select().from(files).where(and(visible(s), inArray(files.id, ids)))).map(ref),
-    search: async (s, q, limit) => (await db.select().from(files).where(and(visible(s), ilike(files.name, like(q)))).orderBy(desc(files.updatedAt)).limit(limit)).map(ref),
+    resolve: async (tx, s, ids) => refs(tx, await tx.select().from(files).where(and(visible(s), inArray(files.id, ids)))),
+    search: async (s, q, limit) => refs(db, await db.select().from(files).where(and(visible(s), ilike(files.name, like(q)))).orderBy(desc(files.updatedAt)).limit(limit)),
   });
 
   async function audience(tx: Tx, f: Pick<FileRow, "ownerId" | "channelId" | "teamCalendarId">): Promise<string[] | undefined> {
@@ -189,7 +194,7 @@ export function createFiles(core: Core, { storage, billing, mail }: FilesDeps) {
 
   /** Something others can see can't be taken from them by anyone but the person who added it. */
   function mayHide(s: Session, things: { createdBy: string }[]) {
-    if (things.some((t) => t.createdBy !== s.user.id)) throw new TeamError("invalid", "Only the person who added something can move it where others can't see it.");
+    if (things.some((t) => t.createdBy !== s.user.id)) throw new TeamError("invalid", "Only the person who added something can change who sees it.");
   }
   const allowRemove = (s: Session, things: { createdBy: string }[]) => {
     if (things.some((t) => t.createdBy !== s.user.id)) core.allow(s, "admin");
@@ -301,9 +306,9 @@ export function createFiles(core: Core, { storage, billing, mail }: FilesDeps) {
         // The folder first, as moving and deleting folders do: the other way round, each could wait for the other.
         const next = await place(tx, s, to);
         const f = await lock(tx, s, id);
-        // Out of a private conversation counts too: it wasn't only this person's to share.
-        if (f.channelId || (!f.ownerId && next.ownerId)) mayHide(s, [f]);
         const before = await audience(tx, f);
+        // Out of a private conversation or a team calendar counts too: it wasn't only this person's to share.
+        if (f.channelId || (f.teamCalendarId && before) || (!f.ownerId && next.ownerId)) mayHide(s, [f]);
         await tx.update(files).set(next).where(eq(files.id, id));
         await core.emit(tx, s, "files", id, next.ownerId ? before : undefined);
       });

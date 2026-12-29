@@ -1,6 +1,6 @@
 "use client";
 
-import { nextUp, placed, stepped, untilText, type PlanOrder } from "@platform/team/day";
+import { JOINING, nextUp, placed, stepped, untilText, type PlanOrder } from "@platform/team/day";
 import type { TaskStatus } from "@platform/team/model";
 import { useEffect, useOptimistic, useRef, useState, useTransition, type FormEvent, type ReactNode } from "react";
 import { CallLink } from "@/components/call-link";
@@ -8,7 +8,7 @@ import { ActionButton, reach } from "@/components/forms";
 import Link from "@/components/link";
 import { TaskMark } from "@/components/task-mark";
 import { offerUndo } from "@/components/undo";
-import { timeOnly } from "@/lib/dates";
+import { addDays, timeOnly } from "@/lib/dates";
 import { moveTask } from "../tasks/actions";
 import { arrange, capture, keepNext, planFor, takeOff } from "./actions";
 
@@ -24,6 +24,8 @@ export interface PlanRow {
   due?: { text: string; late: boolean } | undefined;
   /** When it is, or the time kept for it. */
   when?: string | undefined;
+  /** The event that keeps time for a task. */
+  blockId?: string | undefined;
   done: boolean;
 }
 
@@ -51,10 +53,16 @@ export function MyDay({ day, rows, order, canEdit }: { day: string; rows: PlanRo
       setError(failed);
       if (!failed && text) offerUndo({ text, undo });
     });
-  /** Puts one back on today's plan where it was. */
-  const back = (key: string, evening: boolean) => async () => {
-    const result = await planFor([key], 0, evening);
-    return result.error ? result : arrange(day, shown);
+  const latest = useRef(shown);
+  useEffect(() => void (latest.current = shown), [shown]);
+  /** Puts one back on today's plan before what it was before, with the time it had. The rest may have been put in another order since. */
+  const back = (r: PlanRow, evening: boolean) => {
+    const part = evening ? shown.evening : shown.day;
+    const before = part[part.indexOf(r.key) + 1];
+    return async () => {
+      const result = await planFor([r.key], day, evening, r.blockId);
+      return result.error ? result : arrange(day, placed(latest.current, r.key, { evening, before }));
+    };
   };
   const step = (r: PlanRow, by: 1 | -1) => {
     const next = stepped(shown, r.key, by);
@@ -125,8 +133,8 @@ export function MyDay({ day, rows, order, canEdit }: { day: string; rows: PlanRo
                   if (to === "up" || to === "down") step(r, to === "up" ? -1 : 1);
                   else if (to === "evening") put(placed(shown, key, { evening: !evening }));
                   else if (to === "time") run(() => keepNext(r.id), `Time kept for ${r.title}`);
-                  else if (to === "tomorrow") run(() => planFor([key], 1), "Planned for tomorrow", back(key, evening));
-                  else if (to === "off") run(() => takeOff([key]), "Taken off today's plan", back(key, evening));
+                  else if (to === "tomorrow") run(() => planFor([key], addDays(day, 1)), "Planned for tomorrow", back(r, evening));
+                  else if (to === "off") run(() => takeOff([key]), "Taken off today's plan", back(r, evening));
                 }}
               >
                 <option value="" disabled>
@@ -193,12 +201,14 @@ export function Capture() {
     if (sending.current) return;
     sending.current = true;
     const data = new FormData(form);
+    const input = form.elements.namedItem("title") as HTMLInputElement;
     start(async () => {
       const result: { error?: string; said?: string } = (await reach(() => capture(data))) ?? {};
       sending.current = false;
       setError(result.error);
       if (result.error) return;
-      form.reset();
+      // Unless the next one is being typed already.
+      if (input.value === data.get("title")) form.reset();
       if (result.said) offerUndo({ text: result.said });
     });
   };
@@ -238,7 +248,7 @@ export function Next({ meetings, tz, now: first, calls }: { meetings: (Meeting &
     <p className="next">
       <span className="next__when">{minutes <= 0 ? `Until ${timeOnly(e.endsAt, tz)}` : minutes < 60 ? `Next, ${untilText(minutes)}` : `Next, at ${timeOnly(e.startsAt, tz)}`}</span>
       <Link href={e.href}>{e.title}</Link>
-      {minutes <= 15 &&
+      {minutes <= JOINING &&
         (e.meeting ? (
           <a href={e.meeting} target="_blank" rel="noopener noreferrer" className="button">
             Join<span className="sr-only"> (opens in a new tab)</span>
@@ -260,7 +270,7 @@ export const Offered = ({ id, draggable, children }: { id: string; draggable: bo
 /** On a task's or event's own page. */
 export function PlanButton({ about, on }: { about: string; on: boolean }) {
   return (
-    <ActionButton action={on ? takeOff.bind(null, [about]) : planFor.bind(null, [about], 0, undefined)} className="quiet">
+    <ActionButton action={on ? takeOff.bind(null, [about]) : planFor.bind(null, [about], undefined, undefined, undefined)} className="quiet">
       {on ? "Take off My Day" : "Add to My Day"}
     </ActionButton>
   );

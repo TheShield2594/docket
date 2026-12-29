@@ -1,12 +1,12 @@
 /** Each person's own plan for the day. Nobody else sees it, and planning a task changes nothing about the task. */
 import type { Session } from "@platform/auth";
-import { and, eq, gte, inArray, lt, max, or } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNull, lt, max, or } from "drizzle-orm";
 import { isEvening, leftOver, movesBlock, planFor, planKey, readKey, type Planned, type PlanKind, type PlanOrder } from "../day";
 import { LIMITS, type EntityRef } from "../model";
 import { mentionToken } from "../text/index";
 import { addDays, dayOf, fromLocal, validZone } from "../time";
 import { optional, TeamError, type Core, type Tx } from "./core";
-import { dayNotes, dayPlans, events, type DayPlanRow } from "./db/schema";
+import { dayNotes, dayPlans, events, tasks, type DayPlanRow } from "./db/schema";
 import type { createEvents } from "./events";
 
 export interface PlanItem extends Planned {
@@ -58,10 +58,10 @@ export function createDay(core: Core, eventsService: ReturnType<typeof createEve
     return (last?.n ?? -1) + 1;
   }
 
-  async function put(tx: Tx, s: Session, list: { kind: PlanKind; id: string; evening?: boolean | undefined }[], day: string): Promise<void> {
+  async function put(tx: Tx, s: Session, list: { kind: PlanKind; id: string; evening?: boolean | undefined; blockId?: string | undefined }[], day: string): Promise<void> {
     let position = await nextPosition(tx, s, day);
-    for (const { kind, id, evening } of list) {
-      const set = { plannedOn: day, plannedOrder: position++, ...(evening === undefined ? {} : { evening }) };
+    for (const { kind, id, evening, blockId } of list) {
+      const set = { plannedOn: day, plannedOrder: position++, ...(evening === undefined ? {} : { evening }), ...(blockId ? { blockId } : {}) };
       await tx.insert(dayPlans).values({ workspaceId: s.workspaceId, userId: s.user.id, kind, entityId: id, ...set }).onConflictDoUpdate({ target, set });
     }
   }
@@ -78,12 +78,14 @@ export function createDay(core: Core, eventsService: ReturnType<typeof createEve
     async get(session: Session | null, day: string): Promise<DayView> {
       const s = core.allow(session, "viewer");
       checkDay(day);
-      const [rows, notes] = await Promise.all([
+      const unfinished = db.select({ id: tasks.id }).from(tasks).where(and(eq(tasks.workspaceId, s.workspaceId), isNull(tasks.finishedAt)));
+      const [current, earlier, notes] = await Promise.all([
+        db.select().from(dayPlans).where(and(plansOf(s), eq(dayPlans.plannedOn, day))).orderBy(dayPlans.plannedOrder).limit(1000),
         // Older ones than a month were let go of.
-        db.select().from(dayPlans).where(and(plansOf(s), or(eq(dayPlans.plannedOn, day), and(eq(dayPlans.kind, "task"), lt(dayPlans.plannedOn, day), gte(dayPlans.plannedOn, addDays(day, -31)))))).limit(1000),
+        db.select().from(dayPlans).where(and(plansOf(s), eq(dayPlans.kind, "task"), lt(dayPlans.plannedOn, day), gte(dayPlans.plannedOn, addDays(day, -31)), inArray(dayPlans.entityId, unfinished))).orderBy(desc(dayPlans.plannedOn)).limit(1000),
         db.select().from(dayNotes).where(and(notesOf(s), gte(dayNotes.day, addDays(day, -7)))),
       ]);
-      const items = await see(s, rows);
+      const items = await see(s, [...current, ...earlier]);
       const own = notes.find((n) => n.day === day);
       const last = notes.filter((n) => n.day < day && n.body).sort((a, b) => b.day.localeCompare(a.day))[0];
       return { ...planFor(items, day), left: leftOver(items, day), note: own?.body ?? "", planned: !!own?.plannedAt, reviewed: !!own?.reviewedAt, before: last ? { day: last.day, note: last.body } : null };
@@ -96,8 +98,8 @@ export function createDay(core: Core, eventsService: ReturnType<typeof createEve
       return row?.on === day;
     },
 
-    /** Puts things at the end of a day's plan. One planned for another day moves. */
-    async plan(session: Session | null, list: { kind: PlanKind; id: string; evening?: boolean | undefined }[], day: string): Promise<void> {
+    /** Puts things at the end of a day's plan. One planned for another day moves. `blockId` is time kept for a task before it was taken off, to count for it again. */
+    async plan(session: Session | null, list: { kind: PlanKind; id: string; evening?: boolean | undefined; blockId?: string | undefined }[], day: string): Promise<void> {
       const s = core.allow(session, "viewer");
       checkDay(day);
       if (list.length > MOST) throw new TeamError("invalid", `Plan ${MOST} things at a time at most.`);
@@ -106,8 +108,10 @@ export function createDay(core: Core, eventsService: ReturnType<typeof createEve
         await core.mustSee(s, p);
       }
       if (!list.length) return;
+      const blockIds = list.flatMap((p) => (p.kind === "task" && p.blockId) || []);
+      const kept = new Set((blockIds.length ? await db.select({ id: events.id }).from(events).where(and(inArray(events.id, blockIds), eq(events.workspaceId, s.workspaceId), eq(events.ownerId, s.user.id))) : []).map((e) => e.id));
       await db.transaction(async (tx) => {
-        await put(tx, s, list, day);
+        await put(tx, s, list.map((p) => ({ ...p, blockId: p.kind === "task" && kept.has(p.blockId ?? "") ? p.blockId : undefined })), day);
         await tell(tx, s);
       });
     },
@@ -161,7 +165,9 @@ export function createDay(core: Core, eventsService: ReturnType<typeof createEve
       const day = dayOf(times.startsAt, zone);
       await db.transaction(async (tx) => {
         const evening = isEvening(times.startsAt, zone);
-        if (row?.plannedOn !== day) await put(tx, s, [{ kind: "task", id: taskId, evening }], day);
+        // As it is by now: it may have been taken off meanwhile.
+        const [held] = await tx.select({ on: dayPlans.plannedOn }).from(dayPlans).where(and(plansOf(s), eq(dayPlans.kind, "task"), eq(dayPlans.entityId, taskId))).for("update");
+        if (held?.on !== day) await put(tx, s, [{ kind: "task", id: taskId, evening }], day);
         await tx.update(dayPlans).set({ blockId: eventId }).where(and(plansOf(s), eq(dayPlans.kind, "task"), eq(dayPlans.entityId, taskId)));
         await tell(tx, s);
       });

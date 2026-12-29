@@ -53,8 +53,9 @@ export function Beside({ n, wanted, canEdit, done }: { n: InboxItem | undefined;
     if (!id || !wanted || !about) return;
     let stop: (() => void) | undefined;
     const heard = (e: Event) => {
-      const { id: what } = (e as CustomEvent<LiveDetail>).detail;
-      if (what && about.includes(what)) stop = load(id, 250);
+      const { id: what, data } = (e as CustomEvent<LiveDetail>).detail;
+      // Someone typing or moving their cursor isn't news.
+      if (what && data === undefined && about.includes(what)) stop = load(id, 250);
     };
     window.addEventListener("team-live", heard);
     return () => {

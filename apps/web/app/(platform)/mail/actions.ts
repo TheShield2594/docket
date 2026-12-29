@@ -10,6 +10,7 @@ import { attempt, maybe, text } from "@/lib/actions";
 import { fromLocal } from "@/lib/dates";
 import { requireSession } from "@/lib/guard";
 import { SIGN_IN_COOKIE } from "@/lib/mail";
+import { readStates } from "@/lib/mail-undo";
 import { team } from "@/lib/platform";
 import { snoozeUntil } from "@platform/team/snooze";
 import { timeZone } from "@/lib/time";
@@ -95,8 +96,7 @@ type Filed = { error?: string; left?: string[]; undo?: MailUndo };
 export async function undoMail(undo: MailUndo): Promise<{ error?: string }> {
   const result = await attempt(async (s) => {
     if ("unread" in undo) return void (await team().mail.markSeveral(s, undo.unread.map(String), true));
-    const at = (d: Date | null) => (d ? new Date(d) : null);
-    const states = undo.states.slice(0, 200).map((x): MailState => ({ id: String(x.id), unread: !!x.unread, flagged: !!x.flagged, archivedAt: at(x.archivedAt), trashedAt: at(x.trashedAt), snoozedUntil: at(x.snoozedUntil), mutedAt: at(x.mutedAt), lastAt: new Date(x.lastAt) }));
+    const states = readStates(undo.states);
     if (!(await team().mail.putBack(s, states)) && states.length) throw new TeamError("conflict", "New mail has come in since, so it was left as it is.");
   });
   if (!result.error) changeSoon();

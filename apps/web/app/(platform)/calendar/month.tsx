@@ -13,7 +13,7 @@ const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const long = (day: string, o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("en-GB", { ...o, timeZone: "UTC" }).format(new Date(`${day}T12:00:00Z`));
 
 /** A month as weeks. An event can be dragged to another day, and keeps its time. */
-export function Month({ month, weeks, events, tasks, tz, today, canEdit }: { month: string; weeks: string[][]; events: GridEvent[]; tasks: DueTask[]; tz: string; today: string; canEdit: boolean }) {
+export function Month({ carry = "", month, weeks, events, tasks, tz, today, canEdit }: { /** What links to other days carry along. */ carry?: string; month: string; weeks: string[][]; events: GridEvent[]; tasks: DueTask[]; tz: string; today: string; canEdit: boolean }) {
   const [shown, shift] = useOptimistic(events, (all: GridEvent[], c: Change) => all.map((e) => (e.href === c.event.href ? { ...e, starts: c.starts, ends: c.ends } : e)));
   const [, start] = useTransition();
   const [error, setError] = useState<string>();
@@ -95,7 +95,7 @@ export function Month({ month, weeks, events, tasks, tz, today, canEdit }: { mon
                 return (
                   <td key={day} data-day={day} className={[day.slice(0, 7) !== month && "is-out", day === today && "is-today", empty && "is-empty", drag?.to === day && "is-over"].filter(Boolean).join(" ")}>
                     <p className="cal__day">
-                      <Link href={`/calendar?view=day&day=${day}`} className="cal__to">
+                      <Link href={`/calendar?view=day&day=${day}${carry}`} className="cal__to">
                         <span className="cal__long">{long(day, { weekday: "short", day: "numeric", month: "short" })}</span>
                         <span className="cal__n" aria-hidden="true">
                           {Number(day.slice(8))}

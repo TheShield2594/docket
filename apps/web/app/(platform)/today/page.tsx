@@ -80,7 +80,7 @@ export default async function TodayPage() {
   const responseCount = mine.total + (nobodys?.total ?? 0);
   const row = (p: PlanItem): PlanRow => {
     const t: TaskListItem | undefined = p.kind === "task" ? details.get(p.id) : undefined;
-    const e = p.kind === "event" ? all.find((x) => x.id === p.id || mainOf(x) === p.id) : undefined;
+    const e = p.kind === "event" ? found.find((x) => x.id === p.id || mainOf(x) === p.id) : undefined;
     const time = e && !e.allDay ? e : p.block && dayOf(p.block.startsAt, tz) === today ? p.block : undefined;
     return {
       key: planKey(p),
@@ -91,6 +91,7 @@ export default async function TodayPage() {
       status: t?.status,
       due: t?.dueOn && t.dueOn <= today ? { text: t.dueOn < today ? `Overdue ${dayLabel(t.dueOn)}` : "Due today", late: t.dueOn < today } : undefined,
       when: time ? `${timeOnly(time.startsAt, tz)} to ${timeOnly(time.endsAt, tz)}` : e ? "All day" : undefined,
+      blockId: p.block?.id,
       done: t ? isFinished(t.status) : p.kind === "event" && (!e || isOver(e, now)),
     };
   };
@@ -140,7 +141,7 @@ export default async function TodayPage() {
                       <span className="row__line">{p.about.title}</span>
                     </Link>
                     <span className="row__due">planned {dayLabel(p.on)}</span>
-                    <ActionButton action={planFor.bind(null, [planKey(p)], 0, undefined)} className="quiet" aria-label={`Do today: ${p.about.title}`}>
+                    <ActionButton action={planFor.bind(null, [planKey(p)], today)} className="quiet" aria-label={`Do today: ${p.about.title}`}>
                       Do today
                     </ActionButton>
                     <ActionButton action={takeOff.bind(null, [planKey(p)])} className="quiet" aria-label={`Let go: ${p.about.title}`} title="Takes it off your plan. The task stays.">
@@ -151,7 +152,7 @@ export default async function TodayPage() {
               </ul>
               {plan.left.length > 1 && (
                 <p className="under">
-                  <ActionButton action={planFor.bind(null, plan.left.map(planKey), 0, undefined)} className="quiet">
+                  <ActionButton action={planFor.bind(null, plan.left.map(planKey), today)} className="quiet">
                     Do them all today
                   </ActionButton>
                 </p>
@@ -173,7 +174,7 @@ export default async function TodayPage() {
                       <span className="row__line">{t.title}</span>
                     </Link>
                     {t.dueOn && <span className="row__due">due {dayLabel(t.dueOn)}</span>}
-                    <ActionButton action={planFor.bind(null, [`task:${t.id}`], 0, undefined)} className="quiet" aria-label={`Add to My Day: ${t.title}`}>
+                    <ActionButton action={planFor.bind(null, [`task:${t.id}`], today)} className="quiet" aria-label={`Add to My Day: ${t.title}`}>
                       Add to My Day
                     </ActionButton>
                   </Offered>
@@ -201,7 +202,7 @@ export default async function TodayPage() {
                     {e.answer === "asked" && !over && <span className="kind is-urgent">not answered</span>}
                     {over && <span className="kind">over</span>}
                     {!over && (
-                      <ActionButton action={planFor.bind(null, [`event:${mainOf(e)}`], 0, undefined)} className="quiet" aria-label={`Add to My Day: ${e.title}`}>
+                      <ActionButton action={planFor.bind(null, [`event:${mainOf(e)}`], today)} className="quiet" aria-label={`Add to My Day: ${e.title}`}>
                         Add to My Day
                       </ActionButton>
                     )}
@@ -221,7 +222,7 @@ export default async function TodayPage() {
                     <span className="row__line">{t.title}</span>
                   </Link>
                   <span className={t.dueOn! < today ? "row__due is-late" : "row__due"}>{t.dueOn! < today ? `Overdue ${dayLabel(t.dueOn!)}` : "Today"}</span>
-                  <ActionButton action={planFor.bind(null, [`task:${t.id}`], 0, undefined)} className="quiet" aria-label={`Add to My Day: ${t.title}`}>
+                  <ActionButton action={planFor.bind(null, [`task:${t.id}`], today)} className="quiet" aria-label={`Add to My Day: ${t.title}`}>
                     Add to My Day
                   </ActionButton>
                   {canEdit && (

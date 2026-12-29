@@ -72,5 +72,6 @@ describe("rules for mail", () => {
     expect(say({ from: "ada", subject: "digest", archive: true, read: true, addLabelId: "news" })).toBe("Mail from ada and with “digest” in the subject is archived, is marked read and gets the label NEWS");
     expect(say({ labelId: "news", assigneeId: "x" })).toBe("Mail labelled NEWS is given to James");
     expect(say({ from: "a@b.org", block: true })).toBe("Mail from a@b.org goes to the trash");
+    expect(say({ from: "a@b.org", subject: "offer", block: true })).toBe("Mail from a@b.org and with “offer” in the subject goes to the trash");
   });
 });

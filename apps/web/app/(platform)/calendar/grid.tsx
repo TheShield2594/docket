@@ -28,13 +28,15 @@ interface Props {
   canEdit: boolean;
   /** Keeps time for a task that's dropped on an hour. */
   keep?: ((taskId: string, starts: string, ends: string, tz: string) => Promise<{ error?: string }>) | undefined;
+  /** What links to other days carry along. */
+  carry?: string | undefined;
   /** The minute it opens at. Half past seven unless told. */
   from?: number | undefined;
 }
 type Drawn = { day: string; from: number; to: number };
 
 /** Days side by side with hours down the side. Draw to add an event, drag one to move it, or its lower edge to change when it ends. */
-export function Grid({ days, events, tasks, plan, tz, today, canEdit, keep = planTask, from: opensAt = 450 }: Props) {
+export function Grid({ days, events, tasks, plan, tz, today, canEdit, keep = planTask, carry = "", from: opensAt = 450 }: Props) {
   const router = useRouter();
   const [shown, shift] = useOptimistic(events, (all: GridEvent[], c: Change) => all.map((e) => (e.href === c.event.href ? { ...e, starts: c.starts, ends: c.ends } : e)));
   const [pending, start] = useTransition();
@@ -218,7 +220,7 @@ export function Grid({ days, events, tasks, plan, tz, today, canEdit, keep = pla
           <div className="grid__days" style={template}>
             {days.map((d) => (
               <h2 key={d} className={d === today ? "is-today" : undefined}>
-                <Link href={`/calendar?view=day&day=${d}`} aria-label={`${head(d, { weekday: "long", day: "numeric", month: "long" })}${d === today ? ", today" : ""}`}>
+                <Link href={`/calendar?view=day&day=${d}${carry}`} aria-label={`${head(d, { weekday: "long", day: "numeric", month: "long" })}${d === today ? ", today" : ""}`}>
                   {head(d, { weekday: "short" })} <span className="cal__n">{Number(d.slice(8))}</span>
                 </Link>
                 {canEdit && (

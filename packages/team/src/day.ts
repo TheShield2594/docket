@@ -99,10 +99,14 @@ interface Meeting {
   endsAt: Date;
   allDay: boolean;
 }
-/** What's on now or comes next, and how many minutes until it starts. Zero or less once it has. */
+/** How many minutes before a meeting there's time to join it. */
+export const JOINING = 15;
+/** What's on now, unless the next is about to start, or else what comes next, and how many minutes until it starts. Zero or less once it has. */
 export function nextUp<T extends Meeting>(events: readonly T[], now: Date): { event: T; minutes: number } | null {
-  const [event] = events.filter((e) => !e.allDay && e.endsAt > now).sort((a, b) => Number(a.startsAt <= now) - Number(b.startsAt <= now) || a.startsAt.getTime() - b.startsAt.getTime());
-  return event ? { event, minutes: Math.ceil((event.startsAt.getTime() - now.getTime()) / 60_000) } : null;
+  const left = events.filter((e) => !e.allDay && e.endsAt > now).sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime());
+  const until = (e: T) => Math.ceil((e.startsAt.getTime() - now.getTime()) / 60_000);
+  const event = left.find((e) => until(e) > 0 && until(e) <= JOINING) ?? left[0];
+  return event ? { event, minutes: until(event) } : null;
 }
 /** How long until something, in words. */
 export function untilText(minutes: number): string {

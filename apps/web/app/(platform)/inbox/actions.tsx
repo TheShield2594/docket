@@ -1,7 +1,7 @@
 "use server";
 
 import type { Session } from "@platform/auth";
-import { TeamError, type InboxState, type Pointer } from "@platform/team/server";
+import { TeamError, type InboxState, type MailState, type Pointer } from "@platform/team/server";
 import { INBOX_SOURCES, NOTIFICATION_TYPES, readTime, type NoticeKind } from "@platform/team/notices";
 import { after } from "next/server";
 import type { ReactNode } from "react";
@@ -9,6 +9,7 @@ import { attempt, text } from "@/lib/actions";
 import { dayOf } from "@/lib/dates";
 import { requireSession } from "@/lib/guard";
 import { customInboxSnoozeUntil, inboxSnoozeUntil, type InboxSnoozePreset } from "@/lib/inbox-triage";
+import { readStates } from "@/lib/mail-undo";
 import { team } from "@/lib/platform";
 import { timeZone } from "@/lib/time";
 import { Preview } from "./preview";
@@ -17,7 +18,7 @@ import { Preview } from "./preview";
 export interface InboxUndo {
   items: InboxState[];
   task?: { id: string; status: string } | undefined;
-  thread?: string | undefined;
+  thread?: MailState | undefined;
 }
 export interface Changed {
   error?: string;
@@ -62,8 +63,9 @@ export async function actOnInbox(id: string, act: "complete" | "archive"): Promi
     const n = await team().inbox.get(s, id);
     if (!n || n.kind !== (act === "complete" ? "task" : "thread")) throw new TeamError("not_found", "That doesn't exist any more, or you can't see it.");
     if (act === "archive") {
+      const [was] = await team().mail.statesOf(s, [n.entityId]);
       await team().mail.setArchived(s, n.entityId, true);
-      return { ...(await items(team().inbox.setDone(s, [id], true))), thread: n.entityId };
+      return { ...(await items(team().inbox.setDone(s, [id], true))), thread: was };
     }
     const { task } = await team().tasks.get(s, n.entityId);
     await team().tasks.update(s, task.id, { status: "done" }, { today });
@@ -78,7 +80,7 @@ export async function actOnInbox(id: string, act: "complete" | "archive"): Promi
 export async function undoInbox(undo: InboxUndo) {
   const result = await attempt(async (s) => {
     if (undo.task) await team().tasks.update(s, undo.task.id, { status: undo.task.status });
-    if (undo.thread) await team().mail.setArchived(s, undo.thread, false);
+    if (undo.thread) await team().mail.putBack(s, readStates([undo.thread]));
     await team().inbox.restore(s, undo.items);
   });
   if (undo.thread && !result.error) after(() => team().mail.pushChanges().then(() => {}));

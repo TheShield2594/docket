@@ -38,7 +38,7 @@ export function Several({ view, labels, ids, query, unread, find, children }: { 
       setError(result.error);
       if (result.error && !result.left) return;
       const { undo } = result;
-      const verb = DID[what.split(":")[0]!];
+      const verb = DID[what === "snooze:now" ? "inbox" : what.split(":")[0]!];
       if (verb && undo && "states" in undo && undo.states.length) offerUndo({ text: `${conversations(undo.states.length)} ${verb}`, undo: () => undoMail(undo) });
       // What was chosen meanwhile stays chosen, and so does what it couldn't be done to.
       for (const b of boxes()) if (sent.has(b.value) && !result.left?.includes(b.value)) b.checked = false;

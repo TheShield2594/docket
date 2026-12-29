@@ -71,7 +71,7 @@ export default async function ReviewPage() {
                 <Link href={p.about.href} className="row__main">
                   <span className="row__line">{p.about.title}</span>
                 </Link>
-                <ActionButton action={planFor.bind(null, [planKey(p)], 1, undefined)} className="quiet" aria-label={`Tomorrow: ${p.about.title}`}>
+                <ActionButton action={planFor.bind(null, [planKey(p)], tomorrow)} className="quiet" aria-label={`Tomorrow: ${p.about.title}`}>
                   Tomorrow
                 </ActionButton>
                 <ActionButton action={takeOff.bind(null, [planKey(p)])} className="quiet" aria-label={`Let go: ${p.about.title}`} title="Takes it off your plan. The task stays.">
@@ -87,7 +87,7 @@ export default async function ReviewPage() {
           </ul>
           <p className="under">
             {rest.length > 1 && (
-              <ActionButton action={planFor.bind(null, rest.map(planKey), 1, undefined)} className="quiet">
+              <ActionButton action={planFor.bind(null, rest.map(planKey), tomorrow)} className="quiet">
                 Move them all to tomorrow
               </ActionButton>
             )}{" "}

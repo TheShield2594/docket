@@ -85,6 +85,18 @@ describe.skipIf(!h)("the inbox", () => {
     expect((await about(ids[1]!))!.readAt).toBeNull();
   });
 
+  it("doesn't undo what was done since, such as reading it", async () => {
+    const n = (await about(ids[2]!))!;
+    await team.inbox.setRead(james, [n.id], false);
+    const undo = await team.inbox.snooze(james, [n.id], new Date(Date.now() + 3_600_000));
+    await team.inbox.setRead(james, [n.id], true);
+    await team.inbox.restore(james, undo);
+    const now = (await about(ids[2]!))!;
+    expect(now.snoozedUntilAt).toBeNull();
+    expect(now.readAt).not.toBeNull();
+    await team.inbox.setRead(james, [n.id], false);
+  });
+
   it("only changes and shows someone's own", async () => {
     const n = (await about(ids[2]!))!;
     for (const s of [lena, other]) {

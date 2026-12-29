@@ -265,9 +265,9 @@ export async function showTeamCalendar(id: string, shown: boolean) {
 export async function removeTeamCalendar(id: string) {
   return attempt((s) => team().teamCalendars.remove(s, id));
 }
-export async function saveTemplate(eventId: string, data: FormData) {
+export async function saveTemplate(eventId: string, at: string | undefined, data: FormData) {
   const tz = await timeZone();
-  return attempt(async (s) => void (await team().events.saveTemplate(s, eventId, text(data, "name"), tz)));
+  return attempt(async (s) => void (await team().events.saveTemplate(s, eventId, text(data, "name"), tz, at ? new Date(at) : undefined)));
 }
 export async function removeTemplate(id: string) {
   return attempt((s) => team().events.removeTemplate(s, id));

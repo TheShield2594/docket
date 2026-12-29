@@ -76,7 +76,10 @@ describe("a day's plan", () => {
       const n = nextUp(list, at(`2026-03-10T${now}:00Z`));
       return n && [n.event.id, n.minutes];
     };
-    expect([next("08:15"), next("09:30"), next("10:00"), next("12:00")]).toEqual([["a", 45], ["b", 90], ["b", 60], null]);
+    expect([next("08:15"), next("09:30"), next("10:00"), next("12:00")]).toEqual([["a", 45], ["a", -30], ["b", 60], null]);
+    // Unless the next is about to start.
+    list.push(e("c", "11:55", "12:30"));
+    expect([next("11:30"), next("11:45")]).toEqual([["b", -30], ["c", 10]]);
     expect([untilText(-5), untilText(20), untilText(60), untilText(135)]).toEqual(["now", "in 20 min", "in 1 h", "in 2 h 15 min"]);
   });
 
@@ -114,6 +117,15 @@ describe.skipIf(!h)("planning a day", () => {
     expect(await titles(day, james)).toEqual({ day: [], evening: [], left: [] });
   });
 
+  it("shows today's plan however much was finished before", async () => {
+    await h!.pool.query("insert into team_tasks (id, workspace_id, number, title, status, created_by, finished_at) select 'tsk_old' || n, $1, 100000 + n, 'Old', 'done', $2, now() from generate_series(1, 1100) n", [maria.workspaceId, maria.user.id]);
+    await h!.pool.query("insert into team_day_plans (workspace_id, user_id, kind, entity_id, planned_on, planned_order) select $1, $2, 'task', 'tsk_old' || n, '2026-03-09', n from generate_series(1, 1100) n", [maria.workspaceId, maria.user.id]);
+    expect(await titles()).toEqual({ day: ["Bravo", "Alpha"], evening: ["Charlie"], left: [] });
+    expect(await team.tasks.some(maria, Array.from({ length: 600 }, (_, i) => `tsk_old${i + 1}`))).toHaveLength(600);
+    await h!.pool.query("delete from team_day_plans where entity_id like 'tsk_old%'");
+    await h!.pool.query("delete from team_tasks where id like 'tsk_old%'");
+  });
+
   it("offers what's unfinished the next day, and moves it once", async () => {
     await team.tasks.update(maria, b, { status: "done" });
     expect(await titles("2026-03-11")).toEqual({ day: [], evening: [], left: ["Alpha", "Charlie"] });
@@ -134,6 +146,14 @@ describe.skipIf(!h)("planning a day", () => {
     expect(mine.map((e) => [e.startsAt, e.ownerId])).toEqual([[at("2026-03-11T18:00:00Z"), maria.user.id]]);
     expect(await team.events.between(james, at("2026-03-11T00:00:00Z"), at("2026-03-12T00:00:00Z"))).toEqual([]);
     expect((await team.day.get(maria, "2026-03-11")).day[0]!.block!.startsAt).toEqual(at("2026-03-11T18:00:00Z"));
+
+    // Taken off and put back, the time still counts for it. Someone else's event never does.
+    await team.day.unplan(maria, [task(a)]);
+    const theirs = await team.events.create(james, { title: "James's", isPrivate: true, ...times("2026-03-11T10:00:00Z", "2026-03-11T11:00:00Z") });
+    await team.day.plan(maria, [{ ...task(a), blockId: theirs.id }], "2026-03-11");
+    expect((await team.day.get(maria, "2026-03-11")).day[0]!.block ?? null).toBeNull();
+    await team.day.plan(maria, [{ ...task(a), blockId: first.eventId }], "2026-03-11");
+    expect((await team.day.get(maria, "2026-03-11")).day[0]!.block!.id).toBe(first.eventId);
 
     // The day after, what was kept yesterday stays as it was, and the task is planned for the new day.
     const next = await team.day.block(maria, a, times("2026-03-12T18:00:00Z", "2026-03-12T19:00:00Z"), "Europe/London", at("2026-03-12T08:00:00Z"));

@@ -39,7 +39,8 @@ export function QuickEvent({ people, me, boxes, tz }: { people: { id: string; na
       setError(made.error);
       const { id } = made;
       if (made.error || !id) return;
-      setText("");
+      // Unless the next one is being typed already.
+      setText((now) => (now === text ? "" : now));
       // Guests have been written to by then, so there's no quiet way back.
       offerUndo({ text: `Added “${e.title}”, ${say(first)}`, undo: guests.length ? undefined : () => takeBack(id) });
     });
