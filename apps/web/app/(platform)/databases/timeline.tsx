@@ -3,9 +3,9 @@
 import type { RowView } from "@platform/team/server";
 import { daysIn } from "@platform/team/table";
 import { useEffect, useRef, useState, type PointerEvent } from "react";
-import Link from "@/components/link";
 import { addDays, dayLabel } from "@/lib/dates";
 import { useDays } from "./use-days";
+import { RowLink, Written } from "./row-link";
 
 const MOST = 200;
 const daysBetween = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / 86_400_000);
@@ -108,8 +108,9 @@ export function Timeline({ databaseId, rows, dateBy, endBy, from, to, today, can
                 const left = at(a);
                 return (
                   <li key={r.id}>
-                    <Link
-                      href={`/databases/${databaseId}/${r.id}`}
+                    <RowLink
+                      databaseId={databaseId}
+                      rowId={r.id}
                       className={["time__bar", canEdit && "can-move", drag?.id === r.id && "is-dragged", start < from && "is-before", end > to && "is-after"].filter(Boolean).join(" ")}
                       style={{ left: `${left}%`, width: `${width}%` }}
                       draggable={false}
@@ -118,10 +119,10 @@ export function Timeline({ databaseId, rows, dateBy, endBy, from, to, today, can
                       onKeyDown={canEdit ? onKeyDown(r.id, false) : undefined}
                     >
                       <span className={left + width > 70 && width < 30 ? "time__name is-left" : width < 30 ? "time__name is-right" : "time__name"}>
-                        {r.name || "Untitled"} <span className="time__days">{say(start, end)}</span>
+                        {r.name || "Untitled"} <Written on={r.written} /> <span className="time__days">{say(start, end)}</span>
                       </span>
                       {canEdit && endBy && end <= to && <span className="time__edge" aria-hidden="true" onPointerDown={grab(r.id, true)} />}
-                    </Link>
+                    </RowLink>
                   </li>
                 );
               })}
@@ -131,7 +132,7 @@ export function Timeline({ databaseId, rows, dateBy, endBy, from, to, today, can
         </div>
       </div>
       {bars.length > MOST && <p className="note">And {bars.length - MOST} more. Filter to see them.</p>}
-      {canEdit && <p className="note">Drag a bar{endBy ? " or its end" : ""}, or press Shift with the left or right arrow key while it has the focus{endBy ? ". With Alt as well, only its end moves" : ""}.</p>}
+      {canEdit && <p className="note">Drag a bar{endBy ? " or its end" : ""}, or press Shift with the left or right arrow key while it has the focus{endBy ? ". With Alt as well, only its end moves" : ""}. Shift and a click opens it beside the timeline.</p>}
     </>
   );
 }

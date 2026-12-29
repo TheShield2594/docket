@@ -2,18 +2,19 @@
 
 import type { EntityRef } from "@platform/team/model";
 import type { RowView } from "@platform/team/server";
-import { kindOf, type TableField } from "@platform/team/table";
+import { shownFields, type TableField, type ViewConfig } from "@platform/team/table";
 import { useOptimistic, useState, useTransition } from "react";
 import { reach } from "@/components/forms";
-import Link from "@/components/link";
+import { factsOf } from "@/lib/cards";
 import { setCell } from "./actions";
 import type { Person } from "./cell";
-import { Words } from "./words";
+import { Card } from "./gallery";
+import { Beside, RowLink, Written } from "./row-link";
 
 const MOST = 100;
 
 /** Rows in columns by a choice or person field. Cards can be dragged, or moved with the menu on each one. */
-export function Board({ databaseId, fields, by, rows, refs, people, canEdit }: { databaseId: string; fields: TableField[]; by: TableField; rows: RowView[]; refs: Record<string, EntityRef>; people: Person[]; canEdit: boolean }) {
+export function Board({ databaseId, fields, config, by, rows, refs, people, canEdit }: { databaseId: string; fields: TableField[]; config: ViewConfig; by: TableField; rows: RowView[]; refs: Record<string, EntityRef>; people: Person[]; canEdit: boolean }) {
   const [shown, moved] = useOptimistic(rows, (all: RowView[], m: { id: string; to: string }) =>
     all.map((r) => {
       if (r.id !== m.id) return r;
@@ -36,7 +37,7 @@ export function Board({ databaseId, fields, by, rows, refs, people, canEdit }: {
       setError((await reach(() => setCell(databaseId, id, by.id, to || null)))?.error);
     });
   };
-  const rest = fields.filter((f) => f.id !== by.id);
+  const rest = shownFields(fields, config).filter((f) => f.id !== by.id);
   return (
     <>
       {error && (
@@ -70,21 +71,14 @@ export function Board({ databaseId, fields, by, rows, refs, people, canEdit }: {
               <ul>
                 {own.slice(0, MOST).map((r) => {
                   const title = r.name || "Untitled";
-                  const facts = rest.filter((f) => r.data[f.id] !== undefined).slice(0, 4);
                   return (
                     <li key={r.id} data-row draggable={canEdit} onDragStart={(e) => e.dataTransfer.setData("text/x-row", r.id)}>
-                      <Link href={`/databases/${databaseId}/${r.id}`} draggable={false}>
+                      <RowLink databaseId={databaseId} rowId={r.id} draggable={false}>
                         {title}
-                      </Link>
-                      {facts.length > 0 && (
-                        <p className="card__meta">
-                          {facts.map((f) => (
-                            <span key={f.id} title={f.name}>
-                              {kindOf(f) === "checkbox" ? f.name : <Words field={f} value={r.data[f.id]} refs={refs} people={people} plain />}
-                            </span>
-                          ))}
-                        </p>
-                      )}
+                      </RowLink>{" "}
+                      <Written on={r.written} />
+                      <Card facts={factsOf(r, rest, config)} row={r} refs={refs} people={people} />
+                      <Beside databaseId={databaseId} rowId={r.id} title={title} />
                       {canEdit && (
                         <select aria-label={`Move ${title}`} value={col.id} onChange={(e) => move(r.id, e.target.value)}>
                           {columns.map((c) => (

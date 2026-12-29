@@ -1,15 +1,16 @@
 "use client";
 
 import { FUNCTIONS, toNames } from "@platform/team/formula";
-import { conditions, CURRENCIES, display, FIELD_TYPE_LABEL, FIELD_TYPES, filterKind, hasOptions, isComputed, isFixed, isGroup, kindOf, NAME, needsValue, opLabel, opsFor, readDuration, sourceOf, TABLE_LIMITS, TOTALS, totalsFor, type FieldType, type Filter, type FilterGroup, type Op, type Sort, type TableField, type Total, type ViewConfig } from "@platform/team/table";
+import { canCover, canGroupRows, columnsOf, conditions, COVER_SIZES, CURRENCIES, display, FIELD_TYPE_LABEL, FIELD_TYPES, filterKind, GROUP_ORDERS, groupTotals, hasOptions, isComputed, isFixed, isGroup, kindOf, NAME, needsValue, opLabel, opsFor, PERIODS, readDuration, sourceOf, TABLE_LIMITS, TOTALS, totalsFor, type CoverSize, type FieldType, type Filter, type FilterGroup, type Grouping, type GroupOrder, type Op, type Period, type Sort, type TableField, type Total, type ViewConfig } from "@platform/team/table";
 import { useRouter } from "next/navigation";
 import { useRef, useState, useTransition } from "react";
 import { flushSync } from "react-dom";
 import { ActionButton, ActionForm } from "@/components/forms";
 import Link from "@/components/link";
-import { viewQuery } from "@/lib/view";
+import { listColumns, viewQuery, withColumns, withMoved } from "@/lib/view";
 import { addField, changeType, deleteField, moveField, updateField } from "./actions";
 import type { Person } from "./cell";
+import { useLook } from "./use-look";
 
 const NAME_FIELD: TableField = { id: NAME, name: "Name", type: "text" };
 type Choices = (id: string) => { id: string; name: string }[] | null;
@@ -196,6 +197,210 @@ export function Sorts({ databaseId, fields, config, viewId, at }: Look) {
         </select>
       )}
     </details>
+  );
+}
+
+/** Which fields a view shows, in what order. It's the view's own: other views stay as they are. */
+export function Shown({ databaseId, fields, config: saved, viewId, page }: Look & { page?: number }) {
+  const [config, go] = useLook({ databaseId, viewId, page }, saved);
+  const [over, setOver] = useState<string | null>(null);
+  if (!fields.length) return null;
+  const list = columnsOf(fields, config);
+  const hidden = list.filter((c) => c.hidden).length;
+  const set = (next: ViewConfig) => go(next, { stay: true });
+  const show = (id: string, on: boolean) =>
+    set(
+      withColumns(
+        config,
+        fields,
+        listColumns(config, fields).map(({ hidden: was, ...c }) => ((c.id === id ? !on : was) ? { ...c, hidden: true } : c)),
+      ),
+    );
+  return (
+    <details className="edit">
+      <summary>{hidden ? `Fields: ${hidden} of ${fields.length} hidden` : "Fields shown"}</summary>
+      <ol className="sortlist fieldlist">
+        {list.map(({ field: f, hidden: off }, i) => (
+          <li
+            key={f.id}
+            draggable
+            className={over === f.id ? "is-over" : undefined}
+            onDragStart={(e) => e.dataTransfer.setData("text/x-field", f.id)}
+            onDragOver={(e) => {
+              if (!e.dataTransfer.types.includes("text/x-field")) return;
+              e.preventDefault();
+              setOver(f.id);
+            }}
+            onDragLeave={() => setOver(null)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setOver(null);
+              set(withMoved(config, fields, e.dataTransfer.getData("text/x-field"), f.id));
+            }}
+          >
+            <label className="check">
+              <input type="checkbox" checked={!off} onChange={(e) => show(f.id, e.target.checked)} />
+              {f.name}
+            </label>
+            <button type="button" className="quiet" aria-disabled={i === 0 || undefined} aria-label={`Move ${f.name} up`} onClick={() => i > 0 && set(withMoved(config, fields, f.id, list[i - 1]!.field.id))}>
+              ↑
+            </button>
+            <button type="button" className="quiet" aria-disabled={i === list.length - 1 || undefined} aria-label={`Move ${f.name} down`} onClick={() => i < list.length - 1 && set(withMoved(config, fields, f.id, list[i + 1]!.field.id))}>
+              ↓
+            </button>
+          </li>
+        ))}
+      </ol>
+      <div className="inline">
+        <label className="check">
+          <input type="checkbox" checked={!config.hideNew} onChange={(e) => set(withColumns(config, fields, listColumns(config, fields), { hideNew: !e.target.checked }))} />
+          Show fields that are added later
+        </label>
+        {config.layout === "table" && (
+          <label className="check">
+            <input type="checkbox" checked={!!config.freeze} onChange={(e) => set({ ...config, freeze: e.target.checked || undefined })} />
+            Keep names in sight when scrolling sideways
+          </label>
+        )}
+        {config.columns && (
+          <button type="button" className="quiet" onClick={() => set(withColumns(config, fields, [], { hideNew: false }))}>
+            Show all, as in the database
+          </button>
+        )}
+      </div>
+    </details>
+  );
+}
+
+/** Puts a table's rows in groups, and says something about each. */
+export function Groups({ databaseId, fields, config: saved, viewId }: Look) {
+  const [config, go] = useLook({ databaseId, viewId }, saved);
+  const g = config.group;
+  const able = fields.filter(canGroupRows);
+  if (!able.length) return null;
+  const by = fields.find((f) => f.id === g?.field);
+  const set = (x: Partial<Grouping>) => go({ ...config, group: { ...g!, ...x } });
+  const totals = Object.entries(g?.totals ?? {}).flatMap(([id, how]) => {
+    const f = fields.find((x) => x.id === id);
+    return f ? [{ f, how }] : [];
+  });
+  const left = fields.filter((f) => !f.broken && groupTotals(f).length > 0 && !g?.totals?.[f.id]);
+  return (
+    <details className="edit">
+      <summary>{by ? `In groups by ${by.name}` : "Group"}</summary>
+      <div className="quick grouping">
+        <label>
+          Group by{" "}
+          {/* What's folded away and when a period starts only mean something for the field they were chosen for. */}
+          <select value={g?.field ?? ""} onChange={(e) => go({ ...config, group: e.target.value ? { field: e.target.value, order: g?.order, hideEmpty: g?.hideEmpty, totals: g?.totals } : undefined })}>
+            <option value="">Nothing</option>
+            {able.map((f) => (
+              <option key={f.id} value={f.id}>
+                {f.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        {g && by && kindOf(by) === "date" && (
+          <label>
+            Each{" "}
+            <select value={g.per ?? "month"} onChange={(e) => set({ per: e.target.value as Period, closed: undefined })}>
+              {Object.entries(PERIODS).map(([id, name]) => (
+                <option key={id} value={id}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {g && (
+          <>
+            <label>
+              Order{" "}
+              <select value={g.order ?? "up"} onChange={(e) => set({ order: e.target.value as GroupOrder })}>
+                {Object.entries(GROUP_ORDERS).map(([id, name]) => (
+                  <option key={id} value={id}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="check">
+              <input type="checkbox" checked={!g.hideEmpty} onChange={(e) => set({ hideEmpty: !e.target.checked || undefined })} />
+              Show empty groups
+            </label>
+            {!!g.closed?.length && (
+              <button type="button" className="quiet" onClick={() => set({ closed: undefined })}>
+                Open all
+              </button>
+            )}
+          </>
+        )}
+      </div>
+      {g && totals.length > 0 && (
+        <ul className="sortlist">
+          {totals.map(({ f, how }) => (
+            <li key={f.id}>
+              <span>{f.name}</span>
+              <select aria-label={`What to work out of ${f.name}`} value={how} onChange={(e) => set({ totals: { ...g.totals, [f.id]: e.target.value as Total } })}>
+                {groupTotals(f).map((h) => (
+                  <option key={h} value={h}>
+                    {TOTALS[h]}
+                  </option>
+                ))}
+              </select>
+              <button type="button" className="quiet" aria-label={`Stop working out ${f.name}`} onClick={() => set({ totals: Object.fromEntries(Object.entries(g.totals ?? {}).filter(([id]) => id !== f.id)) as Record<string, Total> })}>
+                ×
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {g && left.length > 0 && (
+        <select aria-label="Work something out for each group" value="" onChange={(e) => set({ totals: { ...g.totals, [e.target.value]: groupTotals(left.find((f) => f.id === e.target.value)!)[0]! } })}>
+          <option value="" disabled>
+            Total a field…
+          </option>
+          {left.map((f) => (
+            <option key={f.id} value={f.id}>
+              {f.name}
+            </option>
+          ))}
+        </select>
+      )}
+    </details>
+  );
+}
+
+/** What picture a gallery's cards have, and how big they are. */
+export function Pictures({ databaseId, fields, config: saved, viewId }: Look) {
+  const [config, go] = useLook({ databaseId, viewId }, saved);
+  const able = fields.filter(canCover);
+  return (
+    <div className="quick grouping">
+      <label>
+        Picture{" "}
+        <select value={config.cover ?? ""} onChange={(e) => go({ ...config, cover: e.target.value || undefined })}>
+          <option value="">None</option>
+          {able.map((f) => (
+            <option key={f.id} value={f.id}>
+              {f.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        Cards{" "}
+        <select value={config.size ?? "medium"} onChange={(e) => go({ ...config, size: e.target.value as CoverSize })}>
+          {Object.entries(COVER_SIZES).map(([id, name]) => (
+            <option key={id} value={id}>
+              {name}
+            </option>
+          ))}
+        </select>
+      </label>
+      {!able.length && <p className="note">For pictures, add a field for files or web addresses.</p>}
+    </div>
   );
 }
 
@@ -413,7 +618,7 @@ const Description = ({ text }: { text?: string | undefined }) => (
   </label>
 );
 
-export function NewField({ databaseId, databases, fields, targets }: { databaseId: string; databases: { id: string; name: string }[]; fields: TableField[]; targets: Targets }) {
+export function NewField({ databaseId, isPrivate, databases, fields, targets }: { databaseId: string; isPrivate: boolean; databases: { id: string; name: string }[]; fields: TableField[]; targets: Targets }) {
   const [type, setType] = useState<string>("text");
   /** What was chosen for a total that couldn't be added, to start from again. */
   const [tried, setTried] = useState<TableField["total"]>();
@@ -471,7 +676,7 @@ export function NewField({ databaseId, databases, fields, targets }: { databaseI
             Name of the field there (optional)
             <input name="pairName" maxLength={80} autoComplete="off" />
           </label>
-          <p className="note">That database gets a field too, which shows the same links from its side.</p>
+          <p className="note">That database gets a field too, which shows the same links from its side.{isPrivate && " If that one is open to everyone, they see the field’s name, but not the rows. It’s called “Linked rows” unless you name it."}</p>
         </div>
       )}
       {type === "formula" && <FormulaInput fields={fields} />}
@@ -525,7 +730,8 @@ export function EditField({ databaseId, field, fields, targets, pairedWith, fill
         </ActionForm>
         {field.broken && <p className="form-error">It can&apos;t be worked out. {field.broken}</p>}
         {!isFixed(field.type) && <ChangeType databaseId={databaseId} field={field} />}
-        {field.relation && (
+        {field.closed && <p className="note">Its rows are in someone&apos;s private database. Only they can link rows here, or delete this field.</p>}
+        {field.relation && !field.closed && (
           <p className="note">
             Linked with a field in <Link href={`/databases/${field.relation.database}`}>{pairedWith ?? "a database in the trash"}</Link>. Deleting one deletes both.
           </p>
@@ -533,9 +739,9 @@ export function EditField({ databaseId, field, fields, targets, pairedWith, fill
         <p className="inline">
           {!first && <ActionButton action={moveField.bind(null, databaseId, field.id, -1)}>Move left</ActionButton>}
           {!last && <ActionButton action={moveField.bind(null, databaseId, field.id, 1)}>Move right</ActionButton>}
-          <ActionButton action={deleteField.bind(null, databaseId, field.id)} className="quiet danger" confirm={field.relation ? `Delete “${field.name}”, its other half in ${pairedWith ? `“${pairedWith}”` : "the other database"}, and every link between their rows? The rows stay. This can't be undone.` : isComputed(field.type) ? `Delete “${field.name}”? What it's worked out from stays.` : filled ? `Delete “${field.name}” and what's in it, in ${rows}? This can't be undone.` : `Delete “${field.name}”? It's empty.`}>
+          {!field.closed && <ActionButton action={deleteField.bind(null, databaseId, field.id)} className="quiet danger" confirm={field.relation ? `Delete “${field.name}”, its other half in ${pairedWith ? `“${pairedWith}”` : "the other database"}, and every link between their rows? The rows stay. This can't be undone.` : isComputed(field.type) ? `Delete “${field.name}”? What it's worked out from stays.` : filled ? `Delete “${field.name}” and what's in it, in ${rows}? This can't be undone.` : `Delete “${field.name}”? It's empty.`}>
             Delete field
-          </ActionButton>
+          </ActionButton>}
         </p>
       </div>
     </details>

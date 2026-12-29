@@ -421,7 +421,15 @@ const look = syntaxHighlighting(
     { tag: tags.quote, color: "var(--muted)" },
   ]),
 );
-export function NoteEditor({ id, start, user, canEdit, isPrivate, initialText = "", anchors = [] }: { anchors?: Anchored[]; id: string; isPrivate: boolean; start: { seq: number; update: string | null }; user: { id: string; name: string }; canEdit: boolean; initialText?: string }) {
+/** The words for each kind of thing this edits. */
+const WORDS = {
+  note: { app: "notes", label: "Note", write: "Write. Markdown works, @ links people and things, / opens headings, lists and blocks, /task makes a task and /database shows one.", read: "You can read this note", empty: "This note is empty.", alone: "Everyone in the workspace can see tasks, but only you can see this note. Make this line a task anyway?" },
+  row: { app: "rows", label: "Text of the row", write: "Write something about this row. Markdown works, @ links people and things, and / opens headings, lists and blocks.", read: "You can read this", empty: "Nothing written yet.", alone: "Everyone in the workspace can see tasks, but not everyone can see this row. Make this line a task anyway?" },
+} as const;
+
+/** Text that people edit together: a note, or what's written in a row of a database. */
+export function NoteEditor({ kind = "note", id, start, user, canEdit, isPrivate, initialText = "", anchors = [] }: { kind?: keyof typeof WORDS; anchors?: Anchored[]; id: string; isPrivate: boolean; start: { seq: number; update: string | null }; user: { id: string; name: string }; canEdit: boolean; initialText?: string }) {
+  const words = WORDS[kind];
   const host = useRef<HTMLDivElement>(null);
   const readBody = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView>(null);
@@ -455,7 +463,7 @@ export function NoteEditor({ id, start, user, canEdit, isPrivate, initialText = 
   useEffect(() => mark.current(), [which]);
 
   useEffect(() => {
-    const sync = new DocSync("notes", id, first.current, (s, message) => setState({ s, message }), canEdit ? user.id : null);
+    const sync = new DocSync(WORDS[kind].app, id, first.current, (s, message) => setState({ s, message }), canEdit ? user.id : null);
     const text = (body.current = sync.doc.getText("body"));
     let soon: ReturnType<typeof setTimeout> | undefined;
     const color = colourOf(user.id);
@@ -479,10 +487,10 @@ export function NoteEditor({ id, start, user, canEdit, isPrivate, initialText = 
           pasting,
           autocompletion({ override: [mentions, commands], icons: false }),
           EditorView.lineWrapping,
-          EditorView.contentAttributes.of({ "aria-label": "Note", spellcheck: "true" }),
+          EditorView.contentAttributes.of({ "aria-label": WORDS[kind].label, spellcheck: "true" }),
           EditorState.readOnly.of(!canEdit),
           EditorView.editable.of(canEdit),
-          placeholder("Write. Markdown works, @ links people and things, / opens headings, lists and blocks, /task makes a task and /database shows one."),
+          placeholder(WORDS[kind].write),
           yCollab(text, sync.awareness, { undoManager: undo }),
         ],
       }),
@@ -515,7 +523,7 @@ export function NoteEditor({ id, start, user, canEdit, isPrivate, initialText = 
       undo.destroy();
       sync.doc.destroy();
     };
-  }, [id, user.id, user.name, canEdit]);
+  }, [kind, id, user.id, user.name, canEdit]);
 
   /** Makes the line the cursor is on a task, and puts a link to it in the line's place. */
   async function makeTask(v: EditorView, then = "") {
@@ -524,9 +532,9 @@ export function NoteEditor({ id, start, user, canEdit, isPrivate, initialText = 
     const title = m[3]!.trim();
     if (!title || title.includes("](task:")) return setError(title ? "That line is already a task." : "Put the cursor on a line with some text first.");
     if (making.current.has(line)) return;
-    if (isPrivate && !window.confirm("Everyone in the workspace can see tasks, but only you can see this note. Make this line a task anyway?")) return;
+    if (isPrivate && !window.confirm(words.alone)) return;
     making.current.add(line);
-    const result = await taskFromLine(id, title.replace(/@\[([^\]]+)\]\([^)]*\)/g, "$1"), /x/i.test(m[2] ?? "")).catch(() => ({ error: "Couldn't reach the server. Try again once you're back online." }) as { error?: string; token?: string });
+    const result = await taskFromLine({ kind, id }, title.replace(/@\[([^\]]+)\]\([^)]*\)/g, "$1"), /x/i.test(m[2] ?? "")).catch(() => ({ error: "Couldn't reach the server. Try again once you're back online." }) as { error?: string; token?: string });
     making.current.delete(line);
     setError(result.error);
     if (!result.token) return;
@@ -569,7 +577,7 @@ export function NoteEditor({ id, start, user, canEdit, isPrivate, initialText = 
   }
 
   async function attachFile(f: File) {
-    const file = await sendFile(uploadUrl(f.name, { note: id }), f);
+    const file = await sendFile(uploadUrl(f.name, kind === "note" ? { note: id } : { home: isPrivate ? "private" : "shared" }), f);
     const v = view.current!;
     const at = v.state.selection.main.head;
     const insert = `${mentionToken({ label: file.name, kind: "file", id: file.id })} `;
@@ -619,7 +627,9 @@ export function NoteEditor({ id, start, user, canEdit, isPrivate, initialText = 
     const form = document.querySelector(".talk__form");
     const t = body.current!;
     let anchor: NoteAnchor | null = null;
-    if (!reading) anchor = makeAnchor(t, from, to);
+    // Only notes keep which part a comment is about. Elsewhere it quotes the words.
+    if (kind !== "note") anchor = null;
+    else if (!reading) anchor = makeAnchor(t, from, to);
     else {
       // What's on the page is without its Markdown. If the same words are in the text just once, those are meant.
       const words = chosen.trim();
@@ -631,7 +641,7 @@ export function NoteEditor({ id, start, user, canEdit, isPrivate, initialText = 
   }
 
   return (
-    <div className="editor">
+    <div className={kind === "row" ? "editor editor--row" : "editor"}>
       <div className="editor__bar">
         <div className="tabs" role="group" aria-label="View">
           {canEdit && (
@@ -670,7 +680,7 @@ export function NoteEditor({ id, start, user, canEdit, isPrivate, initialText = 
           ))}
         </span>
         <span className={state.s === "saved" || state.s === "saving" ? "note" : "is-late"} role="status">
-          {canEdit || state.s === "refused" ? `${STATE[state.s]}${state.message ? `: ${state.message}` : ""}` : "You can read this note"}
+          {canEdit || state.s === "refused" ? `${STATE[state.s]}${state.message ? `: ${state.message}` : ""}` : words.read}
         </span>
       </div>
       {canEdit && !reading && (
@@ -722,7 +732,7 @@ export function NoteEditor({ id, start, user, canEdit, isPrivate, initialText = 
         <div ref={readBody}>
           <div ref={host} hidden={reading} className="editor__write" />
           {!reading && places.map((p) => createPortal(<DatabaseEmbed {...p.embed} />, p.el, p.key))}
-          {reading && (text.trim() ? <Rich text={text} base={1} refs={refs} embed={(e) => <DatabaseEmbed {...e} />} /> : <p className="note">This note is empty.</p>)}
+          {reading && (text.trim() ? <Rich text={text} base={1} refs={refs} embed={(e) => <DatabaseEmbed {...e} />} /> : <p className="note">{words.empty}</p>)}
         </div>
         {outline.length > 0 && (
           <nav className="editor__outline" aria-label="Outline">

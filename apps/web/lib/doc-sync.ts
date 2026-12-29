@@ -19,7 +19,7 @@ let made = 0;
 const fromBase64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 
 /** The apps with documents people edit together: also the address of their API, and the topic of their live events. */
-export type DocApp = "notes" | "canvas";
+export type DocApp = "notes" | "canvas" | "rows";
 
 const same = (a: unknown[], b: unknown[]) => a.length === b.length && a.every((x, i) => x === b[i]);
 

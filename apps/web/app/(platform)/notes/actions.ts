@@ -68,10 +68,10 @@ export async function duplicateNote(id: string, versionId?: string) {
   redirect(`/notes/${copy}`);
 }
 /** Turns a line of a note into a task, and gives back the text that links to it. */
-export async function taskFromLine(noteId: string, title: string, done = false): Promise<{ error?: string; token?: string }> {
+export async function taskFromLine(about: { kind: "note" | "row"; id: string }, title: string, done = false): Promise<{ error?: string; token?: string }> {
   let token = "";
   const result = await attempt(async (s) => {
-    const task = await team().tasks.create(s, { title: title.slice(0, 200), status: done ? "done" : "todo", from: { kind: "note", id: noteId } });
+    const task = await team().tasks.create(s, { title: title.slice(0, 200), status: done ? "done" : "todo", from: { kind: about.kind === "row" ? "row" : "note", id: about.id } });
     token = mentionToken({ label: task.title, kind: "task", id: task.id });
   });
   return result.error ? result : { token };

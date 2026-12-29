@@ -45,7 +45,8 @@ export function Cell({ databaseId, rowId, field, value, refs, people, label, lon
     );
   const same = { "aria-label": label, "aria-invalid": bad || undefined };
   // Worked out from the rest: to read, like for anyone else.
-  if (isComputed(field.type)) return <Words field={field} value={value} refs={refs} people={people} />;
+  // So are links to rows of a private database, which only its owner changes.
+  if (isComputed(field.type) || field.closed) return <Words field={field} value={value} refs={refs} people={people} long={long} />;
   switch (field.type) {
     case "checkbox":
       return <Tick {...same} value={value === true} save={(v) => save(v || null)} />;
@@ -97,6 +98,8 @@ type Save<T> = (v: T) => Promise<boolean>;
 type Flush = () => Promise<boolean>;
 /** Edits in a table that aren't saved yet. What changes many cells at once lets them finish first, so none comes after it and undoes it. */
 export const Unsaved = createContext<Set<Flush> | null>(null);
+/** Where files added to a cell go. In a private database they're private too. */
+export const FilesGo = createContext<"shared" | "private">("shared");
 
 /**
  * What's shown follows the server, except while it has something unsaved in it.
@@ -340,6 +343,7 @@ function LinkTo({ label, value, target, save }: { label: string; value: string |
 function Pointers({ label, field, databaseId, rowId, value, refs, long, onError }: { label: string; field: TableField; databaseId: string; rowId: string; value: string[]; refs: Record<string, EntityRef>; long: boolean; onError(message: string | undefined): void }) {
   const [picking, setPicking] = useState(false);
   const [all, setAll] = useState(false);
+  const home = useContext(FilesGo);
   const [pending, start] = useTransition();
   const box = useRef<HTMLSpanElement>(null);
   const refocus = useRef(false);
@@ -383,7 +387,7 @@ function Pointers({ label, field, databaseId, rowId, value, refs, long, onError 
           multiple
           className="quiet cell__add"
           onFile={async (f) => {
-            const file = await sendFile(uploadUrl(f.name, { home: "shared" }), f);
+            const file = await sendFile(uploadUrl(f.name, { home }), f);
             const error = (await reach(() => point(databaseId, rowId, field.id, `file:${file.id}`, true)))?.error;
             if (error) throw new Error(error);
           }}

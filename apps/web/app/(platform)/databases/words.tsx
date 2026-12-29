@@ -11,6 +11,7 @@ export const FEW = 10;
 /** A value to read, not change. */
 export function Words({ field, value, refs, people, plain = false, long = false }: { field: TableField; value: CellValue | undefined; /** What it points at, where this person may see it. */ refs: Record<string, EntityRef>; people: Person[]; plain?: boolean; /** Shows all of a long list. */ long?: boolean }) {
   if (field.broken) return plain ? null : <span className="note" title={field.broken}>Can&apos;t be worked out</span>;
+  if (field.closed === "hidden" && long) return <span className="note">In a private database</span>;
   if (value === undefined) return null;
   if (field.type === "lookup" && field.source && !isPointing(field) && !plain) {
     const all = each(value);
