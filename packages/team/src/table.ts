@@ -132,7 +132,7 @@ export const sayDuration = (min: number): string => [min >= 60 ? `${Math.floor(m
 /** Minutes from "1h 30m", "45 min", "1:30" or a plain number of minutes. */
 export function readDuration(text: string): number | undefined {
   const t = text.trim().toLowerCase();
-  const m = /^(\d{1,6}):([0-5]\d)$/.exec(t) ?? /^(\d{1,6}) ?(?:h|hr|hrs|hours?)(?: ?(\d{1,2}) ?(?:m|mins?|minutes?)?)?$/.exec(t);
+  const m = /^(\d{1,7}):([0-5]\d)$/.exec(t) ?? /^(\d{1,7}) ?(?:h|hr|hrs|hours?)(?: ?(\d{1,2}) ?(?:m|mins?|minutes?)?)?$/.exec(t);
   if (m) return fits(Number(m[1]) * 60 + Number(m[2] ?? 0), "duration");
   const min = /^(\d{1,8}) ?(?:m|mins?|minutes?)?$/.exec(t);
   return min ? fits(Number(min[1]), "duration") : undefined;
@@ -269,7 +269,9 @@ export const conditions = (nodes: FilterNode[]): Filter[] => nodes.flatMap((n) =
 /** The same view with more that has to be so. */
 export const alsoWith = (v: ViewConfig, more: Filter[], any = false): ViewConfig => {
   const own = v.any && v.filters.length > 1 ? [{ any: true, of: v.filters }] : v.filters;
-  return { ...v, any: false, filters: [...own, ...(any && more.length > 1 ? [{ any, of: more }] : more)] };
+  const all = conditions(own.filter((n) => !isGroup(n)));
+  const fresh = more.filter((m) => !all.some((f) => f.field === m.field && f.op === m.op && f.value === m.value));
+  return { ...v, any: false, filters: [...own, ...(any && more.length > 1 ? [{ any, of: more }] : fresh)] };
 };
 
 export const isDay = (v: string): boolean => /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(`${v}T00:00:00Z`)) && new Date(`${v}T00:00:00Z`).toISOString().slice(0, 10) === v;
@@ -296,11 +298,12 @@ export function cleanView(v: ViewConfig, fields: TableField[]): ViewConfig {
     if (!f.value) return false;
     return type === "number" ? Number.isFinite(Number(f.value)) : type === "date" ? isDay(f.value) : true;
   };
-  let room: number = TABLE_LIMITS.filters;
+  // A little more than people can add themselves, for what `alsoWith` puts around and after theirs.
+  let room: number = TABLE_LIMITS.filters + 2;
   const tidy = (nodes: FilterNode[], deep: number): FilterNode[] =>
     nodes.flatMap((n): FilterNode[] => {
       if (!isGroup(n)) return makesSense(n) && room-- > 0 ? [n] : [];
-      const of = deep < TABLE_LIMITS.nested ? tidy(n.of, deep + 1) : [];
+      const of = deep <= TABLE_LIMITS.nested ? tidy(n.of, deep + 1) : [];
       return of.length ? [{ any: !!n.any, of }] : [];
     });
   const sorts = v.sorts.filter((x, i) => typeOf(fields, x.field) && v.sorts.findIndex((y) => y.field === x.field) === i).slice(0, TABLE_LIMITS.sorts);

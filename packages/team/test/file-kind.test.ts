@@ -92,11 +92,21 @@ describe("zips", () => {
   });
 });
 
+describe("a zip someone stops waiting for", () => {
+  it("lets go of the file it was about to read", async () => {
+    const from = Readable.from([Buffer.from("x")]);
+    const z = zip([{ path: "a.txt", at: new Date(), open: async () => from }]);
+    await z.next();
+    await z.return(undefined);
+    expect(from.destroyed).toBe(true);
+  });
+});
+
 describe("Office files", () => {
   it("give a document's words", async () => {
     const doc = readOffice(await pack({ "word/document.xml": '<w:document><w:body><w:p><w:r><w:t>Fish &amp; </w:t></w:r><w:r><w:t>chips &lt;b&gt;</w:t></w:r></w:p><w:p><w:r><w:t>Two</w:t></w:r></w:p></w:body></w:document>' }))!;
-    expect(doc[0]!.lines).toEqual(["Fish & chips <b>", "Two"]);
-    expect(officeText(doc)).toContain("Fish & chips");
+    expect(doc.parts[0]!.lines).toEqual(["Fish & chips <b>", "Two"]);
+    expect(officeText(doc.parts)).toContain("Fish & chips");
   });
   it("give a workbook's cells in their places", async () => {
     const book = readOffice(
@@ -107,7 +117,27 @@ describe("Office files", () => {
         "xl/worksheets/sheet1.xml": '<worksheet><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="C1"><v>12</v></c></row></sheetData></worksheet>',
       }),
     )!;
-    expect(book).toEqual([expect.objectContaining({ title: "Costs", rows: [["Rent", "", "12"]] })]);
+    expect(book).toEqual({ cut: false, parts: [expect.objectContaining({ title: "Costs", rows: [["Rent", "", "12"]] })] });
+  });
+  it("say when there's more, and stay small whatever is repeated in them", async () => {
+    const long = readOffice(await pack({ "word/document.xml": "<w:p><w:t>x</w:t></w:p>".repeat(5001) }))!;
+    expect([long.parts[0]!.lines!.length, long.cut]).toEqual([5000, true]);
+    expect(readOffice(await pack({ "word/document.xml": "<w:p><w:t>x</w:t></w:p>".repeat(5000) }))!.cut).toBe(false);
+    const row = `<row>${'<c t="s"><v>0</v></c>'.repeat(50)}</row>`;
+    const bomb = readOffice(
+      await pack({
+        "xl/workbook.xml": '<sheets><sheet name="A" r:id="r1"/></sheets>',
+        "xl/_rels/workbook.xml.rels": '<Relationship Id="r1" Target="worksheets/sheet1.xml"/>',
+        "xl/sharedStrings.xml": `<si><t>${"y".repeat(1_000_000)}</t></si>`,
+        "xl/worksheets/sheet1.xml": row.repeat(500),
+      }),
+    )!;
+    expect(bomb.cut).toBe(true);
+    expect(officeText(bomb.parts).length).toBeLessThan(2_100_000);
+    const open = (cells: string) => `<office:spreadsheet><table:table table:name="A"><table:table-row>${cells}</table:table-row></table:table></office:spreadsheet>`;
+    const cell = (text: string, n: number) => `<table:table-cell table:number-columns-repeated="${n}"><text:p>${text}</text:p></table:table-cell>`;
+    expect(readOffice(await pack({ "content.xml": open(cell("a", 2) + cell("", 16_000)) }))!.cut).toBe(false);
+    expect(readOffice(await pack({ "content.xml": open(cell("z".repeat(5000), 16_000)) }))).toMatchObject({ cut: true, parts: [{ rows: [Array(50).fill("z".repeat(1000))] }] });
   });
   it("aren't guessed at when they're something else", async () => {
     expect(readOffice(bytes("hello"))).toBeNull();

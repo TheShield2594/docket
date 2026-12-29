@@ -140,4 +140,54 @@ describe.skipIf(!h)("reminders, sections, labels and focus", () => {
     await expect(team.tasks.startFocus(other, x.id, 25)).rejects.toMatchObject(missing);
     await expect(team.tasks.startFocus(lena, x.id, 0)).rejects.toMatchObject({ code: "invalid" });
   });
+
+  it("keeps a time on the clock it's shown on, whoever changes it", async () => {
+    const t = await team.tasks.create(maria, { title: "Zoned", dueOn: day, dueTime: "10:00", tz: "UTC", reminders: [0] });
+    await team.tasks.update(james, t.id, { dueTime: "11:00", tz: "Asia/Tokyo" });
+    const { task, reminders } = await team.tasks.get(maria, t.id);
+    expect(task).toMatchObject({ dueTime: "11:00", dueTz: "UTC" });
+    expect(reminders[0]!.remindAt).toEqual(at("11:00"));
+  });
+
+  it("gives a task from before zones were kept that of who needs one, reminders too", async () => {
+    const make = async () => {
+      const t = await team.tasks.create(maria, { title: "Old", dueOn: day, tz: "UTC" });
+      await h.pool.query("update team_tasks set due_tz = null where id = $1", [t.id]);
+      return t.id;
+    };
+    const when = async (id: string) => (await team.tasks.get(maria, id)).reminders.map((r) => r.remindAt);
+    const a = await make();
+    await team.tasks.addReminder(maria, a, 0, "Asia/Tokyo");
+    expect(await when(a)).toEqual([at("00:00")]);
+    const b = await make();
+    await team.tasks.addReminder(maria, b, 0);
+    expect(await when(b)).toEqual([at("09:00")]);
+    await team.tasks.update(maria, b, { priority: 2, tz: "Asia/Tokyo" });
+    expect(await when(b)).toEqual([at("00:00")]);
+  });
+
+  it("moves a task and changes what it's under together, or neither", async () => {
+    const [x, y] = [await team.tasks.create(maria, { title: "x" }), await team.tasks.create(maria, { title: "y" })];
+    const now = async (id: string) => (await team.tasks.get(maria, id)).task;
+    const was = await now(y.id);
+    await expect(team.tasks.place(maria, y.id, x.id, { sectionId: "sec_none" })).rejects.toThrow();
+    expect(await now(y.id)).toMatchObject({ position: was.position, sectionId: null });
+    await team.tasks.place(maria, y.id, x.id, { status: "doing" });
+    expect((await now(y.id)).position).toBeLessThan((await now(x.id)).position);
+    expect((await now(y.id)).status).toBe("doing");
+    // Someone who left can still have it while it's moved.
+    await h.pool.query("update team_tasks set assignee_id = 'usr_left' where id = $1", [y.id]);
+    await team.tasks.place(maria, y.id, null, { assigneeId: "usr_left" });
+    expect((await now(y.id)).position).toBeGreaterThan((await now(x.id)).position);
+  });
+
+  it("ends only the session it's asked to", async () => {
+    const t = await team.tasks.create(maria, { title: "Two pages" });
+    const a = await team.tasks.startFocus(maria, t.id, 25);
+    const b = await team.tasks.startFocus(maria, t.id, 25);
+    await team.tasks.stopFocus(maria, a.id);
+    expect((await team.tasks.focusing(maria))?.focus.id).toBe(b.id);
+    await team.tasks.stopFocus(maria, b.id);
+    expect(await team.tasks.focusing(maria)).toBeNull();
+  });
 });

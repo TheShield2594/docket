@@ -27,54 +27,59 @@ export async function* zip(entries: AsyncIterable<ZipEntry> | Iterable<ZipEntry>
   for await (const e of entries) {
     const from = await e.open();
     if (!from) continue;
-    const name = Buffer.from(e.path, "utf8");
-    const start = offset;
-    const head = Buffer.alloc(30);
-    head.writeUInt32LE(0x04034b50, 0);
-    head.writeUInt16LE(20, 4);
-    head.writeUInt16LE(UTF8 | SIZES_AFTER, 6);
-    head.writeUInt16LE(8, 8);
-    head.writeUInt32LE(dosTime(e.at), 10);
-    head.writeUInt16LE(name.length, 26);
-    yield sent(Buffer.concat([head, name]));
-    let crc = 0;
-    let size = 0;
-    let packed = 0;
-    const deflate = createDeflateRaw({ level: 1 });
-    // Whichever end stops first, such as someone cancelling a download, the other is let go of too.
-    pipeline(
-      from instanceof Uint8Array ? Readable.from([from]) : from,
-      async function* (parts: AsyncIterable<Uint8Array>) {
-        for await (const b of parts) {
-          crc = crc32(b, crc);
-          size += b.byteLength;
-          yield b;
-        }
-      },
-      deflate,
-      () => {},
-    );
-    for await (const part of deflate) {
-      packed += (part as Buffer).length;
-      yield sent(part as Buffer);
+    try {
+      const name = Buffer.from(e.path, "utf8");
+      const start = offset;
+      const head = Buffer.alloc(30);
+      head.writeUInt32LE(0x04034b50, 0);
+      head.writeUInt16LE(20, 4);
+      head.writeUInt16LE(UTF8 | SIZES_AFTER, 6);
+      head.writeUInt16LE(8, 8);
+      head.writeUInt32LE(dosTime(e.at), 10);
+      head.writeUInt16LE(name.length, 26);
+      yield sent(Buffer.concat([head, name]));
+      let crc = 0;
+      let size = 0;
+      let packed = 0;
+      const deflate = createDeflateRaw({ level: 1 });
+      // Whichever end stops first, such as someone cancelling a download, the other is let go of too.
+      pipeline(
+        from instanceof Uint8Array ? Readable.from([from]) : from,
+        async function* (parts: AsyncIterable<Uint8Array>) {
+          for await (const b of parts) {
+            crc = crc32(b, crc);
+            size += b.byteLength;
+            yield b;
+          }
+        },
+        deflate,
+        () => {},
+      );
+      for await (const part of deflate) {
+        packed += (part as Buffer).length;
+        yield sent(part as Buffer);
+      }
+      if (size > MOST || offset > MOST) throw new Error("That's too much for one zip file.");
+      const after = Buffer.alloc(16);
+      after.writeUInt32LE(0x08074b50, 0);
+      after.writeUInt32LE(crc, 4);
+      after.writeUInt32LE(packed, 8);
+      after.writeUInt32LE(size, 12);
+      yield sent(after);
+      const entry = Buffer.alloc(46);
+      entry.writeUInt32LE(0x02014b50, 0);
+      entry.writeUInt16LE(20, 4);
+      head.copy(entry, 6, 4, 14);
+      entry.writeUInt32LE(crc, 16);
+      entry.writeUInt32LE(packed, 20);
+      entry.writeUInt32LE(size, 24);
+      entry.writeUInt16LE(name.length, 28);
+      entry.writeUInt32LE(start, 42);
+      index.push(entry, name);
+    } finally {
+      // Whoever wants the zip may stop before any of this file was read.
+      if (!(from instanceof Uint8Array)) from.destroy();
     }
-    if (size > MOST || offset > MOST) throw new Error("That's too much for one zip file.");
-    const after = Buffer.alloc(16);
-    after.writeUInt32LE(0x08074b50, 0);
-    after.writeUInt32LE(crc, 4);
-    after.writeUInt32LE(packed, 8);
-    after.writeUInt32LE(size, 12);
-    yield sent(after);
-    const entry = Buffer.alloc(46);
-    entry.writeUInt32LE(0x02014b50, 0);
-    entry.writeUInt16LE(20, 4);
-    head.copy(entry, 6, 4, 14);
-    entry.writeUInt32LE(crc, 16);
-    entry.writeUInt32LE(packed, 20);
-    entry.writeUInt32LE(size, 24);
-    entry.writeUInt16LE(name.length, 28);
-    entry.writeUInt32LE(start, 42);
-    index.push(entry, name);
   }
   const list = Buffer.concat(index);
   const end = Buffer.alloc(22);

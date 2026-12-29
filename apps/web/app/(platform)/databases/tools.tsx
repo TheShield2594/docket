@@ -351,7 +351,7 @@ function TotalInputs({ fields, targets, total }: { fields: TableField[]; targets
 }
 
 /** Which linked rows to show something of, and what. */
-function LookupInputs({ fields, targets, lookup }: { fields: TableField[]; targets: Targets; lookup?: TableField["lookup"] }) {
+function LookupInputs({ fields, targets, lookup }: { fields: TableField[]; targets: Targets; lookup?: TableField["lookup"] | undefined }) {
   const linked = fields.filter((f) => f.relation && targets[f.relation.database]);
   const [via, setVia] = useState(lookup?.via ?? linked[0]?.id ?? "");
   const there = targets[linked.find((f) => f.id === via)?.relation?.database ?? ""] ?? [];
@@ -417,6 +417,7 @@ export function NewField({ databaseId, databases, fields, targets }: { databaseI
   const [type, setType] = useState<string>("text");
   /** What was chosen for a total that couldn't be added, to start from again. */
   const [tried, setTried] = useState<TableField["total"]>();
+  const [looked, setLooked] = useState<TableField["lookup"]>();
   return (
     <ActionForm
       action={async (data) => {
@@ -424,6 +425,7 @@ export function NewField({ databaseId, databases, fields, targets }: { databaseI
         // The list of choices has to be back before the form puts what was typed into it.
         flushSync(() => {
           setTried(result.error && data.has("via") ? { via: String(data.get("via")), of: String(data.get("of")) || undefined, how: (data.get("how") ?? "count") as Total } : undefined);
+          setLooked(result.error && data.has("lookupVia") ? { via: String(data.get("lookupVia")), of: String(data.get("lookupOf") ?? "") } : undefined);
           if (result.error) setType((now) => (now === "text" ? String(data.get("type")) : now));
         });
         return result;
@@ -474,7 +476,7 @@ export function NewField({ databaseId, databases, fields, targets }: { databaseI
       )}
       {type === "formula" && <FormulaInput fields={fields} />}
       {type === "total" && <TotalInputs fields={fields} targets={targets} total={tried} />}
-      {type === "lookup" && <LookupInputs fields={fields} targets={targets} />}
+      {type === "lookup" && <LookupInputs fields={fields} targets={targets} lookup={looked} />}
       {(type === "number" || type === "formula") && <FormatInput />}
       <Description />
       <button>Add field</button>

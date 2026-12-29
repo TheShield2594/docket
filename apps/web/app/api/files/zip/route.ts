@@ -23,7 +23,9 @@ export async function GET(request: Request) {
             return body;
           },
         };
-      if (missing.length) yield { path: "Not included.txt", at: new Date(), open: async () => new TextEncoder().encode(`${missing.join("\r\n")}\r\n`) };
+      let path = "Not included.txt";
+      for (let n = 2; entries.some((e) => e.path.toLowerCase() === path.toLowerCase()); n++) path = `Not included (${n}).txt`;
+      if (missing.length) yield { path, at: new Date(), open: async () => new TextEncoder().encode(`${missing.join("\r\n")}\r\n`) };
     }
     return new Response(Readable.toWeb(Readable.from(zip(all()))) as ReadableStream, {
       headers: {

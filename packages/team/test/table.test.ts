@@ -62,12 +62,20 @@ describe("nested filters", () => {
   it("only go so deep, and so far", () => {
     const deep = (n: number): FilterNode => (n ? { any: false, of: [deep(n - 1)] } : is("n", "filled"));
     expect(conditions(view({ filters: [deep(TABLE_LIMITS.nested)] }).filters)).toHaveLength(1);
-    expect(view({ filters: [deep(TABLE_LIMITS.nested + 1)] }).filters).toEqual([]);
-    expect(conditions(view({ filters: [{ any: true, of: Array.from({ length: 99 }, () => is("n", "filled")) }] }).filters)).toHaveLength(TABLE_LIMITS.filters);
+    expect(view({ filters: [deep(TABLE_LIMITS.nested + 2)] }).filters).toEqual([]);
+    expect(conditions(view({ filters: [{ any: true, of: Array.from({ length: 99 }, () => is("n", "filled")) }] }).filters)).toHaveLength(TABLE_LIMITS.filters + 2);
   });
   it("take one more that has to be so, whatever they were", () => {
     const v = alsoWith(view({ any: true, filters: [is("c", "is", "open"), is("n", "is", "1")] }), [is("d", "empty")]);
     expect(names(v)).toBe("d");
+    // Also when there's no more room for people to add any themselves.
+    const deep = (n: number): FilterNode => (n ? { any: true, of: [is("p", "is", "me"), deep(n - 1)] } : is("n", "is", "2"));
+    const most: Partial<SavedConfig> = { any: true, filters: [deep(3), ...Array.from({ length: 46 }, () => is("n", "is", "2"))] };
+    expect(names(most)).toBe("abcd");
+    const undated = alsoWith(view(most), [is("d", "empty"), is("n", "empty")]);
+    expect(names(undated)).toBe("d");
+    expect(conditions(view(undated).filters)).toHaveLength(52);
+    expect(alsoWith(undated, [is("d", "empty")])).toEqual(undated);
   });
 });
 
@@ -164,6 +172,7 @@ describe("kinds of field", () => {
   });
   it("read and show lengths of time and ratings", () => {
     expect(["1h 30m", "1:30", "90", "90 min", "2 hours", "0", "1h90", "1.5h", "-5", "x"].map(readDuration)).toEqual([90, 90, 90, 90, 120, 0, 150, undefined, undefined, undefined]);
+    expect(readDuration(sayDuration(TABLE_LIMITS.minutes))).toBe(TABLE_LIMITS.minutes);
     expect([0, 45, 60, 1505].map(sayDuration)).toEqual(["0m", "45m", "1h", "25h 5m"]);
     expect(["3", "0", "6", "2.5"].map((t) => read(t, "rating"))).toEqual([3, undefined, undefined, undefined]);
     expect([sameNumber(3, "rating"), sameNumber(9, "rating"), sameNumber(1.5, "duration"), sameNumber(90, "duration")]).toEqual([3, undefined, undefined, 90]);

@@ -59,6 +59,10 @@ const QUOTED = 50;
 const SHOW_COLUMNS = 50;
 const RECENT = 50;
 const SEVERAL = 200;
+/** Rows changed by one statement at most, when there's no telling how many there are. */
+const AT_ONCE = 500;
+/** How often a file is read for searching before giving up on it. */
+const TRIES = 5;
 const ZIP = { files: 2000, bytes: 2_000_000_000 } as const;
 export interface Upload {
   name: string;
@@ -163,20 +167,28 @@ export function createFiles(core: Core, { storage, billing, mail }: FilesDeps) {
     }
   }
 
+  /** How many times reading each file for searching has failed, since the worker started. */
+  const failed = new Map<string, number>();
+
   /** Deletes files for good, and lists what they leave in storage. Returns where that is. */
   async function destroy(tx: Tx, gone: FileRow[]): Promise<string[]> {
-    if (!gone.length) return [];
-    const from = new Map(gone.map((f) => [f.id, f.workspaceId]));
-    const ids = [...from.keys()];
-    const versions = await tx.select().from(fileVersions).where(inArray(fileVersions.fileId, ids));
-    if (versions.length) await tx.insert(fileLeftovers).values(versions.map((v) => ({ storageKey: v.storageKey, workspaceId: from.get(v.fileId)!, size: v.size })));
-    await core.forget(tx, "file", ids);
-    await tx.delete(files).where(inArray(files.id, ids));
-    return versions.map((v) => v.storageKey);
+    const keys: string[] = [];
+    for (let i = 0; i < gone.length; i += AT_ONCE) {
+      const from = new Map(gone.slice(i, i + AT_ONCE).map((f) => [f.id, f.workspaceId]));
+      const ids = [...from.keys()];
+      const versions = await tx.select().from(fileVersions).where(inArray(fileVersions.fileId, ids));
+      for (let j = 0; j < versions.length; j += AT_ONCE) await tx.insert(fileLeftovers).values(versions.slice(j, j + AT_ONCE).map((v) => ({ storageKey: v.storageKey, workspaceId: from.get(v.fileId)!, size: v.size })));
+      await core.forget(tx, "file", ids);
+      await tx.delete(files).where(inArray(files.id, ids));
+      for (const v of versions) keys.push(v.storageKey);
+    }
+    return keys;
   }
   /** Deletes folders for good. Whatever else was in them, put in the trash by itself, is let go of first. */
-  async function destroyFolders(tx: Tx, ids: string[]): Promise<void> {
-    if (!ids.length) return;
+  async function destroyFolders(tx: Tx, all: string[]): Promise<void> {
+    if (!all.length) return;
+    if (all.length > AT_ONCE) await destroyFolders(tx, all.slice(AT_ONCE));
+    const ids = all.slice(0, AT_ONCE);
     await tx.update(files).set({ folderId: null }).where(inArray(files.folderId, ids));
     await tx.update(folders).set({ parentId: null }).where(inArray(folders.parentId, ids));
     await core.forget(tx, "folder", ids);
@@ -190,7 +202,7 @@ export function createFiles(core: Core, { storage, billing, mail }: FilesDeps) {
   }
   /** Removes what deleted files left in storage. What can't be removed now stays on the list for the worker. */
   async function tidy(keys?: string[]): Promise<void> {
-    const left = await db.select().from(fileLeftovers).where(keys ? inArray(fileLeftovers.storageKey, keys) : undefined).orderBy(asc(fileLeftovers.createdAt)).limit(1000);
+    const left = await db.select().from(fileLeftovers).where(keys ? inArray(fileLeftovers.storageKey, keys.slice(0, 1000)) : undefined).orderBy(asc(fileLeftovers.createdAt)).limit(1000);
     for (const l of left)
       try {
         await storage.deleteObject(l.storageKey);
@@ -222,8 +234,8 @@ export function createFiles(core: Core, { storage, billing, mail }: FilesDeps) {
     const kind = previewKind(f.mimeType, f.name);
     if (!kind || kind === "image" || kind === "pdf") return null;
     if (kind === "office") {
-      const parts = f.size > OFFICE_BYTES ? null : readOffice(await read(f.storageKey));
-      return parts && officeText(parts);
+      const doc = f.size > OFFICE_BYTES ? null : readOffice(await read(f.storageKey));
+      return doc && officeText(doc.parts);
     }
     return readText(await read(f.storageKey, READ_BYTES), f.size > READ_BYTES);
   }
@@ -378,8 +390,8 @@ export function createFiles(core: Core, { storage, billing, mail }: FilesDeps) {
       const kind: PreviewKind | null = previewKind(f.mimeType, f.name);
       if (!kind || kind === "image" || kind === "pdf") return null;
       if (kind === "office") {
-        const parts = f.size > OFFICE_BYTES ? null : readOffice(await read(f.storageKey));
-        return parts?.length ? { kind, parts, cut: false } : null;
+        const doc = f.size > OFFICE_BYTES ? null : readOffice(await read(f.storageKey));
+        return doc?.parts.length ? { kind, ...doc } : null;
       }
       const cut = f.size > SHOW_BYTES;
       const text = readText(await read(f.storageKey, SHOW_BYTES), cut);
@@ -459,9 +471,14 @@ export function createFiles(core: Core, { storage, billing, mail }: FilesDeps) {
         let words: string | null = null;
         try {
           words = await wordsIn(f);
+          failed.delete(f.storageKey);
         } catch (e) {
-          // It's still marked as read, so one that can't be isn't tried forever.
           console.error("Couldn't read a file to search it:", e);
+          // Storage may be back soon. After a few times it's marked as read, so one that can't be isn't tried forever.
+          const times = (failed.get(f.storageKey) ?? 0) + 1;
+          failed.set(f.storageKey, times);
+          if (times < TRIES) continue;
+          failed.delete(f.storageKey);
         }
         const text = words?.replaceAll("\0", "").slice(0, SEARCHED).trim();
         await db.transaction(async (tx) => {
@@ -647,14 +664,21 @@ export function createFiles(core: Core, { storage, billing, mail }: FilesDeps) {
     },
     /** For the worker: deletes for good what went to the trash before then. Its content goes from storage with it, or as soon as storage allows. */
     async sweep(before: Date): Promise<void> {
-      const keys = await db.transaction(async (tx) => {
-        const old = await tx.select().from(files).where(lt(files.deletedAt, before)).orderBy(asc(files.id)).for("update", { skipLocked: true });
-        const left = await destroy(tx, old);
-        const dirs = await tx.select({ id: folders.id }).from(folders).where(lt(folders.deletedAt, before)).orderBy(asc(folders.id)).for("update", { skipLocked: true });
-        await destroyFolders(tx, dirs.map((f) => f.id));
-        return left;
-      });
-      if (keys.length) await tidy(keys);
+      // Some at a time, each finished by itself, so there can't be too many to ever get through.
+      for (let n = AT_ONCE; n === AT_ONCE; ) {
+        const keys = await db.transaction(async (tx) => {
+          const old = await tx.select().from(files).where(lt(files.deletedAt, before)).orderBy(asc(files.id)).limit(AT_ONCE).for("update", { skipLocked: true });
+          n = old.length;
+          return destroy(tx, old);
+        });
+        if (keys.length) await tidy(keys);
+      }
+      for (let n = AT_ONCE; n === AT_ONCE; )
+        await db.transaction(async (tx) => {
+          const dirs = await tx.select({ id: folders.id }).from(folders).where(lt(folders.deletedAt, before)).orderBy(asc(folders.id)).limit(AT_ONCE).for("update", { skipLocked: true });
+          n = dirs.length;
+          await destroyFolders(tx, dirs.map((f) => f.id));
+        });
     },
 
     async createFolder(session: Session | null, input: { name: string; parentId?: string | undefined; isPrivate?: boolean | undefined }): Promise<FolderRow> {

@@ -401,6 +401,10 @@ export function createDatabases(core: Core, comments: Comments) {
     if (!row) throw noRow();
     await several(tx, s, d, [{ row, values: [[fieldId, fieldId === NAME ? value : await check(tx, s, fieldOf(d, fieldId), value, row.data[fieldId])]] }]);
   }
+  /** Tells each person once which rows are theirs now. */
+  async function tellGiven(tx: Tx, s: Session, given: Map<string, TableRow[]>): Promise<void> {
+    for (const [who, rows] of given) await core.notify(tx, s, who, "assigned", { kind: "row", id: rows[0]!.id }, `${titled(rows[0]!.name)}${rows.length > 1 ? ` and ${rows.length - 1} more` : ""}`);
+  }
   /** Changes cells in some rows, whose values have been checked. The database is held. Returns how many changed. */
   async function several(tx: Tx, s: Session, d: DatabaseRow, edits: Edit[]): Promise<number> {
     const changed: { row: TableRow; next: TableRow; fields: TableField[]; named: boolean }[] = [];
@@ -437,7 +441,7 @@ export function createDatabases(core: Core, comments: Comments) {
         if (who && !told.includes(who) && !given.get(who)?.includes(next)) given.set(who, [...(given.get(who) ?? []), next]);
       }
     }
-    for (const [who, rows] of given) await core.notify(tx, s, who, "assigned", { kind: "row", id: rows[0]!.id }, `${titled(rows[0]!.name)}${rows.length > 1 ? ` and ${rows.length - 1} more` : ""}`);
+    await tellGiven(tx, s, given);
     return changed.reduce((n, c) => n + c.fields.length + Number(c.named), 0);
   }
   /** Rows that aren't in the trash, in the order asked for. */
@@ -915,19 +919,25 @@ export function createDatabases(core: Core, comments: Comments) {
         // Whoever they mention was told by the first one.
         const made = await insert(tx, s, d, rows.map((r) => ({ name: `${r.name.slice(0, 193)}${r.name ? " (copy)" : ""}`, data: r.data })), true);
         const copyOf = new Map(rows.map((r, i) => [r.id, made[i]!.id]));
+        // All read before any are made: in a database linked to itself, the other field would find the new ones too.
+        const linked = [];
         for (const f of d.fields) {
-          if (!f.relation) continue;
-          const [own, far] = f.relation.side === "a" ? (["a", "b"] as const) : (["b", "a"] as const);
-          const links = rows.length ? await tx.select().from(rowLinks).where(and(eq(rowLinks.relation, f.relation.id), inArray(rowLinks[own], rows.map((r) => r.id)))).orderBy(asc(rowLinks.number)) : [];
+          if (!f.relation || !rows.length) continue;
+          const own = f.relation.side;
+          linked.push({ f, relation: f.relation, links: await tx.select().from(rowLinks).where(and(eq(rowLinks.relation, f.relation.id), inArray(rowLinks[own], rows.map((r) => r.id)))).orderBy(asc(rowLinks.number)) });
+        }
+        for (const { f, relation, links } of linked) {
+          const [own, far] = relation.side === "a" ? (["a", "b"] as const) : (["b", "a"] as const);
           if (!links.length) continue;
           const others = [...new Set(links.map((l) => l[far]))];
           // In one order, like `point`, so nobody adds links to them meanwhile.
           await tx.select({ id: tableRows.id }).from(tableRows).where(inArray(tableRows.id, others)).orderBy(asc(tableRows.id)).for("update");
           const values = links.map((l) => ({ relation: l.relation, a: l.a, b: l.b, [own]: copyOf.get(l[own])! }));
           await tx.insert(rowLinks).values(values).onConflictDoNothing();
-          const [most] = await tx.select({ n: count() }).from(rowLinks).where(and(eq(rowLinks.relation, f.relation.id), inArray(rowLinks[far], others))).groupBy(rowLinks[far]).orderBy(desc(count())).limit(1);
+          await tx.update(tableRows).set({ updatedAt: sql`now()`, updatedBy: s.user.id }).where(inArray(tableRows.id, others));
+          const [most] = await tx.select({ n: count() }).from(rowLinks).where(and(eq(rowLinks.relation, relation.id), inArray(rowLinks[far], others))).groupBy(rowLinks[far]).orderBy(desc(count())).limit(1);
           if (most && most.n > TABLE_LIMITS.linked) throw new TeamError("invalid", `${f.name}: a row can be linked to ${TABLE_LIMITS.linked.toLocaleString("en-GB")} others at most, and one would have more.`);
-          if (f.relation.database !== id) await core.emit(tx, s, "databases", f.relation.database);
+          if (relation.database !== id) await core.emit(tx, s, "databases", relation.database);
         }
         for (const r of made) await core.log(tx, s, { kind: "row", id: r.id }, "created");
         await core.emit(tx, s, "databases", id);
@@ -988,6 +998,9 @@ export function createDatabases(core: Core, comments: Comments) {
         const more = plan.filter((p) => !p.row && p.values.some(([, v]) => v !== null && v !== ""));
         const made = more.length ? await insert(tx, s, now, more.map((p) => ({ name: String(p.values.find(([f]) => f === NAME)?.[1] ?? ""), data: Object.fromEntries(p.values.filter((x): x is [string, CellValue] => x[0] !== NAME && x[1] !== null)) }))) : [];
         for (const r of made) await core.log(tx, s, { kind: "row", id: r.id }, "created");
+        const given = new Map<string, TableRow[]>();
+        for (const r of made) for (const who of new Set(next.filter((f) => f.type === "person" && r.data[f.id]).map((f) => String(r.data[f.id])))) given.set(who, [...(given.get(who) ?? []), r]);
+        await tellGiven(tx, s, given);
         return { changed, added: made.length, skipped: fields.filter(fixed).map((f) => f.name) };
       });
     },

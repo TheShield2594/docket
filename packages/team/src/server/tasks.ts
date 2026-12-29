@@ -301,14 +301,67 @@ export function createTasks(core: Core, comments: Comments) {
   }
 
   const openFocus = (s: Session) => and(eq(taskFocus.workspaceId, s.workspaceId), eq(taskFocus.userId, s.user.id), isNull(taskFocus.endedAt));
-  async function endFocus(tx: Tx, s: Session, now: Date): Promise<TaskFocusRow | null> {
-    const [open] = await tx.select().from(taskFocus).where(openFocus(s)).for("update");
+  async function endFocus(tx: Tx, s: Session, now: Date, id?: string): Promise<TaskFocusRow | null> {
+    const [open] = await tx.select().from(taskFocus).where(and(openFocus(s), id ? eq(taskFocus.id, id) : undefined)).for("update");
     if (!open) return null;
     const ended = { ...open, endedAt: focusEnd(open, now) ?? now };
     // One stopped straight away was a slip, and isn't worth keeping.
     if (focusSpent(ended, now) < 1) await tx.delete(taskFocus).where(eq(taskFocus.id, open.id));
     else await tx.update(taskFocus).set({ endedAt: ended.endedAt }).where(eq(taskFocus.id, open.id));
     return ended;
+  }
+
+  /** Changes only the fields given. */
+  async function change(tx: Tx, s: Session, id: string, patch: Partial<Omit<TaskInput, "from" | "reminders">>, localToday?: string): Promise<TaskRow> {
+    const [row] = await tx.select().from(tasks).where(mine(s, id)).for("update");
+    if (!row) throw notFound();
+    const about = { kind: "task", id };
+    const set: Partial<TaskRow> = {};
+    if (patch.title !== undefined) set.title = required(patch.title, "The title", LIMITS.title);
+    if (patch.body !== undefined) set.body = optional(patch.body, "The description", LIMITS.body);
+    if (patch.status !== undefined) set.status = checkStatus(patch.status);
+    if (patch.priority !== undefined) set.priority = checkPriority(patch.priority);
+    if (patch.assigneeId !== undefined) set.assigneeId = core.mustBeMember(s, patch.assigneeId || null);
+    if (patch.projectId !== undefined || patch.sectionId !== undefined) Object.assign(set, await checkPlace(tx, s, patch, row));
+    if (patch.parentId !== undefined) set.parentTaskId = (patch.parentId || null) === row.parentTaskId ? row.parentTaskId : await checkParent(tx, s, id, patch.parentId);
+    if (patch.dueOn !== undefined) {
+      set.dueOn = checkDate(patch.dueOn);
+      if ((set.dueOn ?? null) !== row.dueOn) set.repeatAnchor = set.dueOn ?? null;
+    }
+    if (patch.dueTime !== undefined) set.dueTime = checkTime(patch.dueTime);
+    const dueOn = set.dueOn === undefined ? row.dueOn : set.dueOn;
+    if (!dueOn) {
+      if (set.dueTime && set.dueTime !== row.dueTime) throw new TeamError("invalid", "Choose the day it's due as well as the time.");
+      set.dueTime = null;
+    }
+    // A time belongs to the clock of whoever first gave it. It's shown on that one, so changing it keeps it.
+    if (dueOn && patch.tz && (!row.dueTz || (set.dueTime && !row.dueTime))) set.dueTz = validZone(patch.tz);
+    if (patch.repeatRule !== undefined) {
+      set.repeatRule = checkRepeat(patch.repeatRule);
+      if (!set.repeatRule) set.repeatAnchor = null;
+    }
+
+    const changed = (Object.keys(set) as (keyof typeof set)[]).filter((k) => k !== "repeatAnchor" && k !== "dueTz" && set[k] !== row[k]);
+    if (!changed.length) return row;
+    if (changed.includes("status")) set.finishedAt = isFinished(set.status!) ? (row.finishedAt ?? new Date()) : null;
+    const [updated] = await tx.update(tasks).set({ ...set, updatedAt: new Date() }).where(eq(tasks.id, id)).returning();
+    if (changed.some((k) => k === "dueOn" || k === "dueTime" || k === "status") || (set.dueTz && set.dueTz !== row.dueTz)) await moveReminders(tx, updated!);
+    for (const k of changed) {
+      const text = (v: unknown) => (v === null || v === undefined ? null : String(v));
+      // Long text isn't copied into the history, only the fact that it changed.
+      await core.log(tx, s, about, k, k === "body" ? {} : { from: text(row[k]), to: text(set[k]) });
+    }
+    if (changed.includes("body")) await core.recordText(tx, s, about, set.body!);
+    if (changed.includes("assigneeId") && set.assigneeId) await core.notify(tx, s, set.assigneeId, "assigned", about, updated!.title);
+    await core.emit(tx, s, "tasks", id);
+
+    // Finishing an open recurring task puts the next occurrence in the list.
+    const rule = updated!.repeatRule;
+    if (changed.includes("status") && updated!.status === "done" && row.status !== "done" && rule) {
+      const today = localToday ?? new Date().toISOString().slice(0, 10);
+      await addNextOccurrence(core, tx, s, updated!, { today });
+    }
+    return updated!;
   }
 
   const service = {
@@ -453,57 +506,7 @@ export function createTasks(core: Core, comments: Comments) {
     async update(session: Session | null, id: string, patch: Partial<Omit<TaskInput, "from" | "reminders">>, o: { today?: string | undefined } | string = {}): Promise<TaskRow> {
       const s = core.allow(session, "editor");
       const localToday = (typeof o === "string" ? o : o.today) ?? patch.today;
-      return db.transaction(async (tx) => {
-        const [row] = await tx.select().from(tasks).where(mine(s, id)).for("update");
-        if (!row) throw notFound();
-        const about = { kind: "task", id };
-        const set: Partial<TaskRow> = {};
-        if (patch.title !== undefined) set.title = required(patch.title, "The title", LIMITS.title);
-        if (patch.body !== undefined) set.body = optional(patch.body, "The description", LIMITS.body);
-        if (patch.status !== undefined) set.status = checkStatus(patch.status);
-        if (patch.priority !== undefined) set.priority = checkPriority(patch.priority);
-        if (patch.assigneeId !== undefined) set.assigneeId = core.mustBeMember(s, patch.assigneeId || null);
-        if (patch.projectId !== undefined || patch.sectionId !== undefined) Object.assign(set, await checkPlace(tx, s, patch, row));
-        if (patch.parentId !== undefined) set.parentTaskId = (patch.parentId || null) === row.parentTaskId ? row.parentTaskId : await checkParent(tx, s, id, patch.parentId);
-        if (patch.dueOn !== undefined) {
-          set.dueOn = checkDate(patch.dueOn);
-          if ((set.dueOn ?? null) !== row.dueOn) set.repeatAnchor = set.dueOn ?? null;
-        }
-        if (patch.dueTime !== undefined) set.dueTime = checkTime(patch.dueTime);
-        const dueOn = set.dueOn === undefined ? row.dueOn : set.dueOn;
-        if (!dueOn) {
-          if (set.dueTime && set.dueTime !== row.dueTime) throw new TeamError("invalid", "Choose the day it's due as well as the time.");
-          set.dueTime = null;
-        }
-        // A time belongs to the clock of whoever gave it. Changing only the day keeps that clock.
-        if (dueOn && patch.tz && (!row.dueTz || (set.dueTime && set.dueTime !== row.dueTime))) set.dueTz = validZone(patch.tz);
-        if (patch.repeatRule !== undefined) {
-          set.repeatRule = checkRepeat(patch.repeatRule);
-          if (!set.repeatRule) set.repeatAnchor = null;
-        }
-
-        const changed = (Object.keys(set) as (keyof typeof set)[]).filter((k) => k !== "repeatAnchor" && k !== "dueTz" && set[k] !== row[k]);
-        if (!changed.length) return row;
-        if (changed.includes("status")) set.finishedAt = isFinished(set.status!) ? (row.finishedAt ?? new Date()) : null;
-        const [updated] = await tx.update(tasks).set({ ...set, updatedAt: new Date() }).where(eq(tasks.id, id)).returning();
-        if (changed.some((k) => k === "dueOn" || k === "dueTime" || k === "status")) await moveReminders(tx, updated!);
-        for (const k of changed) {
-          const text = (v: unknown) => (v === null || v === undefined ? null : String(v));
-          // Long text isn't copied into the history, only the fact that it changed.
-          await core.log(tx, s, about, k, k === "body" ? {} : { from: text(row[k]), to: text(set[k]) });
-        }
-        if (changed.includes("body")) await core.recordText(tx, s, about, set.body!);
-        if (changed.includes("assigneeId") && set.assigneeId) await core.notify(tx, s, set.assigneeId, "assigned", about, updated!.title);
-        await core.emit(tx, s, "tasks", id);
-
-        // Finishing an open recurring task puts the next occurrence in the list.
-        const rule = updated!.repeatRule;
-        if (changed.includes("status") && updated!.status === "done" && row.status !== "done" && rule) {
-          const today = localToday ?? new Date().toISOString().slice(0, 10);
-          await addNextOccurrence(core, tx, s, updated!, { today });
-        }
-        return updated!;
-      });
+      return db.transaction((tx) => change(tx, s, id, patch, localToday));
     },
 
     async comment(session: Session | null, id: string, body: string, parentId?: string) {
@@ -530,12 +533,15 @@ export function createTasks(core: Core, comments: Comments) {
     /** Puts a task just before another in the order people made, or last. With `patch`, somewhere else too, such as another section. */
     async place(session: Session | null, id: string, beforeId: string | null, patch?: Pick<TaskInput, "sectionId" | "projectId" | "assigneeId" | "priority" | "status">, o: { today?: string | undefined } = {}): Promise<void> {
       const s = core.allow(session, "editor");
-      if (patch && Object.values(patch).some((v) => v !== undefined)) await service.update(s, id, patch, o);
       await db.transaction(async (tx) => {
         await holdOrder(tx, s);
         const all = await tx.select({ id: tasks.id, position: tasks.position }).from(tasks).where(eq(tasks.workspaceId, s.workspaceId)).orderBy(asc(tasks.position), asc(tasks.number));
-        if (!all.some((t) => t.id === id)) throw notFound();
+        const [row] = await tx.select().from(tasks).where(mine(s, id));
+        if (!row) throw notFound();
         for (const x of placeBefore(all, id, beforeId)) await tx.update(tasks).set({ position: x.position }).where(eq(tasks.id, x.id));
+        // Both or neither. What's so already is left out: it may be something that couldn't be chosen now, such as someone who left.
+        const rest = Object.fromEntries(Object.entries(patch ?? {}).filter(([k, v]) => v !== undefined && (v || null) !== (row[k as keyof TaskRow] || null)));
+        if (Object.keys(rest).length) await change(tx, s, id, rest, o.today);
         await core.emit(tx, s, "tasks", id);
       });
     },
@@ -654,7 +660,7 @@ export function createTasks(core: Core, comments: Comments) {
     },
 
     /** Reminds whoever has the task, this many minutes before it's due. Whoever made it, if nobody has it. */
-    async addReminder(session: Session | null, id: string, before: number): Promise<TaskReminderRow> {
+    async addReminder(session: Session | null, id: string, before: number, tz?: string): Promise<TaskReminderRow> {
       const s = core.allow(session, "editor");
       checkBefore(before);
       return db.transaction(async (tx) => {
@@ -664,6 +670,12 @@ export function createTasks(core: Core, comments: Comments) {
         const same = all.find((r) => r.before === before);
         if (same) return same;
         if (all.length >= REMINDERS_MOST) throw tooManyReminders();
+        // A task from before zones were kept gets that of whoever first needs one.
+        if (t.dueOn && !t.dueTz && tz) {
+          t.dueTz = validZone(tz);
+          await tx.update(tasks).set({ dueTz: t.dueTz }).where(eq(tasks.id, id));
+          await moveReminders(tx, t);
+        }
         const [row] = await tx.insert(taskReminders).values(newReminder(t, before, new Date())).returning();
         await core.emit(tx, s, "tasks", id);
         return row!;
@@ -730,10 +742,10 @@ export function createTasks(core: Core, comments: Comments) {
         return row!;
       });
     },
-    /** Ends this person's session, now or when its time ran out. */
-    async stopFocus(session: Session | null): Promise<void> {
+    /** Ends this person's session, now or when its time ran out. With `id`, only if it's that one: a page may not know another was started since. */
+    async stopFocus(session: Session | null, id?: string): Promise<void> {
       const s = core.allow(session, "viewer");
-      const ended = await endFocus(db, s, new Date());
+      const ended = await endFocus(db, s, new Date(), id);
       if (ended) await core.emit(db, s, "tasks", ended.taskId, [s.user.id]);
     },
     /** What this person is working on, or null. */

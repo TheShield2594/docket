@@ -185,6 +185,29 @@ describe.skipIf(!h)("databases: views, lookups, templates and bulk changes", () 
     await expect(dbs.duplicate(maria, parts.id, [r.id])).rejects.toMatchObject(missing);
   });
 
+  it("copies rows linked to each other in one database without linking the copies", async () => {
+    const { id } = await make("Family", {});
+    const rel = await dbs.addField(maria, id, { name: "Children", type: "rows", database: id, pairName: "Parents" });
+    const [a, b] = [await dbs.addRow(maria, id, { name: "A" }), await dbs.addRow(maria, id, { name: "B" })];
+    await dbs.point(maria, id, a.id, rel.id, `row:${b.id}`, true);
+    const [a2, b2] = await dbs.duplicate(james, id, [a.id, b.id]);
+    const by = new Map((await rowsOf(id)).map((r) => [r.id, r]));
+    const linked = (x: string, f: string) => by.get(x)!.data[f] ?? [];
+    expect(linked(a.id, rel.id)).toEqual([`row:${b.id}`, `row:${b2!.id}`]);
+    expect(linked(a2!.id, rel.id)).toEqual([`row:${b.id}`]);
+    expect(linked(b2!.id, rel.relation!.field)).toEqual([`row:${a.id}`]);
+    // What they're linked to changed as well.
+    expect((await h.pool.query("select updated_by from team_rows where id = $1", [a.id])).rows[0].updated_by).toBe(james.user.id);
+  });
+
+  it("tells people about rows pasted for them, once", async () => {
+    const { id, f } = await make("Given", { Who: "person" });
+    const james2 = james.user.name;
+    await dbs.paste(maria, id, { rowIds: [], fieldIds: [NAME, f.Who!.id], cells: [["x", james2], ["y", james2]] });
+    const ids = (await rowsOf(id)).map((r) => r.id);
+    expect((await team.inbox.list(james)).filter((n) => ids.includes(n.about.id))).toHaveLength(1);
+  });
+
   it("pastes a block of cells, all or nothing", async () => {
     const { id, f } = await make("Pasted", { Cost: "number", State: "choice", No: "serial", Due: "date" }, ["Open"]);
     const ids = [(await dbs.addRow(maria, id, { name: "a" })).id, (await dbs.addRow(maria, id, { name: "b" })).id];

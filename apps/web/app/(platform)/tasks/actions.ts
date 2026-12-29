@@ -75,13 +75,13 @@ export async function moveToGroup(id: string, group: TaskGroup, to: string) {
 }
 const groupPatch = (group: TaskGroup, to: string) =>
   group === "project" ? { projectId: to || null } : group === "assignee" ? { assigneeId: to || null } : group === "priority" ? { priority: Number(to) } : group === "section" ? { sectionId: to || null } : { status: to };
-/** Puts a task before another in the order people made, or last. `to` is the heading it's under now, if that changed. */
+/** Puts a task before another in the order people made, or last. `to` is the heading it's under now. */
 export async function placeTask(id: string, beforeId: string | null, group: TaskGroup, to?: string) {
   return attempt(async (s) => team().tasks.place(s, id, beforeId, to === undefined || group === "none" ? undefined : groupPatch(group, to), { today: dayOf(new Date(), await timeZone()) }));
 }
 
 export async function addReminder(id: string, data: FormData) {
-  return attempt((s) => team().tasks.addReminder(s, id, Number(text(data, "before") || NaN)));
+  return attempt(async (s) => team().tasks.addReminder(s, id, Number(text(data, "before") || NaN), await timeZone()));
 }
 export async function removeReminder(id: string, reminderId: string) {
   return attempt((s) => team().tasks.removeReminder(s, id, reminderId));
@@ -122,8 +122,8 @@ export async function removeSection(id: string) {
 export async function startFocus(id: string, data: FormData) {
   return attempt((s) => team().tasks.startFocus(s, id, Number(text(data, "minutes"))));
 }
-export async function stopFocus() {
-  return attempt((s) => team().tasks.stopFocus(s));
+export async function stopFocus(focusId: string) {
+  return attempt((s) => team().tasks.stopFocus(s, focusId));
 }
 /** Makes a task from something in one go. `openly` once the person has been told everyone will see it. */
 export async function makeTaskFrom(from: string, openly: boolean) {

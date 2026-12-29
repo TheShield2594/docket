@@ -37,7 +37,8 @@ export function OwnOrder({ items, headings, group, canEdit }: { items: Orderly[]
     if (!it || id === before) return;
     start(async () => {
       moved({ id, before, at });
-      setError((await reach(() => placeTask(id, before, group, it.at === at ? undefined : at)))?.error);
+      // Always with its heading: an earlier move that put it there may still fail.
+      setError((await reach(() => placeTask(id, before, group, at)))?.error);
     });
   };
   const target = (key: string, before: string | null, at: string) =>

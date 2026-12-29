@@ -8,7 +8,7 @@ import { reach } from "@/components/forms";
 import Link from "@/components/link";
 import { viewQuery } from "@/lib/view";
 import { duplicateRows, fillRows, pasteCells } from "./actions";
-import { Cell, type Person } from "./cell";
+import { Cell, Unsaved, type Person } from "./cell";
 import { Words } from "./words";
 
 interface Props {
@@ -44,9 +44,12 @@ export function Table({ databaseId, name, fields, rows, refs, people, config, vi
   // Rows can go while they're chosen.
   const picked = rows.filter((r) => chosen.includes(r.id)).map((r) => r.id);
   const [fillWith, setFillWith] = useState<string>(NAME);
-  const run = (act: () => Promise<{ error?: string; text?: string }>) =>
+  const [unsaved] = useState(() => new Set<() => Promise<boolean>>());
+  const run = (act: () => Promise<{ error?: string; text?: string }>) => {
+    const saved = Promise.all([...unsaved].map((flush) => flush()));
     start(async () => {
       let text: string | undefined;
+      if ((await saved).includes(false)) return setError("A cell has something in it that couldn't be saved. Correct it, or press Escape in it, and try again.");
       const r = await reach(async () => {
         const { error: why, text: done } = await act();
         text = done;
@@ -55,12 +58,15 @@ export function Table({ databaseId, name, fields, rows, refs, people, config, vi
       setError(r?.error);
       setSaid(r?.error ? undefined : text);
     });
+  };
   const fill = (field: string, from: string, to: string[]) =>
     run(async () => {
       const { error: why, changed = 0 } = await fillRows(databaseId, field, from, to);
       return why ? { error: why } : { text: changed ? `${cells(changed)} filled in.` : "Nothing had to change." };
     });
   const spot = (at: EventTarget) => {
+    // The box that searches for something to link is in a cell, but isn't the cell.
+    if ((at as HTMLElement).closest("[role=combobox]")) return null;
     const cell = (at as HTMLElement).closest("td, th");
     const row = cell?.closest("tbody tr");
     if (!cell || !row) return null;
@@ -157,6 +163,7 @@ export function Table({ databaseId, name, fields, rows, refs, people, config, vi
         </div>
       )}
       <div className="grid" role="region" aria-label={`${name}, rows`} tabIndex={0}>
+        <Unsaved value={unsaved}>
         <table onKeyDown={down} onPaste={paste}>
           <thead>
             <tr>{[NAME_FIELD, ...fields].map(head)}</tr>
@@ -188,6 +195,7 @@ export function Table({ databaseId, name, fields, rows, refs, people, config, vi
             })}
           </tbody>
         </table>
+        </Unsaved>
       </div>
     </>
   );

@@ -46,7 +46,7 @@ CREATE TABLE "team_task_sections" (
 --> statement-breakpoint
 ALTER TABLE "team_tasks" ADD COLUMN "section_id" text;--> statement-breakpoint
 ALTER TABLE "team_tasks" ADD COLUMN "position" double precision DEFAULT 0 NOT NULL;--> statement-breakpoint
-UPDATE "team_tasks" SET "position" = "number" * 1024;--> statement-breakpoint
+UPDATE "team_tasks" SET "position" = "number"::double precision * 1024;--> statement-breakpoint
 ALTER TABLE "team_tasks" ADD COLUMN "due_time" text;--> statement-breakpoint
 ALTER TABLE "team_tasks" ADD COLUMN "due_tz" text;--> statement-breakpoint
 ALTER TABLE "team_labelled_tasks" ADD CONSTRAINT "team_labelled_tasks_task_id_team_tasks_id_fk" FOREIGN KEY ("task_id") REFERENCES "public"."team_tasks"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint

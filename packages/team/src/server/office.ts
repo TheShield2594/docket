@@ -15,6 +15,21 @@ const PARTS = 50;
 const LINES = 5000;
 const ROWS = 500;
 const COLUMNS = 50;
+/** Characters in one cell, and in all of a document. One long text can be in thousands of cells of a very small file. */
+const CELL = 1000;
+const ALL = 2_000_000;
+
+/** What may still be read of a document, and whether anything had to be left out. */
+class Room {
+  left = ALL;
+  cut = false;
+  take(text: string, most = Infinity): string {
+    const some = text.slice(0, Math.min(most, this.left));
+    if (some.length < text.length) this.cut = true;
+    this.left -= some.length;
+    return some;
+  }
+}
 
 const NAMED: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
 const plain = (xml: string): string =>
@@ -49,7 +64,7 @@ const attr = (attrs: string, name: string): string | undefined => {
 };
 
 /** The paragraphs of a text, given the tags for one, for its words, and for a gap in them. */
-function paragraphs(xml: string, para: string[], words: string | null, gaps: string[]): string[] {
+function paragraphs(room: Room, xml: string, para: string[], words: string | null, gaps: string[]): string[] {
   const out: string[] = [];
   let line = "";
   let depth = 0;
@@ -62,9 +77,14 @@ function paragraphs(xml: string, para: string[], words: string | null, gaps: str
       // Without a tag for words, everything in a paragraph is some.
       if (words === null) depth += t.open && !t.close ? 1 : !t.open ? -1 : 0;
       if (t.close) {
-        if (line.trim()) out.push(line.trim());
+        const full = line.trim();
         line = "";
-        if (out.length >= LINES) break;
+        if (!full) continue;
+        if (out.length >= LINES || !room.left) {
+          room.cut = true;
+          break;
+        }
+        out.push(room.take(full));
       }
     }
   }
@@ -76,8 +96,7 @@ const inOrder = (names: string[], pattern: RegExp) =>
   names
     .flatMap((n) => (pattern.exec(n) ? [{ n, i: Number(pattern.exec(n)![1]) }] : []))
     .sort((a, b) => a.i - b.i)
-    .map((x) => x.n)
-    .slice(0, PARTS);
+    .map((x) => x.n);
 
 function sharedStrings(xml: string): string[] {
   const out: string[] = [];
@@ -93,7 +112,7 @@ function sharedStrings(xml: string): string[] {
   }
   return out;
 }
-function sheet(xml: string, shared: string[]): string[][] {
+function sheet(room: Room, xml: string, shared: string[]): string[][] {
   const rows: string[][] = [];
   let row: string[] = [];
   let cell = { at: 0, type: "", text: "" };
@@ -102,8 +121,13 @@ function sheet(xml: string, shared: string[]): string[][] {
     if ("text" in t) cell.text += on ? plain(t.text) : "";
     else if (t.tag === "row") {
       if (t.close) {
-        if (row.some(Boolean)) rows.push(Array.from(row, (c) => c ?? ""));
-        if (rows.length >= ROWS) break;
+        if (row.some(Boolean)) {
+          if (rows.length >= ROWS || !room.left) {
+            room.cut = true;
+            break;
+          }
+          rows.push(Array.from(row, (c) => room.take(c ?? "", CELL)));
+        }
         row = [];
       }
     } else if (t.tag === "c") {
@@ -111,13 +135,17 @@ function sheet(xml: string, shared: string[]): string[][] {
         const ref = attr(t.attrs, "r");
         cell = { at: ref ? columnOf(ref) : row.length, type: attr(t.attrs, "t") ?? "", text: "" };
       }
-      if (t.close && cell.at >= 0 && cell.at < COLUMNS) row[cell.at] = cell.type === "s" ? (shared[Number(cell.text)] ?? "") : cell.type === "b" ? (cell.text === "1" ? "TRUE" : "FALSE") : cell.text;
+      if (t.close && cell.at >= 0) {
+        const text = cell.type === "s" ? (shared[Number(cell.text)] ?? "") : cell.type === "b" ? (cell.text === "1" ? "TRUE" : "FALSE") : cell.text;
+        if (cell.at < COLUMNS) row[cell.at] = text;
+        else if (text) room.cut = true;
+      }
     } else if (t.tag === "v" || t.tag === "t") on = t.open && !t.close;
   }
   return rows;
 }
 
-function openSheets(xml: string): OfficePart[] {
+function openSheets(room: Room, xml: string): OfficePart[] {
   const out: OfficePart[] = [];
   let rows: string[][] = [];
   let row: string[] = [];
@@ -129,26 +157,45 @@ function openSheets(xml: string): OfficePart[] {
     if ("text" in t) text += inPara > 0 ? plain(t.text) : "";
     else if (t.tag === "table:table") {
       if (t.open) [title, rows] = [attr(t.attrs, "table:name") ?? null, []];
+      if (t.open && out.length >= PARTS) {
+        room.cut = true;
+        break;
+      }
       if (t.close) out.push({ title, rows });
-      if (out.length >= PARTS) break;
     } else if (t.tag === "table:table-row") {
-      if (t.close && row.some(Boolean) && rows.length < ROWS) rows.push(row);
+      if (t.close && row.some(Boolean)) {
+        if (rows.length < ROWS && room.left) rows.push(row.map((c) => room.take(c, CELL)));
+        else room.cut = true;
+      }
       row = [];
     } else if (t.tag === "table:table-cell" || t.tag === "table:covered-table-cell") {
       if (t.open) [text, times] = ["", Number(attr(t.attrs, "table:number-columns-repeated") ?? 1) || 1];
       // Sheets end with a cell repeated to the far edge.
-      if (t.close) for (let i = 0; i < times && row.length < COLUMNS; i++) row.push(text);
+      if (t.close) {
+        if (text && row.length + times > COLUMNS) room.cut = true;
+        for (let i = 0; i < times && row.length < COLUMNS; i++) row.push(text);
+      }
     } else if (t.tag === "text:p") inPara += t.open && !t.close ? 1 : !t.open ? -1 : 0;
   }
   return out;
 }
 
-/** What's in the document, or null if it isn't one, is locked, or is damaged. */
-export function readOffice(bytes: Uint8Array): OfficePart[] | null {
+/** What's in the document, or null if it isn't one, is locked, or is damaged. `cut` when it's only the beginning. */
+export function readOffice(bytes: Uint8Array): { parts: OfficePart[]; cut: boolean } | null {
+  const room = new Room();
+  const parts = partsOf(room, bytes);
+  return parts && { parts, cut: room.cut };
+}
+/** The first of its sheets or slides. */
+function first<T>(room: Room, all: T[]): T[] {
+  if (all.length > PARTS) room.cut = true;
+  return all.slice(0, PARTS);
+}
+function partsOf(room: Room, bytes: Uint8Array): OfficePart[] | null {
   const z = unzip(bytes);
   if (!z) return null;
   const doc = z.read("word/document.xml");
-  if (doc !== null) return [{ title: null, lines: paragraphs(doc, ["w:p"], "w:t", ["w:tab", "w:br"]) }];
+  if (doc !== null) return [{ title: null, lines: paragraphs(room, doc, ["w:p"], "w:t", ["w:tab", "w:br"]) }];
   const book = z.read("xl/workbook.xml");
   if (book !== null) {
     const names = new Map<string, string>();
@@ -157,17 +204,17 @@ export function readOffice(bytes: Uint8Array): OfficePart[] | null {
     const where = new Map<string, string>();
     for (const t of tokens(z.read("xl/_rels/workbook.xml.rels") ?? "")) if ("tag" in t && t.tag === "Relationship") where.set(attr(t.attrs, "Id") ?? "", (attr(t.attrs, "Target") ?? "").replace(/^\/?(?:xl\/)?/, "xl/"));
     const shared = sharedStrings(z.read("xl/sharedStrings.xml") ?? "");
-    return [...names].slice(0, PARTS).flatMap(([id, title]) => {
+    return first(room, [...names]).flatMap(([id, title]) => {
       const xml = z.read(where.get(id) ?? "");
-      return xml === null ? [] : [{ title, rows: sheet(xml, shared) }];
+      return xml === null ? [] : [{ title, rows: sheet(room, xml, shared) }];
     });
   }
-  const slides = inOrder(z.names, /^ppt\/slides\/slide(\d{1,5})\.xml$/);
-  if (slides.length) return slides.map((n, i) => ({ title: `Slide ${i + 1}`, lines: paragraphs(z.read(n) ?? "", ["a:p"], "a:t", ["a:br"]) }));
+  const slides = first(room, inOrder(z.names, /^ppt\/slides\/slide(\d{1,5})\.xml$/));
+  if (slides.length) return slides.map((n, i) => ({ title: `Slide ${i + 1}`, lines: paragraphs(room, z.read(n) ?? "", ["a:p"], "a:t", ["a:br"]) }));
   const open = z.read("content.xml");
   if (open === null) return null;
-  if (open.includes("<office:spreadsheet")) return openSheets(open);
-  return [{ title: null, lines: paragraphs(open, ["text:p", "text:h"], null, ["text:s", "text:tab", "text:line-break"]) }];
+  if (open.includes("<office:spreadsheet")) return openSheets(room, open);
+  return [{ title: null, lines: paragraphs(room, open, ["text:p", "text:h"], null, ["text:s", "text:tab", "text:line-break"]) }];
 }
 
 /** All of its words, for searching. */

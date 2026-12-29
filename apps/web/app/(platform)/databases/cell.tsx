@@ -2,7 +2,7 @@
 
 import { kindLabel, type EntityRef } from "@platform/team/model";
 import { each, GONE, hrefOf, isComputed, RATING, sayDuration, type CellValue, type TableField } from "@platform/team/table";
-import { useEffect, useId, useRef, useState, useTransition, type KeyboardEvent } from "react";
+import { createContext, useContext, useEffect, useId, useRef, useState, useTransition, type KeyboardEvent } from "react";
 import { reach } from "@/components/forms";
 import Link from "@/components/link";
 import { searchAll, toRaw, toVisible } from "@/components/mention-input";
@@ -93,6 +93,11 @@ type Common = { "aria-label": string; "aria-invalid": true | undefined };
 
 type Save<T> = (v: T) => Promise<boolean>;
 
+/** Finishes saving a cell's last edit, and says if that worked. */
+type Flush = () => Promise<boolean>;
+/** Edits in a table that aren't saved yet. What changes many cells at once lets them finish first, so none comes after it and undoes it. */
+export const Unsaved = createContext<Set<Flush> | null>(null);
+
 /**
  * What's shown follows the server, except while it has something unsaved in it.
  * An edit made while an earlier one is being saved isn't replaced by that one.
@@ -104,34 +109,56 @@ function useDraft<T>(server: T, save: Save<T>) {
   const latest = useRef(server);
   const edits = useRef(0);
   const sent = useRef(0);
+  const unsaved = useContext(Unsaved);
+  const typed = useRef(server);
+  const saving = useRef<Promise<boolean>>(undefined);
+  const flush = useRef<Flush>(undefined);
+  const settled = () => void (flush.current && unsaved?.delete(flush.current));
+  useEffect(
+    () => () => {
+      if (flush.current) unsaved?.delete(flush.current);
+    },
+    [unsaved],
+  );
   useEffect(() => void (latest.current = server));
   if (server !== base) {
     setBase(server);
     if (!dirty) setDraft(server);
   }
+  /** Saves the last edit, unless that's been done. */
+  const submit = (v: T) => {
+    if (sent.current === edits.current) return;
+    const mine = (sent.current = edits.current);
+    const before = latest.current;
+    saving.current = save(v).then((ok) => {
+      if (edits.current !== mine) return ok;
+      if (!ok) {
+        sent.current = -1;
+        return false;
+      }
+      settled();
+      setDirty(false);
+      // The server may have tidied it up.
+      if (latest.current !== before) setDraft(latest.current);
+      return true;
+    });
+  };
   return {
     draft,
     dirty,
+    submit,
     edit(v: T) {
       edits.current++;
+      typed.current = v;
+      if (flush.current) unsaved?.delete(flush.current);
+      flush.current = () => (submit(typed.current), saving.current ?? Promise.resolve(true));
+      unsaved?.add(flush.current);
       setDirty(true);
       setDraft(v);
     },
-    /** Saves the last edit, unless that's been done. */
-    submit(v: T) {
-      if (sent.current === edits.current) return;
-      const mine = (sent.current = edits.current);
-      const before = latest.current;
-      void save(v).then((ok) => {
-        if (edits.current !== mine) return;
-        if (!ok) return void (sent.current = -1);
-        setDirty(false);
-        // The server may have tidied it up.
-        if (latest.current !== before) setDraft(latest.current);
-      });
-    },
     undo() {
       sent.current = ++edits.current;
+      settled();
       setDirty(false);
       setDraft(latest.current);
     },

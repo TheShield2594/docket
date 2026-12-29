@@ -51,10 +51,11 @@ export default async function FilesPage({ searchParams }: { searchParams: Promis
     );
   };
   /** The same list, sorted another way. Choosing the same way again turns it round. */
+  const now = sort ?? (show === "recent" ? undefined : "name");
   const sorted = (by: FileSort) => {
     const q = new URLSearchParams(Object.entries({ folder: p.folder, space: p.space, show, q: p.q }).flatMap(([k, v]) => (v ? [[k, v]] : [])));
     q.set("sort", by);
-    if (by === sort && !down) q.set("desc", "1");
+    if (by === now && !down) q.set("desc", "1");
     return `/files?${q}`;
   };
   const plain = !p.q && !show;
@@ -69,7 +70,7 @@ export default async function FilesPage({ searchParams }: { searchParams: Promis
         <Chooser items={[...folders.map((f) => `folder:${f.id}`), ...files.map((f) => `file:${f.id}`)]} places={canEdit ? places.map(({ id, label }) => ({ id, label })) : null}>
         <nav className="sorts" aria-label="Sort by">
           {(Object.keys(FILE_SORTS) as FileSort[]).map((by) => {
-            const on = by === sort || (!sort && by === "name" && show !== "recent");
+            const on = by === now;
             return (
               <Link key={by} href={sorted(by)} aria-current={on ? "true" : undefined}>
                 {FILE_SORTS[by]}

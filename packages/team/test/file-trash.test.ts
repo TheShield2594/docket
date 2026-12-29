@@ -187,4 +187,32 @@ describe.skipIf(!h)("files: the trash, finding and doing several at once", () =>
     await team.files.get(maria, theirs.id);
     await expect(team.files.several(lena, items, "remove")).rejects.toThrow(AccessDenied);
   });
+
+  it("tries a file again when storage was away, and gives up on one that can't be read", async () => {
+    await readAll();
+    const f = await add(maria, "zebra.txt");
+    const real = storage.getObject;
+    const found = async () => (await names(maria, { q: "zebra crossing" })).length;
+    await team.files.addVersion(maria, f.id, bytes("a zebra crossing"));
+    storage.getObject = async () => Promise.reject(new Error("away"));
+    await team.files.index();
+    storage.getObject = real;
+    await team.files.index();
+    expect(await found()).toBe(1);
+    await team.files.addVersion(maria, f.id, bytes("another"));
+    storage.getObject = async () => Promise.reject(new Error("away"));
+    const tried = [];
+    for (let i = 0; i < 6; i++) tried.push(await team.files.index());
+    storage.getObject = real;
+    expect(tried).toEqual([1, 1, 1, 1, 1, 0]);
+  });
+
+  it("empties the trash however much is in it", async () => {
+    const f = await add(maria, "many.txt");
+    await h.pool.query("insert into team_file_versions select (jsonb_populate_record(v, jsonb_build_object('id', 'fv_' || i, 'number', i + 1, 'storage_key', 'gone/' || i))).* from team_file_versions v, generate_series(1, 1200) i where v.file_id = $1", [f.id]);
+    await h.pool.query("insert into team_files select (jsonb_populate_record(f, jsonb_build_object('id', 'fil_many' || i))).* from team_files f, generate_series(1, 1100) i where f.id = $1", [f.id]);
+    await h.pool.query("update team_files set deleted_at = now() where name = 'many.txt'");
+    await team.files.sweep(later());
+    expect((await h.pool.query("select 1 from team_files where name = 'many.txt'")).rowCount).toBe(0);
+  });
 });

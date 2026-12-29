@@ -30,7 +30,7 @@ export function Focus({ taskId, spans, elsewhere, tz, now: loaded }: { taskId: s
     // It ran out rather than being stopped.
     was.current = null;
     setOver(breakAfter(ended.minutes));
-    void stopFocus();
+    void stopFocus(ended.id);
   }, [going, ended]);
 
   const done = spans.filter((f) => focusEnd(f, now));
@@ -43,7 +43,7 @@ export function Focus({ taskId, spans, elsewhere, tz, now: loaded }: { taskId: s
           <span role="timer" className="focus__left">
             {clock(focusLeft(running, now))}
           </span>
-          <ActionButton action={stopFocus}>Stop</ActionButton>
+          <ActionButton action={stopFocus.bind(null, running.id)}>Stop</ActionButton>
         </div>
       ) : (
         <ActionForm action={startFocus.bind(null, taskId)} className="aside__add">
