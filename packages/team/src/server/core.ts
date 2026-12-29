@@ -8,7 +8,8 @@
 import { RANK, type Auth, type Member, type Role, type Session } from "@platform/auth";
 import { newId } from "@platform/core";
 import type { Database } from "@platform/db";
-import { and, desc, eq, exists, inArray, isNull, or, sql, type SQL, type SQLWrapper } from "drizzle-orm";
+import { and, desc, eq, exists, ilike, inArray, isNull, or, sql, type SQL, type SQLWrapper } from "drizzle-orm";
+import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import type { EntityRef, LiveTopic } from "../model";
 import { NO_RULES, reachesInbox, type InboxRules } from "../notices";
 import { findMentions, plainText } from "../text/index";
@@ -73,6 +74,12 @@ export interface Pointer {
 export const containing = (q: string): string => `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
 /** The same for what someone typed to search for. */
 export const like = (q: string): string => containing(q.trim().slice(0, 200));
+/**
+ * Text people wrote that says this. Links in it are stored as `@[Label](kind:id)`: the label
+ * counts, but not the ID, whose random letters can spell a short word. The first match is for
+ * the search index, which only knows the text as it's stored.
+ */
+export const says = (body: AnyPgColumn, q: string) => and(ilike(body, like(q)), sql`regexp_replace(${body}, '(@\\[[^]\\n]{1,200}\\])\\([a-z]{2,16}:[A-Za-z0-9_]{1,64}\\)', '\\1', 'g') ILIKE ${like(q)}`);
 
 export function required(value: string, what: string, max: number): string {
   const text = value.trim();

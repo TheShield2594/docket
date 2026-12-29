@@ -12,7 +12,7 @@ import { LIMITS } from "../model";
 import { mentionToken, unembed, unmention } from "../text/index";
 import { dayOf, fromLocal, validZone } from "../time";
 import type { Chat, MessageView } from "./chat";
-import { like, required, TeamError, type Core } from "./core";
+import { like, required, says, TeamError, type Core } from "./core";
 import { channels, messagePins, messageReminders, messages, savedMessages, scheduledMessages, type ChannelRow, type MessageRow, type ScheduledMessageRow } from "./db/schema";
 
 export const FOUND = 50;
@@ -75,7 +75,7 @@ export function createMessageTools(core: Core, chat: Chat) {
       if (want.hasFile) where.push(sql`${messages.body} like '%](file:%'`);
       if (want.hasLink) where.push(sql`${messages.body} ~* 'https?://'`);
       if (want.isThread) where.push(or(isNotNull(messages.parentId), sql`exists (select 1 from ${messages} as reply where reply.parent_id = ${messages.id} and reply.deleted_at is null)`));
-      for (const word of want.words) where.push(ilike(messages.body, like(word)));
+      for (const word of want.words) where.push(says(messages.body, word));
       const rows = await findMessages(db).where(and(...where)).orderBy(desc(messages.createdAt), desc(messages.id)).limit(FOUND + 1);
       return { messages: await found(s, rows.slice(0, FOUND)), more: rows.length > FOUND };
     },

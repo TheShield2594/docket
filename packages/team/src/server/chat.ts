@@ -8,7 +8,7 @@ import { newId } from "@platform/core";
 import { and, asc, count, desc, eq, exists, gt, ilike, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
 import { LIMITS, REACTIONS, type EntityRef } from "../model";
 import { outsideText, plainText } from "../text/index";
-import { like, optional, required, TeamError, type Core, type Tx } from "./core";
+import { like, optional, required, says, TeamError, type Core, type Tx } from "./core";
 import { calls, channelMembers, channels, links, messagePins, messageReminders, messages, reactions, savedMessages, threadFollows, type ChannelRow, type MessageRow } from "./db/schema";
 
 export const MESSAGE_PAGE = 50;
@@ -82,7 +82,7 @@ export function createChat(core: Core) {
   core.register({
     kind: "message",
     resolve: async (tx, s, ids) => (await findMessages(tx).where(and(visible(s), isNull(messages.deletedAt), inArray(messages.id, ids)))).map(messageRef(s)),
-    search: async (s, q, limit) => (q ? (await findMessages(db).where(and(visible(s), eq(messages.workspaceId, s.workspaceId), isNull(messages.deletedAt), ilike(messages.body, like(q)))).orderBy(desc(messages.createdAt)).limit(limit)).map(messageRef(s)) : []),
+    search: async (s, q, limit) => (q ? (await findMessages(db).where(and(visible(s), eq(messages.workspaceId, s.workspaceId), isNull(messages.deletedAt), says(messages.body, q))).orderBy(desc(messages.createdAt)).limit(limit)).map(messageRef(s)) : []),
     async read(tx, s, id) {
       const [r] = await findMessages(tx).where(and(eq(messages.id, id), visible(s), isNull(messages.deletedAt)));
       if (!r) return null;

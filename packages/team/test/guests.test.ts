@@ -47,6 +47,10 @@ describe.skipIf(!h)("guests", () => {
     await expect(team.chat.messages(as, shared)).rejects.toThrow();
     await expect(team.tasks.list(as)).rejects.toThrow();
     expect(await team.search(maria, "Ada")).toEqual([]);
+    // What a link points at isn't what a message says, though its label is.
+    expect(await team.search(maria, maria.user.id)).toEqual([]);
+    expect(await team.search(maria, "db_1")).toEqual([]);
+    expect(await team.search(maria, "salaries")).toMatchObject([{ kind: "message" }]);
   });
 
   it("say things members see as a guest's, and nothing more", async () => {

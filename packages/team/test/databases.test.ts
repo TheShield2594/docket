@@ -104,41 +104,40 @@ describe.skipIf(!h)("databases", () => {
     await dbs.removeRow(maria, id, row.id);
   });
 
-  // Every type to every other, which takes nearly five seconds on a busy machine.
-  it("never loses a value when a field changes type, whatever it was and becomes", { timeout: 20_000 }, async () => {
+  // Every type to every other, a test for each it can be to begin with.
+  const kinds = FIELD_TYPES.filter((t) => !isFixed(t));
+  it.each(kinds)("never loses a value when a field that was %s changes type, whatever it becomes", async (from) => {
     const values: Partial<Record<FieldType, string[]>> = { text: ["10", "1.50", "007", "2027-01-02", "2027-1-2", "Yes", "no", "Big", " spaced", "James Reyes", "x".repeat(200), "=1+1", mentionToken({ label: "James Reyes", kind: "user", id: james.user.id }), "1e400"] };
-    const kinds = FIELD_TYPES.filter((t) => !isFixed(t));
-    for (const from of kinds)
-      for (const to of kinds.filter((t) => t !== from)) {
-        const d = (await dbs.create(maria, `${from} to ${to}`)).id;
-        const field = await dbs.addField(maria, d, { name: "V", type: from, options: ["Big", "2027-01-02", "10", "Leeds, UK", '5" pipe'] });
-        const cells = ({ text: values.text!, number: [0, -1.5, 1e21, 1], date: ["2027-01-02"], choice: field.options?.map((o) => o.id) ?? [], choices: [field.options?.map((o) => o.id) ?? [], [field.options?.[3]?.id ?? ""], [field.options?.[4]?.id ?? "", field.options?.[0]?.id ?? ""]], person: [james.user.id], checkbox: [true], link: [`task:${task}`, `user:${james.user.id}`], url: ["https://example.test/a?b=1"], email: ["jo@example.test"], phone: ["+44 20 7946 0000"], rating: [1, 5], duration: [0, 5, 90, 120], files: [] } as Partial<Record<FieldType, CellValue[]>>)[from]!;
-        for (const v of cells) await dbs.addRow(maria, d, { name: "", data: { [field.id]: v } });
-        const before = (await dbs.open(maria, d)).rows;
-        const asked = await dbs.changeType(maria, d, field.id, to);
-        // Asking changes nothing.
-        if (!asked.changed) {
-          expect((await dbs.open(maria, d)).rows).toEqual(before);
-          await change(maria, d, field.id, to);
-        }
-        const now = await dbs.open(maria, d);
-        const keep = now.database.fields.find((x) => x.name === "V (before)");
-        expect(!!keep).toBe(!asked.changed);
-        const kept = now.rows.filter((r) => keep && r.data[keep.id] !== undefined);
-        if (!asked.changed) expect(kept).toHaveLength(asked.kept);
-        // Changing it back, or reading what was kept, gives every value again.
-        const again = await change(maria, d, field.id, from);
-        expect(again.changed).toBe(true);
-        const back = await dbs.open(maria, d);
-        const options = back.database.fields.find((x) => x.id === field.id)!.options;
-        const say = (v: CellValue | undefined, o: TableField["options"]) => (from === "choice" ? o?.find((x) => x.id === v)?.name : from === "choices" ? (v as string[] | undefined)?.map((id) => o?.find((x) => x.id === id)?.name) : v);
-        for (const [i, r] of back.rows.entries()) {
-          const was = say(before[i]!.data[field.id], field.options);
-          const text = keep && r.data[keep.id];
-          if (text === undefined) expect(say(r.data[field.id], options), `${from} → ${to}`).toEqual(was);
-          else expect(String(text), `${from} → ${to}`).toContain(from === "person" ? james.user.id : from === "link" ? String(was).split(":")[1] : from === "checkbox" ? "Yes" : from === "duration" ? sayDuration(was as number) : from === "choices" ? (was as string[])[0] : String(was));
-        }
+    for (const to of kinds.filter((t) => t !== from)) {
+      const d = (await dbs.create(maria, `${from} to ${to}`)).id;
+      const field = await dbs.addField(maria, d, { name: "V", type: from, options: ["Big", "2027-01-02", "10", "Leeds, UK", '5" pipe'] });
+      const cells = ({ text: values.text!, number: [0, -1.5, 1e21, 1], date: ["2027-01-02"], choice: field.options?.map((o) => o.id) ?? [], choices: [field.options?.map((o) => o.id) ?? [], [field.options?.[3]?.id ?? ""], [field.options?.[4]?.id ?? "", field.options?.[0]?.id ?? ""]], person: [james.user.id], checkbox: [true], link: [`task:${task}`, `user:${james.user.id}`], url: ["https://example.test/a?b=1"], email: ["jo@example.test"], phone: ["+44 20 7946 0000"], rating: [1, 5], duration: [0, 5, 90, 120], files: [] } as Partial<Record<FieldType, CellValue[]>>)[from]!;
+      for (const v of cells) await dbs.addRow(maria, d, { name: "", data: { [field.id]: v } });
+      const before = (await dbs.open(maria, d)).rows;
+      const asked = await dbs.changeType(maria, d, field.id, to);
+      // Asking changes nothing.
+      if (!asked.changed) {
+        expect((await dbs.open(maria, d)).rows).toEqual(before);
+        await change(maria, d, field.id, to);
       }
+      const now = await dbs.open(maria, d);
+      const keep = now.database.fields.find((x) => x.name === "V (before)");
+      expect(!!keep).toBe(!asked.changed);
+      const kept = now.rows.filter((r) => keep && r.data[keep.id] !== undefined);
+      if (!asked.changed) expect(kept).toHaveLength(asked.kept);
+      // Changing it back, or reading what was kept, gives every value again.
+      const again = await change(maria, d, field.id, from);
+      expect(again.changed).toBe(true);
+      const back = await dbs.open(maria, d);
+      const options = back.database.fields.find((x) => x.id === field.id)!.options;
+      const say = (v: CellValue | undefined, o: TableField["options"]) => (from === "choice" ? o?.find((x) => x.id === v)?.name : from === "choices" ? (v as string[] | undefined)?.map((id) => o?.find((x) => x.id === id)?.name) : v);
+      for (const [i, r] of back.rows.entries()) {
+        const was = say(before[i]!.data[field.id], field.options);
+        const text = keep && r.data[keep.id];
+        if (text === undefined) expect(say(r.data[field.id], options), `${from} → ${to}`).toEqual(was);
+        else expect(String(text), `${from} → ${to}`).toContain(from === "person" ? james.user.id : from === "link" ? String(was).split(":")[1] : from === "checkbox" ? "Yes" : from === "duration" ? sayDuration(was as number) : from === "choices" ? (was as string[])[0] : String(was));
+      }
+    }
   });
 
   it("asks again if the values changed, and keeps links up to date", async () => {
