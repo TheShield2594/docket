@@ -125,6 +125,19 @@ describe.skipIf(!h)("the assistant", () => {
     expect(await team.assistant.settings(other)).toMatchObject({ enabled: false, excludeMail: true, excludePrivate: true, excludeResponses: true });
   });
 
+  it("counts a team calendar as private only when it isn't for everyone", async () => {
+    await team.assistant.save(maria, { ...open, excludePrivate: true });
+    for (const [name, everyone] of [["EGRET", true], ["STORK", false]] as const) {
+      const c = await team.teamCalendars.save(maria, null, { name, colour: "teal", everyone, members: [maria.user.id] });
+      await team.events.create(maria, { title: `${name} event`, startsAt: new Date("2030-02-02T10:00:00Z"), endsAt: new Date("2030-02-02T11:00:00Z"), teamCalendarId: c });
+    }
+    await ask(maria, use("search", { words: "EGRET" }), use("search", { words: "STORK" }), use("events", { from: "2030-02-01", to: "2030-02-05" }));
+    const got = results(heard.at(-1)!).map((r) => r.text);
+    expect(got[0]).toContain("EGRET event");
+    expect(got[2]).toContain("EGRET event");
+    expect(everything()).not.toContain("STORK event");
+  });
+
   it("doesn't name what a database row links to", async () => {
     const note = await team.notes.create(maria, { title: "HERON plan", isPrivate: true });
     const d = await team.databases.create(maria, "Things");

@@ -71,6 +71,8 @@ export interface EventItem extends EventRow {
   outside?: boolean | undefined;
   /** The team calendar it's in. */
   teamCalendar?: string | undefined;
+  /** Whether that calendar isn't for everyone. */
+  closed?: boolean | undefined;
 }
 export interface PersonView {
   id: string;
@@ -774,7 +776,7 @@ export function createEvents(core: Core, mail: Invitations, /** Where this platf
       const said = new Map((ids.length ? await db.select().from(eventAnswers).where(and(eq(eventAnswers.userId, s.user.id), inArray(eventAnswers.eventId, ids))) : []).map((a) => [a.eventId, a]));
       const invited = new Set((ids.length ? await db.selectDistinct({ id: eventGuests.eventId }).from(eventGuests).where(inArray(eventGuests.eventId, ids)) : []).map((g) => g.id));
       return all
-        .map((e) => ({ ...redact(s, e), outside: invited.has(mainOf(e)) || (e.createdBy === s.user.id && !!e.remote?.guests?.length), answer: e.createdBy === s.user.id && e.remote?.answer ? e.remote.answer : e.attendees.includes(s.user.id) ? answerOf(said.get(mainOf(e)), e, s.user.id) : null, colour: e.teamCalendarId ? teams.get(e.teamCalendarId)?.colour : e.calendarId ? own.get(e.calendarId)?.colour : undefined, teamCalendar: e.teamCalendarId ? teams.get(e.teamCalendarId)?.name : undefined }))
+        .map((e) => ({ ...redact(s, e), outside: invited.has(mainOf(e)) || (e.createdBy === s.user.id && !!e.remote?.guests?.length), answer: e.createdBy === s.user.id && e.remote?.answer ? e.remote.answer : e.attendees.includes(s.user.id) ? answerOf(said.get(mainOf(e)), e, s.user.id) : null, colour: e.teamCalendarId ? teams.get(e.teamCalendarId)?.colour : e.calendarId ? own.get(e.calendarId)?.colour : undefined, teamCalendar: e.teamCalendarId ? teams.get(e.teamCalendarId)?.name : undefined, closed: e.teamCalendarId !== null && !teams.get(e.teamCalendarId)?.everyone }))
         .sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime());
     },
 
