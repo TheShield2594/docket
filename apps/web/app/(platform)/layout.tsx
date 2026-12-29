@@ -4,6 +4,7 @@ import { Commands } from "@/components/command-palette";
 import { SendLeftovers } from "@/components/leftovers";
 import { Live, Nav, type NavEntry } from "@/components/shell";
 import { PANE_SCRIPT, Split, SplitButton } from "@/components/split";
+import { UndoToast } from "@/components/undo";
 import { auth, currentSession, modules, team } from "@/lib/platform";
 import "./platform.css";
 import "@/components/command-palette.css";
@@ -68,6 +69,7 @@ export default async function PlatformLayout({ children }: { children: ReactNode
           {session && <Split />}
         </div>
         {session && <Live />}
+        {session && <UndoToast />}
         {session && <SendLeftovers user={session.user.id} />}
       </body>
     </html>

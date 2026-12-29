@@ -26,6 +26,53 @@ export const NOTICE_KIND_LABEL: Record<NoticeKind, string> = {
 export const FIRST_KINDS: NoticeKind[] = ["mentions", "assigned", "replies", "direct", "events"];
 export const kindOf = (type: NotificationType): NoticeKind => (Object.keys(NOTICE_KINDS) as NoticeKind[]).find((k) => (NOTICE_KINDS[k] as readonly string[]).includes(type))!;
 
+/** One line for each type, for choosing which reach the inbox. */
+export const NOTICE_TYPE_LABEL: Record<NotificationType, string> = {
+  mention: "Mentions of you",
+  assigned: "Things given to you",
+  comment: "Comments on your things",
+  reply: "Replies in conversations you're in",
+  dm: "Direct messages",
+  mail: "New mail",
+  invited: "Being added to an event or a channel",
+  answered: "Answers to your invitations",
+  booked: "Bookings with you",
+  reminder: "Event reminders",
+};
+
+/** Where a notification comes from: the kinds of thing each part of the app has. */
+export const INBOX_SOURCES = {
+  mail: ["thread"],
+  chat: ["channel", "message"],
+  tasks: ["task"],
+  notes: ["note", "canvas"],
+  events: ["event"],
+  records: ["row", "company", "contact"],
+} as const satisfies Record<string, readonly string[]>;
+export type InboxSource = keyof typeof INBOX_SOURCES;
+export const INBOX_SOURCE_LABEL: Record<InboxSource, string> = { mail: "Mail", chat: "Chat", tasks: "Tasks", notes: "Notes and canvases", events: "Events", records: "Databases and contacts" };
+
+/** What someone keeps out of their inbox, and what they want at the top of it. */
+export interface InboxRules {
+  offTypes: NotificationType[];
+  offSources: InboxSource[];
+  pinned: NotificationType[];
+}
+export const NO_RULES: InboxRules = { offTypes: [], offSources: [], pinned: [] };
+/** The kinds of thing someone's rules keep out. */
+export const offKinds = (rules: InboxRules): string[] => rules.offSources.flatMap((x) => [...INBOX_SOURCES[x]]);
+/** Whether a notification gets into this person's inbox at all. */
+export const reachesInbox = (rules: InboxRules, type: NotificationType, kind: string): boolean => !rules.offTypes.includes(type) && !offKinds(rules).includes(kind);
+/** Only what's known, each once and in the usual order. Something that never arrives can't be at the top. */
+export function cleanRules(input: { offTypes: readonly string[]; offSources: readonly string[]; pinned: readonly string[] }): InboxRules {
+  const offTypes = NOTIFICATION_TYPES.filter((t) => input.offTypes.includes(t));
+  return {
+    offTypes,
+    offSources: (Object.keys(INBOX_SOURCES) as InboxSource[]).filter((x) => input.offSources.includes(x)),
+    pinned: NOTIFICATION_TYPES.filter((t) => input.pinned.includes(t) && !offTypes.includes(t)),
+  };
+}
+
 /** What happened, to go between who did it and what it's about. */
 export const HAPPENED: Record<NotificationType, string> = {
   mention: "mentioned you in",

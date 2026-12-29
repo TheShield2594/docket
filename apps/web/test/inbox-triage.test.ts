@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { customInboxSnoozeUntil, inboxSnoozeUntil, isInteractiveTarget, matchInboxKey, moveActive, toggleAll, toggleSelected } from "../lib/inbox-triage";
+import { customInboxSnoozeUntil, groupInbox, inboxActs, inboxSnoozeUntil, isInteractiveTarget, matchInboxKey, moveActive, toggleAll, toggleSelected } from "../lib/inbox-triage";
 
 describe("inbox snooze scheduling", () => {
   it("uses local morning and week boundaries for presets", () => {
@@ -28,6 +28,7 @@ describe("inbox triage keys", () => {
     expect(matchInboxKey({ ...base, key: "u" })).toEqual({ type: "toggleUnread" });
     expect(matchInboxKey({ ...base, key: "h" })).toEqual({ type: "snooze", preset: "tomorrowMorning" });
     expect(matchInboxKey({ ...base, key: "o" })).toEqual({ type: "open" });
+    expect(matchInboxKey({ ...base, key: "Enter" })).toEqual({ type: "open" });
     expect(matchInboxKey({ ...base, key: "Escape" })).toEqual({ type: "clear" });
     expect(matchInboxKey({ ...base, key: "z" })).toEqual({ type: "none" });
   });
@@ -35,6 +36,7 @@ describe("inbox triage keys", () => {
   it("respects the device preference, typing guards and modifiers", () => {
     expect(matchInboxKey({ ...base, key: "j", keysOn: false })).toEqual({ type: "none" });
     expect(matchInboxKey({ ...base, key: "j", typing: true })).toEqual({ type: "none" });
+    expect(matchInboxKey({ ...base, key: "Enter", typing: true })).toEqual({ type: "none" });
     expect(matchInboxKey({ ...base, key: "e", defaultPrevented: true })).toEqual({ type: "none" });
     expect(matchInboxKey({ ...base, key: "e", metaKey: true })).toEqual({ type: "none" });
     expect(matchInboxKey({ ...base, key: "e", ctrlKey: true })).toEqual({ type: "none" });
@@ -71,5 +73,37 @@ describe("inbox selection helpers", () => {
     expect(isInteractiveTarget({ tagName: "SPAN", closest: (selector) => (selector.includes("button") ? {} : null) })).toBe(true);
     expect(isInteractiveTarget({ tagName: "DIV", getAttribute: (name) => (name === "contenteditable" ? "false" : null), closest: () => null })).toBe(false);
     expect(isInteractiveTarget(null)).toBe(false);
+  });
+});
+
+describe("inbox groups", () => {
+  const n = (id: string, createdAt: string, more: { doneAt?: Date; pinned?: boolean } = {}) => ({ id, createdAt: new Date(createdAt), doneAt: null, pinned: false, ...more });
+  const shape = (groups: { label: string; items: { id: string }[] }[]) => groups.map((g) => [g.label, ...g.items.map((i) => i.id)]);
+
+  it("goes by the day on the person's own clock", () => {
+    const now = new Date("2026-03-10T10:00:00Z");
+    const list = [n("a", "2026-03-10T01:00:00Z"), n("b", "2026-03-09T20:00:00Z"), n("c", "2026-03-08T20:00:00Z")];
+    expect(shape(groupInbox(list, "UTC", now))).toEqual([["Today", "a"], ["Yesterday", "b"], ["Earlier", "c"]]);
+    // In Auckland it's already the evening of the 10th, and 20:00 UTC was that morning.
+    expect(shape(groupInbox(list, "Pacific/Auckland", now))).toEqual([["Today", "a", "b"], ["Yesterday", "c"]]);
+    // In Los Angeles it's 3am on the 10th, and 01:00 UTC was the evening before.
+    expect(shape(groupInbox(list, "America/Los_Angeles", now))).toEqual([["Yesterday", "a", "b"], ["Earlier", "c"]]);
+  });
+
+  it("puts pinned ones under their own heading, and done ones by when they were done", () => {
+    const now = new Date("2026-03-10T10:00:00Z");
+    expect(shape(groupInbox([n("p", "2026-01-01T00:00:00Z", { pinned: true }), n("a", "2026-03-10T01:00:00Z")], "UTC", now))).toEqual([["Pinned", "p"], ["Today", "a"]]);
+    expect(shape(groupInbox([n("d", "2026-01-01T00:00:00Z", { doneAt: now, pinned: true })], "UTC", now, true))).toEqual([["Today", "d"]]);
+    expect(groupInbox([], "UTC", now)).toEqual([]);
+  });
+
+  it("offers what suits the kind of thing, to those who can do it", () => {
+    const on = (kind: string, done = false) => ({ type: "mention" as const, about: { kind, done } });
+    expect(inboxActs(on("task"), true)).toEqual(["complete", "reply"]);
+    expect(inboxActs(on("task", true), true)).toEqual(["reply"]);
+    expect(inboxActs(on("task"), false)).toEqual(["reply"]);
+    expect(inboxActs(on("thread"), true)).toEqual(["archive", "reply"]);
+    expect(inboxActs(on("thread"), false)).toEqual([]);
+    expect(inboxActs(on("event"), true)).toEqual([]);
   });
 });

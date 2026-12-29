@@ -11,11 +11,13 @@ import { PullMark } from "@/components/pull-link";
 import { Rich } from "@/components/rich";
 import { SeenByBadge, Sharing } from "@/components/seen-by";
 import { Seen } from "@/components/shell";
+import { dayOf } from "@/lib/dates";
 import { orNotFound, requireSession } from "@/lib/guard";
 import { auth, team } from "@/lib/platform";
 import { timeZone } from "@/lib/time";
 import { markSeen } from "../../inbox/actions";
 import { addSubtask, commentOnTask, deleteTask, moveTask, updateTask } from "../actions";
+import { PlanButton } from "../../today/plan";
 import { attachPull, detachPull } from "../github/actions";
 
 type Props = { params: Promise<{ taskId: string }> };
@@ -29,6 +31,7 @@ export default async function TaskPage({ params }: Props) {
   const session = await requireSession();
   const { taskId: id } = await params;
   const [{ task, history, linked, subtasks, parent }, projects, tz, pulls] = await Promise.all([orNotFound(team().tasks.get(session, id)), team().tasks.projects(session), timeZone(), orNotFound(team().github.ofTask(session, id))]);
+  const onPlan = await team().day.has(session, { kind: "task", id }, dayOf(new Date(), tz));
   const members = auth().listWorkspaceMembers(session.workspaceId);
   const role = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role;
   const canEdit = role !== "viewer";
@@ -167,6 +170,7 @@ export default async function TaskPage({ params }: Props) {
               </label>
             </fieldset>
           </ActionForm>
+          <PlanButton about={`task:${id}`} on={onPlan} />
           <Sharing session={session} about={{ kind: "task", id }} seen={{ everyone: true }} />
           {(canEdit || pulls.length > 0) && (
             <section className="block" aria-labelledby="pulls-h">

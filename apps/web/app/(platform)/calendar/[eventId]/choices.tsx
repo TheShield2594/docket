@@ -1,6 +1,6 @@
 "use client";
 
-import { ANSWER_LABEL, type Answer } from "@platform/team/calendar";
+import { ANSWER_LABEL, MOST_REMINDERS, REMINDERS, remindText, type Answer } from "@platform/team/calendar";
 import { useState, useTransition } from "react";
 import { reach } from "@/components/forms";
 import { remindMe } from "../actions";
@@ -36,29 +36,53 @@ export function AnswerChoice({ now, repeating, answer }: { now: Answer | null; r
   );
 }
 
-export function ReminderChoice({ id, now, choices }: { id: string; now: string; choices: { value: string; text: string }[] }) {
+/** When to be reminded of an event. As usual, or at up to so many times of its own. */
+export function ReminderChoice({ id, now, usual }: { id: string; /** Null for as usual, and empty for none. */ now: number[] | null; usual: number | null }) {
   const [pending, start] = useTransition();
   const [error, setError] = useState<string>();
-  /** Shown while it's saved. If that fails, what's saved is shown again, so the same one can be chosen once more. */
-  const [picked, setPicked] = useState<{ value: string; was: string }>();
-  const choose = (value: string) => {
-    setPicked({ value, was: now });
-    start(async () => {
-      const failed = (await reach(() => remindMe(id, value)))?.error;
-      setError(failed);
-      if (failed) setPicked(undefined);
-    });
-  };
+  const choose = (minutes: number[] | "usual") => start(async () => setError((await reach(() => remindMe(id, minutes)))?.error));
+  const all = [...(now ?? [])].sort((a, b) => b - a);
+  const left = REMINDERS.filter((m) => !all.includes(m));
   return (
     <div className="block">
       <h2 id="remind-l">Remind me</h2>
-      <select aria-labelledby="remind-l" value={picked?.was === now ? picked.value : now} disabled={pending} onChange={(e) => choose(e.target.value)}>
-        {choices.map((c) => (
-          <option key={c.value} value={c.value}>
-            {c.text}
-          </option>
-        ))}
-      </select>
+      {all.length === 0 && <p className="note">{now ? "No reminder." : `As usual: ${remindText(usual).toLowerCase()}.`}</p>}
+      {all.length > 0 && (
+        <ul className="plain reminders">
+          {all.map((m) => (
+            <li key={m}>
+              {remindText(m)}{" "}
+              <button type="button" className="quiet" disabled={pending} aria-label={`Remove: ${remindText(m)}`} onClick={() => choose(all.filter((x) => x !== m))}>
+                Remove
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="stack">
+        {all.length < MOST_REMINDERS && (
+          <select aria-label={all.length ? "Add another reminder" : "Choose a reminder"} value="" disabled={pending} onChange={(e) => choose([...all, Number(e.target.value)])}>
+            <option value="" disabled>
+              {all.length ? "Add another…" : "Choose…"}
+            </option>
+            {left.map((m) => (
+              <option key={m} value={m}>
+                {remindText(m)}
+              </option>
+            ))}
+          </select>
+        )}
+        {now !== null && (
+          <button type="button" className="quiet" disabled={pending} onClick={() => choose("usual")}>
+            As usual ({remindText(usual).toLowerCase()})
+          </button>
+        )}
+        {(now === null ? usual !== null : all.length > 0) && (
+          <button type="button" className="quiet" disabled={pending} onClick={() => choose([])}>
+            No reminder
+          </button>
+        )}
+      </div>
       {error && (
         <p className="form-error" role="alert">
           {error}

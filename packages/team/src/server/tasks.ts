@@ -247,6 +247,13 @@ export function createTasks(core: Core, comments: Comments) {
       return listItems(s, rows);
     },
 
+    /** These tasks, finished or not, in no particular order. */
+    async some(session: Session | null, ids: string[]): Promise<TaskListItem[]> {
+      const s = core.allow(session, "viewer");
+      if (!ids.length) return [];
+      return listItems(s, await select().where(and(eq(tasks.workspaceId, s.workspaceId), inArray(tasks.id, ids))));
+    },
+
     /** A person's unfinished tasks due by `today`. One that's nobody's is on the list of whoever made it. */
     async dueFor(session: Session | null, today: string): Promise<TaskListItem[]> {
       const s = core.allow(session, "viewer");

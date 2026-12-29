@@ -1,6 +1,7 @@
 /** Pure inbox snooze presets and keyboard/selection helpers. No DOM imports. */
-import { fromLocal } from "@platform/team/time";
-import { snoozeUntil } from "./snooze";
+import type { NotificationType } from "@platform/team/notices";
+import { addDays, dayOf, fromLocal } from "@platform/team/time";
+import { snoozeUntil } from "@platform/team/snooze";
 
 export const INBOX_SNOOZE_PRESETS = [
   { id: "laterToday", label: "Later today", choice: "later" },
@@ -59,7 +60,7 @@ export function matchInboxKey(input: InboxKeyInput): InboxKeyAction {
   if (key === "e") return { type: "toggleDone" };
   if (key === "u") return { type: "toggleUnread" };
   if (key === "h") return { type: "snooze", preset: "tomorrowMorning" };
-  if (key === "o") return { type: "open" };
+  if (key === "o" || key === "enter") return { type: "open" };
   return { type: "none" };
 }
 
@@ -118,4 +119,49 @@ export function isInteractiveTarget(target: InteractiveTargetLike | null | undef
     if (role && ["button", "textbox", "checkbox", "link", "combobox"].includes(role)) return true;
   }
   return typeof target.closest === "function" && Boolean(target.closest(INTERACTIVE));
+}
+
+/** What's needed of a notification to group it and to know what can be done about it. */
+interface Listed {
+  createdAt: Date;
+  doneAt: Date | null;
+  pinned: boolean;
+}
+export interface InboxGroup<T> {
+  label: "Pinned" | "Today" | "Yesterday" | "Earlier";
+  items: T[];
+}
+
+/** Puts a list under headings, by the day on this person's clock. The order stays as it was. */
+export function groupInbox<T extends Listed>(items: readonly T[], tz: string, now: Date, done = false): InboxGroup<T>[] {
+  const today = dayOf(now, tz);
+  const yesterday = addDays(today, -1);
+  const groups: InboxGroup<T>[] = [];
+  for (const n of items) {
+    const day = dayOf((done && n.doneAt) || n.createdAt, tz);
+    const label = n.pinned && !done ? "Pinned" : day >= today ? "Today" : day === yesterday ? "Yesterday" : "Earlier";
+    const last = groups.at(-1);
+    if (last?.label === label) last.items.push(n);
+    else groups.push({ label, items: [n] });
+  }
+  return groups;
+}
+
+export type InboxAct = "complete" | "archive" | "reply";
+export const INBOX_ACT_LABEL: Record<InboxAct, string> = { complete: "Finish task", archive: "Archive mail", reply: "Reply" };
+
+/** What can be done about a notification without opening it. `canAct` is whether this person may change the thing itself. */
+export function inboxActs(n: { type: NotificationType; about: { kind: string; done?: boolean | undefined } }, canAct: boolean): InboxAct[] {
+  switch (n.about.kind) {
+    case "task":
+      return [...(canAct && !n.about.done ? (["complete"] as const) : []), "reply"];
+    case "thread":
+      return canAct ? ["archive", "reply"] : [];
+    case "message":
+    case "channel":
+    case "note":
+      return ["reply"];
+    default:
+      return [];
+  }
 }

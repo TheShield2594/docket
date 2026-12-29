@@ -14,10 +14,12 @@ import { createContacts } from "./contacts";
 import { createCore, type EntityProvider } from "./core";
 import { createDatabases } from "./databases";
 import { createEvents } from "./events";
+import { createTeamCalendars } from "./team-calendars";
 import { createFavourites } from "./favourites";
 import { createFiles } from "./files";
 import { createGitHub } from "./github";
 import { createGuests } from "./guests";
+import { createDay } from "./day";
 import { createInbox } from "./inbox";
 import { createMail, type MailDeps, type OAuthOptions } from "./mail/index";
 import { createCanvases, createNotes } from "./notes";
@@ -49,10 +51,10 @@ export interface TeamDeps {
 export function createTeam({ db, auth, mail, calendars, calls: callServer, model, billing, fetch, notices, entities = [] }: TeamDeps) {
   const core = createCore({ db, auth });
   const comments = createComments(core);
-  const { service: mailService, invitations } = createMail(core, mail);
+  const { service: mailService, invitations } = createMail(core, mail, comments);
   const chat = createChat(core);
   const calls = createCalls(core, chat, callServer);
-  const { service: events, desk } = createEvents(core, invitations, notices?.baseUrl);
+  const { service: events, desk } = createEvents(core, invitations, notices?.baseUrl, callServer !== undefined);
   const databases = createDatabases(core, comments);
   const notes = createNotes(core, comments);
   const canvases = createCanvases(core, comments);
@@ -79,6 +81,8 @@ export function createTeam({ db, auth, mail, calendars, calls: callServer, model
     companies: createCompanies(core, comments, { mail: mailService, databases }),
     databases,
     events,
+    day: createDay(core, events),
+    teamCalendars: createTeamCalendars(core),
     bookings: createBookings(core, desk),
     calendars: createCalendars(core, { secrets: mail.secrets, oauth: calendars }),
     inbox: createInbox(core),
@@ -95,9 +99,10 @@ export type Team = ReturnType<typeof createTeam>;
 export * as tables from "./db/schema";
 export type * from "./db/schema";
 export { TeamError, type EntityProvider, type Pointer } from "./core";
+export type { TeamCalendarInput, TeamCalendarView } from "./team-calendars";
 export { callServerFromEnv, type CallServer } from "./calls";
 export { createLiveBus, type LiveBus } from "./live";
-export { answerTo, createMailTransport, createSecretBox, MailProblem, oauthFromEnv, SIGN_IN_MINUTES, type MailboxView, type OAuthOptions, type SignInInput, type AccountChange, type FolderCopy, type FolderNews, type FolderState, type FolderWatcher, type MailTransport, type MailView, type MailLabel, type MailSnippet, type ScheduledMail, type Filing, type Several, FILINGS, originalCsp, type DraftKey, type DraftListItem, type DraftView as MailDraftView, type ThreadListItem, type ThreadMessage } from "./mail/index";
+export { answerTo, createMailTransport, createSecretBox, MailProblem, oauthFromEnv, SIGN_IN_MINUTES, type MailboxView, type OAuthOptions, type SignInInput, type AccountChange, type FolderCopy, type FolderNews, type FolderState, type FolderWatcher, type MailTransport, type MailRuleInput, type MailRuleView, type MailState, type MailView, type MailLabel, type MailSnippet, type ScheduledMail, type Filing, type Several, FILINGS, originalCsp, type DraftKey, type DraftListItem, type DraftView as MailDraftView, type ThreadListItem, type ThreadMessage } from "./mail/index";
 export type { DatabaseItem, RowView } from "./databases";
 export type { BookedView, BookingInput, BookingPageView, PublicBooking, PublicPage, TeamTimes } from "./bookings";
 export type { CalendarView } from "./calendars/index";
@@ -112,7 +117,8 @@ export type { ChannelView, MessageView } from "./chat";
 export type { GuestPage, GuestSaid, GuestView as ChannelGuest } from "./guests";
 export type { GitHubSettings, TaskPull } from "./github";
 export type { HistoryItem } from "./comments";
-export { INBOX_SHOW, type InboxItem, type InboxQuery, type InboxShow } from "./inbox";
+export type { DayView, PlanItem } from "./day";
+export { INBOX_SHOW, type InboxItem, type InboxQuery, type InboxShow, type InboxState } from "./inbox";
 export type { AssistantSettings, DraftView, OwnSettings, RunView } from "./assistant/index";
 export { CHATGPT_MINUTES } from "./assistant/chatgpt";
 export type { SeenBy } from "./shares";

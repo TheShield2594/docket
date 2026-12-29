@@ -5,13 +5,14 @@
  * The rule for links: anyone can link to anything they can see, but a link
  * never grants access. What each person is shown is always resolved as them.
  */
-import type { Auth, Member, Role, Session } from "@platform/auth";
+import { RANK, type Auth, type Member, type Role, type Session } from "@platform/auth";
 import { newId } from "@platform/core";
 import type { Database } from "@platform/db";
 import { and, desc, eq, exists, inArray, isNull, or, sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import type { EntityRef, LiveTopic } from "../model";
+import { NO_RULES, reachesInbox, type InboxRules } from "../notices";
 import { findMentions, plainText } from "../text/index";
-import { activity, channelMembers, counters, favourites, links, mutes, notifications, pushDevices, shares, type NotificationType } from "./db/schema";
+import { activity, channelMembers, counters, dayPlans, favourites, inboxRules, links, mutes, notifications, pushDevices, shares, type NotificationType } from "./db/schema";
 import { LIVE_CHANNEL } from "./live";
 
 export type TeamErrorCode = "not_found" | "invalid" | "conflict";
@@ -94,6 +95,12 @@ export function createCore({ db, auth }: { db: Database; auth: Auth }) {
   const members = (s: Session): Member[] => auth.listWorkspaceMembers(s.workspaceId);
   const nameOf = (s: Session, id: string | null): string | null => (id ? (members(s).find((m) => m.user.id === id)?.user.name ?? "Former member") : null);
 
+  /** Whether someone is in a workspace and may do what `role` may, for what happens without them. */
+  function canStill(workspaceId: string, userId: string, role: Role): boolean {
+    const member = auth.listWorkspaceMembers(workspaceId).find((m) => m.user.id === userId);
+    return !!member && RANK[member.role] >= RANK[role];
+  }
+
   function mustBeMember(s: Session, userId: string | null): string | null {
     if (userId && !members(s).some((m) => m.user.id === userId)) throw new TeamError("invalid", "That person isn't in this workspace.");
     return userId;
@@ -154,10 +161,17 @@ export function createCore({ db, auth }: { db: Database; auth: Auth }) {
     if (ids.length) await tx.delete(shares).where(and(eq(shares.kind, kind), inArray(shares.entityId, ids)));
   };
 
+  /** What someone has chosen to keep out of their inbox. */
+  async function rulesOf(tx: Tx, workspaceId: string, userId: string): Promise<InboxRules> {
+    const [row] = await tx.select().from(inboxRules).where(and(eq(inboxRules.workspaceId, workspaceId), eq(inboxRules.userId, userId)));
+    return row ? { offTypes: row.offTypes, offSources: row.offSources, pinned: row.pinned } : NO_RULES;
+  }
+
   async function notify(tx: Tx, s: { workspaceId: string; user?: Session["user"] }, userId: string, type: NotificationType, about: Pointer, excerpt: string): Promise<void> {
     if (userId === s.user?.id) return;
     const member = auth.listWorkspaceMembers(s.workspaceId).find((m) => m.user.id === userId);
     if (!member) return;
+    if (!reachesInbox(await rulesOf(tx, s.workspaceId, userId), type, about.kind)) return;
     const visible = await providers.get(about.kind)?.resolve(tx, { user: member.user, workspaceId: s.workspaceId }, [about.id]);
     if (!visible?.length) return;
     const now = new Date();
@@ -260,13 +274,14 @@ export function createCore({ db, auth }: { db: Database; auth: Auth }) {
     if (told.length) await emit(tx, s, "inbox", undefined, [...new Set(told.map((n) => n.userId))]);
   }
 
-  /** Removes a deleted thing's links, notifications, shares, mutes and places among favourites. */
+  /** Removes a deleted thing's links, notifications, shares, mutes, and places among favourites and in people's days. */
   async function forget(tx: Tx, kind: string, ids: string[]): Promise<void> {
     if (!ids.length) return;
     await tx.delete(links).where(or(and(eq(links.fromKind, kind), inArray(links.fromId, ids)), and(eq(links.toKind, kind), inArray(links.toId, ids))));
     await tx.delete(notifications).where(and(eq(notifications.kind, kind), inArray(notifications.entityId, ids)));
     await tx.delete(mutes).where(and(eq(mutes.kind, kind), inArray(mutes.entityId, ids)));
     await tx.delete(favourites).where(and(eq(favourites.kind, kind), inArray(favourites.entityId, ids)));
+    if (kind === "task" || kind === "event") await tx.delete(dayPlans).where(and(eq(dayPlans.kind, kind), inArray(dayPlans.entityId, ids)));
     await unshareAll(tx, kind, ids);
   }
 
@@ -291,6 +306,7 @@ export function createCore({ db, auth }: { db: Database; auth: Auth }) {
     members,
     nameOf,
     mustBeMember,
+    canStill,
     emit,
     resolve,
     mustSee,
@@ -302,6 +318,7 @@ export function createCore({ db, auth }: { db: Database; auth: Auth }) {
     sharedOnes,
     unshareAll,
     notify,
+    rulesOf,
     recordText,
     linkSource,
     linked,

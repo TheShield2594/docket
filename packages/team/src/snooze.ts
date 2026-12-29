@@ -1,5 +1,6 @@
-import { addDays, dayOf, fromLocal } from "@platform/team/time";
+import { addDays, dayOf, fromLocal } from "./time";
 
+/** Times offered to put something off until. Shared by server and browser. */
 export const SNOOZES = [
   { id: "later", label: "Later today" },
   { id: "tomorrow", label: "Tomorrow morning" },

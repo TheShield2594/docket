@@ -1,4 +1,4 @@
-import { asTime, NOTICE_KIND_LABEL, type NoticeKind } from "@platform/team/notices";
+import { asTime, INBOX_SOURCE_LABEL, NOTICE_KIND_LABEL, NOTICE_TYPE_LABEL, NOTIFICATION_TYPES, type InboxSource, type NoticeKind } from "@platform/team/notices";
 import { kindLabel } from "@platform/team/model";
 import type { Metadata } from "next";
 import { ActionButton, ActionForm } from "@/components/forms";
@@ -8,14 +8,14 @@ import { orNotFound, requireSession } from "@/lib/guard";
 import { team } from "@/lib/platform";
 import { thisDevice } from "@/lib/push-device";
 import { timeZone } from "@/lib/time";
-import { removeDevice, saveNotices, setMuted } from "../actions";
+import { removeDevice, saveInboxRules, saveNotices, setMuted } from "../actions";
 import { ThisBrowser } from "./this-browser";
 
 export const metadata: Metadata = { title: "Notifications" };
 
 export default async function NoticesPage() {
   const session = await requireSession();
-  const [tz, here] = await Promise.all([timeZone(), thisDevice()]);
+  const [tz, here, rules] = await Promise.all([timeZone(), thisDevice(), orNotFound(team().inbox.rules(session))]);
   const { push, digest } = team().notices.offered;
   const { settings: v, devices, muted } = await orNotFound(team().notices.settings(session, tz));
   const others = devices.filter((d) => d.id !== here);
@@ -27,7 +27,35 @@ export default async function NoticesPage() {
         </Link>
       </p>
       <h1>Notifications</h1>
-      <p>Hear about what&apos;s in your inbox while the app is closed. Everything here is off until you turn it on, and only for you.</p>
+      <section className="block" aria-labelledby="rules-h">
+        <h2 id="rules-h">What reaches your inbox</h2>
+        <ActionForm action={saveInboxRules} className="fields" key={JSON.stringify(rules)}>
+          <div className="rules">
+            {NOTIFICATION_TYPES.map((t) => (
+              <label key={t}>
+                {NOTICE_TYPE_LABEL[t]}
+                <select name={`type:${t}`} defaultValue={rules.offTypes.includes(t) ? "off" : rules.pinned.includes(t) ? "top" : "in"}>
+                  <option value="top">At the top</option>
+                  <option value="in">In the inbox</option>
+                  <option value="off">Keep out</option>
+                </select>
+              </label>
+            ))}
+          </div>
+          <fieldset>
+            <legend>From</legend>
+            {(Object.keys(INBOX_SOURCE_LABEL) as InboxSource[]).map((x) => (
+              <label key={x} className="check">
+                <input type="checkbox" name="source" value={x} defaultChecked={!rules.offSources.includes(x)} /> {INBOX_SOURCE_LABEL[x]}
+              </label>
+            ))}
+          </fieldset>
+          <p className="note">What you keep out doesn&apos;t arrive at all, so you won&apos;t hear about it outside the app either. The things themselves stay where they are.</p>
+          <button className="button--primary">Save</button>
+        </ActionForm>
+      </section>
+      <h2>While the app is closed</h2>
+      <p>Hear about what&apos;s in your inbox from your browser or by email. Everything below is off until you turn it on, and only for you.</p>
       {!push && !digest && <p className="note">Neither is set up on this server. Whoever runs it can: see docs/notifications.md.</p>}
       {push && (
         <section className="block" aria-labelledby="push-h">

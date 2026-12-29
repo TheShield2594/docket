@@ -10,9 +10,10 @@ import { sql, type SQL } from "drizzle-orm";
 import { bigint, bigserial, boolean, check, customType, date, foreignKey, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, type AnyPgColumn } from "drizzle-orm/pg-core";
 import type { PullChecks, PullState } from "../../model";
 import type { BookingMode, BookingQuestion, SpecialHours, WeekHours } from "../../booking";
-import { DEFAULT_REMINDER, type CalendarColour } from "../../calendar";
+import { DEFAULT_REMINDER, type CalendarColour, type EventTemplate } from "../../calendar";
 import { CONTACT_STAGES, TASK_STATUSES } from "../../model";
-import { NOTIFICATION_TYPES, type NoticeKind, type NotificationType } from "../../notices";
+import { NOTIFICATION_TYPES, type InboxSource, type NoticeKind, type NotificationType } from "../../notices";
+import type { PlanKind } from "../../day";
 import type { TaskView } from "../../tasks";
 import type { RowData, TableField, ViewConfig } from "../../table";
 
@@ -327,6 +328,8 @@ export const files = pgTable(
     channelId: text("channel_id").references(() => channels.id),
     /** Added in this note while everyone could see it. Making the note private takes the file with it. */
     noteId: text("note_id").references((): AnyPgColumn => notes.id, { onDelete: "set null" }),
+    /** Added in an event of this team calendar: only the people in it can see the file. */
+    teamCalendarId: text("team_calendar_id").references((): AnyPgColumn => teamCalendars.id),
     name: text("name").notNull(),
     /** Of the newest version, as its content shows, not as its name or sender claims. */
     mimeType: text("mime_type").notNull(),
@@ -337,7 +340,7 @@ export const files = pgTable(
     updatedBy: text("updated_by").notNull(),
     updatedAt: at("updated_at").notNull().defaultNow(),
   },
-  (t) => [index("team_files_folder_idx").on(t.workspaceId, t.folderId), index("team_files_channel_idx").on(t.channelId), index("team_files_note_idx").on(t.noteId), searchable("team_files_name_search", t.name), check("team_files_place", sql`${t.channelId} IS NULL OR (${t.folderId} IS NULL AND ${t.ownerId} IS NULL)`)],
+  (t) => [index("team_files_folder_idx").on(t.workspaceId, t.folderId), index("team_files_channel_idx").on(t.channelId), index("team_files_note_idx").on(t.noteId), searchable("team_files_name_search", t.name), check("team_files_place", sql`${t.channelId} IS NULL OR (${t.folderId} IS NULL AND ${t.ownerId} IS NULL)`), check("team_files_calendar", sql`${t.teamCalendarId} IS NULL OR (${t.folderId} IS NULL AND ${t.ownerId} IS NULL AND ${t.channelId} IS NULL)`)],
 );
 
 /** Every version kept, the newest included. Each counts towards storage. */
@@ -450,6 +453,8 @@ export const mailThreads = pgTable(
     /** When it last came back from that, which puts it at the top of the inbox. */
     wokeAt: at("woke_at"),
     assigneeId: text("assignee_id"),
+    /** Since then, answers stay wherever the conversation is, and nobody is told of them. */
+    mutedAt: at("muted_at"),
     /** What has changed here and still has to in the account. It's made as the thread is by then. */
     changes: text("changes").array().$type<AccountChangeKind[]>().notNull().default(sql`'{}'::text[]`),
     /** Goes up with each change, so one made during an update isn't taken for done. */
@@ -579,6 +584,40 @@ export const mailThreadLabels = pgTable(
     labelId: text("label_id").notNull().references(() => mailLabels.id, { onDelete: "cascade" }),
   },
   (t) => [primaryKey({ columns: [t.threadId, t.labelId] }), index("team_mail_thread_labels_label_idx").on(t.labelId)],
+);
+
+/** What happens by itself to mail that arrives. Whoever made one can use the mailboxes it's for. */
+export const mailRules = pgTable(
+  "team_mail_rules",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: workspace(),
+    /** Who made or last changed it. */
+    ownerId: text("owner_id").notNull(),
+    /** Null for every mailbox of the owner's own. */
+    mailboxId: text("mailbox_id").references(() => mailboxes.id, { onDelete: "cascade" }),
+    from: text("from").notNull().default(""),
+    subject: text("subject").notNull().default(""),
+    // Without its label a rule would be for more mail than was meant, so it goes too.
+    labelId: text("label_id").references(() => mailLabels.id, { onDelete: "cascade" }),
+    archive: boolean("archive").notNull().default(false),
+    read: boolean("read").notNull().default(false),
+    addLabelId: text("add_label_id").references(() => mailLabels.id, { onDelete: "cascade" }),
+    assigneeId: text("assignee_id"),
+    snooze: text("snooze"),
+    block: boolean("block").notNull().default(false),
+    /** Where "tomorrow morning" is. */
+    tz: text("tz").notNull().default("UTC"),
+    createdAt: created(),
+  },
+  (t) => [index("team_mail_rules_owner_idx").on(t.workspaceId, t.ownerId), index("team_mail_rules_box_idx").on(t.mailboxId)],
+);
+
+/** Searches someone keeps. Only they see them. */
+export const mailSearches = pgTable(
+  "team_mail_searches",
+  { id: text("id").primaryKey(), workspaceId: workspace(), ownerId: text("owner_id").notNull(), name: text("name").notNull(), q: text("q").notNull(), view: text("view").notNull().default("all"), mailboxId: text("mailbox_id").references(() => mailboxes.id, { onDelete: "cascade" }), createdAt: created() },
+  (t) => [index("team_mail_searches_owner_idx").on(t.workspaceId, t.ownerId)],
 );
 
 export const MAIL_PLACES = ["inbox", "archive", "trash", "sent"] as const;
@@ -822,6 +861,32 @@ export const calendarDeletions = pgTable(
   (t) => [index("team_calendar_deletions_calendar_idx").on(t.calendarId)],
 );
 
+/** A calendar some of the team share. Only the people in it see its events. */
+export const teamCalendars = pgTable(
+  "team_team_calendars",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: workspace(),
+    name: text("name").notNull(),
+    colour: text("colour").$type<CalendarColour>().notNull(),
+    /** For everyone in the workspace, whoever that is at the time. `members` is empty then. */
+    everyone: boolean("everyone").notNull().default(false),
+    members: jsonb("members").$type<string[]>().notNull().default([]),
+    /** Who has its events out of their own view. */
+    hiddenBy: jsonb("hidden_by").$type<string[]>().notNull().default([]),
+    createdBy: text("created_by").notNull(),
+    createdAt: created(),
+  },
+  (t) => [index("team_team_calendars_workspace_idx").on(t.workspaceId)],
+);
+
+/** What someone's new events can start from. Only they see it. */
+export const eventTemplates = pgTable(
+  "team_event_templates",
+  { id: text("id").primaryKey(), workspaceId: workspace(), ownerId: text("owner_id").notNull(), name: text("name").notNull(), event: jsonb("event").$type<EventTemplate>().notNull(), createdAt: created() },
+  (t) => [index("team_event_templates_owner_idx").on(t.workspaceId, t.ownerId)],
+);
+
 export const events = pgTable(
   "team_events",
   {
@@ -837,6 +902,10 @@ export const events = pgTable(
     uploads: jsonb("uploads").$type<string[]>().notNull().default([]),
     /** Null when everyone in the workspace can see it; otherwise only this person can. The same for every time of a repeating event. */
     ownerId: text("owner_id"),
+    /** The team calendar it's in: only the people in that see it. The same for every time too. Deleting a calendar mustn't show its events to everyone. */
+    teamCalendarId: text("team_calendar_id").references(() => teamCalendars.id, { onDelete: "cascade" }),
+    /** One of the workspace's own words for kinds of events. Empty for none. */
+    category: text("category").notNull().default(""),
     /** From midnight to midnight UTC, whatever anyone's time zone. */
     allDay: boolean("all_day").notNull().default(false),
     /** The connected calendar it's also in, and what it's called there once it is. */
@@ -879,6 +948,8 @@ export const events = pgTable(
     uniqueIndex("team_events_slot_key").on(t.seriesId, t.slot),
     index("team_events_uid_idx").on(t.uid),
     uniqueIndex("team_events_external_key").on(t.calendarId, t.externalId),
+    index("team_events_team_calendar_idx").on(t.teamCalendarId),
+    check("team_events_seen_by", sql`${t.teamCalendarId} IS NULL OR (${t.ownerId} IS NULL AND ${t.calendarId} IS NULL)`),
     check("team_events_calendar", sql`${t.calendarId} IS NULL OR (${t.rule} IS NULL AND ${t.seriesId} IS NULL)`),
     searchable("team_events_title_search", t.title),
     check("team_events_order", sql`${t.endsAt} > ${t.startsAt}`),
@@ -889,6 +960,32 @@ export const events = pgTable(
 
 export const GUEST_STATUSES = ["asked", "accepted", "tentative", "declined"] as const;
 export type GuestStatus = (typeof GUEST_STATUSES)[number];
+
+/** What someone means to do on a day, in their own order. It says nothing about when a task is due, and nobody else sees it. */
+export const dayPlans = pgTable(
+  "team_day_plans",
+  {
+    workspaceId: workspace(),
+    userId: text("user_id").notNull(),
+    kind: text("kind").$type<PlanKind>().notNull(),
+    entityId: text("entity_id").notNull(),
+    /** On that person's own clock. */
+    plannedOn: date("planned_on", { mode: "string" }).notNull(),
+    plannedOrder: integer("planned_order").notNull(),
+    evening: boolean("evening").notNull().default(false),
+    /** The private event that keeps time for a task. */
+    blockId: text("block_id").references(() => events.id, { onDelete: "set null" }),
+  },
+  // One thing is planned for one day at a time.
+  (t) => [primaryKey({ columns: [t.workspaceId, t.userId, t.kind, t.entityId] }), index("team_day_plans_day_idx").on(t.workspaceId, t.userId, t.plannedOn), index("team_day_plans_block_idx").on(t.blockId)],
+);
+
+/** What someone wrote about a day, and whether they've planned it and looked back on it. */
+export const dayNotes = pgTable(
+  "team_day_notes",
+  { workspaceId: workspace(), userId: text("user_id").notNull(), day: date("day", { mode: "string" }).notNull(), body: text("body").notNull().default(""), plannedAt: at("planned_at"), reviewedAt: at("reviewed_at") },
+  (t) => [primaryKey({ columns: [t.workspaceId, t.userId, t.day] })],
+);
 
 /** What people here said about coming to an event and all its times. No row until they answer. */
 export const eventAnswers = pgTable(
@@ -928,6 +1025,8 @@ export const eventReminders = pgTable(
     userId: text("user_id").notNull(),
     /** Null for none. */
     minutes: integer("minutes"),
+    /** Others they want besides that one. */
+    more: jsonb("more").$type<number[]>().notNull().default([]),
   },
   (t) => [primaryKey({ columns: [t.eventId, t.userId] })],
 );
@@ -939,9 +1038,11 @@ export const remindersGiven = pgTable(
     eventId: text("event_id").notNull().references(() => events.id, { onDelete: "cascade" }),
     userId: text("user_id").notNull(),
     startsAt: at("starts_at").notNull(),
+    /** Which one: how many minutes before. Those given before there could be several have -1, and count as the last. */
+    minutes: integer("minutes").notNull().default(-1),
     clearAt: at("clear_at").notNull(),
   },
-  (t) => [primaryKey({ columns: [t.eventId, t.userId, t.startsAt] }), index("team_reminders_given_clear_idx").on(t.clearAt)],
+  (t) => [primaryKey({ columns: [t.eventId, t.userId, t.startsAt, t.minutes] }), index("team_reminders_given_clear_idx").on(t.clearAt)],
 );
 
 /** When someone can be booked by people outside. Nobody can be until they've set this themselves. */
@@ -1177,6 +1278,19 @@ export const noticeSettings = pgTable(
   (t) => [primaryKey({ columns: [t.workspaceId, t.userId] }), check("team_notice_settings_quiet", sql`(${t.quietFrom} IS NULL) = (${t.quietTo} IS NULL)`)],
 );
 
+/** What someone keeps out of their inbox, and what comes first in it. No row means everything arrives, newest first. */
+export const inboxRules = pgTable(
+  "team_inbox_rules",
+  {
+    workspaceId: workspace(),
+    userId: text("user_id").notNull(),
+    offTypes: jsonb("off_types").$type<NotificationType[]>().notNull(),
+    offSources: jsonb("off_sources").$type<InboxSource[]>().notNull(),
+    pinned: jsonb("pinned").$type<NotificationType[]>().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.workspaceId, t.userId] })],
+);
+
 /** Browsers someone has turned pushes on in. */
 export const pushDevices = pgTable(
   "team_push_devices",
@@ -1328,6 +1442,8 @@ export type ChannelRow = typeof channels.$inferSelect;
 export type MessageRow = typeof messages.$inferSelect;
 export type MailboxRow = typeof mailboxes.$inferSelect;
 export type MailLabelRow = typeof mailLabels.$inferSelect;
+export type MailRuleRow = typeof mailRules.$inferSelect;
+export type MailSearchRow = typeof mailSearches.$inferSelect;
 export type MailSnippetRow = typeof mailSnippets.$inferSelect;
 export type MailThreadRow = typeof mailThreads.$inferSelect;
 export type MailMessageRow = typeof mailMessages.$inferSelect;
@@ -1337,6 +1453,8 @@ export type ContactRow = typeof contacts.$inferSelect;
 export type CompanyRow = typeof companies.$inferSelect;
 export type NoticeSettingsRow = typeof noticeSettings.$inferSelect;
 export type PushDeviceRow = typeof pushDevices.$inferSelect;
+export type TeamCalendarRow = typeof teamCalendars.$inferSelect;
+export type EventTemplateRow = typeof eventTemplates.$inferSelect;
 export type EventRow = typeof events.$inferSelect;
 export type CalendarRow = typeof calendars.$inferSelect;
 export type GuestRow = typeof guests.$inferSelect;
@@ -1345,6 +1463,7 @@ export type AvailabilityRow = typeof availability.$inferSelect;
 export type BookingPageRow = typeof bookingPages.$inferSelect;
 export type EventGuestRow = typeof eventGuests.$inferSelect;
 export type EventAnswerRow = typeof eventAnswers.$inferSelect;
+export type DayPlanRow = typeof dayPlans.$inferSelect;
 export type CalendarPrefsRow = typeof calendarPrefs.$inferSelect;
 export type EventCopyRow = typeof eventCopies.$inferSelect;
 export type BookingRow = typeof bookings.$inferSelect;

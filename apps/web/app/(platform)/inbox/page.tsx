@@ -1,16 +1,14 @@
+import { INBOX_SOURCE_LABEL as SHOW_LABEL } from "@platform/team/notices";
 import { INBOX_SHOW, type InboxShow } from "@platform/team/server";
 import type { Metadata } from "next";
 import Link from "@/components/link";
-import { ActionButton } from "@/components/forms";
 import { orNotFound, requireSession } from "@/lib/guard";
-import { team } from "@/lib/platform";
+import { auth, team } from "@/lib/platform";
 import { timeZone } from "@/lib/time";
-import { setDone } from "./actions";
 import { InboxList } from "./list";
 
 export const metadata: Metadata = { title: "Inbox" };
 
-const SHOW_LABEL: Record<InboxShow, string> = { mail: "Mail", chat: "Chat", tasks: "Tasks", notes: "Notes and canvases", events: "Events" };
 type View = "all" | "unread" | "snoozed" | "done";
 const VIEWS: { id: View; label: string }[] = [
   { id: "all", label: "All" },
@@ -27,12 +25,14 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
   const unread = view === "unread";
   const snoozed = view === "snoozed";
   const show = p.show && Object.hasOwn(INBOX_SHOW, p.show) ? (p.show as InboxShow) : undefined;
-  const [items, tz] = await Promise.all([orNotFound(team().inbox.list(session, { done, unread, snoozed, show })), timeZone()]);
+  const q = p.q?.trim() || undefined;
+  const canEdit = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role !== "viewer";
+  const [items, tz] = await Promise.all([orNotFound(team().inbox.list(session, { done, unread, snoozed, show, q })), timeZone()]);
   const href = (change: { view?: View; show?: string | undefined }) => {
     const nextView = "view" in change ? change.view : view;
     const nextShow = "show" in change ? change.show : show;
-    const q = new URLSearchParams(Object.entries({ view: nextView && nextView !== "all" ? nextView : undefined, show: nextShow }).flatMap(([k, v]) => (v ? [[k, v]] : [])));
-    return q.size ? `/inbox?${q}` : "/inbox";
+    const to = new URLSearchParams(Object.entries({ view: nextView && nextView !== "all" ? nextView : undefined, show: nextShow, q }).flatMap(([k, v]) => (v ? [[k, v]] : [])));
+    return to.size ? `/inbox?${to}` : "/inbox";
   };
   return (
     <div className="page">
@@ -46,7 +46,11 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
           ))}
         </nav>
         <div className="push inline">
-          {!done && !snoozed && items.length > 1 && <ActionButton action={setDone.bind(null, items.map((n) => n.id), true)}>Mark all {items.length} done</ActionButton>}
+          <form action="/inbox" role="search">
+            {view !== "all" && <input type="hidden" name="view" value={view} />}
+            {show && <input type="hidden" name="show" value={show} />}
+            <input type="search" name="q" key={q} defaultValue={q} placeholder="Search the inbox" aria-label="Search the inbox" />
+          </form>
           <Link className="button" href="/inbox/settings">
             Notifications
           </Link>
@@ -62,10 +66,17 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
           </Link>
         ))}
       </nav>
-      {items.length === 0 ? (
-        <div className="empty">
-          <p>
-            {show
+      <InboxList
+        items={items}
+        tz={tz}
+        now={new Date()}
+        done={done}
+        snoozed={snoozed}
+        canEdit={canEdit}
+        empty={
+          q
+            ? "Nothing here matches that."
+            : show
               ? "Nothing of this kind here."
               : unread
                 ? "Nothing unread."
@@ -73,12 +84,9 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
                   ? "Nothing snoozed. Snoozed notifications come back on their own."
                   : done
                     ? "Nothing here yet. Things you mark done are kept here."
-                    : "All clear. Mentions, assignments, replies, direct messages and mail for you arrive here."}
-          </p>
-        </div>
-      ) : (
-        <InboxList items={items} tz={tz} done={done} snoozed={snoozed} />
-      )}
+                    : "All clear. Mentions, assignments, replies, direct messages and mail for you arrive here."
+        }
+      />
     </div>
   );
 }

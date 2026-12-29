@@ -8,6 +8,7 @@ import Link from "@/components/link";
 import { drawn, isOn, moment, moved, place, snap, stretched, type GridEvent } from "@/lib/calendar-grid";
 import { dayLabel, dayOf, localInput, timeOnly } from "@/lib/dates";
 import { addQuickly, moveEvent, planTask } from "./actions";
+import { AskMove, type Change, type Scope } from "./ask";
 import { EventLine, eventClass, Said, TaskLine, type DueTask } from "./item";
 
 /** How tall an hour is. */
@@ -25,14 +26,17 @@ interface Props {
   tz: string;
   today: string;
   canEdit: boolean;
+  /** Keeps time for a task that's dropped on an hour. */
+  keep?: ((taskId: string, starts: string, ends: string, tz: string) => Promise<{ error?: string }>) | undefined;
+  /** What links to other days carry along. */
+  carry?: string | undefined;
+  /** The minute it opens at. Half past seven unless told. */
+  from?: number | undefined;
 }
 type Drawn = { day: string; from: number; to: number };
-type Change = { event: GridEvent; starts: string; ends: string };
-type Scope = "this" | "following" | "all";
-const SCOPES: Record<Scope, string> = { this: "This time only", following: "This and later times", all: "All times" };
 
 /** Days side by side with hours down the side. Draw to add an event, drag one to move it, or its lower edge to change when it ends. */
-export function Grid({ days, events, tasks, plan, tz, today, canEdit }: Props) {
+export function Grid({ days, events, tasks, plan, tz, today, canEdit, keep = planTask, carry = "", from: opensAt = 450 }: Props) {
   const router = useRouter();
   const [shown, shift] = useOptimistic(events, (all: GridEvent[], c: Change) => all.map((e) => (e.href === c.event.href ? { ...e, starts: c.starts, ends: c.ends } : e)));
   const [pending, start] = useTransition();
@@ -44,7 +48,6 @@ export function Grid({ days, events, tasks, plan, tz, today, canEdit }: Props) {
   const [now, setNow] = useState<Date>();
   const scroller = useRef<HTMLDivElement>(null);
   const columns = useRef<HTMLDivElement>(null);
-  const dialog = useRef<HTMLDialogElement>(null);
   /** Stops whatever is being dragged, if something is. */
   const stop = useRef<(() => void) | null>(null);
   /** A drag ends in a click, which mustn't open what was dragged. */
@@ -59,16 +62,13 @@ export function Grid({ days, events, tasks, plan, tz, today, canEdit }: Props) {
   }, []);
   useLayoutEffect(() => {
     if (!scroller.current || !columns.current) return;
-    scroller.current.scrollTop = px(7.5 * 60);
+    scroller.current.scrollTop = px(opensAt);
     // On a narrow screen not every day fits, so today's comes first.
     scroller.current.scrollLeft = (Math.max(0, days.indexOf(today)) * columns.current.offsetWidth) / days.length;
     // Only when it's opened: after that it stays where it was scrolled to.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => () => stop.current?.(), []);
-  useEffect(() => {
-    if (ask) dialog.current?.showModal();
-  }, [ask]);
 
   /** The day and minute under the pointer. */
   const under = (x: number, y: number) => {
@@ -170,7 +170,7 @@ export function Grid({ days, events, tasks, plan, tz, today, canEdit }: Props) {
   };
   const answer = (scope?: Scope) => {
     if (ask && scope) save(ask, scope);
-    dialog.current?.close();
+    setAsk(null);
   };
 
   const add = (e: FormEvent<HTMLFormElement>) => {
@@ -200,7 +200,7 @@ export function Grid({ days, events, tasks, plan, tz, today, canEdit }: Props) {
     e.preventDefault();
     const at = under(e.clientX, e.clientY);
     const from = Math.min(1380, snap(at.minute));
-    start(async () => setError((await reach(() => planTask(id, moment(days[at.day]!, from, tz).toISOString(), moment(days[at.day]!, from + 60, tz).toISOString(), tz)))?.error));
+    start(async () => setError((await reach(() => keep(id, moment(days[at.day]!, from, tz).toISOString(), moment(days[at.day]!, from + 60, tz).toISOString(), tz)))?.error));
   };
 
   // While it's dragged it's drawn where it would go.
@@ -220,7 +220,7 @@ export function Grid({ days, events, tasks, plan, tz, today, canEdit }: Props) {
           <div className="grid__days" style={template}>
             {days.map((d) => (
               <h2 key={d} className={d === today ? "is-today" : undefined}>
-                <Link href={`/calendar?view=day&day=${d}`} aria-label={`${head(d, { weekday: "long", day: "numeric", month: "long" })}${d === today ? ", today" : ""}`}>
+                <Link href={`/calendar?view=day&day=${d}${carry}`} aria-label={`${head(d, { weekday: "long", day: "numeric", month: "long" })}${d === today ? ", today" : ""}`}>
                   {head(d, { weekday: "short" })} <span className="cal__n">{Number(d.slice(8))}</span>
                 </Link>
                 {canEdit && (
@@ -358,32 +358,7 @@ export function Grid({ days, events, tasks, plan, tz, today, canEdit }: Props) {
           </ul>
         </details>
       )}
-      <dialog ref={dialog} className="help" aria-labelledby="move-h" onClose={() => setAsk(null)}>
-        {ask && (
-          <>
-            <h2 id="move-h">Move “{ask.event.title}”?</h2>
-            <p>
-              {head(dayOf(new Date(ask.starts), tz), { weekday: "short", day: "numeric", month: "short" })}, {timeOnly(new Date(ask.starts), tz)} to {timeOnly(new Date(ask.ends), tz)}.{ask.event.told && " Guests will be told."}
-            </p>
-            <div className="inline">
-              {ask.event.at ? (
-                (Object.keys(SCOPES) as Scope[]).map((x) => (
-                  <button key={x} type="button" onClick={() => answer(x)}>
-                    {SCOPES[x]}
-                  </button>
-                ))
-              ) : (
-                <button type="button" className="button--primary" onClick={() => answer("this")}>
-                  Move it
-                </button>
-              )}
-              <button type="button" className="quiet" onClick={() => answer()}>
-                Cancel
-              </button>
-            </div>
-          </>
-        )}
-      </dialog>
+      <AskMove change={ask} tz={tz} onAnswer={answer} />
     </>
   );
 }

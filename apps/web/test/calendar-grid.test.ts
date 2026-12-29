@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { daysOf, drawn, isOn, moment, moved, place, stretched } from "../lib/calendar-grid";
+import { daysMoved, daysOf, drawn, isOn, moment, moved, place, stretched } from "../lib/calendar-grid";
 
 const NY = "America/New_York";
 const e = (id: string, starts: string, ends: string, allDay = false) => ({ id, starts: `${starts}:00.000Z`, ends: `${ends}:00.000Z`, allDay });
@@ -53,5 +53,18 @@ describe("the calendar's grid", () => {
     expect(drawn(610, 700)).toEqual([600, 705]);
     expect(drawn(700, 610)).toEqual([600, 705]);
     expect(drawn(1439, 1439)).toEqual([1410, 1440]);
+  });
+});
+
+describe("dragging an event to another day of the month", () => {
+  it("keeps its time by the clock, over a change of the clocks too", () => {
+    // Clocks go forward in London on 28 March 2027.
+    const e = { starts: "2027-03-26T09:00:00.000Z", ends: "2027-03-26T10:30:00.000Z", allDay: false };
+    expect(daysMoved(e, "2027-03-26", "2027-03-30", "Europe/London")).toEqual({ starts: "2027-03-30T08:00:00.000Z", ends: "2027-03-30T09:30:00.000Z" });
+    // Taken by its second day, it moves as far as it was dragged.
+    expect(daysMoved({ ...e, ends: "2027-03-27T10:30:00.000Z" }, "2027-03-27", "2027-03-25", "Europe/London")).toEqual({ starts: "2027-03-24T09:00:00.000Z", ends: "2027-03-25T10:30:00.000Z" });
+  });
+  it("keeps all-day events from midnight to midnight UTC, wherever it's done", () => {
+    expect(daysMoved({ starts: "2027-03-26T00:00:00.000Z", ends: "2027-03-28T00:00:00.000Z", allDay: true }, "2027-03-26", "2027-03-29", "America/New_York")).toEqual({ starts: "2027-03-29T00:00:00.000Z", ends: "2027-03-31T00:00:00.000Z" });
   });
 });

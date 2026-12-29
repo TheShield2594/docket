@@ -1,11 +1,12 @@
 "use server";
 
-import { parseQuickTask, taskHref, type TaskGroup, type TaskView } from "@platform/team/tasks";
+import { taskHref, type TaskGroup, type TaskView } from "@platform/team/tasks";
 import type { Session } from "@platform/auth";
 import { redirect } from "next/navigation";
 import { attempt, maybe, text } from "@/lib/actions";
 import { dayOf } from "@/lib/dates";
 import { team } from "@/lib/platform";
+import { readQuickTask } from "@/lib/quick-task";
 import { timeZone } from "@/lib/time";
 
 const fields = (data: FormData) => ({
@@ -24,11 +25,10 @@ const fields = (data: FormData) => ({
 async function parsed(data: FormData, s: Session) {
   const base = fields(data);
   const raw = text(data, "title");
-  const [projects, tz] = await Promise.all([team().tasks.projects(s), timeZone()]);
-  const quick = parseQuickTask(raw, { today: dayOf(new Date(), tz), projects: projects.map((p) => ({ id: p.id, name: p.name })) });
+  const quick = await readQuickTask(s, raw);
   return {
     ...base,
-    title: quick.title || raw,
+    title: quick.title,
     // An explicit form choice wins; title tokens only fill untouched defaults.
     dueOn: base.dueOn || quick.dueOn,
     priority: base.priority ? base.priority : quick.priority,

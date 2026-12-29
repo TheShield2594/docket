@@ -232,6 +232,34 @@
       "when": 1798498689454,
       "tag": "0032_mail_parity",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1798499417824,
+      "tag": "0033_inbox_rules",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1798499898121,
+      "tag": "0034_day_plan",
+      "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1798500449195,
+      "tag": "0035_mail_rules",
+      "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1798500949075,
+      "tag": "0036_team_calendars",
+      "breakpoints": true
     }
   ]
 }

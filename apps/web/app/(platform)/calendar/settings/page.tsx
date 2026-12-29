@@ -7,18 +7,22 @@ import { orNotFound, requireSession } from "@/lib/guard";
 import { auth, team } from "@/lib/platform";
 import { timeZone } from "@/lib/time";
 import { Flash } from "../../flash";
-import { connectCalendar, disconnectCalendar, reconnectCalendar, saveSettings, setUpCalendar, syncCalendars } from "../actions";
+import { connectCalendar, disconnectCalendar, reconnectCalendar, removeTeamCalendar, removeTemplate, saveSettings, setUpCalendar, showTeamCalendar, syncCalendars } from "../actions";
 import { OtherCalendars } from "./others";
+import { TeamCalendarForm } from "./team";
 
 export const metadata: Metadata = { title: "Calendar settings" };
 
 export default async function CalendarSettings({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const session = await requireSession();
   const { connected, problem } = await searchParams;
-  const [calendars, tz, own] = await Promise.all([orNotFound(team().calendars.list(session)), timeZone(), team().events.settings(session)]);
+  const [calendars, tz, own, teams, templates] = await Promise.all([orNotFound(team().calendars.list(session)), timeZone(), team().events.settings(session), team().teamCalendars.list(session), team().events.templates(session)]);
+  const members = auth().listWorkspaceMembers(session.workspaceId).map((m) => ({ id: m.user.id, name: m.user.name }));
+  const nameOf = (id: string) => members.find((m) => m.id === id)?.name ?? "someone who left";
   // Each account, with its other calendars after it.
   const listed = calendars.filter((c) => !c.accountId).flatMap((c) => [c, ...calendars.filter((o) => o.accountId === c.id)]);
-  const canEdit = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role !== "viewer";
+  const { role } = auth().requireWorkspaceRole(session, session.workspaceId, "viewer");
+  const canEdit = role !== "viewer";
   const providers = team().calendars.providers();
   return (
     <div className="page page--narrow connected">
@@ -56,6 +60,62 @@ export default async function CalendarSettings({ searchParams }: { searchParams:
           <button>Save</button>
         </ActionForm>
       </section>
+      <section aria-labelledby="team-h">
+        <h2 id="team-h">Team calendars</h2>
+        <p className="note">Events for some of the team, in a colour of their own. Only the people in a calendar see its events. To add one to it, choose the calendar under “Who can see it”.</p>
+        {teams.length > 0 && (
+          <ul className="rows">
+            {teams.map((c) => (
+              <li key={c.id} className="row">
+                <span className="row__main">
+                  <span className="row__line">
+                    <span className={`dot dot--tint is-${c.colour}`} aria-hidden="true" /> <strong>{c.name}</strong>
+                  </span>
+                  <span className="row__sub">{c.everyone ? "Everyone in the workspace" : new Intl.ListFormat("en-GB").format(c.members.map(nameOf))}</span>
+                  {canEdit && (
+                    <details className="edit">
+                      <summary>Change</summary>
+                      <TeamCalendarForm calendar={c} members={members} me={session.user.id} key={JSON.stringify(c)} />
+                    </details>
+                  )}
+                </span>
+                <ActionButton action={showTeamCalendar.bind(null, c.id, !c.shown)} className="quiet" aria-label={`${c.shown ? "Hide" : "Show"} ${c.name} in my calendar`}>
+                  {c.shown ? "Hide from my view" : "Show in my view"}
+                </ActionButton>
+                {(role === "admin" || (canEdit && c.createdBy === session.user.id)) && (
+                  <ActionButton action={removeTeamCalendar.bind(null, c.id)} className="quiet danger" aria-label={`Delete ${c.name}`} confirm={`Delete “${c.name}” and its past events, for everyone in it? Files added to them go back to whoever added them.`}>
+                    Delete
+                  </ActionButton>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+        {canEdit && (
+          <details className="edit">
+            <summary>Add a team calendar</summary>
+            <TeamCalendarForm members={members} me={session.user.id} />
+          </details>
+        )}
+      </section>
+      {templates.length > 0 && (
+        <section aria-labelledby="tpl-h">
+          <h2 id="tpl-h">Templates</h2>
+          <ul className="rows">
+            {templates.map((t) => (
+              <li key={t.id} className="row">
+                <Link href={`/calendar/new?template=${t.id}`} className="row__main">
+                  <span className="row__line">{t.name}</span>
+                  <span className="row__sub">{t.event.title}</span>
+                </Link>
+                <ActionButton action={removeTemplate.bind(null, t.id)} className="quiet danger" aria-label={`Remove the template ${t.name}`}>
+                  Remove
+                </ActionButton>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       <section aria-labelledby="cal-h">
       <h2 id="cal-h">Connected calendars</h2>
       {calendars.length === 0 && <p>None yet.</p>}
