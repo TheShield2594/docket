@@ -95,14 +95,17 @@ export function createDrafts(core: Core, team: Services) {
     const everyone = "Everyone in the workspace";
     switch (d.action as Action) {
       case "create_task":
-        return { ...base, what: "Add a task", lines: given(a).map(([k, v]) => ({ label: FIELD[k]!, text: say(k, v), ...taskField(k, v) })), seenBy: everyone };
-      case "update_task":
-        return { ...base, what: "Change a task", about: await see("task", a.id ?? null), lines: given(a.patch ?? {}).map(([k, v]) => ({ label: FIELD[k]!, was: say(k, (a.was as unknown as Record<string, unknown>)[k]), text: say(k, v), ...taskField(k, v) })), seenBy: everyone };
+        return { ...base, what: "Add a task", lines: given(a).map(([k, v]) => ({ label: FIELD[k]!, text: say(k, v), ...taskField(k, v) })), seenBy: a.isPrivate ? "Only you" : everyone };
+      case "update_task": {
+        const about = await see("task", a.id ?? null);
+        return { ...base, what: "Change a task", about, lines: given(a.patch ?? {}).map(([k, v]) => ({ label: FIELD[k]!, was: say(k, (a.was as unknown as Record<string, unknown>)[k]), text: say(k, v), ...taskField(k, v) })), seenBy: about?.isPrivate ? "Only you" : everyone };
+      }
       case "create_note":
         return { ...base, what: "Add a note", lines: a.title ? [{ label: "Title", text: a.title, ...field("title", "line", a.title) }, { label: "Text", text: a.text!, ...field("text", "long", a.text) }] : [], seenBy: a.isPrivate === false ? everyone : "Only you" };
       case "create_subtasks": {
         const titles = (a.titles ?? []) as string[];
-        return { ...base, what: "Add subtasks", about: await see("task", a.id ?? null), lines: titles.length ? [{ label: titles.length === 1 ? "Subtask" : `${titles.length} subtasks, one on each line`, text: titles.join("\n"), ...field("titles", "long", titles.join("\n")) }] : [], seenBy: everyone };
+        const about = await see("task", a.id ?? null);
+        return { ...base, what: "Add subtasks", about, lines: titles.length ? [{ label: titles.length === 1 ? "Subtask" : `${titles.length} subtasks, one on each line`, text: titles.join("\n"), ...field("titles", "long", titles.join("\n")) }] : [], seenBy: about?.isPrivate ? "Only you" : everyone };
       }
       case "append_note":
       case "rewrite_note": {

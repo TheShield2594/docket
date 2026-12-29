@@ -8,16 +8,17 @@
  * Pushes go through the browser's maker. They're encrypted on the way, and still
  * only say what kind of thing it is unless the person asks for more.
  */
-import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { createECDH, createHash, createHmac, hkdfSync, timingSafeEqual } from "node:crypto";
 import type { Session } from "@platform/auth";
 import { newId } from "@platform/core";
 import { MailError, writeNotice, type PlatformMail } from "@platform/mail";
-import { and, asc, desc, eq, inArray, isNotNull, isNull, lte, ne, or } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
 import type { EntityRef } from "../model";
-import { ASKED_FOR, digestDay, FIRST_KINDS, GENERIC, kindOf, NOTICE_KIND_LABEL, NOTICE_KINDS, quietEnds, quietStarts, reachesInbox, sentence, waiting, type NoticeKind } from "../notices";
+import { ASKED_FOR, clock, digestDay, dueToday, FIRST_KINDS, GENERIC, kindOf, NOTICE_KIND_LABEL, NOTICE_KINDS, quietEnds, quietStarts, reachesInbox, sentence, waiting, type NoticeKind } from "../notices";
 import { validZone } from "../time";
 import { TeamError, type Core, type Pointer } from "./core";
-import { messages, mutes, noticeSettings, notifications, pushDevices, type NoticeSettingsRow, type NotificationRow, type PushDeviceRow } from "./db/schema";
+import { messages, mutes, noticeSettings, notifications, pushDevices, tasks, type NoticeSettingsRow, type NotificationRow, type PushDeviceRow } from "./db/schema";
+import { visibleTasks } from "./tasks";
 
 export interface PushKeys {
   publicKey: string;
@@ -43,6 +44,8 @@ export interface NoticeSettings {
   quietTo: number | null;
   digest: boolean;
   digestHour: number;
+  /** The hour to be told what's due today in people's browsers, or null for not at all. */
+  dueHour: number | null;
   tz: string;
 }
 
@@ -72,16 +75,48 @@ const PUSH_TIMEOUT = 15_000;
 /** How long after a digest couldn't be sent it's tried again. */
 const DIGEST_WAIT = 30 * MINUTE;
 const MAX_DEVICES = 20;
+/** When someone is told what's due today, until they choose. */
+const DUE_HOUR = 9;
+/** Minutes after that hour that it's still worth saying, if it couldn't be before. */
+const DUE_LATE = 180;
 /** Things a digest names before it only counts them. */
 const NAMED = 20;
 
-/** Keys for pushes, or null when they're off. */
+const contactIn = (contact: string): string => {
+  if (!/^(mailto:[^\s@]+@[^\s@]+|https:\/\/\S+)$/.test(contact)) throw new Error("PUSH_CONTACT must be mailto: and an email address, or an https:// address.");
+  return contact;
+};
+/**
+ * A pair of keys worked out from a secret this server has already, so the web app and the worker
+ * have the same ones without anyone making any. The secret can't be worked out from them.
+ */
+function keysFrom(secret: string): { publicKey: string; privateKey: string } {
+  for (let n = 0; ; n++) {
+    const key = Buffer.from(hkdfSync("sha256", secret, "", `docket push keys ${n}`, 32));
+    const pair = createECDH("prime256v1");
+    try {
+      pair.setPrivateKey(key);
+    } catch {
+      // About one number in four billion isn't a key.
+      continue;
+    }
+    return { publicKey: pair.getPublicKey().toString("base64url"), privateKey: key.toString("base64url") };
+  }
+}
+
+/**
+ * Keys for pushes, or null when they're off. Without any of its own, a site on https makes them from
+ * MAIL_SECRET, and gives its own address as the contact. Browsers don't allow pushes without https.
+ */
 export function pushFromEnv(env: Record<string, string | undefined>): PushKeys | null {
   const [publicKey, privateKey] = [env.PUSH_PUBLIC_KEY?.trim(), env.PUSH_PRIVATE_KEY?.trim()];
-  if (!publicKey && !privateKey) return null;
+  if (!publicKey && !privateKey) {
+    const site = env.APP_URL?.trim() ?? "";
+    if (!/^https:\/\/\S+$/.test(site) || (env.MAIL_SECRET?.length ?? 0) < 32) return null;
+    return { ...keysFrom(env.MAIL_SECRET!), contact: contactIn(env.PUSH_CONTACT?.trim() || new URL(site).origin) };
+  }
   if (!publicKey || !privateKey) throw new Error("Set both PUSH_PUBLIC_KEY and PUSH_PRIVATE_KEY, or neither.");
-  const contact = env.PUSH_CONTACT?.trim() ?? "";
-  if (!/^(mailto:[^\s@]+@[^\s@]+|https:\/\/\S+)$/.test(contact)) throw new Error("PUSH_CONTACT must be mailto: and an email address, or an https:// address.");
+  const contact = contactIn(env.PUSH_CONTACT?.trim() ?? "");
   if (Buffer.from(publicKey, "base64url").length !== 65 || Buffer.from(privateKey, "base64url").length !== 32) throw new Error("PUSH_PUBLIC_KEY and PUSH_PRIVATE_KEY aren't a pair of keys. Make them with the push-keys script.");
   return { publicKey, privateKey, contact };
 }
@@ -99,7 +134,7 @@ export function createNotices(core: Core, deps?: NoticeDeps) {
   const devicesOf = (w: Who) => and(eq(pushDevices.workspaceId, w.workspaceId), eq(pushDevices.userId, w.userId));
   const mutesOf = (w: Who) => and(eq(mutes.workspaceId, w.workspaceId), eq(mutes.userId, w.userId));
   const inboxOf = (w: Who) => and(eq(notifications.workspaceId, w.workspaceId), eq(notifications.userId, w.userId));
-  const first = (tz: string): NoticeSettings => ({ kinds: FIRST_KINDS, details: false, quietFrom: null, quietTo: null, digest: false, digestHour: 8, tz });
+  const first = (tz: string): NoticeSettings => ({ kinds: FIRST_KINDS, details: false, quietFrom: null, quietTo: null, digest: false, digestHour: 8, dueHour: DUE_HOUR, tz });
 
   /** The person as they'd be signed in, or null if they've left. */
   function sessionOf(w: Who): Session | null {
@@ -211,6 +246,34 @@ export function createNotices(core: Core, deps?: NoticeDeps) {
     return results.filter((r) => r === "sent").length;
   }
 
+  /** Tells one person what's due today, once. It's an offer, so what's overdue isn't held against them. */
+  async function dueFor(seen: NoticeSettingsRow): Promise<number> {
+    const at = now();
+    const { day, minute } = clock(at, seen.tz);
+    const since = minute - seen.dueHour! * 60;
+    if (since < 0 || since >= DUE_LATE || (seen.dueDay && seen.dueDay >= day) || quietEnds(seen, at)) return 0;
+    const s = sessionOf(seen);
+    const devices = s ? await db.select().from(pushDevices).where(devicesOf(seen)) : [];
+    if (!s || !devices.length) return 0;
+    // Claimed first, so two workers don't both say it. Held to what was chosen, which may have changed since.
+    const unclaimed = seen.dueDay ? eq(noticeSettings.dueDay, seen.dueDay) : isNull(noticeSettings.dueDay);
+    const claimed = await db.update(noticeSettings).set({ dueDay: day }).where(and(settingsOf(seen), eq(noticeSettings.dueHour, seen.dueHour!), unclaimed)).returning();
+    if (!claimed.length) return 0;
+    const [rows, muted] = await Promise.all([
+      db.select({ id: tasks.id, title: tasks.title }).from(tasks).where(and(visibleTasks(s), isNull(tasks.finishedAt), eq(tasks.dueOn, day), sql`coalesce(${tasks.assigneeId}, ${tasks.createdBy}) = ${s.user.id}`)).orderBy(desc(tasks.priority), sql`${tasks.dueTime} ASC NULLS LAST`, asc(tasks.number)).limit(200),
+      db.select().from(mutes).where(and(mutesOf(seen), eq(mutes.kind, "task"))),
+    ]);
+    const due = rows.filter((t) => !muted.some((m) => m.entityId === t.id));
+    if (!due.length) return 0;
+    const ttl = Math.min((DUE_LATE - since) * MINUTE, (quietStarts(seen, at)?.getTime() ?? Infinity) - at.getTime());
+    const results = await Promise.all(devices.map((d) => sendTo(d, { body: dueToday(due.map((t) => t.title), seen.details), url: "/today", tag: "due-today" }, Math.floor(ttl / 1000))));
+    const gone = devices.filter((_, i) => results[i] === "gone").map((d) => d.id);
+    if (gone.length) await db.delete(pushDevices).where(inArray(pushDevices.id, gone));
+    // If nobody could be reached, it's tried again in a while.
+    if (!results.includes("sent") && results.includes("later")) await db.update(noticeSettings).set({ dueDay: seen.dueDay }).where(and(settingsOf(seen), eq(noticeSettings.dueDay, day)));
+    return results.filter((r) => r === "sent").length;
+  }
+
   // ---- The digest
 
   const sign = (body: string) => createHmac("sha256", deps!.secret).update(`team digest off\n${body}`).digest("base64url");
@@ -292,6 +355,7 @@ export function createNotices(core: Core, deps?: NoticeDeps) {
       if (input.quietFrom === input.quietTo) throw new TeamError("invalid", "Quiet hours can't start and end at the same time.");
     }
     if (!Number.isInteger(input.digestHour) || input.digestHour < 0 || input.digestHour > 23) throw new TeamError("invalid", "Choose an hour for the daily email.");
+    if (input.dueHour !== null && (!Number.isInteger(input.dueHour) || input.dueHour < 0 || input.dueHour > 23)) throw new TeamError("invalid", "Choose an hour to hear what's due today.");
     return { ...input, kinds, tz: validZone(input.tz) };
   }
 
@@ -361,6 +425,19 @@ export function createNotices(core: Core, deps?: NoticeDeps) {
       await db.delete(pushDevices).where(and(devicesOf(who(s)), eq(pushDevices.id, id)));
     },
 
+    /** Sends one to this person's own browser, to see that they arrive. */
+    async tryDevice(session: Session | null, id: string): Promise<void> {
+      const s = core.allow(session, "viewer");
+      const [d] = push ? await db.select().from(pushDevices).where(and(devicesOf(who(s)), eq(pushDevices.id, id))) : [];
+      if (!d) throw new TeamError("not_found", "Notifications are off in this browser.");
+      const result = await sendTo(d, { body: "Notifications work here.", url: "/inbox/settings", tag: "try" }, 600);
+      if (result === "gone") {
+        await db.delete(pushDevices).where(eq(pushDevices.id, id));
+        throw new TeamError("invalid", "This browser doesn't take them any more. Turn them on again.");
+      }
+      if (result !== "sent") throw new TeamError("invalid", "The server couldn't send it. Try again in a while.");
+    },
+
     /** When someone signs out of a browser, or someone else signs in. `id` is only in that browser. */
     async forgetDevice(id: string): Promise<void> {
       await db.delete(pushDevices).where(eq(pushDevices.id, id));
@@ -401,6 +478,19 @@ export function createNotices(core: Core, deps?: NoticeDeps) {
       const due = await db.selectDistinct({ workspaceId: notifications.workspaceId, userId: notifications.userId }).from(notifications).where(and(isNotNull(notifications.pushAt), lte(notifications.pushAt, now()))).limit(100);
       let sent = 0;
       for (const w of due) sent += await pushTo(w);
+      return sent;
+    },
+
+    /** Worker: tells people what's due today, at the hour they chose. Returns how many pushes went. */
+    async pushDue(): Promise<number> {
+      if (!push) return 0;
+      let sent = 0;
+      for (const w of await db.select().from(noticeSettings).where(isNotNull(noticeSettings.dueHour)))
+        try {
+          sent += await dueFor(w);
+        } catch (e) {
+          console.error("Couldn't tell someone what's due today:", e);
+        }
       return sent;
     },
 

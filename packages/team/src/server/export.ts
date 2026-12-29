@@ -47,7 +47,7 @@ export function createExport(apps: Apps) {
 
     const tasks = await apps.tasks.everything(session);
     const refs = new Map(tasks.map((t) => [t.id, t.ref]));
-    yield file("Tasks.csv", toCsv([["Task", "Title", "Status", "Priority", "Assignee", "Project", "Section", "Labels", "Due", "Part of", "Description", "Created", "Finished"], ...tasks.map((t) => [t.ref, t.title, t.status, String(t.priority), t.assigneeName ?? "", t.projectName ?? "", t.sectionName ?? "", t.labels.map((l) => l.name).join(", "), [t.dueOn, t.dueTime].filter(Boolean).join(" "), refs.get(t.parentTaskId ?? "") ?? "", t.body, iso(t.createdAt), iso(t.finishedAt)])]));
+    yield file("Tasks.csv", toCsv([["Task", "Title", "Status", "Priority", "Assignee", "Project", "Section", "Labels", "Due", "Part of", "Description", "Created", "Finished", "Only you"], ...tasks.map((t) => [t.ref, t.title, t.status, String(t.priority), t.assigneeName ?? "", t.projectName ?? "", t.sectionName ?? "", t.labels.map((l) => l.name).join(", "), [t.dueOn, t.dueTime].filter(Boolean).join(" "), refs.get(t.parentTaskId ?? "") ?? "", t.body, iso(t.createdAt), iso(t.finishedAt), t.isPrivate ? "yes" : ""])]));
 
     for (const n of await apps.notes.everything(session)) yield file(path("Notes", n.title, ".md"), n.text, n.updatedAt);
     for (const c of await apps.canvases.everything(session)) yield file(path("Canvases, only their words", c.title, ".txt"), c.text, c.updatedAt);

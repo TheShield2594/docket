@@ -1,5 +1,6 @@
 /** Pure search, ranking and grouping for the workspace command palette. */
 import { kindLabel, type EntityRef } from "@platform/team/model";
+import { APPS, isHidden } from "./menu";
 
 export type EntityHit = EntityRef;
 
@@ -49,6 +50,7 @@ export const GO_TO: readonly PaletteCommand[] = [
   { id: "go-docket", label: "Responses", href: "/docket/responses", kind: "go", key: "d", keywords: ["forms", "submissions"] },
   { id: "go-settings", label: "Settings", href: "/settings", kind: "go", keywords: ["account", "password", "profile", "picture", "two-step", "2fa", "sign out", "ai provider", "api key", "notifications", "github"] },
   { id: "go-look", label: "Look and time", href: "/settings/look", kind: "go", keywords: ["theme", "light", "dark", "time zone", "appearance"] },
+  { id: "go-menu", label: "Apps in your menu", href: "/settings/menu", kind: "go", keywords: ["hide", "show", "more apps", "sidebar"] },
   { id: "go-export", label: "Take your data", href: "/settings/export", kind: "go", keywords: ["export", "download", "backup", "zip"] },
   { id: "go-people", label: "People who can sign in", href: "/settings/people", kind: "go", keywords: ["team", "members", "invite", "add", "users", "roles"] },
 ];
@@ -189,8 +191,8 @@ export function promptItems(query: string, prompts: readonly SavedPrompt[]): Pal
   return (words.length ? matching : matching.slice(0, PROMPTS_SHOWN)).map((p) => ({ key: `prompt:${p.id}`, group: "Prompts", kind: "ask", title: p.name, detail: p.shared ? "for everyone" : undefined, href: `/assistant?prompt=${encodeURIComponent(p.id)}` }));
 }
 
-/** Commands and grouped search hits in the order the palette displays them. */
-export function buildPaletteGroups(query: string, results: readonly EntityHit[], canEdit = true, prompts: readonly SavedPrompt[] = []): PaletteGroup[] {
+/** Commands and grouped search hits in the order the palette displays them. `hidden` is where the apps not in the menu are. */
+export function buildPaletteGroups(query: string, results: readonly EntityHit[], canEdit = true, prompts: readonly SavedPrompt[] = [], hidden: readonly string[] = []): PaletteGroup[] {
   const q = query.trim();
   const groups: PaletteGroup[] = [];
 
@@ -202,8 +204,8 @@ export function buildPaletteGroups(query: string, results: readonly EntityHit[],
   const asks = promptItems(q, prompts);
   if (q && asks.length) groups.push({ label: "Prompts", items: asks });
 
-  const createMatches = CREATE.filter((command) => commandMatches(q, command)).map((command) => commandItem(command, q, "c"));
-  if (q && !createMatches.some((item) => item.key === "create-task")) {
+  const createMatches = CREATE.filter((command) => !isHidden(command.href, hidden) && commandMatches(q, command)).map((command) => commandItem(command, q, "c"));
+  if (q && !isHidden("/tasks/new", hidden) && !createMatches.some((item) => item.key === "create-task")) {
     const task = CREATE.find((command) => command.id === "create-task")!;
     createMatches.push({
       ...commandItem(task, q, "c"),
@@ -214,7 +216,9 @@ export function buildPaletteGroups(query: string, results: readonly EntityHit[],
   }
   if (createMatches.length) groups.push({ label: "Create", items: createMatches });
 
-  const goMatches = GO_TO.filter((command) => (canEdit || !command.editors) && commandMatches(q, command)).map((command) => commandItem(command, "", "g"));
+  // Looking for an app that's hidden finds where to show it.
+  const names = APPS.filter((a) => hidden.includes(a.href)).map((a) => a.name);
+  const goMatches = GO_TO.map((command) => (command.id === "go-menu" ? { ...command, keywords: [...command.keywords!, ...names] } : command)).filter((command) => !isHidden(command.href, hidden) && (canEdit || !command.editors) && commandMatches(q, command)).map((command) => commandItem(command, "", "g"));
   if (goMatches.length) groups.push({ label: "Go to", items: goMatches });
   if (!q && asks.length) groups.push({ label: "Prompts", items: asks });
 

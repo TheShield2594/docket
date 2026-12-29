@@ -7,7 +7,7 @@
  * Reminds people of tasks, and of contacts and companies to follow up.
  * Keeps events in step with people's connected calendars.
  * Sends receipts and news about form responses, if the platform sends mail.
- * Tells people about notifications outside the app: pushes to their browsers, and a daily email.
+ * Tells people about notifications outside the app: pushes to their browsers, what's due today, and a daily email.
  * Asks GitHub how linked pull requests are going, where an admin has turned that on.
  * Forgets guests whose time is up.
  * Reads new files, so that what they say can be searched for.
@@ -92,7 +92,7 @@ await Promise.all([
   // Apart from checking and sending, so a slow account holds up neither.
   keep("Changes to mail accounts", () => team.mail.pushChanges()),
   ...(docketMail ? [keep("Docket mail", () => docketMail.deliver()), keep("Docket summaries", () => docketMail.summarise(), 60_000), keep("Tidying Docket mail", () => docketMail.tidy(), 3_600_000)] : []),
-  ...(team.notices.offered.push ? [keep("Notifications", () => team.notices.push(), 2_000)] : []),
+  ...(team.notices.offered.push ? [keep("Notifications", () => team.notices.push(), 2_000), keep("What's due today", () => team.notices.pushDue(), 60_000)] : []),
   ...(team.notices.offered.digest ? [keep("Daily emails", () => team.notices.sendDigests(), 60_000)] : []),
   keep("Call worker", () => team.calls.sweep(), 10_000),
   keep("Scheduled messages", () => team.chat.sendDue()),

@@ -14,6 +14,9 @@ import { channelMembers, channels, shares } from "./db/schema";
 
 const TOPIC: Record<string, LiveTopic> = { note: "notes", canvas: "canvas", thread: "mail", task: "tasks", database: "databases" };
 
+/** What stays its owner's alone while it's private. To let anyone in, they open it to everyone. */
+const ALONE = ["task"];
+
 /** Who can see a thing, as far as the person asking may know. */
 export type SeenBy =
   | { everyone: true }
@@ -51,6 +54,7 @@ export function createShares(core: Core, chat: ReturnType<typeof createChat>) {
       await db.transaction(async (tx) => {
         const ownerId = await owner(tx, s, p);
         if (ownerId) mustOwn(s, ownerId);
+        if (ownerId && ALONE.includes(p.kind)) throw new TeamError("invalid", "Only you can see this. Open it to everyone before you post it in a conversation.");
         const c = await chat.mustSee(tx, s, channelId);
         if (ownerId) await tx.insert(shares).values({ workspaceId: s.workspaceId, kind: p.kind, entityId: p.id, channelId: c.id, sharedBy: s.user.id }).onConflictDoNothing();
         const { title } = await core.mustSee(s, p, tx);

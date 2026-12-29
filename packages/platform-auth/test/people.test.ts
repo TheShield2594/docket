@@ -237,6 +237,8 @@ describe("an account", () => {
     await expect(auth.choosePassword(token, "short")).rejects.toThrow("at least");
     const done = (await auth.choosePassword(token, "cy's own password")) as { cookie: string };
     expect(auth.sessionFromCookie(done.cookie)?.user.id).toBe(user.id);
+    // They start with a few apps, and add the rest themselves.
+    expect(auth.prefs(auth.sessionFromCookie(done.cookie)!)).toEqual({ apps: ["today", "tasks", "calendar", "notes"] });
     expect(auth.invitee(token)).toBe(null);
     await expect(auth.choosePassword(token, "someone else's")).rejects.toThrow("used");
     expect(() => auth.inviteAgain(ada, user.id)).toThrow("already");
@@ -299,6 +301,10 @@ describe("an account", () => {
     const { auth, ada, bo } = await signedIn();
     auth.setPrefs(ada, { theme: "light" });
     auth.setPrefs(ada, { tz: "Asia/Tokyo" });
+    // People from before menus could be chosen see everything, as they did.
     expect([auth.prefs(ada), auth.prefs(bo)]).toEqual([{ theme: "light", tz: "Asia/Tokyo" }, {}]);
+    auth.setPrefs(ada, { apps: ["tasks"] });
+    auth.setPrefs(ada, { apps: undefined });
+    expect(auth.prefs(ada).apps).toBeUndefined();
   });
 });

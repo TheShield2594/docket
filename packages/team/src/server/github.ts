@@ -15,7 +15,7 @@ import { GITHUB } from "./comments";
 import { TeamError, type Core, type Tx } from "./core";
 import { activity, comments, github, links, pulls, tasks, type PullRow } from "./db/schema";
 import type { SecretBox } from "./mail/secret";
-import { addNextOccurrence, moveReminders } from "./tasks";
+import { addNextOccurrence, moveReminders, taskAudience } from "./tasks";
 
 const API = "https://api.github.com";
 const MINUTE = 60_000;
@@ -141,7 +141,7 @@ export function createGitHub(core: Core, o: { secrets: SecretBox; fetch?: typeof
       const [updated] = await tx.update(tasks).set({ status: "done", finishedAt: now, updatedAt: now }).where(eq(tasks.id, taskId)).returning();
       await moveReminders(tx, updated!, now);
       await tx.insert(activity).values({ id: newId("act"), workspaceId, kind: "task", entityId: taskId, at: now, actorId: GITHUB, type: "status", detail: { from: t.status, to: "done" } });
-      await core.emit(tx, { workspaceId }, "tasks", taskId);
+      await core.emit(tx, { workspaceId }, "tasks", taskId, taskAudience(updated!));
       await addNextOccurrence(core, tx, { workspaceId, user: { id: GITHUB, name: "GitHub", email: "" } }, updated!, { today: now.toISOString().slice(0, 10), now, createdBy: updated!.createdBy });
     }
   }
@@ -216,14 +216,15 @@ export function createGitHub(core: Core, o: { secrets: SecretBox; fetch?: typeof
         await core.mustSee(s, { kind: "task", id: taskId }, tx);
         await record(tx, s, [id]);
         await tx.insert(links).values({ workspaceId: s.workspaceId, fromKind: "task", fromId: taskId, toKind: "pull", toId: id, source: "attached" }).onConflictDoNothing();
-        await core.emit(tx, s, "tasks", taskId);
+        await core.emit(tx, s, "tasks", taskId, (await core.closedTo(tx, s, { kind: "task", id: taskId }))?.audience);
       });
     },
 
     async detach(session: Session | null, taskId: string, id: string): Promise<void> {
       const s = core.allow(session, "editor");
+      await core.mustSee(s, { kind: "task", id: taskId });
       await db.delete(links).where(and(own(s.workspaceId), eq(links.fromId, taskId), eq(links.toId, id), eq(links.source, "attached")));
-      await core.emit(db, s, "tasks", taskId);
+      await core.emit(db, s, "tasks", taskId, (await core.closedTo(db, s, { kind: "task", id: taskId }))?.audience);
     },
 
     /** Looks at the pull requests that are due. Returns how many. */

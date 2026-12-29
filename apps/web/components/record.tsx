@@ -81,6 +81,8 @@ function change(h: Extract<HistoryItem, { type: "change" }>, names: (id: string 
       return to ? "moved it to another section" : "took it out of its section";
     case "label":
       return to ? `added the label ${to}` : `took off the label ${from}`;
+    case "isPrivate":
+      return to ? "made it private" : "opened it to everyone";
     case "repeated":
       return to ? `repeated it, next due ${dayLabel(to)}` : "repeated it";
     case "cell":

@@ -41,7 +41,7 @@ export const TOOLS: Tool[] = [
   { name: "list_databases", description: "Lists the databases.", input: object({}) },
   { name: "database", description: "Shows a database's fields, their choices, and its first rows. Use read for what's in a row.", input: object({ id: text("The database's ID.") }, ["id"]) },
   { name: "notifications", description: "Lists what's waiting in the person's inbox.", input: object({}) },
-  { name: "create_task", description: "Drafts a new task, which everyone in the workspace will be able to see.", input: object(taskFields, ["title"]) },
+  { name: "create_task", description: "Drafts a new task. Everyone in the workspace can see it, unless it's private.", input: object({ ...taskFields, private: { type: "boolean", description: "True if only the person should see it. Then nobody else can have it. Use true if anything in it came from something private." } }, ["title"]) },
   { name: "update_task", description: "Drafts a change to a task. Give only what should change.", input: object({ id: text("The task's ID."), ...taskFields, status: { type: "string", enum: [...TASK_STATUSES] } }, ["id"]) },
   { name: "create_subtasks", description: "Drafts subtasks of a task, all at once.", input: object({ task_id: text("The task's ID."), titles: ids("A short title for each, in order.") }, ["task_id", "titles"]) },
   { name: "create_note", description: "Drafts a new note.", input: object({ title: text("A short title."), text: text("The note, in Markdown."), private: { type: "boolean", description: "True if only the person should see it. Use true if anything in it came from something private." } }, ["title", "text", "private"]) },
@@ -215,7 +215,7 @@ export async function useTool({ core, team, s, settings, tz, keep, saw, typed, s
       return JSON.stringify({ ...show(ref), text: said.length > MOST ? `${said.slice(0, MOST)}\n[The rest was left out: it's too long.]` : said });
     }
     case "my_tasks":
-      return JSON.stringify((await team.tasks.list(s, { assignee: "me" })).slice(0, 100).map((t) => ({ kind: "task", id: t.id, title: t.title, status: t.status, priority: PRIORITIES[t.priority], due: t.dueOn, link: link("task", t.id, t.title) })));
+      return JSON.stringify((await team.tasks.list(s, { assignee: "me" })).filter((t) => !hidden({ kind: "task", isPrivate: t.isPrivate }, settings)).slice(0, 100).map((t) => ({ kind: "task", id: t.id, title: t.title, status: t.status, priority: PRIORITIES[t.priority], due: t.dueOn, private: t.isPrivate, link: link("task", t.id, t.title) })));
     case "events": {
       const from = new Date(`${day(input.from, "from")}T00:00:00Z`);
       const to = new Date(`${day(input.to, "to")}T23:59:59Z`);
@@ -253,10 +253,13 @@ export async function useTool({ core, team, s, settings, tz, keep, saw, typed, s
     }
     case "notifications":
       return JSON.stringify((await team.inbox.list(s)).filter((n) => !hidden(n.about, settings)).slice(0, LISTED).map((n) => ({ id: n.id, type: n.type, from: n.actorName ?? undefined, about: show(n.about), says: n.excerpt, at: localInput(n.createdAt, tz), unread: !n.readAt })));
-    case "create_task":
+    case "create_task": {
       core.allow(s, "editor");
       str(input, "title", LIMITS.title);
-      return drafted({ action: name, args: await checkProject(taskPatch(core, s, input)) });
+      const fields = await checkProject(taskPatch(core, s, input));
+      if (input.private === true && fields.assigneeId && fields.assigneeId !== s.user.id) throw bad("Nobody else can have a private task. Set private to false if colleagues may see it.");
+      return drafted({ action: name, args: { ...fields, ...(input.private === true ? { isPrivate: true } : {}) } });
+    }
     case "update_task": {
       core.allow(s, "editor");
       const { id } = await look("task", str(input, "id", 200));

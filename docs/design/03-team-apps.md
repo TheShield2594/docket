@@ -22,6 +22,7 @@ optional assistant, in one package
 | Thing | Who can see it |
 |---|---|
 | Tasks, contacts, companies, events, databases, notes, public channels | Everyone in the workspace |
+| Tasks marked "Only me", with their subtasks, discussion and files | Only whoever made them. Not even an admin |
 | Events marked "Only me", and events from a connected calendar until they're shared | Only their owner. Not even an admin |
 | Events in a team calendar | The people in that calendar, in every view, in search and by link. An admin who isn't in it can't. One for everyone is seen by the whole workspace |
 | Event templates | Only whoever saved them |
@@ -119,10 +120,19 @@ stopping sharing ends that at once. Each page says who can see it.
 - The inbox can show only one kind of thing, or only what's unread, and works by keyboard.
 - Mentions and the rest can reach people [while the app is closed](../notifications.md), by a push to
   their browser or a daily email. Each person turns that on for themselves.
-- Tasks can be made from a mail, a message or a line in a note, with a link back. Everyone
-  can see tasks, so making one from something private asks first. Ways of looking at tasks
+- The menu shows the apps each person chose, under Settings, Apps in your menu. New people start with
+  Today, Tasks, Calendar and Notes, and people from before that see everything until they choose. The
+  choice also covers the command palette, the keyboard shortcuts, the settings list, and pull requests
+  on tasks. It isn't a permission: a link to an app that's hidden still opens.
+- Tasks can be made from a mail, a message or a line in a note, with a link back. One made from
+  something private is private too, until its owner opens it. Ways of looking at tasks
   can be saved, and are shared by everyone.
 
+- **Private tasks** are seen only by whoever made them, everywhere: lists, counts, search, links, live
+  updates, notifications and exports. Only they can have one to do, and it can't be posted in a
+  conversation. What's inside one is private as well. Making one private takes its subtasks and the
+  files added there along, which isn't possible while someone else has the task or made a subtask.
+  Opening it leaves its subtasks private unless asked.
 - **Reminders** on a task are kept as minutes before it's due, so they move with it, and are given by the
   worker to whoever has the task by then. A due time stays on the clock of whoever set it; a day without a time counts
   from 09:00. One whose time has gone before it could be given, such as on a task made late, is dropped. "Remind me
@@ -684,6 +694,5 @@ those in its description and comments, and ones added by hand.
 - Copying things from one canvas to another
 - Assistant questions that run by themselves, on a schedule or when something happens
 - Changing how an event repeats, or which day it's on every time, in a connected calendar
-- Notifications on iPhones and iPads, which need an app on the home screen
 - Merging two companies, and importing or exporting them
 - Undoing a merge of two contacts

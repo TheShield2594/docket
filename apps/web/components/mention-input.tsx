@@ -52,7 +52,7 @@ interface Props {
   attach?: Attach | undefined;
 }
 /** Where attached files go. In a note, whoever can see the note can see them, also once that changes. */
-export type Attach = string | { note: string } | { row: string };
+export type Attach = string | { note: string } | { row: string } | { task: string };
 
 export function MentionInput({ name, label, showLabel, defaultValue = "", placeholder, rows = 3, required, autoFocus, enterSends, attach }: Props) {
   const id = useId();

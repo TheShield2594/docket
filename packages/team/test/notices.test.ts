@@ -2,7 +2,7 @@ import { createECDH, randomBytes } from "node:crypto";
 import { MailError, type Message } from "@platform/mail";
 import * as ece from "http_ece";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { asTime, digestDay, kindOf, NOTICE_KINDS, NOTIFICATION_TYPES, quietEnds, quietStarts, readTime, waiting } from "../src/notices";
+import { asTime, digestDay, dueToday, kindOf, NOTICE_KINDS, NOTIFICATION_TYPES, quietEnds, quietStarts, readTime, waiting } from "../src/notices";
 import { newPushKeys, pushFromEnv } from "../src/server";
 import { mentionToken } from "../src/text";
 import { setup, type Setup } from "./helpers";
@@ -37,6 +37,24 @@ describe("when someone wants to hear about things", () => {
     expect([readTime("07:05"), readTime("24:00"), readTime("")]).toEqual([425, null, null]);
     expect(asTime(425)).toBe("07:05");
     expect([waiting(1), waiting(3)]).toEqual(["1 thing is waiting for you", "3 things are waiting for you"]);
+  });
+  it("says what's due today without dwelling on it", () => {
+    expect(dueToday(["Call Sam"], true)).toBe("Due today: Call Sam");
+    expect(dueToday(["Call Sam", "Post", "Bins"], true)).toBe("3 things are due today: Call Sam, and 2 more");
+    expect([dueToday(["Call Sam"], false), dueToday(["Call Sam", "Post"], false)]).toEqual(["Something of yours is due today.", "2 things of yours are due today."]);
+  });
+  it("makes keys of its own on https, the same ones each time", () => {
+    const env = { APP_URL: "https://team.us.test/", MAIL_SECRET: "m".repeat(32) };
+    const keys = pushFromEnv(env)!;
+    expect(keys).toEqual(pushFromEnv(env));
+    expect(keys.contact).toBe("https://team.us.test");
+    const pair = createECDH("prime256v1");
+    pair.setPrivateKey(Buffer.from(keys.privateKey, "base64url"));
+    expect(pair.getPublicKey().toString("base64url")).toBe(keys.publicKey);
+    expect(pushFromEnv({ ...env, MAIL_SECRET: "x".repeat(32) })!.publicKey).not.toBe(keys.publicKey);
+    expect(pushFromEnv({ ...env, PUSH_CONTACT: "mailto:a@us.test" })!.contact).toBe("mailto:a@us.test");
+    expect(() => pushFromEnv({ ...env, PUSH_CONTACT: "a@us.test" })).toThrow("PUSH_CONTACT");
+    expect([pushFromEnv({ ...env, APP_URL: "http://localhost:3000" }), pushFromEnv({ APP_URL: env.APP_URL })]).toEqual([null, null]);
   });
   it("wants both keys and someone to write to, or nothing", async () => {
     const k = await newPushKeys();
@@ -77,7 +95,7 @@ const h = (await setup(undefined, undefined, undefined, undefined, undefined, un
 describe.skipIf(!h)("notifications outside the app", () => {
   afterAll(() => h?.drop());
   const { team, maria, james, lena, other } = h ?? ({} as Setup);
-  const off = { kinds: ["mentions", "assigned", "replies", "direct", "events"] as never, details: false, quietFrom: null, quietTo: null, digest: false, digestHour: 8, tz: "UTC" };
+  const off = { kinds: ["mentions", "assigned", "replies", "direct", "events"] as never, details: false, quietFrom: null, quietTo: null, digest: false, digestHour: 8, dueHour: null, tz: "UTC" };
   const at = (who: typeof maria) => mentionToken({ label: who.user.name, kind: "user", id: who.user.id });
   const task = (title: string, body = at(james), s = maria) => team.tasks.create(s, { title, body });
   /** Later, past the moment a push waits for someone to see it in the app. */
@@ -105,6 +123,44 @@ describe.skipIf(!h)("notifications outside the app", () => {
     expect([pushed, mails]).toEqual([[], []]);
     expect(await team.notices.muted(james, { kind: "task", id: "x" })).toBeNull();
     expect((await team.notices.settings(james, "Europe/Paris")).settings).toMatchObject({ digest: false, details: false, tz: "Europe/Paris" });
+  });
+
+  it("tells someone once a day what's due, at their hour, and tries a browser when asked", async () => {
+    const own = browser("own");
+    const id = await team.notices.addDevice(lena, own.input);
+    expect((await team.notices.settings(lena)).settings.dueHour).toBe(9);
+    await team.notices.save(lena, { ...off, details: true, dueHour: 9 });
+    const due = (title: string, more: object = {}) => team.tasks.create(maria, { title, assigneeId: lena.user.id, dueOn: "2031-01-05", ...more });
+    await due("Water the plants");
+    await due("Pay the rent", { priority: 3 });
+    await due("Done", { status: "done" });
+    await due("Late", { dueOn: "2031-01-04" });
+    await team.tasks.create(maria, { title: "Maria's secret", dueOn: "2031-01-05", isPrivate: true });
+    await h.pool.query("update team_notifications set push_at = null, read_at = now()");
+    morning(5, 8);
+    expect(await team.notices.pushDue()).toBe(0);
+    morning(5, 9);
+    answers.set("own", "away");
+    expect(await team.notices.pushDue()).toBe(0);
+    answers.clear();
+    expect((await Promise.all([team.notices.pushDue(), team.notices.pushDue()])).reduce((a, b) => a + b)).toBe(1);
+    expect(await team.notices.pushDue()).toBe(0);
+    expect(own.read(pushed.at(-1)!.body)).toEqual({ body: "2 things are due today: Pay the rent, and 1 more", url: "/today", tag: "due-today" });
+    // Nothing's due, and a server that was off all morning doesn't bring it up in the evening.
+    morning(6, 9);
+    expect(await team.notices.pushDue()).toBe(0);
+    await due("Tomorrow's", { dueOn: "2031-01-07" });
+    morning(7, 20);
+    expect(await team.notices.pushDue()).toBe(0);
+    await expect(team.notices.save(lena, { ...off, dueHour: 24 })).rejects.toMatchObject({ code: "invalid" });
+
+    await team.notices.tryDevice(lena, id);
+    expect(own.read(pushed.at(-1)!.body).body).toBe("Notifications work here.");
+    await expect(team.notices.tryDevice(james, id)).rejects.toMatchObject({ code: "not_found" });
+    answers.set("own", 410);
+    await expect(team.notices.tryDevice(lena, id)).rejects.toMatchObject({ code: "invalid" });
+    expect((await team.notices.settings(lena)).devices).toEqual([]);
+    await h.pool.query("delete from team_notice_settings");
   });
 
   it("pushes a mention to whoever turned it on, and nobody else, saying only what kind of thing it is", async () => {

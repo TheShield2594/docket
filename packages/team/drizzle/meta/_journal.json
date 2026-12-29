@@ -337,6 +337,13 @@
       "when": 1798562865528,
       "tag": "0047_private_databases_and_row_bodies",
       "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1798565878724,
+      "tag": "0048_private_tasks_and_due_today",
+      "breakpoints": true
     }
   ]
 }

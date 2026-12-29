@@ -46,10 +46,14 @@ export interface Device {
 }
 export const THEMES = ["dark", "light", "device"] as const;
 export type Theme = (typeof THEMES)[number];
+/** What someone new has in their menu. They add the rest when they want it. */
+export const BASIC_APPS = ["today", "tasks", "calendar", "notes"];
 export interface Prefs {
   theme?: Theme | undefined;
   /** Instead of the browser's. */
   tz?: string | undefined;
+  /** The apps in their menu. All of them, unless they have chosen or are new. */
+  apps?: string[] | undefined;
 }
 /** What's the same for everyone here. */
 export interface Workspace {
@@ -237,7 +241,7 @@ export async function addPerson(file: string, input: { name: string; email: stri
   const hash = await hashPassword(password);
   const { result, people } = updatePeople(file, (all, note) => {
     // The ID is never used again, even after they're removed: what they made still has it.
-    const person: Person = { id: `usr_${randomBytes(10).toString("hex")}`, name: cleanName(input.name), email: cleanEmail(all, input.email), role: cleanRole(input.role), password: hash, ...(invited ? { invited } : {}) };
+    const person: Person = { id: `usr_${randomBytes(10).toString("hex")}`, name: cleanName(input.name), email: cleanEmail(all, input.email), role: cleanRole(input.role), password: hash, prefs: { apps: [...BASIC_APPS] }, ...(invited ? { invited } : {}) };
     all.push(person);
     note(by, `${invited ? "invited" : "added"} ${person.name} <${person.email}> as ${as(person.role)}`);
     return person;

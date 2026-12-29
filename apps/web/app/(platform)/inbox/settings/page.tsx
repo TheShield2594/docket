@@ -99,6 +99,25 @@ export default async function NoticesPage() {
               <p className="note">It goes to {session.user.email}. Each one has a link that turns it off.</p>
             </fieldset>
           )}
+          {push ? (
+            <fieldset>
+              <legend>What&apos;s due today</legend>
+              <label>
+                Tell me in my browsers
+                <select name="due" defaultValue={v.dueHour ?? ""}>
+                  <option value="">Never</option>
+                  {Array.from({ length: 24 }, (_, h) => (
+                    <option key={h} value={h}>
+                      At {asTime(h * 60)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <p className="note">One notification a day, and only when something is. Reminders you set on a task come as well, at their own time.</p>
+            </fieldset>
+          ) : (
+            <input type="hidden" name="due" value={v.dueHour ?? ""} />
+          )}
           {!digest && <input type="hidden" name="hour" value={v.digestHour} />}
           <fieldset>
             <legend>About</legend>

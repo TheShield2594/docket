@@ -118,6 +118,14 @@ export const GENERIC: Record<NotificationType, string> = {
 export const sentence = (n: { type: NotificationType; actorName: string | null; title: string }): string => `${n.actorName ? `${n.actorName} ` : ""}${HAPPENED[n.type]}${n.type === "dm" ? "" : ` ${n.title}`}`;
 export const waiting = (n: number): string => (n === 1 ? "1 thing is waiting for you" : `${n} things are waiting for you`);
 
+/** What's due today, in one line. Without `details` it only says how much. */
+export function dueToday(titles: string[], details: boolean): string {
+  const short = (t: string) => (t.length > 60 ? `${t.slice(0, 58).trimEnd()}…` : t);
+  const [first = "", ...rest] = titles;
+  if (!rest.length) return details ? `Due today: ${short(first)}` : "Something of yours is due today.";
+  return details ? `${titles.length} things are due today: ${short(first)}, and ${rest.length} more` : `${titles.length} things of yours are due today.`;
+}
+
 export interface Quiet {
   tz: string;
   /** Minutes after midnight. */

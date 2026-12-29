@@ -74,7 +74,7 @@ export default async function NotePage({ params }: Props) {
       <div className="record">
         <div className="record__main">
           <Approved list={approvals.get(id)} tz={tz} />
-          <NoteEditor key={id} id={id} start={{ seq: start.seq, update: start.update && Buffer.from(start.update).toString("base64") }} user={{ id: session.user.id, name: session.user.name }} canEdit={canEdit} isPrivate={note.isPrivate} initialText={note.text} anchors={anchors} />
+          <NoteEditor key={id} id={id} start={{ seq: start.seq, update: start.update && Buffer.from(start.update).toString("base64") }} user={{ id: session.user.id, name: session.user.name }} canEdit={canEdit} initialText={note.text} anchors={anchors} />
           <Discussion items={history} tz={tz} me={session.user.id} canEdit={canEdit} members={auth().listWorkspaceMembers(session.workspaceId)} comment={commentOnNote.bind(null, id)} attach={canEdit ? { note: id } : undefined} about={{ gone }} />
         </div>
         <aside className="record__side" aria-label="Details">

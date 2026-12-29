@@ -1,6 +1,7 @@
 import { isFinished, PRIORITIES, TASK_STATUS_LABEL, TASK_STATUSES } from "@platform/team/model";
 import { SNOOZES } from "@platform/team/snooze";
 import { formatRepeatRule, REMIND_BEFORE, REMINDERS_MOST, remindLabel, REPEAT_FREQUENCIES } from "@platform/team/tasks";
+import type { SeenBy } from "@platform/team/server";
 import type { Metadata } from "next";
 import Link from "@/components/link";
 import { Approved } from "@/components/approved";
@@ -15,10 +16,11 @@ import { SeenByBadge, Sharing } from "@/components/seen-by";
 import { Seen } from "@/components/shell";
 import { addDays, dayOf, fullDate, localInput } from "@/lib/dates";
 import { orNotFound, requireSession } from "@/lib/guard";
-import { auth, team } from "@/lib/platform";
+import { isShown } from "@/lib/menu";
+import { auth, chosenApps, team } from "@/lib/platform";
 import { timeZone } from "@/lib/time";
 import { markSeen } from "../../inbox/actions";
-import { addLabel, addReminder, addSubtask, commentOnTask, deleteTask, dontRemind, moveTask, remindLater, removeReminder, takeLabel, updateTask } from "../actions";
+import { addLabel, addReminder, addSubtask, commentOnTask, deleteTask, dontRemind, moveTask, remindLater, removeReminder, setTaskPrivate, takeLabel, updateTask } from "../actions";
 import { Focus } from "./focus";
 import { PlanButton } from "../../today/plan";
 import { attachPull, detachPull } from "../github/actions";
@@ -35,13 +37,17 @@ export default async function TaskPage({ params }: Props) {
   const { taskId: id } = await params;
   const [{ task, history, linked, subtasks, parent, reminders, later, focus }, sections, labels, focusing, projects, tz, pulls] = await Promise.all([orNotFound(team().tasks.get(session, id)), team().tasks.sections(session), team().tasks.labels(session), team().tasks.focusing(session), team().tasks.projects(session), timeZone(), orNotFound(team().github.ofTask(session, id))]);
   const onPlan = await team().day.has(session, { kind: "task", id }, dayOf(new Date(), tz));
-  const members = auth().listWorkspaceMembers(session.workspaceId);
+  // Nobody else can have a private one.
+  const members = auth().listWorkspaceMembers(session.workspaceId).filter((m) => !task.isPrivate || m.user.id === session.user.id);
   const role = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role;
   const canEdit = role !== "viewer";
   const update = updateTask.bind(null, id);
   const approvals = await team().assistant.approvals(session, "task", [id]);
   const ofProject = sections.filter((x) => x.projectId === task.projectId);
   const now = new Date();
+  const mine = task.createdBy === session.user.id;
+  const seen: SeenBy = task.isPrivate ? { everyone: false, owner: session.user.name, mine: true, with: [], more: false } : { everyone: true };
+  const shut = subtasks.filter((t) => t.isPrivate).length;
   // A version key, so the fields follow changes other people make.
   const version = task.updatedAt.getTime();
 
@@ -61,7 +67,7 @@ export default async function TaskPage({ params }: Props) {
             /{" "}
           </>
         )}
-        {task.ref} <SeenByBadge seen={{ everyone: true }} />
+        {task.ref} <SeenByBadge seen={seen} />
       </p>
       <header className="bar">
       <h1 className="titled">
@@ -86,6 +92,7 @@ export default async function TaskPage({ params }: Props) {
                     <Link href={`/tasks/${s.id}`} className="row__main">
                       <span className={isFinished(s.status) ? "row__line is-done" : "row__line"}>{s.title}</span>
                     </Link>
+                    {s.isPrivate && !task.isPrivate && <span className="kind">only you</span>}
                     {s.dueOn && <span className="row__due">{s.dueOn}</span>}
                     {canEdit && (
                       <ActionButton action={moveTask.bind(null, s.id, isFinished(s.status) ? "todo" : "done")} className="quiet" aria-label={`${isFinished(s.status) ? "Reopen" : "Done"}: ${s.title}`}>
@@ -111,12 +118,12 @@ export default async function TaskPage({ params }: Props) {
                   Title
                   <input name="title" defaultValue={task.title} required maxLength={200} />
                 </label>
-                <MentionInput name="body" label="Description" showLabel defaultValue={task.body} rows={8} attach="shared" />
+                <MentionInput name="body" label="Description" showLabel defaultValue={task.body} rows={8} attach={{ task: id }} />
                 <button>Save</button>
               </ActionForm>
             </details>
           )}
-          <Discussion items={history} tz={tz} me={session.user.id} canEdit={canEdit} members={members} comment={commentOnTask.bind(null, id)} attach={canEdit ? "shared" : undefined} />
+          <Discussion items={history} tz={tz} me={session.user.id} canEdit={canEdit} members={members} comment={commentOnTask.bind(null, id)} attach={canEdit ? { task: id } : undefined} />
         </div>
         <aside className="record__side" aria-label="Details">
           <ActionForm action={update} auto className="fields block" key={version}>
@@ -288,8 +295,35 @@ export default async function TaskPage({ params }: Props) {
           </section>
           <Focus taskId={id} tz={tz} now={now} spans={focus.map(({ id, startedAt, minutes, endedAt }) => ({ id, startedAt, minutes, endedAt }))} elsewhere={focusing && focusing.focus.taskId !== id ? focusing.title : null} />
           <PlanButton about={`task:${id}`} on={onPlan} />
-          <Sharing session={session} about={{ kind: "task", id }} seen={{ everyone: true }} />
-          {(canEdit || pulls.length > 0) && (
+          {task.isPrivate ? (
+            <section className="block" aria-labelledby="seen-h">
+              <h2 id="seen-h">Who can see this</h2>
+              <p className="note">Only you, with its subtasks and files. Admins can&apos;t either.</p>
+              {canEdit && !parent?.isPrivate && (
+                <div className="inline">
+                  <ActionButton action={setTaskPrivate.bind(null, id, false, false)} confirm={`Open “${task.title}” to everyone in the workspace? They'll see its description, discussion and files.`}>
+                    Open to everyone
+                  </ActionButton>
+                  {shut > 0 && (
+                    <ActionButton action={setTaskPrivate.bind(null, id, false, true)} confirm={`Open “${task.title}” and everything inside it to everyone in the workspace? They'll see the descriptions, discussions and files.`}>
+                      With its subtasks
+                    </ActionButton>
+                  )}
+                </div>
+              )}
+              {parent?.isPrivate && <p className="note">It&apos;s part of a private task. Open that one to share this.</p>}
+            </section>
+          ) : (
+            <>
+              <Sharing session={session} about={{ kind: "task", id }} seen={seen} />
+              {canEdit && mine && (
+                <ActionButton action={setTaskPrivate.bind(null, id, true)} className="quiet" {...(subtasks.length ? { confirm: "Make this private, with its subtasks? Nobody else will see them." } : {})}>
+                  Make private
+                </ActionButton>
+              )}
+            </>
+          )}
+          {((canEdit && isShown(chosenApps(session), "pulls")) || pulls.length > 0) && (
             <section className="block" aria-labelledby="pulls-h">
               <h2 id="pulls-h">Pull requests</h2>
               {pulls.length > 0 && (

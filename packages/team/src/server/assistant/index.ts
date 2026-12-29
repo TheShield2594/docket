@@ -198,7 +198,8 @@ export function createAssistant(core: Core, team: Services, deps: { model?: ((co
     // A note as it's written, so passages of it can be given back exactly.
     let text = about.kind === "note" ? `${ref.title}\n\n${(await team.notes.get(s, about.id)).note.text}` : ((await core.read(s, about))?.text ?? ref.title);
     if (about.kind === "task") {
-      const { task, subtasks } = await team.tasks.get(s, about.id);
+      const { task, subtasks: all } = await team.tasks.get(s, about.id);
+      const subtasks = all.filter((t) => !hidden({ kind: "task", isPrivate: t.isPrivate }, r));
       // With its links, so rewriting it can keep them.
       if (task.body) text = text.replace(outsideText(task.body), () => task.body);
       if (subtasks.length) text += `\n\nIt has these subtasks:\n${subtasks.map((t) => `- ${t.title}`).join("\n")}`;

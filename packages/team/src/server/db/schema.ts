@@ -88,6 +88,8 @@ export const tasks = pgTable(
     createdAt: created(),
     updatedAt: at("updated_at").notNull().defaultNow(),
     finishedAt: at("finished_at"),
+    /** Only whoever made it sees it. It's then nobody else's to do, and so is everything inside it. */
+    isPrivate: boolean("is_private").notNull().default(false),
   },
   (t) => [
     uniqueIndex("team_tasks_number_key").on(t.workspaceId, t.number),
@@ -512,6 +514,8 @@ export const files = pgTable(
     channelId: text("channel_id").references(() => channels.id),
     /** Added in this note while everyone could see it. Making the note private takes the file with it. */
     noteId: text("note_id").references((): AnyPgColumn => notes.id, { onDelete: "set null" }),
+    /** Added in this task, private or not. It stays seen by whoever sees the task, until it's put somewhere else. */
+    taskId: text("task_id").references((): AnyPgColumn => tasks.id, { onDelete: "set null" }),
     /** Added in an event of this team calendar: only the people in it can see the file. */
     teamCalendarId: text("team_calendar_id").references((): AnyPgColumn => teamCalendars.id),
     name: text("name").notNull(),
@@ -528,7 +532,7 @@ export const files = pgTable(
     updatedBy: text("updated_by").notNull(),
     updatedAt: at("updated_at").notNull().defaultNow(),
   },
-  (t) => [index("team_files_deleted_idx").on(t.deletedAt).where(sql`${t.deletedAt} IS NOT NULL`), index("team_files_unread_idx").on(t.updatedAt).where(sql`${t.readVersion} IS DISTINCT FROM ${t.version}`), index("team_files_folder_idx").on(t.workspaceId, t.folderId), index("team_files_channel_idx").on(t.channelId), index("team_files_note_idx").on(t.noteId), searchable("team_files_name_search", t.name), check("team_files_place", sql`${t.channelId} IS NULL OR (${t.folderId} IS NULL AND ${t.ownerId} IS NULL)`), check("team_files_calendar", sql`${t.teamCalendarId} IS NULL OR (${t.folderId} IS NULL AND ${t.ownerId} IS NULL AND ${t.channelId} IS NULL)`)],
+  (t) => [index("team_files_deleted_idx").on(t.deletedAt).where(sql`${t.deletedAt} IS NOT NULL`), index("team_files_unread_idx").on(t.updatedAt).where(sql`${t.readVersion} IS DISTINCT FROM ${t.version}`), index("team_files_folder_idx").on(t.workspaceId, t.folderId), index("team_files_channel_idx").on(t.channelId), index("team_files_note_idx").on(t.noteId), index("team_files_task_idx").on(t.taskId), searchable("team_files_name_search", t.name), check("team_files_place", sql`${t.channelId} IS NULL OR (${t.folderId} IS NULL AND ${t.ownerId} IS NULL)`), check("team_files_calendar", sql`${t.teamCalendarId} IS NULL OR (${t.folderId} IS NULL AND ${t.ownerId} IS NULL AND ${t.channelId} IS NULL)`)],
 );
 
 /** The words in a file's newest version, for searching. Always joined to its file, which says who may see it. */
@@ -1559,6 +1563,10 @@ export const noticeSettings = pgTable(
     digestedAt: at("digested_at"),
     /** One is being sent, or failed: nobody tries before then. */
     digestHeldUntil: at("digest_held_until"),
+    /** The hour someone is told what's due today, there. Null for not at all. */
+    dueHour: integer("due_hour"),
+    /** The last day that's been dealt with. */
+    dueDay: date("due_day", { mode: "string" }),
   },
   (t) => [primaryKey({ columns: [t.workspaceId, t.userId] }), check("team_notice_settings_quiet", sql`(${t.quietFrom} IS NULL) = (${t.quietTo} IS NULL)`)],
 );

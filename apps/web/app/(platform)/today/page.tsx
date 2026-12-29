@@ -10,7 +10,8 @@ import Link from "@/components/link";
 import { TaskMark } from "@/components/record";
 import { addDays, brief, dayLabel, dayOf, fromLocal, fullDate, timeOnly } from "@/lib/dates";
 import { orNotFound, requireSession } from "@/lib/guard";
-import { auth, inbox, team } from "@/lib/platform";
+import { isShown } from "@/lib/menu";
+import { auth, chosenApps, inbox, team } from "@/lib/platform";
 import { timeZone } from "@/lib/time";
 import { isMyEvent, isOver, stillWaiting } from "@/lib/today";
 import { Grid } from "../calendar/grid";
@@ -19,6 +20,7 @@ import { humanise } from "../docket/responses/labels";
 import { InboxRow } from "../inbox/row";
 import { moveTask } from "../tasks/actions";
 import { keepTime, madePlan, planFor, takeOff } from "./actions";
+import { PhoneHint } from "./phone-hint";
 import { Capture, MyDay, Next, Offered, type PlanRow } from "./plan";
 
 export const metadata: Metadata = { title: "Today" };
@@ -51,14 +53,15 @@ export default async function TodayPage() {
   const today = dayOf(now, tz);
   const me = session.user.id;
   const canEdit = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role !== "viewer";
+  const forms = isShown(chosenApps(session), "docket");
   const [found, due, items, mine, nobodys, plan, open] = await Promise.all([
     orNotFound(team().events.between(session, fromLocal(`${today}T00:00`, tz), fromLocal(`${addDays(today, 1)}T00:00`, tz))),
     team().tasks.dueFor(session, today),
     team().inbox.list(session),
     // One with a decision is only waiting to be closed.
-    inbox().list(session, { assignee: "me", undecided: true }),
+    forms ? inbox().list(session, { assignee: "me", undecided: true }) : null,
     // Only people who can take one on are asked to.
-    canEdit ? inbox().list(session, { assignee: "none", undecided: true }) : null,
+    canEdit && forms ? inbox().list(session, { assignee: "none", undecided: true }) : null,
     team().day.get(session, today),
     team().tasks.list(session, { assignee: "me" }),
   ]);
@@ -76,8 +79,8 @@ export default async function TodayPage() {
   const tasks = due.filter((t) => !onPlan.has(`task:${t.id}`));
   const offered = open.filter((t) => !onPlan.has(`task:${t.id}`) && !plan.left.some((p) => p.id === t.id) && !tasks.some((d) => d.id === t.id));
   const waiting = stillWaiting(items, [...due, ...planned.filter((p) => p.kind === "task")], all);
-  const responses = [...mine.rows, ...(nobodys?.rows ?? [])];
-  const responseCount = mine.total + (nobodys?.total ?? 0);
+  const responses = [...(mine?.rows ?? []), ...(nobodys?.rows ?? [])];
+  const responseCount = (mine?.total ?? 0) + (nobodys?.total ?? 0);
   const row = (p: PlanItem): PlanRow => {
     const t: TaskListItem | undefined = p.kind === "task" ? details.get(p.id) : undefined;
     const e = p.kind === "event" ? found.find((x) => x.id === p.id || mainOf(x) === p.id) : undefined;
@@ -110,6 +113,7 @@ export default async function TodayPage() {
           {plan.reviewed ? "Your look back" : "Look back on the day"}
         </Link>
       </header>
+      {team().notices.offered.push && <PhoneHint />}
       <Next meetings={upcoming} tz={tz} now={now} calls={team().calls.offered} />
       <div className="today__cols">
         <div className="today__main">
@@ -263,7 +267,7 @@ export default async function TodayPage() {
 
           {!left && !rows.length && (
             <div className="empty">
-              <p>All clear. Today&apos;s meetings, tasks that are due, mail and messages for you, and form responses nobody has taken show up here.</p>
+              <p>All clear. Today&apos;s meetings, tasks that are due, {forms ? "mail and messages for you, and form responses nobody has taken" : "and anything waiting for you"} show up here.</p>
             </div>
           )}
         </div>

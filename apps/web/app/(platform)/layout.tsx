@@ -10,12 +10,20 @@ import { Live, Nav, type NavEntry } from "@/components/shell";
 import { PANE_SCRIPT, Split, SplitButton } from "@/components/split";
 import { UndoToast } from "@/components/undo";
 import { pictureUrl } from "@/lib/picture";
-import { accounts, auth, currentSession, modules, team, workspace } from "@/lib/platform";
+import { hiddenHrefs, isHidden } from "@/lib/menu";
+import { accounts, auth, chosenApps, currentSession, modules, team, workspace } from "@/lib/platform";
 import "./platform.css";
 import "@/components/command-palette.css";
 import "./team.css";
 
-export const metadata: Metadata = { title: { default: "Docket", template: "%s · Docket" }, robots: { index: false } };
+export const metadata: Metadata = {
+  title: { default: "Docket", template: "%s · Docket" },
+  robots: { index: false },
+  // So it can go on a phone's Home Screen, which iPhones want before they show notifications.
+  manifest: "/manifest.webmanifest",
+  icons: { icon: "/icons/icon.svg", apple: "/icons/180.png" },
+  appleWebApp: { title: "Docket", statusBarStyle: "black" },
+};
 const DARK = "#0e0f0f";
 const LIGHT = "#fafaf8";
 async function theme(): Promise<Theme> {
@@ -31,6 +39,7 @@ export default async function PlatformLayout({ children }: { children: ReactNode
   const session = await currentSession();
   let favourites: NavEntry[] = [];
   let canEdit = false;
+  let hidden: string[] = [];
   let items: NavEntry[] = modules.nav().filter((i) => i.href !== "/assistant");
   if (session) {
     const role = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role;
@@ -39,7 +48,8 @@ export default async function PlatformLayout({ children }: { children: ReactNode
     const counts: Record<string, number> = { "/inbox": unread, "/chat": channels.reduce((n, c) => n + c.unread, 0), "/mail": boxes.reduce((n, b) => n + b.unread, 0) };
     // Until an admin turns it on, only they see it's there.
     if (assistant.enabled || role === "admin") items = modules.nav();
-    items = items.map((i) => ({ ...i, count: counts[i.href] ?? 0 }));
+    hidden = hiddenHrefs(chosenApps(session));
+    items = items.filter((i) => !isHidden(i.href, hidden)).map((i) => ({ ...i, count: counts[i.href] ?? 0 }));
     favourites = kept.map((f) => ({ label: f.icon ? `${f.icon} ${f.title}` : f.title, href: f.href }));
   }
   const { name = "Docket", logo } = workspace();
@@ -64,7 +74,7 @@ export default async function PlatformLayout({ children }: { children: ReactNode
               )}
               <span className="side__label">{name}</span>
             </span>
-            {session && <Commands canEdit={canEdit} />}
+            {session && <Commands canEdit={canEdit} hidden={hidden} />}
             {session && <SplitButton />}
             <nav aria-label="Apps">
               <Nav items={items} />
@@ -76,7 +86,7 @@ export default async function PlatformLayout({ children }: { children: ReactNode
                   <Nav items={favourites} labelledBy="favourites-h" />
                 </>
               )}
-              {canEdit && <Nav items={[{ label: "Trash", href: "/trash" }]} />}
+              {(canEdit || hidden.length > 0) && <Nav items={[...(canEdit ? [{ label: "Trash", href: "/trash" }] : []), ...(hidden.length ? [{ label: "More apps", href: "/settings/menu" }] : [])]} />}
             </nav>
             <span className="side__who">
               {session ? (

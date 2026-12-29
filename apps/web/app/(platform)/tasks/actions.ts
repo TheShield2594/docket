@@ -40,6 +40,9 @@ async function parsed(data: FormData, s: Session) {
   };
 }
 
+/** The “Only me” box, on forms that have one. */
+const onlyMe = (data: FormData) => data.get("private") === "on";
+
 /** `kind:id`, from a page that offers "make a task". */
 function source(value: string) {
   const [kind, id] = value.split(":");
@@ -47,13 +50,13 @@ function source(value: string) {
 }
 
 export async function addTask(data: FormData) {
-  return attempt(async (s) => team().tasks.create(s, { ...(await parsed(data, s)), tz: await timeZone() }));
+  return attempt(async (s) => team().tasks.create(s, { ...(await parsed(data, s)), tz: await timeZone(), isPrivate: onlyMe(data) }));
 }
 
 export async function createTask(data: FormData) {
   let id = "";
   const result = await attempt(async (s) => {
-    id = (await team().tasks.create(s, { ...(await parsed(data, s)), tz: await timeZone(), reminders: data.getAll("reminder").filter(Boolean).map(Number), from: source(text(data, "from")) })).id;
+    id = (await team().tasks.create(s, { ...(await parsed(data, s)), tz: await timeZone(), reminders: data.getAll("reminder").filter(Boolean).map(Number), from: source(text(data, "from")), isPrivate: onlyMe(data), uploads: data.getAll("uploaded").map(String) })).id;
   });
   if (result.error) return result;
   redirect(`/tasks/${id}`);
@@ -125,9 +128,13 @@ export async function startFocus(id: string, data: FormData) {
 export async function stopFocus(focusId: string) {
   return attempt((s) => team().tasks.stopFocus(s, focusId));
 }
-/** Makes a task from something in one go. `openly` once the person has been told everyone will see it. */
-export async function makeTaskFrom(from: string, openly: boolean) {
-  return attempt((s) => team().tasks.createFrom(s, source(from) ?? { kind: "", id: "" }, openly));
+/** Makes a task from something in one go. It's private if not everyone can see that. */
+export async function makeTaskFrom(from: string) {
+  return attempt((s) => team().tasks.createFrom(s, source(from) ?? { kind: "", id: "" }));
+}
+/** `inside` opens its subtasks too. Making it private always takes them along. */
+export async function setTaskPrivate(id: string, isPrivate: boolean, inside?: boolean) {
+  return attempt((s) => team().tasks.setPrivate(s, id, isPrivate, inside));
 }
 export async function saveTaskView(id: string | undefined, view: TaskView, data?: FormData) {
   let to = "";
