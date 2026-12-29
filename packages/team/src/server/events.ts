@@ -797,6 +797,12 @@ export function createEvents(core: Core, mail: Invitations, /** Where this platf
         .sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime());
     },
 
+    /** Every one this person can see. A repeating one is there once, with any of its times that were changed. */
+    async everything(session: Session | null): Promise<EventRow[]> {
+      const s = core.allow(session, "viewer");
+      return db.select().from(events).where(visible(s)).orderBy(asc(events.startsAt), asc(events.id));
+    },
+
     /** An event. For a repeating one, the time that starts at `when`, or the next one. */
     async get(session: Session | null, id: string, when?: Date) {
       const s = core.allow(session, "viewer");

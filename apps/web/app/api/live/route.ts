@@ -1,7 +1,7 @@
 import { eventStream } from "@/lib/event-stream";
 import { SESSION_COOKIE } from "@platform/auth";
 import { cookies } from "next/headers";
-import { auth, currentSession, live } from "@/lib/platform";
+import { accounts, auth, currentSession, live } from "@/lib/platform";
 
 export const dynamic = "force-dynamic";
 
@@ -9,6 +9,12 @@ export const dynamic = "force-dynamic";
 export async function GET(request: Request) {
   const session = await currentSession();
   if (!session) return new Response("Sign in to continue.", { status: 401 });
+  try {
+    accounts()?.touch(session);
+  } catch (e) {
+    // Only says when they were last here.
+    console.error("Couldn't note that a session is in use:", e);
+  }
   const cookie = (await cookies()).get(SESSION_COOKIE)?.value;
   return eventStream(
     request,

@@ -323,6 +323,12 @@ function createDocuments(core: Core, comments: Comments, kind: "note" | "canvas"
   }
 
   return {
+    /** Every one this person can see, with all its words. */
+    async everything(session: Session | null): Promise<Pick<NoteRow, "id" | "title" | "text" | "updatedAt">[]> {
+      const s = core.allow(session, "viewer");
+      return db.select({ id: notes.id, title: notes.title, text: notes.text, updatedAt: notes.updatedAt }).from(notes).where(visible(s)).orderBy(asc(notes.title), asc(notes.id));
+    },
+
     /** The ones changed last, and whatever they're inside, so each has its place. `parentId` is only given for a note that's in the list. */
     async list(session: Session | null, q?: string) {
       const s = core.allow(session, "viewer");

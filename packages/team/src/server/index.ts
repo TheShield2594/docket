@@ -17,6 +17,7 @@ import { createCrm } from "./crm";
 import { createDatabases } from "./databases";
 import { createEvents } from "./events";
 import { createTeamCalendars } from "./team-calendars";
+import { createExport } from "./export";
 import { createFavourites } from "./favourites";
 import { createFiles } from "./files";
 import { createGitHub } from "./github";
@@ -62,10 +63,13 @@ export function createTeam({ db, auth, mail, calendars, calls: callServer, model
   const canvases = createCanvases(core, comments);
   const files = createFiles(core, { storage: mail.storage, billing, mail: mailService });
   const { service: crmService, ...crm } = createCrm(core);
+  const tasks = createTasks(core, comments);
+  const contacts = createContacts(core, comments, crm);
+  const companies = createCompanies(core, comments, crm, { mail: mailService, databases });
   const team = {
     /** Changing, deleting and settling what people said, on anything. */
     comments: discussions,
-    tasks: createTasks(core, comments),
+    tasks,
     notes,
     canvases,
     trash: createTrash({ notes, canvases, databases, files }),
@@ -84,10 +88,12 @@ export function createTeam({ db, auth, mail, calendars, calls: callServer, model
     shares: createShares(core, chat),
     mail: mailService,
     files,
-    contacts: createContacts(core, comments, crm),
+    contacts,
     /** What contacts and companies have alike: fields of the team's own, tags, views and follow-ups. */
     crm: crmService,
-    companies: createCompanies(core, comments, crm, { mail: mailService, databases }),
+    companies,
+    /** All someone can see, to take away. */
+    exportAll: createExport({ tasks, notes, canvases, databases, files, contacts, companies, events, chat: chat.service }),
     databases,
     events,
     day: createDay(core, events),
@@ -118,7 +124,7 @@ export type { CalendarView } from "./calendars/index";
 export type { CalendarSettings, EventItem, EventScope, GuestView, PersonView } from "./events";
 export type { OtherCalendar } from "./calendars/api";
 export type { FileItem, FileQuery, FileShown, FileSpace, FileTarget, Several as SeveralFiles, Upload } from "./files";
-export { zip } from "./zip";
+export { zip, type ZipEntry } from "./zip";
 export { NOTE_FIELD, type NoteLine } from "./notes";
 export type { Trashed } from "./trash";
 export { newPushKeys, pushFromEnv, type NoticeDeps, type NoticeSettings } from "./notices";

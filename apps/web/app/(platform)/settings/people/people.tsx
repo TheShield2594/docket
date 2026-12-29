@@ -7,6 +7,25 @@ import { addPerson, resetPassword, type NewPassword } from "../actions";
 
 /** A password that's been made for someone. It's only ever here, until the page is left. */
 function Once({ made, onDone }: { made: NewPassword; onDone: () => void }) {
+  if (!made.password)
+    return (
+      <div className="once" role="status">
+        <p>
+          {made.unsent ? (
+            <>
+              <strong>{made.name} is added, but the invitation couldn&apos;t be sent.</strong> Open Change beside their name to send it again, or to make a password for them.
+            </>
+          ) : (
+            <>
+              <strong>{made.name} has been sent an invitation.</strong> The link in it works for a week.
+            </>
+          )}
+        </p>
+        <button type="button" className="quiet" onClick={onDone}>
+          Done
+        </button>
+      </div>
+    );
   return (
     <div className="once" role="status">
       <p>
@@ -33,7 +52,7 @@ export function RoleOptions() {
   );
 }
 
-export function AddPerson() {
+export function AddPerson({ mail }: { /** Invitations can be sent. */ mail: boolean }) {
   const [made, setMade] = useState<NewPassword>();
   return (
     <>
@@ -62,7 +81,21 @@ export function AddPerson() {
             <RoleOptions />
           </select>
         </label>
-        <button className="button--primary">Add</button>
+        {mail ? (
+          <>
+            <p className="note">They&apos;re sent a link to choose their own password.</p>
+            <p className="inline">
+              <button className="button--primary" name="how" value="invite">
+                Send invitation
+              </button>
+              <button className="quiet" name="how" value="password">
+                Make a password instead
+              </button>
+            </p>
+          </>
+        ) : (
+          <button className="button--primary">Add</button>
+        )}
       </ActionForm>
     </>
   );

@@ -30,6 +30,8 @@ export interface Member {
 
 export interface Session {
   user: User;
+  /** Which sign-in of theirs this is, where those are told apart. */
+  id?: string | undefined;
   /** The workspace the person is working in. Forms belong to workspaces, never to a person. */
   workspaceId: string;
 }

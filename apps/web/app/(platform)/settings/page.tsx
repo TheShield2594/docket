@@ -5,9 +5,12 @@ import { ActionButton, ActionForm } from "@/components/forms";
 import Link from "@/components/link";
 import { SettingsFrame } from "@/components/settings-frame";
 import { requireSession } from "@/lib/guard";
-import { accounts, auth } from "@/lib/platform";
-import { Codes, PasswordForm, Picture } from "./account";
-import { rename, signOut, signOutOthers } from "./actions";
+import { browserName } from "@/lib/browser-name";
+import { brief } from "@/lib/dates";
+import { accounts, auth, platformMail } from "@/lib/platform";
+import { timeZone } from "@/lib/time";
+import { Codes, EmailForm, PasswordForm, Picture } from "./account";
+import { rename, signOut, signOutDevice, signOutOthers } from "./actions";
 
 export const metadata: Metadata = { title: "Settings" };
 
@@ -17,6 +20,8 @@ export default async function SettingsPage() {
   const { role } = auth().requireWorkspaceRole(session, session.workspaceId, "viewer");
   const a = accounts();
   const security = a?.security(session);
+  const devices = a?.devices(session) ?? [];
+  const [tz, now] = [await timeZone(), new Date()];
   return (
     <SettingsFrame current="/settings" className="settings">
       <h1>Your account</h1>
@@ -44,8 +49,9 @@ export default async function SettingsPage() {
           <p>{user.name}</p>
         )}
         <p className="note">
-          You sign in as {user.email}, and are {role === "viewer" ? "a" : "an"} {role}. {role === "admin" ? "Change either under People." : "An admin can change either."}
+          You sign in as {user.email}, and are {role === "viewer" ? "a" : "an"} {role}. {role === "admin" ? "Change your role under People." : "An admin can change your role."}
         </p>
+        {security && <EmailForm email={user.email} proved={platformMail() !== null} />}
       </section>
       {security && (
         <>
@@ -55,17 +61,33 @@ export default async function SettingsPage() {
           </section>
           <section className="block" aria-labelledby="codes-h">
             <h2 id="codes-h">Two-step sign-in</h2>
-            <Codes on={security.codes} left={security.recoveryLeft} />
+            <Codes on={security.codes} left={security.recoveryLeft} must={!!a!.workspace().requireCodes} />
           </section>
         </>
       )}
       <section className="block" aria-labelledby="out-h">
-        <h2 id="out-h">Signing out</h2>
+        <h2 id="out-h">Where you&apos;re signed in</h2>
+        {devices.length > 0 && (
+          <ul className="rows">
+            {devices.map((d) => (
+              <li key={d.id} className="row">
+                <span className="row__main">
+                  {browserName(d.agent)}
+                  <span className="row__sub">
+                    Since {brief(d.at, tz, now)}
+                    {!d.here && `, last used around ${brief(d.used, tz, now)}`}
+                  </span>
+                </span>
+                {d.here ? <span className="kind">this one</span> : <ActionButton action={signOutDevice.bind(null, d.id)}>Sign out</ActionButton>}
+              </li>
+            ))}
+          </ul>
+        )}
         <div className="inline">
           <form action={signOut}>
             <button>Sign out</button>
           </form>
-          {security && (
+          {devices.length > 1 && (
             <ActionButton action={signOutOthers} confirm="Sign out every other browser and device you're signed in on?">
               Sign out everywhere else
             </ActionButton>

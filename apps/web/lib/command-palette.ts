@@ -48,6 +48,8 @@ export const GO_TO: readonly PaletteCommand[] = [
   { id: "go-trash", label: "Trash", href: "/trash", kind: "go", editors: true, keywords: ["deleted", "bin", "restore", "undelete"] },
   { id: "go-docket", label: "Responses", href: "/docket/responses", kind: "go", key: "d", keywords: ["forms", "submissions"] },
   { id: "go-settings", label: "Settings", href: "/settings", kind: "go", keywords: ["account", "password", "profile", "picture", "two-step", "2fa", "sign out", "ai provider", "api key", "notifications", "github"] },
+  { id: "go-look", label: "Look and time", href: "/settings/look", kind: "go", keywords: ["theme", "light", "dark", "time zone", "appearance"] },
+  { id: "go-export", label: "Take your data", href: "/settings/export", kind: "go", keywords: ["export", "download", "backup", "zip"] },
   { id: "go-people", label: "People who can sign in", href: "/settings/people", kind: "go", keywords: ["team", "members", "invite", "add", "users", "roles"] },
 ];
 

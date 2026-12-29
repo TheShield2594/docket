@@ -7,13 +7,16 @@ import Link from "./link";
 type Entry = { href: string; label: string; least?: Role };
 const YOURS: Entry[] = [
   { href: "/settings", label: "Your account" },
+  { href: "/settings/look", label: "Look and time" },
   { href: "/inbox/settings", label: "Notifications" },
   { href: "/mail/settings", label: "Mail" },
   { href: "/calendar/settings", label: "Calendar" },
   { href: "/calendar/booking", label: "Booking pages", least: "editor" },
+  { href: "/settings/export", label: "Take your data" },
 ];
 const OWN_PROVIDER: Entry = { href: "/assistant/own", label: "Your AI provider" };
 const TEAM: Entry[] = [
+  { href: "/settings/workspace", label: "Workspace", least: "admin" },
   { href: "/settings/people", label: "People" },
   { href: "/contacts/fields", label: "Contact fields", least: "editor" },
   { href: "/assistant/settings", label: "AI assistant", least: "admin" },

@@ -1,11 +1,11 @@
 import { Readable } from "node:stream";
 import { isPicture, pictureKey } from "@/lib/picture";
-import { currentSession, storage } from "@/lib/platform";
+import { currentSession, storage, workspace } from "@/lib/platform";
 
-/** Someone's picture, for anyone signed in. Its address changes when the picture does, so browsers can keep it. */
+/** Someone's picture, for anyone signed in, or the workspace's logo, which the sign-in page shows too. Its address changes when the picture does, so browsers can keep it. */
 export async function GET(_: Request, { params }: { params: Promise<{ picture: string }> }) {
   const { picture } = await params;
-  if (!(await currentSession())) return new Response("Sign in to continue.", { status: 401 });
+  if (picture !== workspace().logo && !(await currentSession())) return new Response("Sign in to continue.", { status: 401 });
   const object = isPicture(picture) ? await storage().getObject(pictureKey(picture)) : null;
   if (!object) return new Response("There's no such picture.", { status: 404 });
   return new Response(Readable.toWeb(object.body) as ReadableStream, {

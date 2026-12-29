@@ -1,6 +1,6 @@
 # Mail the platform sends
 
-Some features can send mail of their own: receipts for form responses, links to finish a
+Some features can send mail of their own: invitations to join and links to choose a new password, receipts for form responses, links to finish a
 form later, news for a form's owners, and a daily email about what's waiting in someone's inbox. It's off until whoever runs the server turns it
 on, and everything works without it. This is separate from the [mailboxes](mail-providers.md)
 people connect.

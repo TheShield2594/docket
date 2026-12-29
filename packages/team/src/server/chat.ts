@@ -190,6 +190,17 @@ export function createChat(core: Core) {
   }
 
   const service = {
+    /** Every conversation this person can see, and how to read all of one. */
+    async everything(session: Session | null): Promise<{ name: string; direct: boolean; read: () => Promise<{ at: Date; by: string; body: string; isReply: boolean }[]> }[]> {
+      const s = core.allow(session, "viewer");
+      const rows = await db.select().from(channels).where(visible(s)).orderBy(asc(channels.name), asc(channels.id));
+      return rows.map((c) => ({
+        name: label(s, c),
+        direct: c.type === "dm",
+        read: async () => (await db.select({ m: messages }).from(messages).innerJoin(channels, eq(channels.id, messages.channelId)).where(and(visible(s), eq(messages.channelId, c.id), isNull(messages.deletedAt))).orderBy(asc(messages.createdAt), asc(messages.id))).map(({ m }) => ({ at: m.createdAt, by: authorOf(s, m), body: m.body, isReply: m.parentId !== null })),
+      }));
+    },
+
     async channels(session: Session | null): Promise<ChannelView[]> {
       const s = core.allow(session, "viewer");
       const rows = await db.select().from(channels).where(visible(s)).orderBy(asc(channels.name), asc(channels.createdAt));

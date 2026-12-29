@@ -1,5 +1,5 @@
 import "server-only";
-import { AccountError, authFromEnv, SESSION_COOKIE, type PeopleAuth, type Session } from "@platform/auth";
+import { AccountError, authFromEnv, SESSION_COOKIE, type PeopleAuth, type Session, type Workspace } from "@platform/auth";
 import { createMemoryBilling } from "@platform/billing";
 import { ModuleRegistry } from "@platform/core";
 import { connect, type DbHandle } from "@platform/db";
@@ -72,6 +72,13 @@ export async function currentSession(): Promise<Session | null> {
   const jar = await cookies();
   return auth().sessionFromCookie(jar.get(SESSION_COOKIE)?.value);
 }
+/** Someone who has to turn on two-step sign-in before they're signed in for anything else. */
+export async function heldSession(): Promise<Session | null> {
+  const jar = await cookies();
+  return accounts()?.heldUp(jar.get(SESSION_COOKIE)?.value) ?? null;
+}
+/** What the workspace is called, and looks like. */
+export const workspace = (): Workspace => accounts()?.workspace() ?? {};
 
 let formService: FormService | undefined;
 export function formsService(): FormService {
@@ -108,7 +115,7 @@ function unlessWrong<T>(what: string, read: () => T): T | null {
 }
 let platformMailInstance: PlatformMail | null | undefined;
 /** The platform's own mail, or null when it sends none. */
-const platformMail = (): PlatformMail | null => (platformMailInstance === undefined ? (platformMailInstance = unlessWrong("Mail is", () => mailFromEnv(process.env))) : platformMailInstance);
+export const platformMail = (): PlatformMail | null => (platformMailInstance === undefined ? (platformMailInstance = unlessWrong("Mail is", () => mailFromEnv(process.env))) : platformMailInstance);
 
 let docketMailInstance: Outbox | null | undefined;
 /** Mail about form responses, or null when the platform sends none. */
@@ -208,6 +215,8 @@ export const spamGuard = {
   signIns: spam.createRateLimiter(),
   /** Giving a code, or a password again once signed in, by person. */
   proofs: spam.createRateLimiter(),
+  /** Asking for a new password, by visitor and by address. */
+  forgotten: spam.createRateLimiter(),
   replay: spam.createReplayGuard(),
 };
 

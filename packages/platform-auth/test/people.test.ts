@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, statSync, readFileSync, utimesSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
-import { AccessDenied, authFromEnv, createPeopleAuth, hashPassword, readPeople, SESSION_DAYS, WORKSPACE_ID, writePeople, type PeopleAuth, type Person } from "../src";
+import { AccessDenied, authFromEnv, createPeopleAuth, hashPassword, readPeople, SESSION_DAYS, updateWorkspace, WORKSPACE_ID, writePeople, type PeopleAuth, type Person } from "../src";
 import { base32, codeAt } from "../src/codes";
 
 // Hashing a password is slow on purpose, and slower beside other tests.
@@ -31,7 +31,7 @@ describe("people in a file", () => {
     const { auth } = make([ada, bo]);
     const cookie = await cookieOf(auth, " ada@EXAMPLE.test ", "correct horse");
     const s = auth.sessionFromCookie(cookie!);
-    expect(s).toEqual({ user: { id: "usr_ada", name: "Ada", email: "Ada@example.test" }, workspaceId: WORKSPACE_ID });
+    expect(s).toEqual({ id: expect.any(String), user: { id: "usr_ada", name: "Ada", email: "Ada@example.test" }, workspaceId: WORKSPACE_ID });
     expect(auth.requireWorkspaceRole(s, WORKSPACE_ID, "admin").role).toBe("admin");
     for (const [email, password] of [["ada@example.test", "battery"], ["ada@example.test", ""], ["x@example.test", "correct horse"], ["", ""]] as const) expect(await cookieOf(auth, email, password)).toBe(null);
     const b = auth.sessionFromCookie((await cookieOf(auth, "bo@example.test", "battery"))!);
@@ -45,8 +45,8 @@ describe("people in a file", () => {
   it("can't be anyone else, or stay in for ever", async () => {
     const { auth, pass } = make([ada, bo]);
     const cookie = (await cookieOf(auth, "bo@example.test", "battery"))!;
-    const [id, until, sig] = cookie.split(".");
-    for (const bad of [undefined, "", "a.b", `usr_ada.${until}.${sig}`, `${id}.${Number(until) + 1}.${sig}`, `${id}.${until}.${sig}x`, `${cookie}.x`, `${id}.NaN.${sig}`]) expect(auth.sessionFromCookie(bad), bad).toBe(null);
+    const [id, which, until, sig] = cookie.split(".");
+    for (const bad of [undefined, "", "a.b", `usr_ada.${which}.${until}.${sig}`, `${id}.${which}.${Number(until) + 1}.${sig}`, `${id}.x.${until}.${sig}`, `${cookie}x`, `${cookie}.x`, `${id}.${which}.NaN.${sig}`]) expect(auth.sessionFromCookie(bad), bad).toBe(null);
     pass(SESSION_DAYS * 86_400_000 - 1);
     expect(auth.sessionFromCookie(cookie)).not.toBe(null);
     pass(2);
@@ -61,7 +61,7 @@ describe("people in a file", () => {
     pass(3000);
     const a = (await cookieOf(auth, "ada@example.test", "correct horse"))!;
     const b = (await cookieOf(auth, "bo@example.test", "battery"))!;
-    writePeople(file, [{ ...ada, password: bo.password }]);
+    writePeople(file, [{ ...readPeople(file)[0]!, password: bo.password }]);
     pass(3000);
     expect([auth.sessionFromCookie(a), auth.sessionFromCookie(b)]).toEqual([null, null]);
     expect(await cookieOf(auth, "ada@example.test", "battery")).not.toBe(null);
@@ -113,16 +113,22 @@ describe("an account", () => {
   const T = 1_800_000_000_000;
 
   it("has a password its owner can change, which ends other sessions", async () => {
-    const { auth, a, ada } = await signedIn();
+    const { auth, a, ada, pass } = await signedIn();
     await expect(auth.changePassword(ada, "wrong", "a new password")).rejects.toThrow("current password");
     await expect(auth.changePassword(ada, "correct horse", "short")).rejects.toThrow("at least");
     const next = await auth.changePassword(ada, "correct horse", "a new password");
     expect(auth.sessionFromCookie(a)).toBe(null);
     expect(auth.sessionFromCookie(next)?.user.id).toBe("usr_ada");
     expect(await auth.signIn("ada@example.test", "correct horse")).toBe(null);
-    const last = auth.signOutOthers(ada);
-    expect(auth.sessionFromCookie(next)).toBe(null);
-    expect(auth.sessionFromCookie(last)?.user.id).toBe("usr_ada");
+    const [x, y] = [await cookieOf(auth, "ada@example.test", "a new password"), (await auth.signIn("ada@example.test", "a new password", "A phone")) as { cookie: string }];
+    expect(auth.devices(ada).map((d) => [d.agent, d.here])).toEqual([["", true], ["", false], ["A phone", false]]);
+    auth.signOutDevice(ada, auth.devices(ada)[2]!.id);
+    expect([auth.sessionFromCookie(y.cookie), auth.sessionFromCookie(x!)?.user.id]).toEqual([null, "usr_ada"]);
+    auth.signOutOthers(ada);
+    expect([auth.sessionFromCookie(x!), auth.sessionFromCookie(next)?.user.id]).toEqual([null, "usr_ada"]);
+    pass(2 * 3_600_000);
+    auth.touch(ada);
+    expect(auth.devices(ada)[0]!.used.getTime()).toBe(T + 2 * 3_600_000);
   });
 
   it("has a name and a picture", async () => {
@@ -137,14 +143,15 @@ describe("an account", () => {
 
   it("can take a code to sign in, each only once", async () => {
     const { auth, a, ada, bo, file, pass } = await signedIn();
+    const other = await cookieOf(auth, "ada@example.test", "correct horse");
     const { setup, secret: text, uri } = auth.offerCodes(ada);
     expect(uri).toContain(text);
     expect(auth.security(ada).codes).toBe(false);
     await expect(auth.turnOnCodes(ada, setup, app(text, T), "wrong")).rejects.toThrow("password");
     await expect(auth.turnOnCodes(ada, setup, app(text, T + 600_000), "correct horse")).rejects.toThrow("code isn't right");
     await expect(auth.turnOnCodes(bo, setup, app(text, T), "battery")).rejects.toThrow("again");
-    const { cookie, recovery } = await auth.turnOnCodes(ada, setup, app(text, T), "correct horse");
-    expect([auth.sessionFromCookie(a), auth.sessionFromCookie(cookie)?.user.id]).toEqual([null, "usr_ada"]);
+    const recovery = await auth.turnOnCodes(ada, setup, app(text, T), "correct horse");
+    expect([auth.sessionFromCookie(other!), auth.sessionFromCookie(a)?.user.id]).toEqual([null, "usr_ada"]);
     expect(readFileSync(file, "utf8")).not.toContain(text);
     expect(readFileSync(file, "utf8")).not.toContain(recovery[0]);
 
@@ -156,7 +163,7 @@ describe("an account", () => {
     expect(auth.halfway(pending)).toBe("Ada@example.test");
     // Halfway in isn't in, and a session isn't halfway.
     expect(auth.sessionFromCookie(pending)).toBe(null);
-    expect(auth.finishSignIn(cookie, app(text, T))).toBe(null);
+    expect(auth.finishSignIn(a, app(text, T))).toBe(null);
     // The one used to turn it on.
     expect(auth.finishSignIn(pending, app(text, T))).toBe(null);
     pass(60_000);
@@ -216,5 +223,82 @@ describe("an account", () => {
     utimesSync(`${file}.lock`, 1, 1);
     auth.rename(ada, "Still works");
     expect(readPeople(file)[0]!.name).toBe("Still works");
+  });
+
+  it("can be asked for by mail, and a forgotten password replaced, each once", async () => {
+    const { auth, ada, bo, b, pass } = await signedIn();
+    const cy = { name: "Cy", email: "cy@example.test", role: "admin" };
+    await expect(auth.invite(bo, cy)).rejects.toThrow(AccessDenied);
+    const { user, token } = await auth.invite(ada, cy);
+    expect(auth.accounts(ada)[2]).toMatchObject({ invited: true });
+    expect(auth.invitee(token)).toEqual({ name: "Cy", email: "cy@example.test", first: true });
+    // Someone who hasn't come yet can't be the only admin.
+    expect(() => auth.edit(ada, "usr_ada", { role: "viewer" })).toThrow("only admin");
+    await expect(auth.choosePassword(token, "short")).rejects.toThrow("at least");
+    const done = (await auth.choosePassword(token, "cy's own password")) as { cookie: string };
+    expect(auth.sessionFromCookie(done.cookie)?.user.id).toBe(user.id);
+    expect(auth.invitee(token)).toBe(null);
+    await expect(auth.choosePassword(token, "someone else's")).rejects.toThrow("used");
+    expect(() => auth.inviteAgain(ada, user.id)).toThrow("already");
+
+    expect(auth.forgot("nobody@example.test")).toBe(null);
+    const lost = auth.forgot("BO@example.test")!.token;
+    expect(auth.sessionFromCookie(lost)).toBe(null);
+    expect(auth.finishSignIn(lost, "")).toBe(null);
+    await auth.choosePassword(lost, "a better password");
+    expect(auth.sessionFromCookie(b)).toBe(null);
+    expect(auth.invitee(lost)).toBe(null);
+    const late = auth.forgot("bo@example.test")!.token;
+    pass(3_600_001);
+    expect(auth.invitee(late)).toBe(null);
+  });
+
+  it("can move to an address once it's proved", async () => {
+    const { auth, ada } = await signedIn();
+    await expect(auth.changeEmail(ada, "new@example.test", "wrong", true)).rejects.toThrow("password");
+    await expect(auth.changeEmail(ada, "bo@example.test", "correct horse", true)).rejects.toThrow("already");
+    const token = (await auth.changeEmail(ada, "new@example.test", "correct horse", true))!;
+    expect(auth.accounts(ada)[0]!.user.email).toBe("Ada@example.test");
+    expect(auth.newEmail(token)).toEqual({ from: "Ada@example.test", to: "new@example.test" });
+    expect(auth.newEmail(token.replace(/\.[^.]+/, `.${Buffer.from("evil@example.test").toString("base64url")}`))).toBe(null);
+    auth.confirmEmail(token);
+    expect(auth.accounts(ada)[0]!.user.email).toBe("new@example.test");
+    expect(() => auth.confirmEmail(token)).toThrow("used");
+    expect(await auth.changeEmail(ada, "direct@example.test", "correct horse", false)).toBe(null);
+  });
+
+  it("is held up until it uses codes, where those are required", async () => {
+    const { auth, a, b, ada, bo, file, pass } = await signedIn();
+    expect(() => auth.setWorkspace(bo, { requireCodes: true })).toThrow(AccessDenied);
+    expect(() => auth.setWorkspace(ada, { requireCodes: true })).toThrow("yourself first");
+    const on = async (who: typeof ada, password: string) => {
+      const { setup, secret: text } = auth.offerCodes(who);
+      await auth.turnOnCodes(who, setup, app(text, T), password);
+    };
+    await on(ada, "correct horse");
+    auth.setWorkspace(ada, { requireCodes: true, name: " Analytical  Engines " });
+    expect(auth.workspace()).toMatchObject({ requireCodes: true, name: "Analytical Engines" });
+    expect(auth.sessionFromCookie(a)?.user.id).toBe("usr_ada");
+    expect(auth.heldUp(a)).toBe(null);
+    // Not in, for anything, until it's done.
+    expect(auth.sessionFromCookie(b)).toBe(null);
+    const held = auth.heldUp(b)!;
+    expect(held.user.id).toBe("usr_bo");
+    await on(held, "battery");
+    expect(auth.sessionFromCookie(b)?.user.id).toBe("usr_bo");
+    await expect(auth.turnOffCodes(held, "battery")).rejects.toThrow("Everyone here");
+    updateWorkspace(file, (w) => void (w.requireCodes = false));
+    pass(3000);
+    await auth.turnOffCodes(held, "battery");
+    expect(auth.sessionFromCookie(b)?.user.id).toBe("usr_bo");
+    expect(() => auth.history(bo)).toThrow(AccessDenied);
+    expect(auth.history(ada).map((e) => `${e.by} ${e.did}`)).toEqual(["Bo turned off two-step sign-in", "Bo turned on two-step sign-in", "Ada made two-step sign-in required", "Ada named the workspace Analytical Engines", "Ada turned on two-step sign-in"]);
+  });
+
+  it("keeps how someone likes things", async () => {
+    const { auth, ada, bo } = await signedIn();
+    auth.setPrefs(ada, { theme: "light" });
+    auth.setPrefs(ada, { tz: "Asia/Tokyo" });
+    expect([auth.prefs(ada), auth.prefs(bo)]).toEqual([{ theme: "light", tz: "Asia/Tokyo" }, {}]);
   });
 });

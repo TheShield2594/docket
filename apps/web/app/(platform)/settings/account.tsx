@@ -5,29 +5,31 @@ import { useRef, useState, type ReactNode } from "react";
 import { ActionButton, ActionForm } from "@/components/forms";
 import { PICTURE_SIDE } from "@/lib/picture";
 import { sendFile } from "@/lib/send-file";
-import { changePassword, newRecoveryCodes, offerCodes, removePicture, turnOffCodes, turnOnCodes } from "./actions";
+import { changeEmail, changePassword, newRecoveryCodes, offerCodes, removeLogo, removePicture, turnOffCodes, turnOnCodes } from "./actions";
 
-/** The middle of a picture, small and square. Drawing it again leaves out everything else in the file. */
-async function cropped(file: File): Promise<File> {
+/** A picture made small and square: its middle, or with `whole` all of it. Drawing it again leaves out everything else in the file. */
+async function cropped(file: File, whole: boolean): Promise<File> {
   const image = await createImageBitmap(file).catch(() => {
     throw new Error("This browser can't open that picture. Try a JPEG or PNG.");
   });
-  const side = Math.min(image.width, image.height);
+  const side = Math[whole ? "max" : "min"](image.width, image.height);
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = PICTURE_SIDE;
   const c = canvas.getContext("2d")!;
-  // JPEG has no see-through.
-  c.fillStyle = "#1a1b1b";
-  c.fillRect(0, 0, PICTURE_SIDE, PICTURE_SIDE);
+  if (!whole) {
+    // JPEG has no see-through.
+    c.fillStyle = "#1a1b1b";
+    c.fillRect(0, 0, PICTURE_SIDE, PICTURE_SIDE);
+  }
   c.imageSmoothingQuality = "high";
   c.drawImage(image, (image.width - side) / 2, (image.height - side) / 2, side, side, 0, 0, PICTURE_SIDE, PICTURE_SIDE);
   image.close();
-  const blob = await new Promise<Blob | null>((ok) => canvas.toBlob(ok, "image/jpeg", 0.9));
+  const blob = await new Promise<Blob | null>((ok) => canvas.toBlob(ok, whole ? "image/png" : "image/jpeg", 0.9));
   if (!blob) throw new Error("This browser couldn't make the picture smaller.");
   return new File([blob], file.name);
 }
 
-export function Picture({ has, children }: { has: boolean; /** The picture as it is. */ children: ReactNode }) {
+export function Picture({ has, logo = false, children }: { has: boolean; /** The workspace's, not the person's. */ logo?: boolean; /** The picture as it is. */ children: ReactNode }) {
   const router = useRouter();
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
@@ -37,7 +39,7 @@ export function Picture({ has, children }: { has: boolean; /** The picture as it
     setBusy(true);
     setError(undefined);
     try {
-      await sendFile("/api/people/picture", await cropped(file));
+      await sendFile(`/api/people/picture${logo ? "?of=workspace" : ""}`, await cropped(file, logo));
       router.refresh();
     } catch (e) {
       setError((e as Error).message);
@@ -52,7 +54,7 @@ export function Picture({ has, children }: { has: boolean; /** The picture as it
         type="file"
         accept="image/*"
         hidden
-        aria-label="Picture"
+        aria-label={logo ? "Logo" : "Picture"}
         onChange={(e) => {
           void choose(e.target.files?.[0]);
           // So the same one can be chosen again.
@@ -60,10 +62,10 @@ export function Picture({ has, children }: { has: boolean; /** The picture as it
         }}
       />
       <button type="button" disabled={busy} onClick={() => input.current?.click()}>
-        {busy ? "Adding…" : has ? "Change picture" : "Add a picture"}
+        {busy ? "Adding…" : logo ? (has ? "Change logo" : "Add a logo") : has ? "Change picture" : "Add a picture"}
       </button>
       {has && (
-        <ActionButton action={removePicture} className="quiet">
+        <ActionButton action={logo ? removeLogo : removePicture} className="quiet">
           Remove
         </ActionButton>
       )}
@@ -158,13 +160,43 @@ export function PasswordForm({ email, min }: { email: string; min: number }) {
   );
 }
 
+export function EmailForm({ email, proved }: { email: string; /** The new one has to be confirmed through a link. */ proved: boolean }) {
+  const [said, setSaid] = useState("");
+  return (
+    <details className="edit">
+      <summary>Change your address</summary>
+      <ActionForm
+        className="fields"
+        key={email}
+        onInput={() => setSaid("")}
+        action={async (data) => {
+          const done = await changeEmail(data);
+          if (done.error !== undefined) return { error: done.error };
+          setSaid(done.sentTo ? `Open the link sent to ${done.sentTo} to finish. Until then, nothing has changed.` : "Address changed.");
+        }}
+      >
+        <label>
+          New email address
+          <input name="email" type="email" required maxLength={254} autoComplete="email" />
+        </label>
+        <PasswordField />
+        <p className="note">{proved ? "You'll be sent a link there to confirm it." : "Check it carefully: it's what you'll sign in with."}</p>
+        <button>Change address</button>
+        <p className="note" role="status">
+          {said}
+        </p>
+      </ActionForm>
+    </details>
+  );
+}
+
 type Offer = { setup: string; secret: string; qr: { side: number; path: string } };
 
-export function Codes({ on, left }: { on: boolean; /** Unused recovery codes. */ left: number }) {
+export function Codes({ on, left, must = false, first = false }: { on: boolean; /** Unused recovery codes. */ left: number; /** Everyone here has to use them. */ must?: boolean; /** They have to be set up before going on. */ first?: boolean }) {
   const [offer, setOffer] = useState<Offer>();
   const [recovery, setRecovery] = useState<string[]>();
 
-  if (recovery) return <Recovery codes={recovery} onDone={() => setRecovery(undefined)} />;
+  if (recovery) return <Recovery codes={recovery} onDone={() => (first ? location.assign("/today") : setRecovery(undefined))} />;
   if (on)
     return (
       <>
@@ -186,19 +218,23 @@ export function Codes({ on, left }: { on: boolean; /** Unused recovery codes. */
             <button>Make new codes</button>
           </ActionForm>
         </details>
-        <details className="edit">
-          <summary>Turn off</summary>
-          <ActionForm className="fields" action={turnOffCodes}>
-            <PasswordField />
-            <button className="danger">Turn off two-step sign-in</button>
-          </ActionForm>
-        </details>
+        {must ? (
+          <p className="note">Everyone here has to use this, so it can&apos;t be turned off.</p>
+        ) : (
+          <details className="edit">
+            <summary>Turn off</summary>
+            <ActionForm className="fields" action={turnOffCodes}>
+              <PasswordField />
+              <button className="danger">Turn off two-step sign-in</button>
+            </ActionForm>
+          </details>
+        )}
       </>
     );
   if (!offer)
     return (
       <>
-        <p>Off. Turn it on and signing in also takes a code from an app on your phone, so a stolen password isn&apos;t enough.</p>
+        <p>{first ? "Signing in here" : "Off. Turn it on and signing in"} also takes a code from an app on your phone, so a stolen password isn&apos;t enough.</p>
         <ActionButton
           action={async () => {
             const o = await offerCodes();

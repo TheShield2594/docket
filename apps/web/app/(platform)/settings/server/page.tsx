@@ -14,7 +14,7 @@ export default async function ServerPage() {
   const names = (list: { name: string }[]) => list.map((p) => p.name).join(" and ");
   const parts = [
     { name: "Accounts with passwords", on: !!accounts(), what: "Off means the development sign-in, which isn't for real use.", doc: "docs/docker.md" },
-    { name: "Mail from the platform", on: !!docketMail(), what: "Receipts for form responses, and the daily email of notifications.", doc: "docs/platform-mail.md" },
+    { name: "Mail from the platform", on: !!docketMail(), what: "Invitations, forgotten passwords, receipts for form responses, and the daily email of notifications.", doc: "docs/platform-mail.md" },
     { name: "Notifications in browsers", on: !!notices.offered.push, what: "While the app is closed.", doc: "docs/notifications.md" },
     { name: "Calls", on: calls.offered, what: "Through a LiveKit server you run.", doc: "docs/calls.md" },
     { name: "Mail sign-in", on: mail.signInProviders().length > 0, what: names(mail.signInProviders()) || "Connecting Google and Microsoft mail without a password kept here.", doc: "docs/mail-sign-in.md" },

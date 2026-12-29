@@ -3,8 +3,8 @@ import { Avatar } from "@/components/avatar";
 import { ActionButton, ActionForm } from "@/components/forms";
 import { SettingsFrame } from "@/components/settings-frame";
 import { requireSession } from "@/lib/guard";
-import { accounts, auth } from "@/lib/platform";
-import { editPerson, removeCodes, removePerson } from "../actions";
+import { accounts, auth, platformMail } from "@/lib/platform";
+import { editPerson, inviteAgain, removeCodes, removePerson } from "../actions";
 import { AddPerson, ResetPassword, RoleOptions } from "./people";
 
 export const metadata: Metadata = { title: "People" };
@@ -15,7 +15,10 @@ export default async function PeoplePage() {
   const isAdmin = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role === "admin";
   const a = accounts();
   const manage = isAdmin && a !== null;
-  const codes = new Set(manage ? a.accounts(session).flatMap((p) => (p.codes ? [p.user.id] : [])) : []);
+  const all = manage ? a.accounts(session) : [];
+  const codes = new Set(all.flatMap((p) => (p.codes ? [p.user.id] : [])));
+  const invited = new Set(all.flatMap((p) => (p.invited ? [p.user.id] : [])));
+  const mail = platformMail() !== null;
   return (
     <SettingsFrame current="/settings/people" className="settings">
       <h1>People</h1>
@@ -38,6 +41,7 @@ export default async function PeoplePage() {
                     <p className="note">{user.email}</p>
                   </div>
                   {codes.has(user.id) && <span className="kind">two-step</span>}
+                  {invited.has(user.id) && <span className="kind">invited</span>}
                   <span className="kind">{role}</span>
                 </div>
                 {manage && (
@@ -62,6 +66,7 @@ export default async function PeoplePage() {
                     </ActionForm>
                     {!you && (
                       <div className="member__acts">
+                        {mail && invited.has(user.id) && <ActionButton action={inviteAgain.bind(null, user.id)}>Send the invitation again</ActionButton>}
                         <ResetPassword id={user.id} name={user.name} />
                         {codes.has(user.id) && (
                           <ActionButton action={removeCodes.bind(null, user.id)} confirm={`Turn off two-step sign-in for ${user.name}? Do this if they've lost their phone and recovery codes.`}>
@@ -84,7 +89,7 @@ export default async function PeoplePage() {
         <section className="block" aria-labelledby="add-h">
           <h2 id="add-h">Add someone</h2>
           <p className="note">Viewers can look and chat. Editors can also make and change things. Admins can also manage people and the workspace&apos;s settings.</p>
-          <AddPerson />
+          <AddPerson mail={mail} />
         </section>
       )}
     </SettingsFrame>

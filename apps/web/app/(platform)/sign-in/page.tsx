@@ -3,10 +3,11 @@ import { redirect } from "next/navigation";
 import { DEV_WORKSPACE_ID } from "@platform/auth";
 import { spam } from "@platform/docket/server";
 import { ActionForm } from "@/components/forms";
-import { forgetDevice } from "@/lib/push-device";
-import { accounts, auth, currentSession, spamGuard, visitorIp } from "@/lib/platform";
-import { readHalfway, setHalfway, setSession } from "@/lib/session-cookie";
+import { accounts, auth, currentSession, heldSession, platformMail, spamGuard, visitorIp, workspace } from "@/lib/platform";
+import { readHalfway, setHalfway } from "@/lib/session-cookie";
+import { Codes } from "../settings/account";
 import { signOut } from "../settings/actions";
+import { enter, goOn, userAgent } from "./enter";
 
 export const metadata: Metadata = { title: "Sign in" };
 export const dynamic = "force-dynamic";
@@ -17,9 +18,7 @@ async function pick(formData: FormData) {
   const a = auth();
   if ("hasPeople" in a) return;
   const userId = String(formData.get("userId") ?? "");
-  await setSession(a.signIn(userId), null);
-  await forgetDevice(userId);
-  redirect("/today");
+  await enter(a.signIn(userId), null);
 }
 
 async function signIn(formData: FormData): Promise<{ error?: string } | void> {
@@ -31,13 +30,9 @@ async function signIn(formData: FormData): Promise<{ error?: string } | void> {
   const ip = await visitorIp();
   // By both, so that someone guessing can't lock out the person whose address it is.
   if (!hit("sign-in from", ip, 100) || !hit("sign-in", `${ip} ${email}`, 10)) return { error: "Too many tries. Wait an hour, or ask an admin for a new password." };
-  const done = await a.signIn(email, String(formData.get("password") ?? ""));
+  const done = await a.signIn(email, String(formData.get("password") ?? ""), await userAgent());
   if (!done) return { error: "That email address and password don't go together." };
-  if ("pending" in done) {
-    await setHalfway(done.pending);
-    redirect("/sign-in");
-  }
-  await enter(done.cookie);
+  await goOn(done);
 }
 
 /** The second step, for people who use codes. */
@@ -49,7 +44,7 @@ async function giveCode(formData: FormData): Promise<{ error?: string } | void> 
   if (!a || !who) redirect("/sign-in");
   // By person: whoever gets here has the password already, from wherever they are.
   if (!spamGuard.proofs.hit(spam.visitorKey(spamGuard.secret(), "code", who), 10).allowed) return { error: "Too many tries. Wait an hour." };
-  const value = a.finishSignIn(pending, String(formData.get("code") ?? ""));
+  const value = a.finishSignIn(pending, String(formData.get("code") ?? ""), await userAgent());
   if (!value) return { error: "That code isn't right, or has been used. Try the next one the app shows." };
   await setHalfway(null);
   await enter(value);
@@ -58,12 +53,6 @@ async function startAgain() {
   "use server";
   await setHalfway(null);
   redirect("/sign-in");
-}
-
-async function enter(value: string): Promise<never> {
-  await setSession(value);
-  await forgetDevice(auth().sessionFromCookie(value)?.user.id);
-  redirect("/today");
 }
 
 function LegalLinks() {
@@ -88,6 +77,7 @@ export default async function SignIn() {
             </button>
           ))}
         </form>
+        <LegalLinks />
       </>
     );
   const session = await currentSession();
@@ -100,6 +90,17 @@ export default async function SignIn() {
           <button>Sign out</button>
         </form>
         <LegalLinks />
+      </>
+    );
+  if (await heldSession())
+    return (
+      <>
+        <h1>Set up two-step sign-in</h1>
+        <p className="note">Everyone in {workspace().name ?? "this workspace"} has to use it. It takes a minute, and an authenticator app on your phone.</p>
+        <Codes on={false} left={0} first />
+        <form action={signOut} className="sign-in__again">
+          <button className="linky">Sign out</button>
+        </form>
       </>
     );
   const who = a.halfway(await readHalfway());
@@ -135,6 +136,9 @@ export default async function SignIn() {
         </label>
         <button className="button--primary">Sign in</button>
       </ActionForm>
+      <p className="sign-in__again">
+        <a href="/sign-in/forgot">Forgotten your password?</a>
+      </p>
       <LegalLinks />
     </>
   );

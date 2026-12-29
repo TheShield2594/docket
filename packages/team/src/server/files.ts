@@ -425,13 +425,15 @@ export function createFiles(core: Core, { storage, billing, mail }: FilesDeps) {
       return out;
     },
 
-    /** What goes in a zip of these files and folders, and what can't. */
-    async gather(session: Session | null, items: FileTarget[]): Promise<{ entries: ZipEntry[]; failed: Several["failed"] }> {
+    /** What goes in a zip of these files and folders, or of all this person can see, and what can't. */
+    async gather(session: Session | null, chosen: FileTarget[] | "all"): Promise<{ entries: ZipEntry[]; failed: Several["failed"] }> {
       const s = core.allow(session, "viewer");
+      const all = chosen === "all";
+      const items = all ? [] : chosen;
       const ids = (kind: FileTarget["kind"]) => [...new Set(items.filter((x) => x.kind === kind).map((x) => x.id))];
       if (items.length > SEVERAL) throw new TeamError("invalid", `Choose ${SEVERAL} things at most.`);
       const [wantFiles, wantFolders] = [ids("file"), ids("folder")];
-      const tops = wantFolders.length ? await db.select().from(folders).where(and(visibleFolder(s), inArray(folders.id, wantFolders))) : [];
+      const tops = all ? await db.select().from(folders).where(and(visibleFolder(s), isNull(folders.parentId))) : wantFolders.length ? await db.select().from(folders).where(and(visibleFolder(s), inArray(folders.id, wantFolders))) : [];
       const taken = new Map<string, Set<string>>();
       const name = (dir: string, wanted: string) => {
         const own = taken.get(dir) ?? new Set<string>();
@@ -451,7 +453,7 @@ export function createFiles(core: Core, { storage, billing, mail }: FilesDeps) {
         .select({ f: files, storageKey: fileVersions.storageKey })
         .from(files)
         .innerJoin(fileVersions, and(eq(fileVersions.fileId, files.id), eq(fileVersions.number, files.version)))
-        .where(and(visible(s), or(wantFiles.length ? inArray(files.id, wantFiles) : undefined, inFolders.length ? inArray(files.folderId, inFolders) : undefined) ?? sql`false`))
+        .where(and(visible(s), all ? undefined : or(wantFiles.length ? inArray(files.id, wantFiles) : undefined, inFolders.length ? inArray(files.folderId, inFolders) : undefined) ?? sql`false`))
         .orderBy(...byName)
         .limit(ZIP.files + 1);
       if (rows.length > ZIP.files || rows.reduce((n, r) => n + r.f.size, 0) > ZIP.bytes) throw new TeamError("invalid", `That's too much for one download. It can have ${ZIP.files.toLocaleString("en-GB")} files and ${ZIP.bytes / 1_000_000_000} GB at most.`);

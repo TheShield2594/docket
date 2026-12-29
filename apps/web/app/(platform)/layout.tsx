@@ -1,3 +1,4 @@
+import type { Theme } from "@platform/auth";
 import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 import { Avatar } from "@/components/avatar";
@@ -8,13 +9,23 @@ import Link from "@/components/link";
 import { Live, Nav, type NavEntry } from "@/components/shell";
 import { PANE_SCRIPT, Split, SplitButton } from "@/components/split";
 import { UndoToast } from "@/components/undo";
-import { auth, currentSession, modules, team } from "@/lib/platform";
+import { pictureUrl } from "@/lib/picture";
+import { accounts, auth, currentSession, modules, team, workspace } from "@/lib/platform";
 import "./platform.css";
 import "@/components/command-palette.css";
 import "./team.css";
 
 export const metadata: Metadata = { title: { default: "Docket", template: "%s · Docket" }, robots: { index: false } };
-export const viewport: Viewport = { themeColor: "#0e0f0f" };
+const DARK = "#0e0f0f";
+const LIGHT = "#fafaf8";
+async function theme(): Promise<Theme> {
+  const session = await currentSession();
+  return (session && accounts()?.prefs(session).theme) || "dark";
+}
+export async function generateViewport(): Promise<Viewport> {
+  const t = await theme();
+  return { themeColor: t === "device" ? [{ media: "(prefers-color-scheme: light)", color: LIGHT }, { media: "(prefers-color-scheme: dark)", color: DARK }] : t === "light" ? LIGHT : DARK };
+}
 
 export default async function PlatformLayout({ children }: { children: ReactNode }) {
   const session = await currentSession();
@@ -31,8 +42,9 @@ export default async function PlatformLayout({ children }: { children: ReactNode
     items = items.map((i) => ({ ...i, count: counts[i.href] ?? 0 }));
     favourites = kept.map((f) => ({ label: f.icon ? `${f.icon} ${f.title}` : f.title, href: f.href }));
   }
+  const { name = "Docket", logo } = workspace();
   return (
-    <html lang="en" suppressHydrationWarning>
+    <html lang="en" data-theme={await theme()} suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: PANE_SCRIPT }} />
       </head>
@@ -43,12 +55,14 @@ export default async function PlatformLayout({ children }: { children: ReactNode
         <div className="shell">
           <header className="side">
             <span className="side__brand">
-              <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
-                <rect width="6" height="6" fill="currentColor" />
-                <rect x="8" y="8" width="6" height="6" fill="currentColor" />
-                <rect x="8.5" y=".5" width="5" height="5" fill="none" stroke="currentColor" />
-              </svg>
-              Docket
+              {logo ? <img className="logo" src={pictureUrl(logo)} alt="" width={20} height={20} /> : (
+                <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+                  <rect width="6" height="6" fill="currentColor" />
+                  <rect x="8" y="8" width="6" height="6" fill="currentColor" />
+                  <rect x="8.5" y=".5" width="5" height="5" fill="none" stroke="currentColor" />
+                </svg>
+              )}
+              <span className="side__label">{name}</span>
             </span>
             {session && <Commands canEdit={canEdit} />}
             {session && <SplitButton />}
