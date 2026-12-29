@@ -78,6 +78,8 @@ export interface TableField {
   result?: Kind | undefined;
   /** Why it can't be worked out. */
   broken?: string | undefined;
+  /** For `rows` in a private database: whoever is looking may only read those, or can't see them at all. Never stored. */
+  closed?: "read" | "hidden" | undefined;
 }
 /**
  * Text, a number, a `YYYY-MM-DD` day, an option's ID, a person's ID, true for a
@@ -186,7 +188,7 @@ export const sameValue = (a: CellValue | undefined, b: CellValue | undefined): b
 
 /** The column every row has: its name, which is what mentions and search show. */
 export const NAME = "name";
-export const TABLE_LIMITS = { rows: 5000, fields: 50, options: 200, chosen: 50, files: 50, linked: 1000, views: 50, text: 5000, option: 80, csv: 5_000_000, page: 100, filters: 50, nested: 3, sorts: 5, description: 500, templates: 50, minutes: 60_000_000, pasted: 5000 } as const;
+export const TABLE_LIMITS = { rows: 5000, fields: 50, options: 200, chosen: 50, files: 50, linked: 1000, views: 50, text: 5000, option: 80, csv: 5_000_000, page: 100, filters: 50, nested: 3, sorts: 5, description: 500, templates: 50, minutes: 60_000_000, pasted: 5000, closed: 100 } as const;
 
 export const OPS = { has: "contains", hasnt: "doesn't contain", is: "is", isnt: "isn't", less: "is less than", more: "is more than", before: "is before", after: "is after", empty: "is empty", filled: "isn't empty" } as const;
 export type Op = keyof typeof OPS;
@@ -239,8 +241,34 @@ export interface Sort {
   field: string;
   desc: boolean;
 }
-export const LAYOUTS = ["table", "board", "calendar", "timeline"] as const;
+export const LAYOUTS = ["table", "board", "gallery", "calendar", "timeline"] as const;
 export type Layout = (typeof LAYOUTS)[number];
+/** How a view shows one field. `NAME` only has a width: it's always there, and always first. */
+export interface Column {
+  id: string;
+  hidden?: boolean | undefined;
+  /** In a table, in pixels. */
+  width?: number | undefined;
+}
+export const PERIODS = { day: "Day", week: "Week", month: "Month" } as const;
+export type Period = keyof typeof PERIODS;
+export const GROUP_ORDERS = { up: "First to last", down: "Last to first", most: "Most rows first", fewest: "Fewest rows first" } as const;
+export type GroupOrder = keyof typeof GROUP_ORDERS;
+/** How a table's rows are put together. */
+export interface Grouping {
+  field: string;
+  /** For dates: what goes together. A month unless given. */
+  per?: Period | undefined;
+  /** "up" unless given. Rows with nothing in the field come last either way. */
+  order?: GroupOrder | undefined;
+  hideEmpty?: boolean | undefined;
+  /** The keys of those that are folded away. */
+  closed?: string[] | undefined;
+  /** What to make of a field's values in each group, by its ID. */
+  totals?: Record<string, Total> | undefined;
+}
+export const COVER_SIZES = { small: "Small", medium: "Medium", large: "Large" } as const;
+export type CoverSize = keyof typeof COVER_SIZES;
 export interface ViewConfig {
   layout: Layout;
   filters: FilterNode[];
@@ -254,6 +282,18 @@ export interface ViewConfig {
   dateBy?: string | undefined;
   /** A second one, for the day they end. */
   endBy?: string | undefined;
+  /** The fields in this view's order. Without it, all of them as the database has them. Ones that aren't in it come after the rest. */
+  columns?: Column[] | undefined;
+  /** Whether fields that aren't in `columns`, as they were added since, stay hidden. */
+  hideNew?: boolean | undefined;
+  /** Whether a table's names stay in sight while the rest scrolls. */
+  freeze?: boolean | undefined;
+  /** Puts a table's rows in groups. Apart from `groupBy`, which every view has had since before tables could do this. */
+  group?: Grouping | undefined;
+  /** The field with a gallery's pictures: files, or the address of an image. */
+  cover?: string | undefined;
+  /** How big a gallery's cards are. Medium unless given. */
+  size?: CoverSize | undefined;
 }
 /** A view as it may have been saved. Until there could be several, it had one `sort`, and `filters` without groups. */
 export type SavedConfig = Omit<ViewConfig, "sorts"> & { sorts?: Sort[] | undefined; sort?: Sort | undefined };
@@ -282,6 +322,24 @@ const typeOf = (fields: TableField[], id: string): FieldType | undefined => {
 };
 export const canGroup = (f: TableField | undefined): boolean => f?.type === "choice" || f?.type === "person";
 
+/** Kinds a table's rows can be put in groups by. */
+export const canGroupRows = (f: TableField | undefined): boolean => !!f && !f.broken && ["choice", "choices", "person", "checkbox", "date", "rows"].includes(kindOf(f));
+/** Kinds that can have a picture in them. */
+export const canCover = (f: TableField | undefined): boolean => f?.type === "files" || f?.type === "url";
+export const WIDTH = { least: 80, most: 800 } as const;
+export const widthOf = (n: unknown): number | undefined => (typeof n === "number" && Number.isFinite(n) ? Math.round(Math.min(WIDTH.most, Math.max(WIDTH.least, n))) : undefined);
+
+/** Every field in the order a view has them, and whether it shows them. */
+export function columnsOf<F extends Pick<TableField, "id">>(fields: F[], v: Pick<ViewConfig, "columns" | "hideNew">): { field: F; hidden: boolean; width: number | undefined }[] {
+  const own = (v.columns ?? []).flatMap((c) => {
+    const field = fields.find((f) => f.id === c.id);
+    return field ? [{ field, hidden: !!c.hidden, width: c.width }] : [];
+  });
+  return [...own, ...fields.filter((f) => !own.some((c) => c.field === f)).map((field) => ({ field, hidden: !!v.columns && !!v.hideNew, width: undefined }))];
+}
+/** The fields a view shows, in its order. */
+export const shownFields = <F extends Pick<TableField, "id">>(fields: F[], v: Pick<ViewConfig, "columns" | "hideNew">): F[] => columnsOf(fields, v).flatMap((c) => (c.hidden ? [] : [c.field]));
+
 export const isDated = (l: Layout): boolean => l === "calendar" || l === "timeline";
 
 /** A view without what no longer fits: fields that went, or changed type since. */
@@ -290,7 +348,7 @@ export function cleanView(v: ViewConfig, fields: TableField[]): ViewConfig {
   const isDate = (id: string | undefined) => fields.some((f) => f.id === id && f.type === "date");
   const dateBy = isDate(v.dateBy) ? v.dateBy : fields.find((f) => f.type === "date")?.id;
   const endBy = v.endBy !== dateBy && isDate(v.endBy) ? v.endBy : undefined;
-  const fits = (l: Layout) => (l === "board" ? !!groupBy : isDated(l) ? !!dateBy : l === "table");
+  const fits = (l: Layout) => (l === "board" ? !!groupBy : isDated(l) ? !!dateBy : l === "table" || l === "gallery");
   const makesSense = (f: Filter): boolean => {
     const type = typeOf(fields, f.field);
     if (!type || !OPS_FOR[type].includes(f.op)) return false;
@@ -307,7 +365,117 @@ export function cleanView(v: ViewConfig, fields: TableField[]): ViewConfig {
       return of.length ? [{ any: !!n.any, of }] : [];
     });
   const sorts = v.sorts.filter((x, i) => typeOf(fields, x.field) && v.sorts.findIndex((y) => y.field === x.field) === i).slice(0, TABLE_LIMITS.sorts);
-  return { layout: fits(v.layout) ? v.layout : "table", filters: tidy(v.filters, 0), ...(v.any ? { any: true } : {}), sorts: sorts.map((x) => ({ field: x.field, desc: !!x.desc })), ...(groupBy ? { groupBy } : {}), ...(dateBy ? { dateBy } : {}), ...(endBy ? { endBy } : {}) };
+  const seen = new Set<string>();
+  const columns = Array.isArray(v.columns)
+    ? v.columns.flatMap((c): Column[] => {
+        if (!c || seen.has(c.id) || !(c.id === NAME || fields.some((f) => f.id === c.id))) return [];
+        seen.add(c.id);
+        const width = widthOf(c.width);
+        return [{ id: c.id, ...(c.hidden && c.id !== NAME ? { hidden: true } : {}), ...(width ? { width } : {}) }];
+      })
+    : undefined;
+  const group = cleanGroup(v.group, fields);
+  const cover = canCover(fields.find((f) => f.id === v.cover)) ? v.cover : undefined;
+  const size = v.size && v.size !== "medium" && Object.hasOwn(COVER_SIZES, v.size) ? v.size : undefined;
+  return { layout: fits(v.layout) ? v.layout : "table", filters: tidy(v.filters, 0), ...(v.any ? { any: true } : {}), sorts: sorts.map((x) => ({ field: x.field, desc: !!x.desc })), ...(groupBy ? { groupBy } : {}), ...(dateBy ? { dateBy } : {}), ...(endBy ? { endBy } : {}), ...(columns ? { columns } : {}), ...(columns && v.hideNew ? { hideNew: true } : {}), ...(v.freeze ? { freeze: true } : {}), ...(group ? { group } : {}), ...(cover ? { cover } : {}), ...(size ? { size } : {}) };
+}
+function cleanGroup(g: Grouping | undefined, fields: TableField[]): Grouping | undefined {
+  const field = g && fields.find((f) => f.id === g.field);
+  if (!g || !field || !canGroupRows(field)) return undefined;
+  const per = kindOf(field) === "date" && g.per && g.per !== "month" && Object.hasOwn(PERIODS, g.per) ? g.per : undefined;
+  const order = g.order && g.order !== "up" && Object.hasOwn(GROUP_ORDERS, g.order) ? g.order : undefined;
+  const closed = Array.isArray(g.closed) ? [...new Set(g.closed.filter((x) => typeof x === "string" && x.length <= 80))].slice(0, TABLE_LIMITS.closed) : [];
+  const totals = Object.entries(g.totals && typeof g.totals === "object" ? g.totals : {}).filter(([id, how]) => {
+    const f = fields.find((x) => x.id === id);
+    return f && !f.broken && groupTotals(f).includes(how);
+  });
+  return { field: field.id, ...(per ? { per } : {}), ...(order ? { order } : {}), ...(g.hideEmpty ? { hideEmpty: true } : {}), ...(closed.length ? { closed } : {}), ...(totals.length ? { totals: Object.fromEntries(totals) } : {}) };
+}
+/** What can be made of a field's values in a group. A lookup has several in each row, so those are only counted. */
+export const groupTotals = (f: TableField): Total[] => (f.type === "lookup" ? ["filled"] : totalsFor(f).filter((how) => how !== "list"));
+
+/** Rows that go together, as a table shows them. */
+export interface Group<T> {
+  /** The option, person, linked row or start of the period they share. `NO_VALUE` for none. */
+  key: string;
+  label: string;
+  rows: T[];
+}
+export const NO_VALUE = "none";
+const DAY_MS = 86_400_000;
+/** The first day of what a date is in, or its month. */
+export function periodOf(day: string, per: Period = "month"): string {
+  const d = day.slice(0, 10);
+  if (per !== "week") return per === "day" ? d : d.slice(0, 7);
+  const at = Date.parse(`${d}T00:00:00Z`);
+  // Weeks start on Monday, as they do in the calendar.
+  return new Date(at - ((new Date(at).getUTCDay() + 6) % 7) * DAY_MS).toISOString().slice(0, 10);
+}
+const say = (key: string, o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("en-GB", { ...o, timeZone: "UTC" }).format(new Date(`${key}T00:00:00Z`));
+const sayPeriod = (key: string, per: Period) => (per === "month" ? say(`${key}-01`, { month: "long", year: "numeric" }) : `${per === "week" ? "Week of " : ""}${say(key, { ...(per === "day" ? { weekday: "short" } : {}), day: "numeric", month: "long", year: "numeric" })}`);
+
+/**
+ * Puts rows in groups, keeping their order in each. One with several choices or
+ * linked rows is in the group of each. There's always one for rows with nothing in the
+ * field, unless it's empty and empty ones are hidden.
+ */
+export function grouped<T extends Named>(rows: T[], fields: TableField[], g: Grouping, words: Pick<Words, "person" | "link">): Group<T>[] {
+  const field = fields.find((f) => f.id === g.field);
+  if (!field) return [];
+  const kind = kindOf(field);
+  const per = g.per ?? "month";
+  const label = (key: string): string => {
+    if (key === NO_VALUE) return kind === "checkbox" ? "Not ticked" : "No value";
+    if (kind === "checkbox") return "Ticked";
+    if (kind === "date") return sayPeriod(key, per);
+    if (kind === "person") return words.person(key);
+    if (kind === "rows") return words.link(key) ?? GONE;
+    return field.options?.find((o) => o.id === key)?.name ?? "";
+  };
+  const found = new Map<string, T[]>();
+  // These are there whether or not a row has them.
+  for (const key of kind === "checkbox" ? ["yes"] : (field.options ?? []).map((o) => o.id)) found.set(key, []);
+  const none: T[] = [];
+  const known = kind === "choice" || kind === "choices" ? new Set(found.keys()) : null;
+  for (const r of rows) {
+    const v = r.data[field.id];
+    const keys = v === undefined ? [] : kind === "checkbox" ? ["yes"] : kind === "date" ? [periodOf(String(v), per)] : each(v).filter((x) => !known || known.has(x));
+    for (const key of new Set(keys)) {
+      const at = found.get(key);
+      if (at) at.push(r);
+      else found.set(key, [r]);
+    }
+    if (!keys.length) none.push(r);
+  }
+  const all = [...found].map(([key, some]): Group<T> => ({ key, label: label(key), rows: some }));
+  const name = new Intl.Collator("en-GB", { numeric: true, sensitivity: "base" });
+  if (kind === "date") all.sort((a, b) => (a.key < b.key ? -1 : 1));
+  else if (kind === "person" || kind === "rows") all.sort((a, b) => name.compare(a.label, b.label) || (a.key < b.key ? -1 : 1));
+  if (g.order === "down") all.reverse();
+  else if (g.order === "most") all.sort((a, b) => b.rows.length - a.rows.length);
+  else if (g.order === "fewest") all.sort((a, b) => a.rows.length - b.rows.length);
+  return [...all, { key: NO_VALUE, label: label(NO_VALUE), rows: none }].filter((x) => !g.hideEmpty || x.rows.length);
+}
+
+/** One page of a table in groups: the ones on it, and which of their rows. What's folded away takes no room, and only its heading shows. */
+export function pageOfGroups<T>(groups: Group<T>[], closed: string[], page: number, size: number): { pages: number; page: number; groups: (Group<T> & { closed: boolean; /** How many rows there are in all, here and on other pages. */ count: number; /** It began on an earlier page. */ more: boolean })[] } {
+  const open = groups.map((g) => ({ ...g, count: g.rows.length, closed: closed.includes(g.key), rows: closed.includes(g.key) ? [] : g.rows }));
+  const total = open.reduce((n, g) => n + g.rows.length, 0);
+  const pages = Math.max(1, Math.ceil(total / size));
+  const at = Math.min(pages, Math.max(1, page));
+  const [from, to] = [(at - 1) * size, at * size];
+  let start = 0;
+  return {
+    pages,
+    page: at,
+    groups: open.flatMap((g) => {
+      const [first, last] = [start, start + g.rows.length];
+      start = last;
+      // A heading with nothing under it goes with what's before it, so it's on one page only.
+      const here = g.rows.length ? first < to && last > from : first === 0 ? at === 1 : first > from && first <= to;
+      return here ? [{ ...g, more: first < from, rows: g.rows.slice(Math.max(0, from - first), to - first) }] : [];
+    }),
+  };
 }
 
 /** What's known about a row besides what's in it. */

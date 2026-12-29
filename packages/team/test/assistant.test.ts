@@ -118,8 +118,16 @@ describe.skipIf(!h)("the assistant", () => {
     const said = await team.chat.post(maria, dm.id, "OSPREY said");
     const thread = await mail(maria.user.id, "OSPREY mail");
     await team.events.create(maria, { title: "OSPREY event", startsAt: new Date("2030-01-02T10:00:00Z"), endsAt: new Date("2030-01-02T11:00:00Z"), isPrivate: true } as never);
-    await ask(maria, use("search", { words: "OSPREY" }), use("search", { words: "ZEBRA" }), ...([["note", note.id], ["channel", dm.id], ["message", said.id], ["thread", thread], ["response", "rsp1"]] as const).map(([kind, id]) => use("read", { kind, id })), use("events", { from: "2030-01-01", to: "2030-01-05" }));
-    expect(everything()).not.toMatch(/OSPREY (plan|said|mail|event)|ZEBRA (applicant|answers)/);
+    const [open1, shut] = [await team.databases.create(maria, "Plain"), await team.databases.create(maria, "OSPREY table", true)];
+    const cost = await team.databases.addField(maria, shut.id, { name: "Cost", type: "number" });
+    const item = await team.databases.addRow(maria, shut.id, { name: "OSPREY row", data: { [cost.id]: 987654 } });
+    const line = await team.databases.addRow(maria, open1.id, { name: "Plain row" });
+    const items = await team.databases.addField(maria, open1.id, { name: "Items", type: "rows", database: shut.id });
+    await team.databases.addField(maria, open1.id, { name: "In all", type: "total", total: { via: items.id, of: cost.id, how: "sum" } });
+    await team.databases.point(maria, open1.id, line.id, items.id, `row:${item.id}`, true);
+    await ask(maria, use("list_databases", {}), use("database", { id: shut.id }), use("read", { kind: "row", id: item.id }), use("read", { kind: "row", id: line.id }), use("search", { words: "OSPREY" }), use("search", { words: "ZEBRA" }), ...([["note", note.id], ["channel", dm.id], ["message", said.id], ["thread", thread], ["response", "rsp1"]] as const).map(([kind, id]) => use("read", { kind, id })), use("events", { from: "2030-01-01", to: "2030-01-05" }));
+    expect(everything()).not.toMatch(/OSPREY (plan|said|mail|event|table|row)|987654|ZEBRA (applicant|answers)/);
+    expect(everything()).toContain("Plain row");
     expect((await team.assistant.status(james)).excluded).toHaveLength(3);
     // Those left out by default.
     expect(await team.assistant.settings(other)).toMatchObject({ enabled: false, excludeMail: true, excludePrivate: true, excludeResponses: true });

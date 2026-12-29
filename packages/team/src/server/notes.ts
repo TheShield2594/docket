@@ -16,7 +16,7 @@ import { readCover, readIcon } from "../note-look";
 import { excerptAroundMention, outsideText } from "../text/index";
 import type { CommentMore, Comments } from "./comments";
 import { like, required, TeamError, type Core, type Pointer, type Tx } from "./core";
-import { canvasImages, comments as commentsTable, companies, contacts, databases, events, fileLeftovers, files, links, mailThreads, messages, notes, noteUpdates, noteVersions, tableRows, tasks, type NoteRow } from "./db/schema";
+import { canvasImages, comments as commentsTable, companies, contacts, databases, events, fileLeftovers, files, links, mailThreads, messages, notes, noteUpdates, noteVersions, rowBodies, tableRows, tasks, type NoteRow } from "./db/schema";
 import type { Trashed } from "./trash";
 
 /** Another thing that mentions or links to a note, with a short quote when its text has the mention. */
@@ -258,11 +258,12 @@ function createDocuments(core: Core, comments: Comments, kind: "note" | "canvas"
           "row",
           (ids) =>
             db
-              .select({ id: tableRows.id, name: tableRows.name, search: tableRows.search })
+              .select({ id: tableRows.id, name: tableRows.name, search: tableRows.search, text: rowBodies.text })
               .from(tableRows)
               .innerJoin(databases, eq(databases.id, tableRows.databaseId))
+              .leftJoin(rowBodies, eq(rowBodies.rowId, tableRows.id))
               .where(and(eq(databases.workspaceId, s.workspaceId), inArray(tableRows.id, ids))),
-          (r) => `${r.name}\n${r.search}`,
+          (r) => `${r.name}\n${r.search}\n${r.text ?? ""}`,
         ),
       ]);
 
