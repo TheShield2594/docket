@@ -147,6 +147,24 @@ describe.skipIf(!h)("companies", () => {
     await h.pool.query("delete from team_links where from_id like 'nte_x%'");
   });
 
+  it("dates a comment by when it was made, and a meeting that was moved by when it was", async () => {
+    const co = await team.companies.create(james, { name: "Dated" });
+    const at = mentionToken({ label: "Dated", kind: "company", id: co.id });
+    const task = await team.tasks.create(james, { title: "Commented" });
+    await team.tasks.comment(james, task.id, `See ${at}`);
+    await h!.pool.query("update team_links set created_at = '2026-01-05' where to_id = $1", [co.id]);
+    await team.tasks.create(james, { title: "Newer", body: at });
+    const day = (n: number) => new Date(Date.UTC(2026, 1, n, 10));
+    const input = { title: "Weekly", body: at, startsAt: day(2), tz: "UTC", rule: { freq: "weekly" as const, interval: 1, count: 2 } };
+    const event = await team.events.create(james, { ...input, endsAt: new Date(day(2).getTime() + 3_600_000) });
+    await team.events.update(james, event.id, { title: "Weekly", body: at, startsAt: day(20), endsAt: new Date(day(20).getTime() + 3_600_000), tz: "UTC" }, { scope: "this", at: day(9) });
+    const { timeline } = (await team.companies.get(james, co.id)).around;
+    expect(timeline.find((t) => t.title === "Commented")!.at).toEqual(new Date("2026-01-05T00:00:00Z"));
+    expect(timeline.filter((t) => t.title === "Weekly").map((t) => t.at)).toContainEqual(day(20));
+    expect(timeline.filter((t) => t.title === "Weekly").map((t) => t.at)).not.toContainEqual(day(9));
+    await team.companies.remove(james, co.id);
+  });
+
   it("tells long look-alike domains apart", async () => {
     const long = ["a".repeat(63), "b".repeat(63), "c".repeat(63), "testaaaaaa"].join(".");
     inboxes.desk!.push(eml(`<x@${long}>`, "desk@us.test", "Long"), eml(`<x@${long}.evil>`, "desk@us.test", "Longer"));

@@ -24,7 +24,7 @@ import { colourOf } from "@/lib/colours";
 import { DocSync, STATE, type SyncState } from "@/lib/doc-sync";
 import { embedFrom } from "@/lib/embed";
 import { sendFile, uploadUrl } from "@/lib/send-file";
-import { selectedText } from "@/lib/selection";
+import { giveSelection, selectedText } from "@/lib/selection";
 import { Rich } from "@/components/rich";
 import { moveTask } from "../../tasks/actions";
 import { taskFromLine } from "../actions";
@@ -600,6 +600,14 @@ export function NoteEditor({ id, start, user, canEdit, isPrivate, initialText = 
     window.addEventListener(SHOW_ANCHOR, onShow);
     return () => window.removeEventListener(SHOW_ANCHOR, onShow);
   }, []);
+
+  useEffect(() => {
+    if (reading) return;
+    return giveSelection(() => {
+      const v = view.current;
+      return v ? v.state.sliceDoc(v.state.selection.main.from, v.state.selection.main.to) : "";
+    });
+  }, [reading]);
 
   /** Takes what's selected to the comment box, to say something about it. */
   function quote() {

@@ -1,6 +1,6 @@
 "use client";
 
-import { buildPaletteGroups, flattenGroups, searchUrl, type EntityHit, type PaletteItem } from "@/lib/command-palette";
+import { buildPaletteGroups, flattenGroups, searchUrl, type EntityHit, type PaletteItem, type SavedPrompt } from "@/lib/command-palette";
 import {
   CREATE_KEYS,
   CREATE_LABELS,
@@ -45,6 +45,7 @@ export function Commands({ canEdit }: { canEdit: boolean }) {
 
   const [q, setQ] = useState("");
   const [found, setFound] = useState<{ query: string; rows: EntityHit[] }>({ query: "", rows: [] });
+  const [prompts, setPrompts] = useState<SavedPrompt[]>([]);
   const [active, setActive] = useState(0);
   const [keysOn, setKeysOn] = useState(true);
   const [searching, setSearching] = useState(false);
@@ -75,6 +76,10 @@ export function Commands({ canEdit }: { canEdit: boolean }) {
     setSearchError(undefined);
     setSearching(false);
     dialog.current?.showModal();
+    // The palette works without them, so a failure isn't worth mentioning.
+    fetch("/api/assistant/prompts", { headers: { Accept: "application/json" } })
+      .then(async (r) => r.ok && setPrompts((await r.json()) as SavedPrompt[]))
+      .catch(() => {});
     requestAnimationFrame(() => input.current?.focus());
   }, []);
 
@@ -114,8 +119,8 @@ export function Commands({ canEdit }: { canEdit: boolean }) {
   }, [q]);
 
   const groups = useMemo(
-    () => buildPaletteGroups(q, found.query === q.trim() ? found.rows : [], canEdit),
-    [q, found, canEdit],
+    () => buildPaletteGroups(q, found.query === q.trim() ? found.rows : [], canEdit, prompts),
+    [q, found, canEdit, prompts],
   );
   const items = useMemo(() => flattenGroups(groups), [groups]);
   const at = items.length === 0 ? -1 : Math.min(Math.max(active, 0), items.length - 1);

@@ -12,7 +12,7 @@ import { and, desc, eq, exists, inArray, isNull, or, sql, type SQL, type SQLWrap
 import type { EntityRef, LiveTopic } from "../model";
 import { NO_RULES, reachesInbox, type InboxRules } from "../notices";
 import { findMentions, plainText } from "../text/index";
-import { activity, channelMembers, counters, dayPlans, favourites, inboxRules, links, messagePins, messageReminders, mutes, notifications, pushDevices, savedMessages, shares, type NotificationType } from "./db/schema";
+import { activity, channelMembers, comments, counters, dayPlans, favourites, inboxRules, links, messagePins, messageReminders, mutes, notifications, pushDevices, savedMessages, shares, type NotificationType } from "./db/schema";
 import { LIVE_CHANNEL } from "./live";
 
 export type TeamErrorCode = "not_found" | "invalid" | "conflict";
@@ -49,6 +49,8 @@ export interface EntityProvider {
   find?(text: string): string[];
   /** Told when a text first points at ones it found. */
   found?(tx: Tx, s: Session, ids: string[]): Promise<void>;
+  /** For ones that have become part of another: which, by the old ID. */
+  now?(tx: Tx, ids: string[]): Promise<Map<string, string>>;
   /** Whose it is, or null if everyone can see it. With this, its owner can share it with the people in a conversation. */
   owner?(tx: Tx, s: Session, id: string): Promise<string | null>;
 }
@@ -128,6 +130,17 @@ export function createCore({ db, auth }: { db: Database; auth: Auth }) {
     return out;
   }
 
+  /** The same, with anything that has become part of another thing replaced by that. */
+  async function current<T extends Pointer>(tx: Tx, pointers: T[]): Promise<T[]> {
+    let out = pointers;
+    for (const p of providers.values()) {
+      const ids = p.now ? out.filter((x) => x.kind === p.kind).map((x) => x.id) : [];
+      const into = ids.length ? await p.now!(tx, ids) : null;
+      if (into?.size) out = out.map((x) => (x.kind === p.kind && into.has(x.id) ? { ...x, id: into.get(x.id)! } : x));
+    }
+    return out;
+  }
+
   /** The thing, if this person may see it; otherwise "not found". */
   async function mustSee(s: Session, p: Pointer, tx: Tx = db): Promise<EntityRef> {
     // `resolve` keys by the ID asked for, except that comments and similar report their parent.
@@ -199,8 +212,8 @@ export function createCore({ db, auth }: { db: Database; auth: Auth }) {
     const mine = and(eq(links.fromKind, from.kind), eq(links.fromId, from.id), eq(links.source, "mention"));
     const before = await tx.select().from(links).where(mine);
     const had = new Set(before.map((l) => `${l.toKind}:${l.toId}`));
-    const named = findMentions(body).filter((m) => !(m.kind === from.kind && m.id === from.id) && (m.kind === "user" || (providers.has(m.kind) && !providers.get(m.kind)!.find)));
-    const now = [...named, ...[...providers.values()].flatMap((p) => (p.find?.(body) ?? []).map((id) => ({ kind: p.kind, id })))];
+    const named = (await current(tx, findMentions(body))).filter((m) => !(m.kind === from.kind && m.id === from.id) && (m.kind === "user" || (providers.has(m.kind) && !providers.get(m.kind)!.find)));
+    const now = [...new Map([...named, ...[...providers.values()].flatMap((p) => (p.find?.(body) ?? []).map((id) => ({ kind: p.kind, id })))].map((m) => [`${m.kind}:${m.id}`, m])).values()];
     const has = new Set(now.map((m) => `${m.kind}:${m.id}`));
     const gone = before.filter((l) => !has.has(`${l.toKind}:${l.toId}`));
     if (gone.length) await tx.delete(links).where(and(mine, or(...gone.map((l) => and(eq(links.toKind, l.toKind), eq(links.toId, l.toId))))));
@@ -222,6 +235,7 @@ export function createCore({ db, auth }: { db: Database; auth: Auth }) {
   /** Records that `made` was created from `source`, which this person must be able to see. */
   async function linkSource(tx: Tx, s: Session, made: Pointer, source: Pointer): Promise<void> {
     await mustSee(s, source, tx);
+    [source] = (await current(tx, [source])) as [Pointer];
     await tx.insert(links).values({ workspaceId: s.workspaceId, fromKind: made.kind, fromId: made.id, toKind: source.kind, toId: source.id, source: "source" }).onConflictDoNothing();
   }
 
@@ -244,24 +258,36 @@ export function createCore({ db, auth }: { db: Database; auth: Auth }) {
     return [...refs.values()];
   }
 
-  /** Things pointing at any of these, or pointed at by them, that this person can see, the newest links first. */
-  async function linkedToAny(s: Session, all: Pointer[], limit = 500): Promise<EntityRef[]> {
+  /** Things pointing at any of these, or pointed at by them, that this person can see, the newest links first, with when they were linked. */
+  async function linksOf(s: Session, all: Pointer[], limit = 500): Promise<{ ref: EntityRef; at: Date }[]> {
     if (!all.length) return [];
     const byKind = new Map<string, string[]>();
     for (const p of all) byKind.set(p.kind, [...(byKind.get(p.kind) ?? []), p.id]);
     const touching = [...byKind].flatMap(([kind, ids]) => [and(eq(links.fromKind, kind), inArray(links.fromId, ids)), and(eq(links.toKind, kind), inArray(links.toId, ids))]);
     const own = new Set(all.map((p) => `${p.kind}:${p.id}`));
-    const refs = new Map<string, EntityRef>();
+    const refs = new Map<string, { ref: EntityRef; at: Date }>();
     // Links from things this person can't see mustn't crowd out the rest, so it reads on until there's enough.
     for (let batch = 0; batch < LINK_BATCHES && refs.size < limit; batch++) {
       const rows = await db.select().from(links).where(and(eq(links.workspaceId, s.workspaceId), or(...touching))).orderBy(desc(links.createdAt), links.fromKind, links.fromId, links.toKind, links.toId, links.source).limit(LINK_BATCH).offset(batch * LINK_BATCH);
-      const others = rows.flatMap((l) => [{ kind: l.fromKind, id: l.fromId }, { kind: l.toKind, id: l.toId }]).filter((o) => o.kind !== "user" && !own.has(`${o.kind}:${o.id}`));
-      // A comment is shown as what it was made on, which may be one of these.
-      for (const ref of (await resolve(s, others)).values()) if (!own.has(`${ref.kind}:${ref.id}`) && refs.size < limit) refs.set(ref.href, ref);
+      const others = rows.flatMap((l) => [{ kind: l.fromKind, id: l.fromId, at: l.createdAt }, { kind: l.toKind, id: l.toId, at: l.createdAt }]).filter((o) => o.kind !== "user" && !own.has(`${o.kind}:${o.id}`));
+      const seen = await resolve(s, others);
+      // A comment is shown as what it was made on, which may be one of these, and as of when it was said.
+      const said = others.filter((o) => o.kind === "comment");
+      const on = new Map((said.length ? await db.select({ id: comments.id, kind: comments.kind, entityId: comments.entityId }).from(comments).where(inArray(comments.id, said.map((o) => o.id))) : []).map((c) => [c.id, `${c.kind}:${c.entityId}`]));
+      const since = new Map<string, Date>();
+      for (const o of others) {
+        const key = o.kind === "comment" ? on.get(o.id) : `${o.kind}:${o.id}`;
+        if (key && !since.has(key)) since.set(key, o.at);
+      }
+      for (const [key, ref] of seen) {
+        if (own.has(`${ref.kind}:${ref.id}`) || refs.size >= limit || refs.has(ref.href)) continue;
+        refs.set(ref.href, { ref, at: since.get(`${ref.kind}:${ref.id}`) ?? since.get(key) ?? rows[0]!.createdAt });
+      }
       if (rows.length < LINK_BATCH) break;
     }
     return [...refs.values()];
   }
+  const linkedToAny = async (s: Session, all: Pointer[], limit?: number): Promise<EntityRef[]> => (await linksOf(s, all, limit)).map((l) => l.ref);
 
   /** Tells people who have these among their favourites, wherever they are in the app, as their sidebar may be out of date. */
   async function tellFavourites(tx: Tx, s: { workspaceId: string }, kind: string, ids: string[]): Promise<void> {
@@ -327,6 +353,8 @@ export function createCore({ db, auth }: { db: Database; auth: Auth }) {
     linkSource,
     linked,
     linkedToAny,
+    linksOf,
+    current,
     tellFavourites,
     hush,
     forget,

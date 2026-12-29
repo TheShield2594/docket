@@ -302,6 +302,34 @@
       "when": 1798511565622,
       "tag": "0042_database_views_rows",
       "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1798515663328,
+      "tag": "0043_contacts",
+      "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1798516359708,
+      "tag": "0044_canvas_images",
+      "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1798517064133,
+      "tag": "0045_assistant_threads",
+      "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "7",
+      "when": 1798519298124,
+      "tag": "0046_assistant_sources",
+      "breakpoints": true
     }
   ]
 }

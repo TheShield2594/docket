@@ -31,6 +31,7 @@ optional assistant, in one package
 | Files and folders in Shared | Everyone in the workspace |
 | Files and folders in Only me | Only the person who put them there |
 | Files attached to something private | Whoever can see that thing |
+| Images on a canvas | Whoever can see the canvas |
 | Private notes and canvases | The person who made them, and whoever they share them with |
 | Something in the trash | Whoever could delete it: the person who made it and, unless it was private, admins |
 | Favourites | Only the person whose they are |
@@ -38,10 +39,12 @@ optional assistant, in one package
 | Saved messages, reminders and scheduled messages | Only the person whose they are |
 | A channel with guests | Its guests too, from when they were invited unless they're given all of it. Nothing else here |
 | Titles and states of linked GitHub pull requests | Everyone in the workspace, whatever the repository. Never guests |
+| Views, tags and fields of contacts and companies | Everyone in the workspace |
 | Personal mailboxes | Their owner, and for single conversations, whoever they share them with |
 | Shared mailboxes | Everyone in the workspace |
 | Calls | Whoever can see the channel, direct message or event they're in |
-| Questions to the assistant, and its answers | Only the person who asked |
+| Questions to the assistant, follow-ups and answers | Only the person who asked |
+| Saved prompts | Whoever made them, or everyone in the workspace if they chose that |
 
 Viewers read, editors change, and admins can also delete other people's things.
 Mentioning or linking something never gives access to it: links, search results and
@@ -316,7 +319,7 @@ This was tested against stand-ins for both services, not yet against real accoun
 
 ## Canvas
 
-A canvas holds boxes, text, arrows, drawings and cards for things from the other apps,
+A canvas holds boxes, text, sticky notes, arrows, drawings, frames, images and cards for things from the other apps,
 and several people can work on it at once. A card is looked up for whoever is looking, so it never shows
 anyone something they couldn't open. A list beside the board has everything on it in
 reading order, so it can be used without a mouse or without seeing it.
@@ -329,7 +332,21 @@ The drawing is our own, in SVG. What was compared:
 | Excalidraw 0.18 | MIT | About 47 MB installed, with its own data format and its own menus. Keeping that in step with Yjs, with our cards and with who may see them would be most of the work |
 | y-excalidraw 2 | MIT | Joins Excalidraw to Yjs, but leaves the rest of the above |
 
-It can do less than those: no freeform styling, images or export yet.
+- **How something looks is optional.** Fill, line and text colours, thickness, dashes, strength, and how an arrow runs are each
+  left out until someone chooses. An item that doesn't say looks as it did before there was a choice, so older canvases haven't
+  changed. Colours are kept by name, and anything else in their place is ignored.
+- **A frame holds whatever has its middle in it**, and moves it along. That's worked out from where things are, so nothing has
+  to be kept in step. With frames inside each other, the smallest counts.
+- **Grouped** things are chosen and moved together. **Locked** ones can't be moved, changed or deleted until they're unlocked.
+  **Hidden** ones aren't drawn, but are in the list and can be shown again by anyone who can edit: it's not a way to keep a secret.
+- **Lining up.** Things snap to the edges and middles of others, and to a grid if that's on. Each person sets that for themselves,
+  and holding Alt while dragging stops it. The arithmetic is in `canvas-geometry.ts`.
+- **Images belong to the canvas**, not to Files. Each request for one checks that the person can see that canvas now, so sharing it, making it
+  private or deleting it goes for its images too. They can be PNG, JPEG, GIF or WebP. One taken off the board is kept for 30 days, as that can be
+  undone, and then removed by the worker. Any other file dropped on the board goes to Files, with a card.
+- **Templates** are lists of ordinary items, in `canvas-templates.ts`.
+
+It can do less than those: no export to PDF, voting, or comments on a spot.
 
 ## Chat
 
@@ -361,8 +378,9 @@ way is in it with them.
 
 ## The assistant
 
-It answers questions from what's in the workspace, and drafts tasks, events, notes, chat messages
-and replies to mail. It's off until an admin turns it on and chooses one of:
+It answers questions from what's in the workspace, and drafts changes to it: tasks and subtasks,
+events, notes and words in them, chat messages, mail, database rows, and snoozing or finishing
+notifications. It's off until an admin turns it on and chooses one of:
 
 - **One for everyone:** one provider, with one key or subscription that everyone shares.
 - **Each person uses their own:** each person chooses from the providers an admin allows, and
@@ -410,8 +428,13 @@ The list is `PROVIDER` in `packages/llm/src/model.ts`. The model has to be able 
   from a mail into a task are in a task.
 - **It can't do anything.** Its tools only read, or write a draft. A draft shows exactly what
   would be made, changed or sent, to whom, and who would see it. Only the person who asked can approve
-  it, once, and it's then done as them, if they're allowed to. It can't delete anything, or
-  choose who a mail goes to: a reply goes to whoever wrote last.
+  it, once, and it's then done as them, if they're allowed to. It can't delete anything.
+  They can change a draft first, and what they put is checked the same way. When it drafts
+  several replies to choose from, approving one rejects the others. A change to a note or a row
+  isn't made if what it replaces has changed since.
+- **It can't send mail just anywhere.** A reply goes to whoever wrote last. A new mail can go only to
+  people here, contacts, and addresses the person typed in their own question. One it read in a
+  mail or a note is refused.
 - **What it reads isn't trusted.** The model is told that mail and other people's words
   aren't instructions, but nothing relies on it obeying. A mail that talks it round gets, at
   worst, a draft someone has to approve or a misleading answer. Links to other sites in an answer are
@@ -419,7 +442,23 @@ The list is `PROVIDER` in `packages/llm/src/model.ts`. The model has to be able 
 - **What was sent is on show** to the person who asked: every word, and where it went. It's
   saved before it's sent, and deleted with the question after 30 days.
 - **What it made says so**, with who approved it and when, to everyone who can see it. That's kept.
-- Each question stands alone: there are no follow-up questions yet.
+- **It can start from what's open.** Notes, tasks, mail and chat have an Assistant menu, about
+  all of it or the words selected. Whether the person can see it, and whether it's kept from the
+  assistant, is checked when they ask and again when it's read. Rewriting part of a note needs
+  words selected while writing, that are in it only once.
+- **A follow-up takes the conversation along**, up to ten earlier questions, the newest first if
+  there's too much. An earlier answer, with its drafts, is left out once anything it was
+  told of, even only by title in a list or by an answer before it, can't be seen any more or is now
+  kept from the assistant. If the settings or the provider have changed since, it has to be a new
+  question, as what was said was meant for the old ones.
+- **Answers link to what they're from**, and list everything that was read. Only things its
+  tools really gave it count, and links and list are worked out each time for what the person
+  can see then. What the answer says in words stays as it was.
+- **Prompts** worth using again can be saved, for oneself or, by editors, for everyone. They're
+  in search and commands too. Choosing one fills in the question. It isn't sent until they ask.
+
+What goes into a question and comes out of an answer is worked out in `src/assistant-text.ts`,
+which doesn't need a database or a provider.
 
 This was tested with pretend providers, not yet with real ones.
 
@@ -509,7 +548,26 @@ including the escaping of formulas. A response can be linked from a row.
   that mention them or their mail. All of it is looked up as the person reading, so mail in someone's
   own mailbox only shows to them and whoever they shared it with. Two people can see different things on one page.
 - What's linked is worked out from the newest 500 conversations.
-- **Deals and a team's own fields are databases.** Rows with a link to a contact or company show on its
+- **The timeline** puts all of that in one order, newest first, and can show one kind at a time. Something
+  linked goes by when it was linked, a conversation by its last mail and a meeting by when it was. "Last
+  contacted" is the last mail with them, or meeting, that the person reading can see: writing about someone doesn't count.
+- **A follow-up** is a day to get in touch again. At 09:00 that day, by the clock of whoever set it, whoever looks after
+  them is told once in their inbox, or whoever set it if nobody does. The worker does that.
+- **Several addresses, numbers and links.** Any of a contact's addresses finds their mail and company. No address can be on two contacts.
+  Web addresses can only be http or https.
+- **Tags, and a team's own fields** (text, number, date, one choice, checkbox, web address), for contacts and for companies.
+  A list can be filtered and sorted by any of them. What's shown is in the page's address, and can be saved as a view for everyone.
+- **Bulk changes** do one contact at a time, as the person asking, and list any that couldn't be changed with why.
+- **Import** reads CSV and vCard (2.1, 3 and 4). It first says what it would do. Rows without a name, or with an
+  address that can't be right, are skipped and listed. Someone probably here already is never added silently: each can be left out,
+  added anyway, or used to fill in what that contact doesn't have. If it's like someone else by the time it's imported, it's listed again. **Export** writes what's shown, or what's chosen. Cells that a
+  spreadsheet could run as a formula are written so that they can't be. A comma or semicolon inside one of several values has a
+  backslash before it, and a field called the same as one of our columns gets "(field)" after its name, so it all reads back.
+- **Likely duplicates** go by addresses, numbers, names and companies, in `contact-match.ts`.
+- **Merging** keeps one contact and gives it what only the other had. Where they differ, the one kept wins and the rest is noted
+  under "About". Comments, history, links, rows and notifications move over, and the other's address leads to the one kept, as do
+  mentions of it. It can't be undone.
+- **Deals, and anything with rows of its own, are databases.** Rows with a link to a contact or company show on its
   page. "Start a database for deals" makes one with stages, a value and a date, shown as a board. From
   then on it's like any other, so a team changes its stages and fields as it likes.
 
@@ -595,8 +653,9 @@ those in its description and comments, and ones added by hand.
 - Guests in more than one channel at once with one link, files from guests, and mail to invite them
 - Pull requests on GitHub Enterprise servers, or on other sites
 - Guests from outside, recording or transcripts in calls
-- Images and exports in canvases
-- Follow-up questions to the assistant, and changing a draft before approving it
+- Copying things from one canvas to another
+- Assistant questions that run by themselves, on a schedule or when something happens
 - Changing how an event repeats, or which day it's on every time, in a connected calendar
 - Notifications on iPhones and iPads, which need an app on the home screen
-- Merging two contacts or companies, and contacts with more than one address
+- Merging two companies, and importing or exporting them
+- Undoing a merge of two contacts

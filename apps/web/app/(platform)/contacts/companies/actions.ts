@@ -4,8 +4,9 @@ import type { Pointer } from "@platform/team/server";
 import { redirect } from "next/navigation";
 import { attempt, maybe, text } from "@/lib/actions";
 import { team } from "@/lib/platform";
+import { ownFrom } from "../read-form";
 
-const fields = (data: FormData) => ({ name: maybe(data, "name"), domain: maybe(data, "domain"), stage: maybe(data, "stage"), ownerId: maybe(data, "owner"), about: maybe(data, "about") });
+const fields = (data: FormData) => ({ name: maybe(data, "name"), domain: maybe(data, "domain"), stage: maybe(data, "stage"), ownerId: maybe(data, "owner"), about: maybe(data, "about"), ...ownFrom(data) });
 
 export async function createCompany(data: FormData) {
   let id = "";

@@ -16,7 +16,7 @@ import { readCover, readIcon } from "../note-look";
 import { excerptAroundMention, outsideText } from "../text/index";
 import type { CommentMore, Comments } from "./comments";
 import { like, required, TeamError, type Core, type Pointer, type Tx } from "./core";
-import { comments as commentsTable, companies, contacts, databases, events, files, links, mailThreads, messages, notes, noteUpdates, noteVersions, tableRows, tasks, type NoteRow } from "./db/schema";
+import { canvasImages, comments as commentsTable, companies, contacts, databases, events, fileLeftovers, files, links, mailThreads, messages, notes, noteUpdates, noteVersions, tableRows, tasks, type NoteRow } from "./db/schema";
 import type { Trashed } from "./trash";
 
 /** Another thing that mentions or links to a note, with a short quote when its text has the mention. */
@@ -31,6 +31,12 @@ const LISTED = 500;
 
 export const createNotes = (core: Core, comments: Comments) => createDocuments(core, comments, "note");
 export const createCanvases = (core: Core, comments: Comments) => createDocuments(core, comments, "canvas");
+
+/** Deletes pictures from canvases for good, leaving what's in storage on the list of what's still to be removed there. */
+export async function leaveImages(tx: Tx, which: SQL | undefined): Promise<void> {
+  const gone = await tx.delete(canvasImages).where(which).returning({ storageKey: canvasImages.storageKey, size: canvasImages.size, workspaceId: sql<string>`(SELECT ${notes.workspaceId} FROM ${notes} WHERE ${notes.id} = ${canvasImages.canvasId})` });
+  for (let i = 0; i < gone.length; i += 500) await tx.insert(fileLeftovers).values(gone.slice(i, i + 500));
+}
 
 /** A note as lists show it, without what it says. */
 export interface NoteLine {
@@ -131,6 +137,8 @@ function createDocuments(core: Core, comments: Comments, kind: "note" | "canvas"
     if (!ids.length) return;
     await comments.removeEvery(tx, kind, ids);
     await core.forget(tx, kind, ids);
+    // What's in storage is removed by the worker, along with that of deleted files.
+    if (kind === "canvas") await leaveImages(tx, inArray(canvasImages.canvasId, ids));
     await tx.delete(notes).where(inArray(notes.id, ids));
   }
   /** What's in the trash that this person may put back. */
@@ -147,6 +155,19 @@ function createDocuments(core: Core, comments: Comments, kind: "note" | "canvas"
     const doc = new Y.Doc();
     for (const r of rows) Y.applyUpdate(doc, r.data);
     return { doc, count: rows.length };
+  }
+
+  /** Changes a note's text from here, keeping what it was as a version. */
+  async function rewrite(session: Session | null, id: string, run: (body: Y.Text) => void): Promise<void> {
+    const s = core.allow(session, "editor");
+    if (kind !== "note") throw new TeamError("invalid", "Only a note has text to change.");
+    await db.transaction(async (tx) => {
+      const note = await lock(tx, s, id);
+      const { doc, count } = await load(tx, id);
+      const before = Y.encodeStateVector(doc);
+      doc.transact(() => run(doc.getText(NOTE_FIELD)));
+      await append(tx, s, note, doc, count, Y.encodeStateAsUpdate(doc, before), { keep: true });
+    });
   }
 
   /** Adds an update to a locked document, keeping an earlier version now and then. */
@@ -168,6 +189,11 @@ function createDocuments(core: Core, comments: Comments, kind: "note" | "canvas"
     await tx.insert(noteUpdates).values({ noteId: note.id, seq, data: update });
     // A canvas changes when something on it moves, too. A note's text is all there is to it.
     await tx.update(notes).set({ seq, text, ...(kind === "canvas" || text !== note.text ? { updatedAt: now, updatedBy: s.user.id } : {}) }).where(eq(notes.id, note.id));
+    if (kind === "canvas") {
+      const shown = readItems(doc).flatMap((i) => (i.type === "image" ? [i.ref] : []));
+      const on = shown.length ? inArray(canvasImages.id, shown) : sql`false`;
+      await tx.update(canvasImages).set({ unusedSince: sql`CASE WHEN ${on} THEN NULL ELSE ${now.toISOString()}::timestamptz END` }).where(and(eq(canvasImages.canvasId, note.id), sql`(${on}) = (${canvasImages.unusedSince} IS NOT NULL)`));
+    }
     if (text !== note.text) await core.recordText(tx, s, { kind, id: note.id }, text, undefined, o.quiet);
     await core.emit(tx, s, topic, note.id, await audience(tx, note));
     return seq;
@@ -552,6 +578,32 @@ function createDocuments(core: Core, comments: Comments, kind: "note" | "canvas"
           throw new TeamError("invalid", "That change couldn't be read.");
         }
         return { seq: await append(tx, s, note, doc, count, update) };
+      });
+    },
+
+    /** Adds to the end of a note, as a new edit. */
+    async addText(session: Session | null, id: string, text: string): Promise<void> {
+      await rewrite(session, id, (body) => {
+        const now = body.toString();
+        body.insert(body.length, `${!now.trim() ? "" : now.endsWith("\n\n") ? "" : now.endsWith("\n") ? "\n" : "\n\n"}${text.trim()}\n`);
+      });
+    },
+
+    /** Replaces one passage of a note. Only if it's still there, word for word, and just once. */
+    async replaceText(session: Session | null, id: string, was: string, text: string): Promise<void> {
+      await rewrite(session, id, (body) => {
+        const now = body.toString();
+        const at = was ? now.indexOf(was) : -1;
+        if (at < 0 || now.indexOf(was, at + 1) >= 0) throw new TeamError("conflict", "That part of the note has changed since this was drafted. Reject this and ask again.");
+        // Only what differs, so comments on the rest, and whoever's writing in it, stay where they are.
+        let i = at;
+        for (const p of diffText(was, text)) {
+          if (p.type === "removed") body.delete(i, p.text.length);
+          else {
+            if (p.type === "added") body.insert(i, p.text);
+            i += p.text.length;
+          }
+        }
       });
     },
 

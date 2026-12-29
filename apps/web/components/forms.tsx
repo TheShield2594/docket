@@ -14,11 +14,14 @@ export async function reach(run: () => Promise<Result>): Promise<Result> {
 }
 type Action = (data: FormData) => Promise<Result>;
 
+/** What a field says when its form has just been emptied. */
+const untouched = (el: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement): string => (el instanceof HTMLSelectElement ? (([...el.options].find((o) => o.defaultSelected) ?? el.options[0])?.value ?? "") : el.defaultValue);
+
 /** Puts back what was sent, unless something new has been typed since. */
 function restore(form: HTMLFormElement, data: FormData) {
   for (const el of form.elements) {
     if (el instanceof HTMLInputElement && (el.type === "checkbox" || el.type === "radio")) el.checked = data.getAll(el.name).includes(el.value);
-    else if ((el instanceof HTMLInputElement || el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement) && el.type !== "hidden" && el.name && !el.value) el.value = String(data.get(el.name) ?? "");
+    else if ((el instanceof HTMLInputElement || el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement) && el.type !== "hidden" && el.name && data.has(el.name) && el.value === untouched(el)) el.value = String(data.get(el.name));
   }
   form.dispatchEvent(new CustomEvent("restore", { detail: data }));
 }

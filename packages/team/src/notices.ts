@@ -1,7 +1,7 @@
 /** Notifications in words, and when someone wants them outside the app. Shared by server and browser. */
 import { addDays, fromLocal } from "./time";
 
-export const NOTIFICATION_TYPES = ["mention", "assigned", "comment", "reply", "dm", "mail", "invited", "answered", "booked", "reminder", "remindme", "taskdue", "call"] as const;
+export const NOTIFICATION_TYPES = ["mention", "assigned", "comment", "reply", "dm", "mail", "invited", "answered", "booked", "reminder", "remindme", "taskdue", "followup", "call"] as const;
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
 
 /** What people choose between, and which notifications each covers. */
@@ -10,7 +10,7 @@ export const NOTICE_KINDS = {
   assigned: ["assigned"],
   replies: ["comment", "reply"],
   direct: ["dm"],
-  events: ["invited", "answered", "booked", "reminder", "remindme", "taskdue"],
+  events: ["invited", "answered", "booked", "reminder", "remindme", "taskdue", "followup"],
   calls: ["call"],
   mail: ["mail"],
 } as const satisfies Record<string, readonly NotificationType[]>;
@@ -42,6 +42,7 @@ export const NOTICE_TYPE_LABEL: Record<NotificationType, string> = {
   reminder: "Event reminders",
   remindme: "Reminders you set yourself",
   taskdue: "Task reminders",
+  followup: "People and companies to get in touch with",
   call: "Calls in your conversations",
 };
 
@@ -94,6 +95,7 @@ export const HAPPENED: Record<NotificationType, string> = {
   reminder: "Starting soon:",
   remindme: "You asked to be reminded of",
   taskdue: "A reminder about",
+  followup: "Time to follow up with",
   call: "is in a call you can join:",
 };
 /** The same without saying who or what. This is what goes through other companies' servers. */
@@ -110,6 +112,7 @@ export const GENERIC: Record<NotificationType, string> = {
   reminder: "Something in your calendar starts soon.",
   remindme: "Here's a reminder you asked for.",
   taskdue: "There's a reminder about one of your tasks.",
+  followup: "It's time to follow up with someone.",
   call: "Someone started a call.",
 };
 export const sentence = (n: { type: NotificationType; actorName: string | null; title: string }): string => `${n.actorName ? `${n.actorName} ` : ""}${HAPPENED[n.type]}${n.type === "dm" ? "" : ` ${n.title}`}`;

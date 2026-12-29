@@ -706,13 +706,29 @@ html[data-pane] .side > :not(dialog), html[data-pane] .skip { display: none; }
 .drafts, .sent ol, .approved { list-style: none; margin: 0; padding: 0; }
 .drafts { display: grid; gap: 16px; }
 .draft { padding: 16px; border: 1px solid var(--line); border-radius: 2px; }
-.draft h3 { margin: 0 0 12px; font-size: 15px; }
+.draft h4 { margin: 0 0 12px; font-size: 15px; }
 .draft__text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .draft del { color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
-.sent h3 { margin: 16px 0 4px; font-size: 13px; font-weight: 500; overflow-wrap: anywhere; }
+.sent h4 { margin: 16px 0 4px; font-size: 13px; font-weight: 500; overflow-wrap: anywhere; }
 .sent pre { max-height: 320px; overflow: auto; margin: 0; padding: 12px; border: 1px solid var(--hair); background: var(--surface); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .approved { margin: 0 0 12px; color: var(--muted); font-size: 13px; }
-.asked ~ section { margin-top: 32px; }
+.turn { margin-bottom: 32px; }
+.turn + .turn { padding-top: 24px; border-top: 1px solid var(--line); }
+.turn > section { margin-top: 24px; }
+.turn h3 { font-size: 15px; }
+.turn .sent { margin-top: 8px; }
+.turn .linked { margin: 8px 0; }
+.follow-up { margin-bottom: 16px; }
+.assist__menu { display: grid; gap: 8px; width: 280px; white-space: normal; }
+.assist__menu .note { margin: 0; overflow-wrap: anywhere; }
+.assist__menu textarea { width: 100%; }
+/* Wherever its button is, there's room for it at the bottom of a small screen. */
+@media (max-width: 700px) {
+  .assist__menu { position: fixed; inset: auto 16px 16px; width: auto; max-height: 75vh; }
+}
+.note + section[aria-labelledby="prompts-h"], section[aria-labelledby="prompts-h"] + section { margin-top: 32px; }
+.row--prompt { flex-wrap: wrap; }
+.row--prompt .edit[open] { flex-basis: 100%; }
 .connect + section { margin-top: 32px; }
 .check-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px 16px; }
 
@@ -953,3 +969,40 @@ button.talk__about:hover { color: var(--text); border-left-color: var(--text); }
 .cell__address > a { flex: none; padding: 8px 10px; color: var(--muted); font-size: 13px; }
 .stars { letter-spacing: 1px; white-space: nowrap; }
 .facts__why { display: block; font-size: 13px; color: var(--faint); }
+
+/* Contacts: several addresses or numbers in one form, and two contacts side by side. */
+.fields .several-values { gap: 6px; align-content: start; justify-items: start; }
+.fields .several-values input { width: 100%; }
+.several__acts .inline input { min-height: 36px; width: auto; max-width: 160px; }
+.compare { width: 100%; border-collapse: collapse; margin: 16px 0; font-size: 14px; }
+.compare :is(th, td) { padding: 8px 12px 8px 0; border-bottom: 1px solid var(--hair); text-align: left; vertical-align: top; white-space: pre-line; overflow-wrap: anywhere; min-width: 110px; }
+.compare tbody th { color: var(--muted); font-weight: 400; }
+.scroll-x { overflow-x: auto; }
+.facts__one { display: block; overflow-wrap: anywhere; }
+
+/* Canvas: how things look, templates, and what's said about files being added. */
+.board__area:is(.board__area--sticky, .board__area--frame) { cursor: crosshair; }
+.board__about { flex-wrap: wrap; width: max-content; max-width: 100%; cursor: default; }
+/* From its bottom edge, so that it never grows down over what it's about. */
+.board__about--over { transform: translateY(-100%); }
+@media (max-width: 700px) {
+  .board__about--over { top: auto !important; left: 0 !important; bottom: 48px; transform: none; }
+}
+.board__about [aria-expanded="true"], .board__zoom [aria-pressed="true"] { background: var(--text); color: var(--bg); }
+.board__words--dark { color: #1a1b1b; outline-color: #1a1b1b; }
+.board__templates { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.board__templates button { width: 100%; text-align: left; white-space: normal; }
+.board__said { position: absolute; z-index: 2; left: 8px; bottom: 8px; max-width: calc(100% - 16px); display: flex; align-items: center; gap: 8px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 2px; background: var(--surface); font-size: 14px; }
+.board__zoom { flex-wrap: wrap; }
+.looks { flex-basis: 100%; display: grid; gap: 8px; padding: 8px; font-size: 13px; }
+.looks fieldset { border: 0; margin: 0; padding: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }
+.looks legend { float: left; width: 52px; padding: 0; color: var(--muted); }
+.looks__plain { min-height: 28px; padding: 0 8px; font-size: 13px; border-color: transparent; background: none; }
+.looks__tint { min-height: 28px; width: 28px; padding: 0; display: grid; place-items: center; border-color: transparent; background: none; }
+.looks__tint span { width: 16px; height: 16px; border-radius: 50%; }
+.looks :is(.looks__plain, .looks__tint)[aria-pressed="true"] { border-color: var(--text); }
+.looks__row { display: flex; flex-wrap: wrap; gap: 8px 12px; }
+.looks__row label { display: grid; gap: 2px; color: var(--muted); }
+.looks__row select { min-height: 32px; padding: 2px 6px; font-size: 13px; }
+.looks__row input[type="range"] { width: 100px; min-height: 32px; padding: 0; }
+.board__looks { top: 56px; right: 8px; max-width: min(340px, calc(100% - 16px)); white-space: normal; }

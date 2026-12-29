@@ -6,12 +6,13 @@ import { useRef, useState } from "react";
 import type * as Y from "yjs";
 import type { Refs } from "@/components/refs";
 import { TaskMark } from "@/components/task-mark";
-import { around, boundsOf, DEFAULT_SIZE } from "@/lib/canvas-geometry";
+import { around, boundsOf, DEFAULT_SIZE, frameOf } from "@/lib/canvas-geometry";
 import { cardText, measure } from "./drawing";
+import { Looks } from "./looks";
 import { CardPicker, SharedText } from "./parts";
 
 /** Everything on the canvas as a list, to read and change without a mouse or without seeing it. */
-export function ItemList({ doc, items, refs, canEdit }: { doc: Y.Doc; items: CanvasItem[]; refs: Refs; canEdit: boolean }) {
+export function ItemList({ canvasId, doc, items, refs, canEdit }: { canvasId: string; doc: Y.Doc; items: CanvasItem[]; refs: Refs; canEdit: boolean }) {
   const [said, setSaid] = useState("");
   const [adding, setAdding] = useState<Shape>("box");
   const list = useRef<HTMLOListElement>(null);
@@ -40,7 +41,7 @@ export function ItemList({ doc, items, refs, canEdit }: { doc: Y.Doc; items: Can
   const EndSelect = ({ item, end }: { item: CanvasItem; end: "from" | "to" }) => (
     <label>
       {end === "from" ? "From" : "To"}
-      <select value={item[end] ?? ""} disabled={!canEdit} onChange={(e) => changeItem(doc, item.id, { [end]: e.target.value || null })}>
+      <select value={item[end] ?? ""} disabled={!canEdit || item.locked} onChange={(e) => changeItem(doc, item.id, { [end]: e.target.value || null })}>
         <option value="">Nothing</option>
         {ends.map((o) => (
           <option key={o.id} value={o.id}>
@@ -60,6 +61,7 @@ export function ItemList({ doc, items, refs, canEdit }: { doc: Y.Doc; items: Can
       <ol ref={list} aria-label="Things on the canvas, from top to bottom">
         {order.map((i, row) => {
           const ref = refOf(i);
+          const frame = frameOf(i, items, measure);
           return (
             <li key={i.id} tabIndex={-1} aria-label={nameOf(i)}>
               <div className="items__main">
@@ -69,11 +71,17 @@ export function ItemList({ doc, items, refs, canEdit }: { doc: Y.Doc; items: Can
                     {ref?.status && <TaskMark status={ref.status} />} {ref ? <a href={ref.href}>{ref.title}</a> : cardText(i, ref).title}
                     {ref?.detail && <span className="linked__detail">{ref.detail}</span>}
                   </p>
-                ) : canEdit ? (
-                  <SharedText value={i.text} onText={(v) => setItemText(doc, i.id, v)} rows={Math.min(6, i.text.split("\n").length)} aria-label={i.type === "draw" ? `What drawing ${row + 1} shows` : `Words on ${nameOf(i)}`} placeholder={i.type === "draw" ? "Say what it shows" : i.type === "arrow" ? "No label" : "No words"} />
+                ) : canEdit && !i.locked ? (
+                  <SharedText value={i.text} onText={(v) => setItemText(doc, i.id, v)} rows={Math.min(6, i.text.split("\n").length)} aria-label={i.type === "draw" || i.type === "image" ? `What ${SHAPE_LABEL[i.type].toLowerCase()} ${row + 1} shows` : `Words on ${nameOf(i)}`} placeholder={i.type === "draw" || i.type === "image" ? "Say what it shows" : i.type === "arrow" ? "No label" : "No words"} />
                 ) : (
-                  <p>{i.text || (i.type === "draw" ? "A freehand drawing, not described" : "No words")}</p>
+                  <p>{i.text || (i.type === "draw" ? "A freehand drawing, not described" : i.type === "image" ? "An image, not described" : "No words")}</p>
                 )}
+                {i.type === "image" && (
+                  <a href={`/api/canvas/${canvasId}/images/${i.ref}`} target="_blank" rel="noopener">
+                    Open the image
+                  </a>
+                )}
+                {(frame || i.locked || i.hidden || i.group) && <p className="note">{[frame && `In ${nameOf(frame)}`, i.group && "In a group", i.locked && "Locked", i.hidden && "Hidden from the board"].filter(Boolean).join(" · ")}</p>}
                 {i.type === "arrow" && (
                   <div className="items__ends">
                     {EndSelect({ item: i, end: "from" })}
@@ -83,10 +91,22 @@ export function ItemList({ doc, items, refs, canEdit }: { doc: Y.Doc; items: Can
               </div>
               {canEdit && (
                 <div className="items__more">
+                  <button type="button" className="quiet" onClick={() => (changeItem(doc, i.id, { locked: !i.locked }), setSaid(`${i.locked ? "Unlocked" : "Locked"} ${nameOf(i)}`))} aria-label={`${i.locked ? "Unlock" : "Lock"} ${nameOf(i)}`}>
+                    {i.locked ? "Unlock" : "Lock"}
+                  </button>
+                  <button type="button" className="quiet" onClick={() => (changeItem(doc, i.id, { hidden: !i.hidden }), setSaid(`${i.hidden ? "Showing" : "Hid"} ${nameOf(i)}`))} aria-label={`${i.hidden ? "Show" : "Hide"} ${nameOf(i)}`}>
+                    {i.hidden ? "Show" : "Hide"}
+                  </button>
+                  {!i.locked && (
+                  <>
+                  <details>
+                    <summary aria-label={`Look of ${nameOf(i)}`}>Look</summary>
+                    <Looks items={[i]} onChange={(to) => changeItem(doc, i.id, to)} />
+                  </details>
                   <details>
                     <summary aria-label={`Position of ${nameOf(i)}`}>Position</summary>
                     <div className="items__at">
-                      {(["x", "y", ...(["box", "ellipse"].includes(i.type) ? (["w", "h"] as const) : i.type === "text" ? (["w"] as const) : [])] as const).map((k) => (
+                      {(["x", "y", ...(["box", "ellipse", "sticky", "frame", "image"].includes(i.type) ? (["w", "h"] as const) : i.type === "text" ? (["w"] as const) : [])] as const).map((k) => (
                         <label key={k}>
                           {{ x: "Across", y: "Down", w: "Width", h: "Height" }[k]}
                           <input type="number" step={10} value={Math.round(i[k])} onChange={(e) => e.target.value !== "" && changeItem(doc, i.id, { [k]: e.target.valueAsNumber })} />
@@ -97,6 +117,8 @@ export function ItemList({ doc, items, refs, canEdit }: { doc: Y.Doc; items: Can
                   <button type="button" className="quiet" onClick={() => remove(i, row)} aria-label={`Delete ${nameOf(i)}`}>
                     Delete
                   </button>
+                  </>
+                  )}
                 </div>
               )}
             </li>
@@ -121,7 +143,7 @@ export function ItemList({ doc, items, refs, canEdit }: { doc: Y.Doc; items: Can
             <label>
               Add
               <select value={adding} onChange={(e) => setAdding(e.target.value as Shape)}>
-                {(["box", "ellipse", "text", "arrow"] as const).map((s) => (
+                {(["box", "ellipse", "text", "sticky", "frame", "arrow"] as const).map((s) => (
                   <option key={s} value={s}>
                     {SHAPE_LABEL[s]}
                   </option>
@@ -145,7 +167,7 @@ export function ItemList({ doc, items, refs, canEdit }: { doc: Y.Doc; items: Can
                 </label>
               ))}
             <label>
-              {adding === "arrow" ? "Label" : "Words"}
+              {adding === "arrow" ? "Label" : adding === "frame" ? "Name" : "Words"}
               <input name="text" autoComplete="off" maxLength={500} required={adding === "text"} />
             </label>
             <button>Add</button>

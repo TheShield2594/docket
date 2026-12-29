@@ -1,0 +1,1 @@
+ALTER TABLE "team_assistant_runs" ADD COLUMN "sources" jsonb DEFAULT '[]'::jsonb NOT NULL;

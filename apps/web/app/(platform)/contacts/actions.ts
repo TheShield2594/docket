@@ -1,18 +1,22 @@
 "use server";
 
 import { redirect } from "next/navigation";
-import { attempt, maybe, text } from "@/lib/actions";
+import { attempt } from "@/lib/actions";
 import { team } from "@/lib/platform";
+import { all, maybe, ownFrom, text } from "./read-form";
 
 const fields = (data: FormData) => ({
   name: maybe(data, "name"),
-  email: maybe(data, "email"),
-  phone: maybe(data, "phone"),
+  emails: all(data, "email"),
+  phones: all(data, "phone"),
+  website: maybe(data, "website"),
+  social: all(data, "social"),
   company: maybe(data, "company"),
   role: maybe(data, "role"),
   stage: maybe(data, "stage"),
   ownerId: maybe(data, "owner"),
   about: maybe(data, "about"),
+  ...ownFrom(data),
 });
 
 export async function createContact(data: FormData) {
@@ -31,6 +35,12 @@ export async function updateContact(id: string, data: FormData) {
 }
 export async function commentOnContact(id: string, data: FormData) {
   return attempt((s) => team().contacts.comment(s, id, text(data, "body"), text(data, "parent") || undefined));
+}
+/** Makes the second into part of the first. */
+export async function mergeContacts(keepId: string, otherId: string) {
+  const result = await attempt((s) => team().contacts.merge(s, keepId, otherId));
+  if (result.error) return result;
+  redirect(`/contacts/${keepId}`);
 }
 export async function deleteContact(id: string) {
   const result = await attempt((s) => team().contacts.remove(s, id));

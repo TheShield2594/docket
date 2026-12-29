@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import Link from "@/components/link";
+import { emailsOf } from "@platform/team/server";
 import { orNotFound, requireSession } from "@/lib/guard";
 import { team } from "@/lib/platform";
 import { Write } from "../write";
@@ -37,7 +38,7 @@ export default async function NewMail({ searchParams }: { searchParams: Promise<
           key={draft?.id ?? "new"}
           boxes={boxes.map((b) => ({ id: b.id, label: `${b.name} (${b.address})`, signature: b.signature }))}
           mailboxId={boxes.find((b) => b.id === p.box)?.id ?? boxes[0]!.id}
-          contacts={contacts.flatMap((c) => (c.email ? [{ id: c.id, name: c.name, email: c.email }] : []))}
+          contacts={contacts.flatMap((c) => emailsOf(c).map((email) => ({ id: c.id, name: c.name, email })))}
           snippets={snippets}
           to={p.to}
           draft={draft ?? undefined}

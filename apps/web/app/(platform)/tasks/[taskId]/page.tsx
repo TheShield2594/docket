@@ -4,6 +4,7 @@ import { formatRepeatRule, REMIND_BEFORE, REMINDERS_MOST, remindLabel, REPEAT_FR
 import type { Metadata } from "next";
 import Link from "@/components/link";
 import { Approved } from "@/components/approved";
+import { Assist } from "@/components/assist";
 import { ActionButton, ActionForm } from "@/components/forms";
 import { MentionInput } from "@/components/mention-input";
 import { Mute } from "@/components/mute";
@@ -62,9 +63,12 @@ export default async function TaskPage({ params }: Props) {
         )}
         {task.ref} <SeenByBadge seen={{ everyone: true }} />
       </p>
+      <header className="bar">
       <h1 className="titled">
         <TaskMark status={task.status} /> {task.title} {task.repeatRule && <span className="kind" title={formatRepeatRule(task.repeatRule)}>↻ {formatRepeatRule(task.repeatRule)}</span>}
       </h1>
+        <Assist session={session} about={{ kind: "task", id }} push />
+      </header>
       <div className="record">
         <div className="record__main">
           <Approved list={approvals.get(id)} tz={tz} />

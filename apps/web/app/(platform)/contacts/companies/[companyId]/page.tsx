@@ -1,17 +1,20 @@
 import { CONTACT_STAGE_LABEL, CONTACT_STAGES } from "@platform/team/model";
 import type { Metadata } from "next";
-import { AroundLinks, AroundMail, AroundRecords, mailWanted } from "@/components/around";
+import { AroundLinks, AroundRecords } from "@/components/around";
 import { ActionButton, ActionForm } from "@/components/forms";
 import Link from "@/components/link";
 import { Mute } from "@/components/mute";
 import { Discussion, PeopleOptions } from "@/components/record";
 import { Rich } from "@/components/rich";
 import { Seen } from "@/components/shell";
+import { Timeline, timelineAsked } from "@/components/timeline";
 import { orNotFound, requireSession } from "@/lib/guard";
 import { auth, team } from "@/lib/platform";
 import { timeZone } from "@/lib/time";
 import { markSeen } from "../../../inbox/actions";
 import { commentOnCompany, deleteCompany, updateCompany } from "../actions";
+import { Fact, ownFacts, Tags } from "../../facts";
+import { FollowUp } from "../../follow-up";
 import { CompanyFields } from "../fields";
 
 type Props = { params: Promise<{ companyId: string }>; searchParams: Promise<Record<string, string | undefined>> };
@@ -23,8 +26,8 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 export default async function CompanyPage({ params, searchParams }: Props) {
   const session = await requireSession();
   const { companyId: id } = await params;
-  const shown = mailWanted((await searchParams).mail);
-  const [{ company: c, people, history, around }, databases, tz] = await Promise.all([orNotFound(team().companies.get(session, id, { mail: shown })), team().databases.linkable(session), timeZone()]);
+  const asked = timelineAsked(await searchParams);
+  const [{ company: c, people, history, around }, fields, tags, databases, tz] = await Promise.all([orNotFound(team().companies.get(session, id, { mail: asked.most })), team().crm.fields(session, "company"), team().crm.tags(session, "company"), team().databases.linkable(session), timeZone()]);
   const members = auth().listWorkspaceMembers(session.workspaceId);
   const role = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role;
   const canEdit = role !== "viewer";
@@ -47,20 +50,17 @@ export default async function CompanyPage({ params, searchParams }: Props) {
       </header>
       <div className="record">
         <div className="record__main">
-          {c.domain && (
-            <dl className="facts">
-              <div>
-                <dt>Domain</dt>
-                <dd>{c.domain}</dd>
-              </div>
-            </dl>
-          )}
+          <dl className="facts">
+            {c.domain && <Fact name="Domain">{c.domain}</Fact>}
+            {ownFacts(fields, c.custom)}
+          </dl>
+          <Tags tags={c.tags} home="/contacts/companies" />
           {c.about && <Rich text={c.about} />}
           {canEdit && (
             <details className="edit">
               <summary>Edit details</summary>
               <ActionForm action={updateCompany.bind(null, id)} className="fields" key={version}>
-                <CompanyFields value={c} />
+                <CompanyFields value={c} fields={fields} tags={tags} />
                 <button>Save</button>
               </ActionForm>
             </details>
@@ -84,7 +84,7 @@ export default async function CompanyPage({ params, searchParams }: Props) {
             )}
           </section>
           <AroundRecords around={around} about={{ kind: "company", id }} databases={databases} canEdit={canEdit} />
-          <AroundMail around={around} tz={tz} shown={shown} href={`/contacts/companies/${id}`} none="No mail with anyone here in the mailboxes you can see." />
+          <Timeline around={around} asked={asked} tz={tz} href={`/contacts/companies/${id}`} none="Nothing with anyone here yet that you can see." />
           <Discussion items={history} tz={tz} me={session.user.id} canEdit={canEdit} members={members} comment={commentOnCompany.bind(null, id)} />
         </div>
         <aside className="record__side" aria-label="Details">
@@ -109,6 +109,7 @@ export default async function CompanyPage({ params, searchParams }: Props) {
               </label>
             </fieldset>
           </ActionForm>
+          <FollowUp kind="company" id={id} on={c.followUpOn} hasOwner={!!c.ownerId} tz={tz} canEdit={canEdit} />
           <AroundLinks around={around} />
           <Mute session={session} about={{ kind: "company", id }} />
           {(role === "admin" || (canEdit && c.createdBy === session.user.id)) && (
