@@ -62,7 +62,7 @@ interface Fn {
   make(args: Node[]): Node;
 }
 const want = (n: Node, type: Type, fn: string): Node => (n.type === type ? n : fail(`${fn} needs ${SAY[type]}, but was given ${SAY[n.type]}.`));
-const known = (n: Node): Node => (n.type === "thing" ? fail("Links, files and linked rows can only be used in count() and empty().") : n);
+const known = (n: Node): Node => (n.type === "thing" ? fail("Links, files, linked rows and values from them can only be used in count() and empty().") : n);
 const count = (args: Node[], least: number, most: number, fn: string) => (args.length < least || args.length > most ? fail(`${fn} takes ${least === most ? least : most === Infinity ? `at least ${least}` : `${least} to ${most}`} ${most === 1 ? "thing" : "things"}, but was given ${args.length}.`) : undefined);
 const fn = (use: string, does: string, takes: Type[], type: Type, run: (...v: never[]) => Value, optional = 0): Fn => ({
   use,
@@ -290,7 +290,7 @@ export function compile(source: string, typeOf: (field: string) => Type): Node &
 
 const typeOfField = (f: TableField): Type => {
   const kind = kindOf(f);
-  return kind === "number" || kind === "date" || kind === "checkbox" ? kind : kind === "link" || kind === "files" || kind === "rows" ? "thing" : "text";
+  return kind === "number" || kind === "date" || kind === "checkbox" ? kind : kind === "link" || kind === "files" || kind === "rows" || kind === "lookup" ? "thing" : "text";
 };
 const CIRCLE = "It goes round in a circle: fields that use each other's result.";
 
@@ -300,7 +300,14 @@ export interface Prepared {
   /** The linked fields whose rows have to be read for `fill`. */
   needs: string[];
   /** A row with those filled in. Its linked rows are in it already. */
-  fill<R extends Named>(row: R, o: { today: string; person(id: string): string; linked(pointer: string): Named | undefined }): R;
+  fill<R extends Named>(row: R, o: { today: string; /** Where the person is, for when a row was added. */ tz?: string | undefined; person(id: string): string; linked(pointer: string): Named | undefined }): R;
+}
+
+const clocks = new Map<string, Intl.DateTimeFormat>();
+/** A moment as "2026-12-31 09:30:00" where the person is, which sorts and filters like a date. */
+export function momentIn(at: Date, tz = "UTC"): string {
+  if (!clocks.has(tz)) clocks.set(tz, new Intl.DateTimeFormat("sv-SE", { timeZone: tz, dateStyle: "short", timeStyle: "medium" }));
+  return clocks.get(tz)!.format(at);
 }
 
 /**
@@ -311,7 +318,7 @@ export interface Prepared {
 export function prepare(fields: TableField[], targets: Map<string, TableField[]> | null): Prepared {
   const done = new Map<string, TableField>();
   const doing = new Set<string>();
-  const steps: ((data: RowData, name: string, o: Parameters<Prepared["fill"]>[1]) => void)[] = [];
+  const steps: ((data: RowData, name: string, o: Parameters<Prepared["fill"]>[1], row: Named) => void)[] = [];
   const needs = new Set<string>();
   const others = new Map<string, Prepared>();
   const put = (data: RowData, id: string, v: Value) => {
@@ -344,6 +351,8 @@ export function prepare(fields: TableField[], targets: Map<string, TableField[]>
               return v === true;
             case "text":
               return v === undefined ? undefined : x.type === "text" ? plainText(String(v), TEXT) : display(v, x, { person: o.person, link: () => undefined });
+            case "date":
+              return v === undefined ? undefined : String(v).slice(0, 10);
             default:
               return v as Value;
           }
@@ -353,30 +362,62 @@ export function prepare(fields: TableField[], targets: Map<string, TableField[]>
     return node.type;
   }
 
-  function total(f: TableField): Kind {
-    const { via, of, how } = f.total ?? fail("Choose what it adds up.");
+  /** The database a field's linked rows are in, ready to be worked out itself, and one of its fields. */
+  function there(via: string, of: string | undefined, does: string): { other: Prepared; source: TableField } {
     const link = fields.find((x) => x.id === via && x.type === "rows");
     if (!link) return fail("The field with its linked rows has been deleted.");
     if (!targets) return fail("It uses linked rows.");
+    const own = targets.get(link.relation!.database);
+    if (!own) return fail(`The database it ${does} is gone.`);
+    const other = others.get(link.relation!.database) ?? prepare(own, null);
+    others.set(link.relation!.database, other);
+    const source = of === NAME ? ({ id: NAME, name: "Name", type: "text" } satisfies TableField) : other.fields.find((x) => x.id === of);
+    if (!source) return fail(`The field it ${does} has been deleted.`);
+    if (source.broken || source.type === "total" || source.type === "lookup" || source.type === "rows") return fail(`“${source.name}” there has a problem, or uses linked rows itself.`);
+    return { other, source };
+  }
+  /** What the linked rows have in a field, those with nothing left out as undefined. */
+  const valuesOf = (rows: Named[], { other, source }: ReturnType<typeof there>, o: Parameters<Prepared["fill"]>[1]): (CellValue | undefined)[] =>
+    rows.map((r) => (source.id === NAME ? r.name || undefined : isComputed(source.type) ? other.fill(r, o).data[source.id] : r.data[source.id]));
+
+  function lookup(f: TableField): TableField {
+    const { via, of } = f.lookup ?? fail("Choose what it shows.");
+    const from = there(via, of, "shows");
+    needs.add(via);
+    steps.push((data, _name, o) => {
+      const all = valuesOf(each(data[via]).flatMap((p) => o.linked(p) ?? []), from, o).flatMap((v) => (v === undefined ? [] : each(v)));
+      if (all.length) data[f.id] = all;
+      else delete data[f.id];
+    });
+    return { ...f, source: from.source };
+  }
+  /** What's known about a row besides what's in it. */
+  function fact(f: TableField): TableField {
+    steps.push((data, _name, o, r) => {
+      const v: Partial<Record<TableField["type"], Value>> = { serial: r.number, creator: r.createdBy, editor: r.updatedBy ?? undefined };
+      const at = f.type === "created" ? r.createdAt : f.type === "edited" ? r.updatedAt : undefined;
+      put(data, f.id, at ? momentIn(at, o.tz) : v[f.type]);
+    });
+    return f;
+  }
+
+  function total(f: TableField): Kind {
+    const { via, of, how } = f.total ?? fail("Choose what it adds up.");
     if (how === "count") {
+      if (!fields.some((x) => x.id === via && x.type === "rows")) return fail("The field with its linked rows has been deleted.");
+      if (!targets) return fail("It uses linked rows.");
       steps.push((data) => void (data[f.id] = each(data[via]).length));
       return "number";
     }
-    const there = targets.get(link.relation!.database);
-    if (!there) return fail("The database it adds up is gone.");
-    const other = others.get(link.relation!.database) ?? prepare(there, null);
-    others.set(link.relation!.database, other);
-    const source = of === NAME ? ({ id: NAME, name: "Name", type: "text" } satisfies TableField) : other.fields.find((x) => x.id === of);
-    if (!source) return fail("The field it adds up has been deleted.");
-    if (source.broken || source.type === "total" || source.type === "rows") return fail(`“${source.name}” there has a problem, or uses linked rows itself.`);
+    const from = there(via, of, "adds up");
+    const { source } = from;
     if (!totalsFor(source).includes(how)) return fail(`“${source.name}” there has become another kind of field.`);
     needs.add(via);
     steps.push((data, _name, o) => {
       const rows = each(data[via]).flatMap((p) => o.linked(p) ?? []);
-      const all = rows.map((r) => (of === NAME ? r.name || undefined : isComputed(source.type) ? other.fill(r, o).data[source.id] : r.data[source.id]));
-      const some = all.filter((v): v is CellValue => v !== undefined);
+      const some = valuesOf(rows, from, o).filter((v): v is CellValue => v !== undefined);
       const numbers = some as number[];
-      const days = (some as string[]).slice().sort();
+      const days = numbers.length && typeof some[0] === "string" ? (some as string[]).map((d) => d.slice(0, 10)).sort() : [];
       const add = () => numbers.reduce((a, b) => a + b, 0);
       const each1 = (v: CellValue) => (source.type === "text" ? plainText(String(v), 200) : display(v, source, { person: o.person, link: () => undefined }));
       const value: Record<typeof how, () => Value> = {
@@ -396,6 +437,12 @@ export function prepare(fields: TableField[], targets: Map<string, TableField[]>
     return totalKind(how);
   }
 
+  /** How a total of formatted numbers is shown. */
+  function like({ via, of }: NonNullable<TableField["total"]>): Pick<TableField, "format"> {
+    const { format } = there(via, of, "adds up").source;
+    return format ? { format } : {};
+  }
+
   function visit(f: TableField): TableField {
     const known = done.get(f.id);
     if (known) return known;
@@ -407,7 +454,9 @@ export function prepare(fields: TableField[], targets: Map<string, TableField[]>
     doing.add(f.id);
     let out: TableField;
     try {
-      out = { ...f, result: f.type === "formula" ? formula(f) : total(f) };
+      out = f.type === "lookup" ? lookup(f) : f.type === "formula" || f.type === "total" ? { ...f, result: f.type === "formula" ? formula(f) : total(f) } : fact(f);
+      // Money added up is still money.
+      if (f.total && ["sum", "average", "min", "max"].includes(f.total.how)) out = { ...out, ...like(f.total) };
     } catch (e) {
       if (!(e instanceof FormulaError)) throw e;
       out = { ...f, broken: e.message };
@@ -424,7 +473,7 @@ export function prepare(fields: TableField[], targets: Map<string, TableField[]>
     fill(row, o) {
       if (!steps.length) return row;
       const data = { ...row.data };
-      for (const step of steps) step(data, row.name, o);
+      for (const step of steps) step(data, row.name, o, row);
       return { ...row, data };
     },
   };

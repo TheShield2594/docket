@@ -126,7 +126,7 @@ stopping sharing ends that at once. Each page says who can see it.
   one usually changes only that one, and it's the same order in every list. It's a way of sorting to choose; what was the default still is.
 - **Labels** are shared by the workspace and made by using them.
 - **Focus** times work on one task. Each session is kept with the task, and only the person who did it sees it.
-- **Favourites** are notes, canvases, databases, files and folders someone keeps in their own sidebar, up to 50.
+- **Favourites** are notes, canvases, databases and their views, files and folders someone keeps in their own sidebar, up to 50.
 
 ## Trash
 
@@ -437,9 +437,16 @@ forms**, and doesn't reuse their field definitions or validation:
 What's shared is what's really the same: reading and writing CSV (`@platform/core`),
 including the escaping of formulas. A response can be linked from a row.
 
-- **Fields:** text, number, date, one choice, several choices, person, checkbox, a link to anything,
-  files, rows of a database, totals of linked rows and formulas.
-  Every row also has a name, which is what mentions and search show.
+- **Fields:** text, number, date, one choice, several choices, person, checkbox, web address, email address,
+  phone number, rating, length of time, a link to anything, files, rows of a database, values from linked
+  rows, totals of linked rows, formulas, the row's number, and when and by whom it was added or last changed.
+  Every row also has a name, which is what mentions and search show. A field can have a description.
+- **Money and percentages** are numbers with a way to show them. What's stored, exported and calculated with is the
+  plain number. A length of time is kept in minutes, and exported like 1h 30m.
+- **A web address** is only a link if it starts with http or https, so nothing in a cell can run.
+- **The row's number** is given once and never again, even if the row is deleted. "Last changed" is
+  about someone changing the row, not its fields being changed for everyone. Rows from before this was kept say who
+  added them until someone changes them.
 - **Changing a field's type loses nothing.** Each value is turned into text and read
   back as the new type. If that doesn't give exactly the same thing, the person is
   told how many won't, and what they were is kept in a new text field beside it. If
@@ -457,18 +464,31 @@ including the escaping of formulas. A response can be linked from a row.
 - **A total** goes through the rows linked to a row: how many there are, or one of their fields added up, averaged,
   its earliest or latest date, the percent ticked, or all of it as text. It can use a formula of theirs, but not one that
   uses linked rows itself, so databases can't go round in a circle.
+- **Values from linked rows** show one field of each row linked to a row. What a person sees follows what they may see
+  there: a link or file they can't open says so instead of its name. A filter fits if any of the values does, and
+  "isn't" if none does. Like totals, they can't show a field that uses linked rows itself. In a formula they can only be counted.
 - **A formula** reads fields of its own row, by name in square brackets. It's stored with their IDs, so renaming one changes
   nothing. Kinds are checked when it's saved. If something it uses is deleted or becomes another kind, its cells say
   it can't be worked out and the field says why. The language (`formula.ts`) is our own and small: it can only read and
   calculate, has no loops, and runs no JavaScript. "Today" is the day where the person looking is. On a contact's page
   and for the assistant it's the day in UTC.
-- Files, rows, totals and formulas can't become another kind of field, or the other way round. In CSV files both are lists with
+- Files, rows and whatever is worked out can't become another kind of field, or the other way round. In CSV files both are lists with
   IDs; rows can also be given by name, if only one has it.
 - A choice in use can't be removed until the rows using it are changed.
 - **A link shows its title only to people who may see what it points at**, in the
   table, in exports and in a row's history.
-- **Views** (a table, board, calendar or timeline, with filters and sorting) are shared by everyone.
+- **Templates** start a new row with a name and values. One is made from a row, without its links to other rows, and
+  holds a copy, so changing the row later doesn't change it. When a field changes kind, templates change with the rows, and lose nothing either.
+- **Copying rows** takes their values and links to other rows, not their discussion.
+- **Pasting** cells from a spreadsheet goes in from the cell it's pasted in, and lines past the last row become new rows.
+  Everything goes in or nothing does, with the reasons. New choices are added, as an import does. What's worked out, and rows of a
+  database, are left alone. Ctrl+D takes the value from the row above, and chosen rows can be filled from the first of them.
+- **Views** (a table, board, calendar or timeline, with filters and sorting) are shared by everyone, in one order for everyone.
   Filters live in the page's address until they're saved.
+- **Filters** can be in groups that need all or any of what's in them, three deep. **Sorting** goes by up to five fields in
+  order, with empty cells last either way. Both are worked out in one place (`table.ts`), so every layout, note and export gives the same.
+- **Views, addresses and notes from before** groups and several sorts still open as they were. They're read into the new
+  shape each time (`upgradeView`) and what's stored only changes when someone saves the view.
 - **A calendar and a timeline** place rows by a date field, and by a second one for the day they
   end if there is one. The calendar shows a month and the timeline three. Dragging a row, or
   Shift with an arrow key, moves both dates by the same number of days. Rows without a date are counted

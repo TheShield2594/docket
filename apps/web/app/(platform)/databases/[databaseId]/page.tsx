@@ -1,5 +1,5 @@
 import { TRASH_DAYS } from "@platform/team/model";
-import { canGroup, isDated, type Layout } from "@platform/team/table";
+import { alsoWith, canGroup, isDated, type Layout } from "@platform/team/table";
 import type { Metadata } from "next";
 import { Favourite } from "@/components/favourite";
 import { ActionButton, ActionForm } from "@/components/forms";
@@ -10,13 +10,13 @@ import { orNotFound, requireSession } from "@/lib/guard";
 import { auth, team } from "@/lib/platform";
 import { timeZone } from "@/lib/time";
 import { first, viewFrom, viewQuery, type Search } from "@/lib/view";
-import { addRow, deleteDatabase, deleteView, renameDatabase, saveView } from "../actions";
+import { addRow, deleteDatabase, deleteTemplate, deleteView, moveView, renameDatabase, renameView, saveView } from "../actions";
 import { Board } from "../board";
 import { MonthOf } from "../month";
 import { ImportCsv } from "../import";
 import { Table } from "../table";
 import { Timeline } from "../timeline";
-import { Dates, EditField, Filters, NewField } from "../tools";
+import { Dates, EditField, Filters, NewField, Sorts } from "../tools";
 
 type Props = { params: Promise<{ databaseId: string }>; searchParams: Promise<Search> };
 
@@ -30,7 +30,8 @@ export default async function DatabasePage({ params, searchParams }: Props) {
   const session = await requireSession();
   const { databaseId: id } = await params;
   const p = await searchParams;
-  const today = dayOf(new Date(), await timeZone());
+  const tz = await timeZone();
+  const today = dayOf(new Date(), tz);
   // The month a calendar shows, and the first of the three on a timeline.
   const month = /^(19|20)\d{2}-(0[1-9]|1[0-2])$/.test(first(p.at) ?? "") ? first(p.at)! : today.slice(0, 7);
   /** Kept from one layout to the next, once someone has turned to it. */
@@ -38,7 +39,7 @@ export default async function DatabasePage({ params, searchParams }: Props) {
   const weeks = monthWeeks(month);
   const last = addDays(`${addMonths(month, 3)}-01`, -1);
   const span = { from: weeks[0]![0]!, to: last };
-  const { database, views, view, config, rows, refs, total, undated, page, pages, linked } = await orNotFound(team().databases.open(session, id, { viewId: first(p.view), config: viewFrom(p), page: Number(first(p.page) ?? 1), span, today }));
+  const { database, views, view, config, rows, refs, total, undated, page, pages, linked } = await orNotFound(team().databases.open(session, id, { viewId: first(p.view), config: viewFrom(p), page: Number(first(p.page) ?? 1), span, today, tz }));
   const role = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role;
   const canEdit = role !== "viewer";
   const all = canEdit ? (await team().databases.choices(session)).map((d) => ({ id: d.id, name: d.name })) : [];
@@ -100,7 +101,8 @@ export default async function DatabasePage({ params, searchParams }: Props) {
         </nav>
       </header>
 
-      <Filters databaseId={id} fields={fields} config={config} viewId={viewId} people={people} />
+      <Filters databaseId={id} fields={fields} config={config} viewId={viewId} at={asked} people={people} />
+      <Sorts databaseId={id} fields={fields} config={config} viewId={viewId} at={asked} />
       {config.layout === "board" && groups.length > 1 && (
         <nav aria-label="Columns" className="tabs">
           {groups.map((g) => (
@@ -155,7 +157,17 @@ export default async function DatabasePage({ params, searchParams }: Props) {
       )}
       {canEdit && (
         <ActionForm action={addRow.bind(null, id)} reset className="quick under" aria-label="Add a row">
-          <input name="name" required maxLength={200} placeholder="Add a row…" aria-label="Name of the new row" autoComplete="off" />
+          <input name="name" required={!database.templates.length} maxLength={200} placeholder="Add a row…" aria-label="Name of the new row" autoComplete="off" />
+          {database.templates.length > 0 && (
+            <select name="template" aria-label="Start from a template" defaultValue="">
+              <option value="">Empty</option>
+              {database.templates.map((t) => (
+                <option key={t.id} value={t.id}>
+                  From “{t.name}”
+                </option>
+              ))}
+            </select>
+          )}
           <button>Add</button>
           {config.filters.length > 0 && <span className="note">A new row only shows here once it matches the filters.</span>}
         </ActionForm>
@@ -165,7 +177,7 @@ export default async function DatabasePage({ params, searchParams }: Props) {
           {total === 1 ? "1 row" : `${total.toLocaleString("en-GB")} rows`}
           {pages > 1 && `, page ${page} of ${pages}`}
         </span>
-        {undated > 0 && <Link href={at(viewQuery({ ...config, layout: "table", filters: [...config.filters, ...[config.dateBy!, ...(config.endBy ? [config.endBy] : [])].map((f) => ({ field: f, op: "empty" as const }))] }, viewId, asked))}>{undated === 1 ? "1 has no date" : `${undated.toLocaleString("en-GB")} have no date`}</Link>}
+        {undated > 0 && <Link href={at(viewQuery(alsoWith({ ...config, layout: "table" }, [config.dateBy!, ...(config.endBy ? [config.endBy] : [])].map((f) => ({ field: f, op: "empty" as const }))), viewId, asked))}>{undated === 1 ? "1 has no date" : `${undated.toLocaleString("en-GB")} have no date`}</Link>}
         {page > 1 && <Link href={turn(page - 1)}>Previous</Link>}
         {page < pages && <Link href={turn(page + 1)}>Next</Link>}
         {total > 0 && (
@@ -193,6 +205,46 @@ export default async function DatabasePage({ params, searchParams }: Props) {
         </div>
         <aside className="record__side" aria-label="Details">
           <Favourite session={session} about={{ kind: "database", id }} />
+          {view && (
+            <section aria-labelledby="view-h">
+              <h2 id="view-h">The view “{view.name}”</h2>
+              <Favourite session={session} about={{ kind: "view", id: view.id }} />
+              {canEdit && (
+                <>
+                  <p className="inline">
+                    {views[0]?.id !== view.id && <ActionButton action={moveView.bind(null, id, view.id, -1)}>Move left</ActionButton>}
+                    {views.at(-1)?.id !== view.id && <ActionButton action={moveView.bind(null, id, view.id, 1)}>Move right</ActionButton>}
+                  </p>
+                  <details className="edit">
+                    <summary>Rename the view</summary>
+                    <ActionForm action={renameView.bind(null, id, view.id)} className="fields" key={view.name}>
+                      <label>
+                        Name
+                        <input name="name" required maxLength={80} defaultValue={view.name} autoComplete="off" />
+                      </label>
+                      <button>Rename</button>
+                    </ActionForm>
+                  </details>
+                </>
+              )}
+            </section>
+          )}
+          {canEdit && database.templates.length > 0 && (
+            <section aria-labelledby="templates-h">
+              <h2 id="templates-h">Templates</h2>
+              <ul className="rows">
+                {database.templates.map((t) => (
+                  <li key={t.id} className="row">
+                    <span className="row__main">{t.name}</span>
+                    <ActionButton action={deleteTemplate.bind(null, id, t.id)} className="quiet danger" aria-label={`Delete the template ${t.name}`} confirm={`Delete the template “${t.name}” for everyone? Rows made from it stay.`}>
+                      Delete
+                    </ActionButton>
+                  </li>
+                ))}
+              </ul>
+              <p className="note">To make one, or change one, open a row and use it as a template.</p>
+            </section>
+          )}
           <Linked items={linked} />
           {canEdit && (
             <details className="edit">

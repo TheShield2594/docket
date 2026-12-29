@@ -12,7 +12,7 @@ import { csvText, newId, parseCsv, toCsv } from "@platform/core";
 import { and, asc, count, desc, eq, ilike, inArray, isNotNull, isNull, lt, max, notInArray, sql } from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
 import { kindLabel, type EntityRef } from "../model";
-import { canGroup, cleanView, daysIn, display, each, FIELD_TYPES, fromText, hasOptions, inList, isComputed, isDated, isDay, isFixed, isPointing, kindOf, matches, NAME, PLAIN_VIEW, pointer, sameValue, sorted, TABLE_LIMITS, toText, type CellValue, type FieldType, type Reader, type RowData, type TableField, type ViewConfig, type Words } from "../table";
+import { canGroup, cleanView, daysIn, display, each, FIELD_TYPES, fromText, hasOptions, inList, isComputed, isDated, isDay, isFixed, isFormat, isGroup, isNumeric, isPointing, kindOf, matches, NAME, PLAIN_VIEW, pointer, sameNumber, sameValue, sorted, TABLE_LIMITS, toText, upgradeView, type CellValue, type FieldType, type FilterNode, type Reader, type RowData, type RowFacts, type RowTemplate, type SavedConfig, type TableField, type ViewConfig, type Words } from "../table";
 import { findMentions, mentionToken, plainText } from "../text/index";
 import { FormulaError, prepare, toIds, toNames } from "../formula";
 import { DAY } from "../time";
@@ -29,7 +29,45 @@ export interface RowView {
   name: string;
   data: RowData;
 }
-type Row = Pick<TableRow, "id" | "name" | "data">;
+type Row = Pick<TableRow, "id" | "name" | "data"> & Partial<RowFacts>;
+/** Who's looking, for what depends on the day or the hour. */
+interface Now {
+  today?: string | undefined;
+  /** Their time zone. */
+  tz?: string | undefined;
+}
+/** What `several` changes in one row. The name goes by `NAME`. */
+interface Edit {
+  row: TableRow;
+  values: [field: string, value: CellValue | null][];
+}
+
+/** What an import and pasting say a value should have been. */
+const EXPECTED: Record<FieldType, string> = {
+  text: "short enough",
+  number: "a number",
+  date: "a date like 2026-12-31",
+  choice: "a choice that can be added",
+  choices: "a list of choices that can be added",
+  person: "one person here",
+  checkbox: "yes or no",
+  url: "a web address",
+  email: "an email address",
+  phone: "a phone number",
+  rating: "a number from 1 to 5",
+  duration: "a length of time like 1h 30m",
+  link: "a link from here",
+  files: "a list of files from here",
+  rows: "a list of rows from there",
+  lookup: "",
+  total: "",
+  formula: "",
+  serial: "",
+  created: "",
+  creator: "",
+  edited: "",
+  editor: "",
+};
 
 /** Things everyone in the workspace can see, so their names can go in shared text. */
 const OPEN_KINDS = ["task", "contact", "company", "event", "database", "row"];
@@ -52,6 +90,11 @@ export function createDatabases(core: Core, comments: Comments) {
     kind: "database",
     resolve: async (tx, s, ids) => (await tx.select().from(databases).where(and(ours(s), inArray(databases.id, ids)))).map((d) => ({ kind: "database", id: d.id, title: d.name, href: `/databases/${d.id}` })),
     search: async (s, q, limit) => (await db.select().from(databases).where(and(ours(s), ilike(databases.name, like(q)))).orderBy(asc(databases.name)).limit(limit)).map((d) => ({ kind: "database", id: d.id, title: d.name, href: `/databases/${d.id}` })),
+  });
+  // Views can be favourites. They aren't searched for, so nothing offers to mention one.
+  core.register({
+    kind: "view",
+    resolve: async (tx, s, ids) => (await tx.select({ v: tableViews, database: databases.name }).from(tableViews).innerJoin(databases, eq(databases.id, tableViews.databaseId)).where(and(ours(s), inArray(tableViews.id, ids)))).map(({ v, database }) => ({ kind: "view", id: v.id, title: v.name, detail: database, href: `/databases/${v.databaseId}?view=${v.id}` })),
   });
   core.register({
     kind: "row",
@@ -116,20 +159,20 @@ export function createDatabases(core: Core, comments: Comments) {
   }
   /** A database with its fields ready to be worked out, and a way to fill in rows. Only for reading: what's worked out isn't stored. */
   async function ready(tx: Tx, d: DatabaseRow) {
-    const via = d.fields.filter((f) => f.relation && d.fields.some((t) => t.total?.via === f.id)).map((f) => f.relation!.database);
+    const via = d.fields.filter((f) => f.relation && d.fields.some((t) => t.total?.via === f.id || t.lookup?.via === f.id)).map((f) => f.relation!.database);
     const others = via.length ? await tx.select({ id: databases.id, fields: databases.fields }).from(databases).where(and(inArray(databases.id, via), eq(databases.workspaceId, d.workspaceId))) : [];
     const p = prepare(d.fields, new Map(others.map((o) => [o.id, o.fields])));
     return {
       ...d,
       fields: p.fields,
       /** These rows with their links, totals and formulas. */
-      async fill<R extends Row>(tx: Tx, s: Session, rows: R[], today = new Date().toISOString().slice(0, 10)): Promise<R[]> {
+      async fill<R extends Row>(tx: Tx, s: Session, rows: R[], { today = new Date().toISOString().slice(0, 10), tz }: Now = {}): Promise<R[]> {
         const linked = await withLinks(tx, d.fields, rows);
         if (!p.fields.some((f) => isComputed(f.type) && !f.broken)) return linked;
         const ids = [...new Set(linked.flatMap((r) => p.needs.flatMap((f) => each(r.data[f]).map((x) => pointer(x).id))))];
         const there = new Map<string, Row>();
-        for (let i = 0; i < ids.length; i += 5000) for (const r of await tx.select({ id: tableRows.id, name: tableRows.name, data: tableRows.data }).from(tableRows).where(inArray(tableRows.id, ids.slice(i, i + 5000)))) there.set(`row:${r.id}`, r);
-        return linked.map((r) => p.fill(r, { today, person: person(s), linked: (x) => there.get(x) }));
+        for (let i = 0; i < ids.length; i += 5000) for (const r of await tx.select({ id: tableRows.id, name: tableRows.name, data: tableRows.data, number: tableRows.number, createdAt: tableRows.createdAt, createdBy: tableRows.createdBy, updatedAt: tableRows.updatedAt, updatedBy: tableRows.updatedBy }).from(tableRows).where(inArray(tableRows.id, ids.slice(i, i + 5000)))) there.set(`row:${r.id}`, r);
+        return linked.map((r) => p.fill(r, { today, tz, person: person(s), linked: (x) => there.get(x) }));
       },
     };
   }
@@ -143,7 +186,7 @@ export function createDatabases(core: Core, comments: Comments) {
     return f;
   };
   const person = (s: Session) => (id: string) => core.nameOf(s, id) ?? "";
-  const searchText = (name: string, data: RowData, fields: TableField[]) => [name, ...fields.flatMap((f) => (data[f.id] !== undefined && ["text", "number", "date", "choice", "choices"].includes(f.type) ? [display(data[f.id], f, { person: () => "", link: () => "" })] : []))].join("\n");
+  const searchText = (name: string, data: RowData, fields: TableField[]) => [name, ...fields.flatMap((f) => (data[f.id] !== undefined && ["text", "number", "date", "choice", "choices", "url", "email", "phone"].includes(f.type) ? [f.type === "number" ? String(data[f.id]) : display(data[f.id], f, { person: () => "", link: () => "" })] : []))].join("\n");
 
   function fieldName(fields: TableField[], name: string, not?: string): string {
     const clean = required(name.replace(/\s+/g, " "), "The field's name", 80);
@@ -166,9 +209,18 @@ export function createDatabases(core: Core, comments: Comments) {
       case "text":
         return optional(String(v), f.name, TABLE_LIMITS.text) || null;
       case "number": {
-        const n = typeof v === "number" ? v : (fromText(String(v), "number", { people: [], option: () => undefined }) as number | null | undefined);
+        const n = typeof v === "number" ? v : (fromText(String(v), "number", { people: [], option: () => undefined, format: f.format }) as number | null | undefined);
         if (n === undefined || (n !== null && !Number.isFinite(n))) throw bad("that isn't a number.");
         return n;
+      }
+      case "rating":
+      case "duration":
+      case "url":
+      case "email":
+      case "phone": {
+        const read = typeof v === "number" ? sameNumber(v, f.type) : fromText(String(v), f.type, { people: [], option: () => undefined });
+        if (read === undefined) throw bad({ rating: "choose a number from 1 to 5.", duration: "write it like 1h 30m, 1:30 or 45m.", url: "that isn't a web address.", email: "that isn't an email address.", phone: "that isn't a phone number." }[f.type]);
+        return read;
       }
       case "date":
         if (!isDay(String(v))) throw bad("that isn't a real date.");
@@ -216,10 +268,11 @@ export function createDatabases(core: Core, comments: Comments) {
   }
   const pointsAt = (v: CellValue | undefined, f: TableField) => v !== undefined && (f.type === "link" || f.type === "files" || (f.type === "text" && findMentions(String(v)).length > 0));
 
-  async function save(tx: Tx, rows: Row[], fields: TableField[]): Promise<void> {
+  /** Writes rows. With `by`, someone changed what's in them; without, only how the database keeps it changed. */
+  async function save(tx: Tx, rows: Row[], fields: TableField[], by?: Session): Promise<void> {
     for (let i = 0; i < rows.length; i += 500) {
       const some = JSON.stringify(rows.slice(i, i + 500).map((r) => ({ id: r.id, name: r.name, data: r.data, search: searchText(r.name, r.data, fields) })));
-      await tx.execute(sql`UPDATE team_rows r SET name = v.name, data = v.data, search = v.search, updated_at = now() FROM jsonb_to_recordset(${some}::jsonb) AS v(id text, name text, data jsonb, search text) WHERE r.id = v.id`);
+      await tx.execute(sql`UPDATE team_rows r SET name = v.name, data = v.data, search = v.search${by ? sql`, updated_at = now(), updated_by = ${by.user.id}` : sql``} FROM jsonb_to_recordset(${some}::jsonb) AS v(id text, name text, data jsonb, search text) WHERE r.id = v.id`);
     }
   }
 
@@ -231,13 +284,13 @@ export function createDatabases(core: Core, comments: Comments) {
   }
 
   /** The rows a view shows, in its order. */
-  async function look(s: Session, d: Ready, config: ViewConfig, today?: string): Promise<TableRow[]> {
+  async function look(s: Session, d: Ready, config: ViewConfig, now?: Now): Promise<TableRow[]> {
     const live = (await rowsOf(db, d.id)).filter((r) => !r.deletedAt);
-    const rows = (await d.fill(db, s, live, today)).filter((r) => matches(r, d.fields, config.filters, s.user.id));
+    const rows = (await d.fill(db, s, live, now)).filter((r) => matches(r, d.fields, config, s.user.id));
     // By date where that's what places them, for when they're shown or exported as a list.
-    const sort = config.sort ?? (isDated(config.layout) ? { field: config.dateBy!, desc: false } : undefined);
-    const by = d.fields.filter((f) => f.id === sort?.field);
-    return sorted(rows, d.fields, sort, (await wordsFor(s, by, by[0] && isPointing(by[0]) ? rows : [])).words);
+    const sorts = config.sorts.length ? config.sorts : isDated(config.layout) ? [{ field: config.dateBy!, desc: false }] : [];
+    const by = d.fields.filter((f) => sorts.some((x) => x.field === f.id));
+    return sorted(rows, d.fields, sorts, (await wordsFor(s, by, by.some(isPointing) ? rows : [])).words);
   }
 
   /** Deletes rows for good, with their discussions. */
@@ -252,6 +305,12 @@ export function createDatabases(core: Core, comments: Comments) {
     const [d] = await tx.select({ fields: databases.fields }).from(databases).where(eq(databases.id, id));
     for (const x of [...new Set([id, ...(d?.fields.flatMap((f) => (f.relation ? [f.relation.database] : [])) ?? [])])].sort()) await tx.select({ id: databases.id }).from(databases).where(eq(databases.id, x)).for("update");
   }
+  const viewIds = async (tx: Tx, id: string) => (await tx.select({ id: tableViews.id }).from(tableViews).where(eq(tableViews.databaseId, id))).map((v) => v.id);
+  /** A database's name or whereabouts changed, and that of its views with it. */
+  const tellKept = async (tx: Tx, s: Session, id: string) => {
+    await core.tellFavourites(tx, s, "database", [id]);
+    await core.tellFavourites(tx, s, "view", await viewIds(tx, id));
+  };
   /** For one that's held with those it shares fields with. */
   async function destroy(tx: Tx, id: string): Promise<void> {
     await destroyRows(tx, (await tx.select({ id: tableRows.id }).from(tableRows).where(eq(tableRows.databaseId, id))).map((r) => r.id));
@@ -261,6 +320,7 @@ export function createDatabases(core: Core, comments: Comments) {
       const [o] = await tx.select().from(databases).where(eq(databases.id, other)).for("update");
       if (o) await changeFields(tx, o, o, o.fields.filter((f) => f.relation?.database !== id));
     }
+    await core.forget(tx, "view", await viewIds(tx, id));
     await core.forget(tx, "database", [id]);
     await tx.delete(databases).where(eq(databases.id, id));
   }
@@ -290,18 +350,20 @@ export function createDatabases(core: Core, comments: Comments) {
   }
 
   /** Adds rows after the last one. The database is held. */
-  async function insert(tx: Tx, s: Session, d: DatabaseRow, items: { name: string; data: RowData }[]): Promise<TableRow[]> {
+  async function insert(tx: Tx, s: Session, d: DatabaseRow, items: { name: string; data: RowData }[], quiet = false): Promise<TableRow[]> {
     const [now] = await tx.select({ n: count(sql`CASE WHEN ${tableRows.deletedAt} IS NULL THEN 1 END`), last: max(tableRows.number) }).from(tableRows).where(eq(tableRows.databaseId, d.id));
     if (now!.n + items.length > TABLE_LIMITS.rows) throw new TeamError("invalid", `A database can have ${TABLE_LIMITS.rows.toLocaleString("en-GB")} rows at most.`);
+    const [last] = await tx.update(databases).set({ lastNumber: sql`greatest(${databases.lastNumber}, ${now!.last ?? 0}) + ${items.length}` }).where(eq(databases.id, d.id)).returning({ n: databases.lastNumber });
+    const from = last!.n - items.length;
     const made: TableRow[] = [];
     for (let i = 0; i < items.length; i += 500)
       made.push(
         ...(await tx
           .insert(tableRows)
-          .values(items.slice(i, i + 500).map((r, j) => ({ id: newId("row"), databaseId: d.id, number: (now!.last ?? 0) + i + j + 1, name: r.name, data: r.data, search: searchText(r.name, r.data, d.fields), createdBy: s.user.id })))
+          .values(items.slice(i, i + 500).map((r, j) => ({ id: newId("row"), databaseId: d.id, number: from + i + j + 1, name: r.name, data: r.data, search: searchText(r.name, r.data, d.fields), createdBy: s.user.id, updatedBy: s.user.id })))
           .returning()),
       );
-    for (const r of made) if (d.fields.some((f) => pointsAt(r.data[f.id], f)) || findMentions(r.name).length) await record(tx, s, d.fields, r);
+    for (const r of made) if (d.fields.some((f) => pointsAt(r.data[f.id], f)) || findMentions(r.name).length) await record(tx, s, d.fields, r, quiet);
     return made;
   }
 
@@ -335,31 +397,57 @@ export function createDatabases(core: Core, comments: Comments) {
 
   /** Changes one cell of a row. The database is held. */
   async function change(tx: Tx, s: Session, d: DatabaseRow, rowId: string, fieldId: string, value: CellValue | null): Promise<void> {
-    const [r] = await tx.select().from(tableRows).where(liveRow(d.id, rowId));
-    if (!r) throw noRow();
-    const about = { kind: "row", id: rowId };
-    if (fieldId === NAME) {
-      const name = optional(String(value ?? ""), "The name", 200);
-      if (name === r.name) return;
-      await save(tx, [{ ...r, name }], d.fields);
-      await core.log(tx, s, about, "title", { from: titled(r.name), to: titled(name) });
-      if (findMentions(name + r.name).length) await record(tx, s, d.fields, { ...r, name });
-    } else {
-      const f = fieldOf(d, fieldId);
-      const old = r.data[fieldId];
-      const next = await check(tx, s, f, value, old);
-      if (sameValue(next ?? undefined, old)) return;
-      const data = { ...r.data };
-      if (next === null) delete data[fieldId];
-      else data[fieldId] = next;
-      await save(tx, [{ ...r, data }], d.fields);
-      // History is read by everyone, so a link's title stays out of it.
-      const say = f.type === "files" ? (next === null ? null : each(next).length === 1 ? "1 file" : `${each(next).length} files`) : f.type === "link" ? (next === null ? null : "a link") : next === null ? null : display(next, f, { person: person(s), link: () => undefined }).slice(0, 200);
-      await core.log(tx, s, about, "cell", { from: f.name, to: say });
-      const told = pointsAt(old, f) || pointsAt(next ?? undefined, f) ? await record(tx, s, d.fields, { ...r, data }) : [];
-      if (f.type === "person" && next && !told.includes(String(next))) await core.notify(tx, s, String(next), "assigned", about, titled(r.name));
-    }
+    const [row] = await tx.select().from(tableRows).where(liveRow(d.id, rowId));
+    if (!row) throw noRow();
+    await several(tx, s, d, [{ row, values: [[fieldId, fieldId === NAME ? value : await check(tx, s, fieldOf(d, fieldId), value, row.data[fieldId])]] }]);
   }
+  /** Changes cells in some rows, whose values have been checked. The database is held. Returns how many changed. */
+  async function several(tx: Tx, s: Session, d: DatabaseRow, edits: Edit[]): Promise<number> {
+    const changed: { row: TableRow; next: TableRow; fields: TableField[]; named: boolean }[] = [];
+    for (const { row, values } of edits) {
+      const next = { ...row, data: { ...row.data } };
+      const fields: TableField[] = [];
+      for (const [id, value] of values) {
+        if (id === NAME) next.name = optional(String(value ?? ""), "The name", 200);
+        else {
+          if (sameValue(value ?? undefined, row.data[id])) continue;
+          fields.push(fieldOf(d, id));
+          if (value === null) delete next.data[id];
+          else next.data[id] = value;
+        }
+      }
+      if (fields.length || next.name !== row.name) changed.push({ row, next, fields, named: next.name !== row.name });
+    }
+    await save(tx, changed.map((c) => c.next), d.fields, s);
+    /** Whose rows these are now, to tell each of them once. */
+    const given = new Map<string, TableRow[]>();
+    for (const { row, next, fields, named } of changed) {
+      const about = { kind: "row", id: row.id };
+      if (named) await core.log(tx, s, about, "title", { from: titled(row.name), to: titled(next.name) });
+      for (const f of fields) {
+        const v = next.data[f.id];
+        // History is read by everyone, so a link's title stays out of it.
+        const say = v === undefined ? null : f.type === "files" ? (each(v).length === 1 ? "1 file" : `${each(v).length} files`) : f.type === "link" ? "a link" : display(v, f, { person: person(s), link: () => undefined }).slice(0, 200);
+        await core.log(tx, s, about, "cell", { from: f.name, to: say });
+      }
+      const pointed = fields.some((f) => pointsAt(row.data[f.id], f) || pointsAt(next.data[f.id], f)) || (named && findMentions(next.name + row.name).length > 0);
+      const told = pointed ? await record(tx, s, d.fields, next) : [];
+      for (const f of fields) {
+        const who = f.type === "person" && next.data[f.id] !== undefined ? String(next.data[f.id]) : undefined;
+        if (who && !told.includes(who) && !given.get(who)?.includes(next)) given.set(who, [...(given.get(who) ?? []), next]);
+      }
+    }
+    for (const [who, rows] of given) await core.notify(tx, s, who, "assigned", { kind: "row", id: rows[0]!.id }, `${titled(rows[0]!.name)}${rows.length > 1 ? ` and ${rows.length - 1} more` : ""}`);
+    return changed.reduce((n, c) => n + c.fields.length + Number(c.named), 0);
+  }
+  /** Rows that aren't in the trash, in the order asked for. */
+  async function live(tx: Tx, id: string, rowIds: string[]): Promise<TableRow[]> {
+    const wanted = [...new Set(rowIds)];
+    const found = new Map(wanted.length ? (await tx.select().from(tableRows).where(and(eq(tableRows.databaseId, id), inArray(tableRows.id, wanted), isNull(tableRows.deletedAt)))).map((r) => [r.id, r]) : []);
+    if (found.size < wanted.length) throw new TeamError("not_found", "Some of those rows were deleted. Reload the page and try again.");
+    return wanted.map((x) => found.get(x)!);
+  }
+  const changeTemplates = (tx: Tx, id: string, templates: RowTemplate[]) => tx.update(databases).set({ templates }).where(eq(databases.id, id));
 
   type TotalInput = { via: string; of?: string | undefined; how: string };
   const readFormula = (text: string, fields: TableField[]): string => {
@@ -368,6 +456,20 @@ export function createDatabases(core: Core, comments: Comments) {
     } catch (e) {
       throw e instanceof FormulaError ? new TeamError("invalid", e.message) : e;
     }
+  };
+  const readLookup = (l: { via: string; of?: string | undefined } | undefined): NonNullable<TableField["lookup"]> => {
+    if (!l?.via) throw new TeamError("invalid", "Choose which linked rows to show values from. If there's nothing to choose, add a field for rows of a database first.");
+    if (!l.of) throw new TeamError("invalid", "Choose which of their fields to show.");
+    return { via: l.via, of: l.of };
+  };
+  const readDescription = (text: string | undefined): Pick<TableField, "description"> => {
+    const description = optional((text ?? "").trim(), "The description", TABLE_LIMITS.description);
+    return description ? { description } : {};
+  };
+  const readFormat = (format: string | undefined): Pick<TableField, "format"> => {
+    if (!format) return {};
+    if (!isFormat(format)) throw new TeamError("invalid", "Choose how its numbers are shown.");
+    return { format };
   };
   const readTotal = (t: TotalInput | undefined): NonNullable<TableField["total"]> => {
     if (!t?.via) throw new TeamError("invalid", "Choose which linked rows to add up. If there's nothing to choose, add a field for rows of a database first.");
@@ -380,9 +482,12 @@ export function createDatabases(core: Core, comments: Comments) {
     if (why) throw new TeamError("invalid", why);
   }
 
-  function checkView(d: Pick<DatabaseRow, "fields">, config: ViewConfig): ViewConfig {
-    return cleanView({ ...config, filters: config.filters.map((f) => ({ field: f.field, op: f.op, ...(f.value !== undefined ? { value: String(f.value).slice(0, 200) } : {}) })) }, d.fields);
+  function checkView(d: Pick<DatabaseRow, "fields">, saved: SavedConfig): ViewConfig {
+    const config = upgradeView(saved);
+    const plain = (n: FilterNode): FilterNode => (isGroup(n) ? { any: !!n.any, of: n.of.map(plain) } : { field: n.field, op: n.op, ...(n.value !== undefined ? { value: String(n.value).slice(0, 200) } : {}) });
+    return cleanView({ ...config, filters: config.filters.map(plain) }, d.fields);
   }
+  const inOrder = [asc(tableViews.position), asc(tableViews.createdAt), asc(tableViews.id)];
 
   async function one(s: Session, id: string): Promise<DatabaseRow> {
     const [d] = await db.select().from(databases).where(mine(s, id));
@@ -402,7 +507,7 @@ export function createDatabases(core: Core, comments: Comments) {
       const s = core.allow(session, "viewer");
       const [all, views] = await Promise.all([
         db.select({ id: databases.id, name: databases.name }).from(databases).where(ours(s)).orderBy(asc(databases.name)),
-        db.select({ id: tableViews.id, name: tableViews.name, databaseId: tableViews.databaseId }).from(tableViews).innerJoin(databases, eq(databases.id, tableViews.databaseId)).where(ours(s)).orderBy(asc(tableViews.createdAt), asc(tableViews.id)),
+        db.select({ id: tableViews.id, name: tableViews.name, databaseId: tableViews.databaseId }).from(tableViews).innerJoin(databases, eq(databases.id, tableViews.databaseId)).where(ours(s)).orderBy(...inOrder),
       ]);
       return all.map((d) => ({ ...d, views: views.filter((v) => v.databaseId === d.id).map(({ id, name }) => ({ id, name })) }));
     },
@@ -413,13 +518,13 @@ export function createDatabases(core: Core, comments: Comments) {
      * calendar and a timeline show the rows with a day in `span`, or everything
      * without one, and `undated` counts those that have no day at all.
      */
-    async open(session: Session | null, id: string, o: { viewId?: string | undefined; config?: ViewConfig | undefined; page?: number | undefined; span?: { from: string; to: string } | undefined; /** Where the person is, for formulas. */ today?: string | undefined } = {}) {
+    async open(session: Session | null, id: string, o: { viewId?: string | undefined; config?: SavedConfig | undefined; page?: number | undefined; span?: { from: string; to: string } | undefined } & Now = {}) {
       const s = core.allow(session, "viewer");
       const { fill, ...d } = await ready(db, await one(s, id));
-      const views = await db.select().from(tableViews).where(eq(tableViews.databaseId, id)).orderBy(asc(tableViews.createdAt), asc(tableViews.id));
+      const views = await db.select().from(tableViews).where(eq(tableViews.databaseId, id)).orderBy(...inOrder);
       const view = views.find((v) => v.id === o.viewId) ?? null;
       const config = checkView(d, o.config ?? view?.config ?? PLAIN_VIEW);
-      const all = await look(s, { ...d, fill }, config, o.today);
+      const all = await look(s, { ...d, fill }, config, o);
       const whole = config.layout !== "table";
       const pages = whole ? 1 : Math.max(1, Math.ceil(all.length / TABLE_LIMITS.page));
       const page = Math.min(pages, Math.max(1, Math.floor(o.page ?? 1) || 1));
@@ -446,7 +551,7 @@ export function createDatabases(core: Core, comments: Comments) {
       await db.transaction(async (tx) => {
         await hold(tx, s, id);
         await tx.update(databases).set({ name: clean }).where(eq(databases.id, id));
-        await core.tellFavourites(tx, s, "database", [id]);
+        await tellKept(tx, s, id);
         await core.emit(tx, s, "databases", id);
       });
     },
@@ -460,7 +565,7 @@ export function createDatabases(core: Core, comments: Comments) {
         await tx.update(databases).set({ deletedAt: new Date(), deletedBy: s.user.id }).where(eq(databases.id, id));
         await core.hush(tx, s, "row", (await rowsOf(tx, id)).map((r) => r.id));
         await core.hush(tx, s, "database", [id]);
-        await core.tellFavourites(tx, s, "database", [id]);
+        await tellKept(tx, s, id);
         await core.emit(tx, s, "databases", id);
       });
     },
@@ -491,7 +596,7 @@ export function createDatabases(core: Core, comments: Comments) {
           if (!(await tx.update(tableRows).set(back).where(and(eq(tableRows.id, id), isNotNull(tableRows.deletedAt))).returning({ id: tableRows.id })).length) throw new TeamError("not_found", "That row isn't in the trash any more.");
         } else {
           await tx.update(databases).set(back).where(eq(databases.id, id));
-          await core.tellFavourites(tx, s, "database", [id]);
+          await tellKept(tx, s, id);
         }
         await core.emit(tx, s, "databases", at);
       });
@@ -531,7 +636,7 @@ export function createDatabases(core: Core, comments: Comments) {
       return Object.fromEntries(all.map((o) => [o.id, prepare(o.fields, null).fields.filter((f) => !f.broken && f.type !== "rows")]));
     },
 
-    async addField(session: Session | null, id: string, input: { name: string; type: string; options?: string[] | undefined; /** For `rows`: where they are, and what the field there is called. */ database?: string | undefined; pairName?: string | undefined; formula?: string | undefined; total?: TotalInput | undefined }): Promise<TableField> {
+    async addField(session: Session | null, id: string, input: { name: string; type: string; options?: string[] | undefined; /** For `rows`: where they are, and what the field there is called. */ database?: string | undefined; pairName?: string | undefined; formula?: string | undefined; total?: TotalInput | undefined; lookup?: { via: string; of?: string | undefined } | undefined; description?: string | undefined; format?: string | undefined }): Promise<TableField> {
       const s = core.allow(session, "editor");
       const type = checkType(input.type);
       if (type === "rows") {
@@ -544,7 +649,7 @@ export function createDatabases(core: Core, comments: Comments) {
           room(d.fields.length + (own ? 2 : 1));
           room(o.fields.length + 1);
           const [rel, here, there] = [newId("rel"), newId("fld"), newId("fld")];
-          const f: TableField = { id: here, name: fieldName(d.fields, input.name), type, relation: { id: rel, side: "a", database: o.id, field: there } };
+          const f: TableField = { id: here, name: fieldName(d.fields, input.name), type, relation: { id: rel, side: "a", database: o.id, field: there }, ...readDescription(input.description) };
           const base = own ? [...d.fields, f] : o.fields;
           let pairName = input.pairName?.trim();
           if (!pairName) {
@@ -563,7 +668,7 @@ export function createDatabases(core: Core, comments: Comments) {
       return db.transaction(async (tx) => {
         const d = await hold(tx, s, id);
         room(d.fields.length + 1);
-        const f: TableField = { id: newId("fld"), name: fieldName(d.fields, input.name), type, ...(hasOptions({ type }) ? { options: newOptions(input.options ?? []) } : {}), ...(type === "formula" ? { formula: readFormula(input.formula ?? "", d.fields) } : {}), ...(type === "total" ? { total: readTotal(input.total) } : {}) };
+        const f: TableField = { id: newId("fld"), name: fieldName(d.fields, input.name), type, ...(hasOptions({ type }) ? { options: newOptions(input.options ?? []) } : {}), ...(type === "formula" ? { formula: readFormula(input.formula ?? "", d.fields) } : {}), ...(type === "total" ? { total: readTotal(input.total) } : {}), ...(type === "lookup" ? { lookup: readLookup(input.lookup) } : {}), ...(type === "number" || type === "formula" ? readFormat(input.format) : {}), ...readDescription(input.description) };
         await mustWork(tx, d, [...d.fields, f], f.id);
         await changeFields(tx, s, d, [...d.fields, f]);
         return f;
@@ -571,7 +676,7 @@ export function createDatabases(core: Core, comments: Comments) {
     },
 
     /** Renames a field, and changes its choices: `options` renames them by ID, and leaves out those to remove. */
-    async updateField(session: Session | null, id: string, fieldId: string, input: { name: string; options?: { id: string; name: string }[] | undefined; add?: string[] | undefined; formula?: string | undefined; total?: TotalInput | undefined }): Promise<void> {
+    async updateField(session: Session | null, id: string, fieldId: string, input: { name: string; options?: { id: string; name: string }[] | undefined; add?: string[] | undefined; formula?: string | undefined; total?: TotalInput | undefined; lookup?: { via: string; of?: string | undefined } | undefined; /** Empty takes it off, and without it, it stays. */ description?: string | undefined; format?: string | undefined }): Promise<void> {
       const s = core.allow(session, "editor");
       await db.transaction(async (tx) => {
         const d = await hold(tx, s, id);
@@ -580,7 +685,16 @@ export function createDatabases(core: Core, comments: Comments) {
         if (f.type === "formula" && input.formula !== undefined && input.formula.trim() !== toNames(f.formula ?? "", d.fields)) next.formula = readFormula(input.formula, d.fields);
         // The same as before may not work at the moment, as when the other database is in the trash. That's no reason to refuse a new name.
         if (f.type === "total" && input.total && !(input.total.via === f.total?.via && (input.total.of || undefined) === f.total.of && (!input.total.of || input.total.how === f.total.how))) next.total = readTotal(input.total);
-        if (next.formula !== f.formula || next.total !== f.total) await mustWork(tx, d, d.fields.map((x) => (x.id === fieldId ? next : x)), fieldId);
+        if (f.type === "lookup" && input.lookup && !(input.lookup.via === f.lookup?.via && input.lookup.of === f.lookup.of)) next.lookup = readLookup(input.lookup);
+        if (input.description !== undefined) {
+          delete next.description;
+          Object.assign(next, readDescription(input.description));
+        }
+        if (input.format !== undefined && (f.type === "number" || f.type === "formula")) {
+          delete next.format;
+          Object.assign(next, readFormat(input.format));
+        }
+        if (next.formula !== f.formula || next.total !== f.total || next.lookup !== f.lookup) await mustWork(tx, d, d.fields.map((x) => (x.id === fieldId ? next : x)), fieldId);
         if (hasOptions(f) && (input.options || input.add?.length)) {
           const wanted = input.options ?? f.options!;
           const kept = f.options!.flatMap((o) => {
@@ -591,6 +705,8 @@ export function createDatabases(core: Core, comments: Comments) {
           for (const o of f.options!.filter((x) => !kept.some((k) => k.id === x.id))) {
             const n = rows.filter((r) => !r.deletedAt && each(r.data[fieldId]).includes(o.id)).length;
             if (n) throw new TeamError("invalid", `“${o.name}” is chosen in ${n === 1 ? "1 row" : `${n} rows`}. Change ${n === 1 ? "it" : "them"} first, then remove it.`);
+            const used = d.templates.find((t) => each(t.data[fieldId]).includes(o.id));
+            if (used) throw new TeamError("invalid", `“${o.name}” is chosen in the template “${used.name}”. Change that first, then remove it.`);
           }
           const names = [...kept.map((o) => o.name), ...(input.add ?? []).map((a) => a.replace(/\s+/g, " ").trim()).filter(Boolean)];
           if (new Set(names.map((n) => n.toLowerCase())).size !== names.length) throw new TeamError("invalid", "Two choices have the same name.");
@@ -640,12 +756,13 @@ export function createDatabases(core: Core, comments: Comments) {
         const d = await hold(tx, s, id);
         const f = fieldOf(d, fieldId);
         if (f.type === type) return { changed: true };
-        if (isFixed(f.type) || isFixed(type)) throw new TeamError("invalid", "Files, rows, totals and formulas can't become another kind, or the other way round. Add a new field instead.");
-        const rows = (await rowsOf(tx, id)).filter((r) => r.data[fieldId] !== undefined);
+        if (isFixed(f.type) || isFixed(type)) throw new TeamError("invalid", "Files, rows and fields that are worked out can't become another kind, or the other way round. Add a new field instead.");
+        // Templates hold values too, so they change with the rows.
+        const rows: Row[] = [...(await rowsOf(tx, id)), ...d.templates.map((t) => ({ id: t.id, name: t.title, data: t.data }))].filter((r) => r.data[fieldId] !== undefined);
         const refs = f.type === "link" ? await core.resolve(s, rows.map((r) => pointer(String(r.data[fieldId]))), tx) : new Map<string, EntityRef>();
         // Everyone will read this text, so it can't give away what only some may see.
         const label = (p: string) => (OPEN_KINDS.includes(pointer(p).kind) && refs.get(p)?.title) || (pointer(p).kind === "user" ? person(s)(pointer(p).id) : pointer(p).kind);
-        const next: TableField = { id: fieldId, name: f.name, type };
+        const next: TableField = { id: fieldId, name: f.name, type, ...(f.description ? { description: f.description } : {}) };
         // Between one choice and several, the choices stay what they are, with the ones nobody uses.
         const o = optionsFor({ ...next, options: hasOptions(f) && hasOptions(next) ? f.options : [] });
         const reader: Reader = { people: people(s), option: o.option };
@@ -653,6 +770,7 @@ export function createDatabases(core: Core, comments: Comments) {
           const v = r.data[fieldId]!;
           const was = toText(v, f, { person: person(s), label });
           if (hasOptions(f) && hasOptions(next)) return { r, was, value: type === "choices" ? each(v) : each(v).length === 1 ? each(v)[0] : undefined, same: true };
+          if (isNumeric(f.type) && isNumeric(type)) return { r, was, value: sameNumber(v, type), same: true };
           return { r, was, value: fromText(was, type, reader) ?? undefined, same: false };
         });
         // A link says all that its text did, as long as it leads somewhere: the name is looked up again.
@@ -682,9 +800,11 @@ export function createDatabases(core: Core, comments: Comments) {
           if (keep && !p.exact) data[keep.id] = p.was;
           return { ...p.r, data };
         });
-        await save(tx, now, fields);
+        const templates = new Set(d.templates.map((t) => t.id));
+        await save(tx, now.filter((r) => !templates.has(r.id)), fields);
+        await changeTemplates(tx, id, d.templates.map((t) => ({ ...t, data: now.find((r) => r.id === t.id)?.data ?? t.data })));
         // What a row points at can change with it. Nobody new is being told anything, though.
-        for (const [i, r] of now.entries()) if (pointsAt(plan[i]!.r.data[fieldId], f) || pointsAt(r.data[fieldId], next) || (keep && pointsAt(r.data[keep.id], keep))) await record(tx, s, fields, r, true);
+        for (const [i, r] of now.entries()) if (!templates.has(r.id) && (pointsAt(plan[i]!.r.data[fieldId], f) || pointsAt(r.data[fieldId], next) || (keep && pointsAt(r.data[keep.id], keep)))) await record(tx, s, fields, r, true);
         await changeFields(tx, s, d, fields);
         return { changed: true };
       });
@@ -710,6 +830,7 @@ export function createDatabases(core: Core, comments: Comments) {
         const had = (await rowsOf(tx, id)).filter((r) => r.data[fieldId] !== undefined);
         const now = had.map((r) => ({ ...r, data: Object.fromEntries(Object.entries(r.data).filter(([k]) => k !== fieldId)) }));
         await save(tx, now, fields);
+        await changeTemplates(tx, id, d.templates.map((t) => ({ ...t, data: Object.fromEntries(Object.entries(t.data).filter(([k]) => k !== fieldId)) })));
         for (const [i, r] of had.entries()) if (pointsAt(r.data[fieldId], f)) await record(tx, s, fields, now[i]!);
         await changeFields(tx, s, d, fields);
       });
@@ -731,12 +852,12 @@ export function createDatabases(core: Core, comments: Comments) {
       const kinds = new Map<string, Ready>();
       for (const { d } of found) if (!kinds.has(d.id)) kinds.set(d.id, await ready(db, d));
       const all = await Promise.all(found.map(async (x) => ({ d: kinds.get(x.d.id)!, r: (await kinds.get(x.d.id)!.fill(db, s, [x.r]))[0]! })));
-      const { words } = await wordsFor(s, [...new Map(found.map((x) => [x.d.id, x.d.fields])).values()].flat(), all.map((x) => x.r));
+      const { words } = await wordsFor(s, [...kinds.values()].flatMap((d) => d.fields), all.map((x) => x.r));
       return all.map(({ r, d }) => ({
         id: r.id,
         title: titled(r.name),
         database: { id: d.id, name: d.name },
-        facts: d.fields.flatMap((f) => (r.data[f.id] === undefined || r.data[f.id] === `${leaveOut.kind}:${leaveOut.id}` ? [] : [{ name: f.name, value: kindOf(f) === "text" ? plainText(String(r.data[f.id]), 200) : display(r.data[f.id], f, words) }])),
+        facts: d.fields.flatMap((f) => (r.data[f.id] === undefined || r.data[f.id] === `${leaveOut.kind}:${leaveOut.id}` ? [] : [{ name: f.name, value: kindOf(f) === "text" && !["url", "email", "phone"].includes(f.type) ? plainText(String(r.data[f.id]), 200) : display(r.data[f.id], f, words) }])),
       }));
     },
 
@@ -755,28 +876,163 @@ export function createDatabases(core: Core, comments: Comments) {
       const fields = [stage, field("With", "link"), field("Value", "number"), field("Expected by", "date"), field("Looked after by", "person")];
       return db.transaction(async (tx) => {
         const [d] = await tx.insert(databases).values({ id: newId("dbs"), workspaceId: s.workspaceId, name: required(name, "The name", 80), fields, createdBy: s.user.id }).returning();
-        await tx.insert(tableViews).values({ id: newId("viw"), databaseId: d!.id, name: "Pipeline", config: { layout: "board", filters: [], groupBy: stage.id } });
+        await tx.insert(tableViews).values({ id: newId("viw"), databaseId: d!.id, name: "Pipeline", config: { layout: "board", filters: [], sorts: [], groupBy: stage.id } });
         await core.emit(tx, s, "databases", d!.id);
         return d!;
       });
     },
 
-    async addRow(session: Session | null, id: string, input: { name: string; data?: Record<string, CellValue | null> | undefined; /** Something the row is about, for the first field that takes links. */ about?: Pointer | undefined }): Promise<TableRow> {
+    async addRow(session: Session | null, id: string, input: { name: string; data?: Record<string, CellValue | null> | undefined; /** Something the row is about, for the first field that takes links. */ about?: Pointer | undefined; /** What it starts with. */ templateId?: string | undefined }): Promise<TableRow> {
       const s = core.allow(session, "editor");
       return db.transaction(async (tx) => {
         const d = await hold(tx, s, id);
-        const data: RowData = {};
+        const template = input.templateId ? d.templates.find((t) => t.id === input.templateId) : undefined;
+        if (input.templateId && !template) throw new TeamError("not_found", "That template doesn't exist any more.");
+        // Its values were checked when it was made. A link in it still shows only to those who may see what it points at.
+        const data: RowData = { ...template?.data };
         const link = input.about && d.fields.find((f) => f.type === "link");
         if (input.about && !link) throw new TeamError("invalid", "That database has no field for links any more.");
         for (const [k, v] of Object.entries({ ...input.data, ...(link ? { [link.id]: `${input.about!.kind}:${input.about!.id}` } : {}) })) {
           const value = await check(tx, s, fieldOf(d, k), v, undefined);
           if (value !== null) data[k] = value;
+          else delete data[k];
         }
-        const [row] = await insert(tx, s, d, [{ name: optional(input.name, "The name", 200), data }]);
+        const [row] = await insert(tx, s, d, [{ name: optional(input.name || template?.title || "", "The name", 200), data }], !!template);
         await core.log(tx, s, { kind: "row", id: row!.id }, "created");
         for (const f of d.fields) if (f.type === "person" && data[f.id]) await core.notify(tx, s, String(data[f.id]), "assigned", { kind: "row", id: row!.id }, titled(row!.name));
         await core.emit(tx, s, "databases", id);
         return row!;
+      });
+    },
+
+    /** Copies rows with everything in them, links to other rows too. Discussions and history stay with the ones they're about. */
+    async duplicate(session: Session | null, id: string, rowIds: string[]): Promise<TableRow[]> {
+      const s = core.allow(session, "editor");
+      if (rowIds.length > TABLE_LIMITS.page) throw new TeamError("invalid", `Copy ${TABLE_LIMITS.page} rows at most at once.`);
+      return db.transaction(async (tx) => {
+        const d = await hold(tx, s, id);
+        const rows = await live(tx, id, rowIds);
+        // Whoever they mention was told by the first one.
+        const made = await insert(tx, s, d, rows.map((r) => ({ name: `${r.name.slice(0, 193)}${r.name ? " (copy)" : ""}`, data: r.data })), true);
+        const copyOf = new Map(rows.map((r, i) => [r.id, made[i]!.id]));
+        for (const f of d.fields) {
+          if (!f.relation) continue;
+          const [own, far] = f.relation.side === "a" ? (["a", "b"] as const) : (["b", "a"] as const);
+          const links = rows.length ? await tx.select().from(rowLinks).where(and(eq(rowLinks.relation, f.relation.id), inArray(rowLinks[own], rows.map((r) => r.id)))).orderBy(asc(rowLinks.number)) : [];
+          if (!links.length) continue;
+          const others = [...new Set(links.map((l) => l[far]))];
+          // In one order, like `point`, so nobody adds links to them meanwhile.
+          await tx.select({ id: tableRows.id }).from(tableRows).where(inArray(tableRows.id, others)).orderBy(asc(tableRows.id)).for("update");
+          const values = links.map((l) => ({ relation: l.relation, a: l.a, b: l.b, [own]: copyOf.get(l[own])! }));
+          await tx.insert(rowLinks).values(values).onConflictDoNothing();
+          const [most] = await tx.select({ n: count() }).from(rowLinks).where(and(eq(rowLinks.relation, f.relation.id), inArray(rowLinks[far], others))).groupBy(rowLinks[far]).orderBy(desc(count())).limit(1);
+          if (most && most.n > TABLE_LIMITS.linked) throw new TeamError("invalid", `${f.name}: a row can be linked to ${TABLE_LIMITS.linked.toLocaleString("en-GB")} others at most, and one would have more.`);
+          if (f.relation.database !== id) await core.emit(tx, s, "databases", f.relation.database);
+        }
+        for (const r of made) await core.log(tx, s, { kind: "row", id: r.id }, "created");
+        await core.emit(tx, s, "databases", id);
+        return made;
+      });
+    },
+
+    /**
+     * Puts copied cells in from one cell on: the first line in the first of `rowIds`,
+     * and across `fieldIds`. Lines past the last row become new rows. Everything
+     * goes in, or nothing if something doesn't fit. Fields that can't be typed into are left alone.
+     */
+    async paste(session: Session | null, id: string, input: { rowIds: string[]; fieldIds: string[]; cells: string[][] }): Promise<{ changed: number; added: number; skipped: string[] }> {
+      const s = core.allow(session, "editor");
+      const { cells, fieldIds } = input;
+      const wide = Math.max(0, ...cells.map((l) => l.length));
+      if (cells.length * wide > TABLE_LIMITS.pasted) throw new TeamError("invalid", `Paste ${TABLE_LIMITS.pasted.toLocaleString("en-GB")} cells at most at once. For more, import a CSV file.`);
+      if (cells.some((l) => l.slice(fieldIds.length).some((c) => c.trim()))) throw new TeamError("invalid", "Nothing was pasted. That has more columns than there are fields from here on.");
+      return db.transaction(async (tx) => {
+        const d = await hold(tx, s, id);
+        const rows = await live(tx, id, input.rowIds.slice(0, cells.length));
+        const fields = fieldIds.slice(0, wide).map((x): TableField => (x === NAME ? { id: NAME, name: "Name", type: "text" } : fieldOf(d, x)));
+        const fixed = (f: TableField) => isComputed(f.type) || f.type === "rows";
+        const options = new Map(fields.filter(hasOptions).map((f) => [f.id, optionsFor(f)]));
+        const everyone = people(s);
+        const problems: string[] = [];
+        // Choices that are new are added, as they are by an import.
+        const plan: { row: TableRow | undefined; values: Edit["values"] }[] = [];
+        for (const [i, line] of cells.entries()) {
+          const row = rows[i];
+          const values: Edit["values"] = [];
+          for (const [j, f] of fields.entries()) {
+            if (line[j] === undefined || fixed(f)) continue;
+            const text = line[j];
+            if (f.id === NAME) {
+              if (text.trim().length > 200) problems.push(`Line ${i + 1}, Name: longer than 200 characters.`);
+              values.push([NAME, text.trim()]);
+              continue;
+            }
+            const now = options.get(f.id);
+            const v = fromText(text, f.type, { people: everyone, option: (o) => now?.option(o), format: f.format });
+            if (v === undefined) problems.push(`Line ${i + 1}, ${f.name}: “${text.trim().slice(0, 40)}” isn't ${EXPECTED[f.type]}.`);
+            else
+              try {
+                values.push([f.id, await check(tx, s, now ? { ...f, options: now.options } : f, v, row?.data[f.id])]);
+              } catch (e) {
+                if (!(e instanceof TeamError)) throw e;
+                problems.push(`Line ${i + 1}, ${e.message}`);
+              }
+          }
+          plan.push({ row, values });
+        }
+        if (problems.length) throw new TeamError("invalid", `Nothing was pasted. ${problems.slice(0, 5).join(" ")}${problems.length > 5 ? ` And ${problems.length - 5} more like this.` : ""}`);
+        const next = d.fields.map((f) => (options.has(f.id) ? { ...f, options: options.get(f.id)!.options } : f));
+        const now = { ...d, fields: next };
+        await changeFields(tx, s, d, next);
+        const changed = await several(tx, s, now, plan.flatMap((p) => (p.row ? [{ row: p.row, values: p.values }] : [])));
+        const more = plan.filter((p) => !p.row && p.values.some(([, v]) => v !== null && v !== ""));
+        const made = more.length ? await insert(tx, s, now, more.map((p) => ({ name: String(p.values.find(([f]) => f === NAME)?.[1] ?? ""), data: Object.fromEntries(p.values.filter((x): x is [string, CellValue] => x[0] !== NAME && x[1] !== null)) }))) : [];
+        for (const r of made) await core.log(tx, s, { kind: "row", id: r.id }, "created");
+        return { changed, added: made.length, skipped: fields.filter(fixed).map((f) => f.name) };
+      });
+    },
+
+    /** Puts what one row has in a field in other rows too. */
+    async fill(session: Session | null, id: string, fieldId: string, fromId: string, rowIds: string[]): Promise<number> {
+      const s = core.allow(session, "editor");
+      if (rowIds.length > TABLE_LIMITS.pasted) throw new TeamError("invalid", `Fill ${TABLE_LIMITS.pasted.toLocaleString("en-GB")} rows at most at once.`);
+      return db.transaction(async (tx) => {
+        const d = await hold(tx, s, id);
+        if (fieldId !== NAME) {
+          const f = fieldOf(d, fieldId);
+          if (isComputed(f.type) || f.type === "rows") throw new TeamError("invalid", `${f.name}: this can't be filled in from another row.`);
+        }
+        const [from] = await live(tx, id, [fromId]);
+        const rows = await live(tx, id, rowIds.filter((x) => x !== fromId));
+        const n = await several(tx, s, d, rows.map((row) => ({ row, values: [[fieldId, fieldId === NAME ? from!.name : (from!.data[fieldId] ?? null)]] })));
+        if (n) await core.emit(tx, s, "databases", id);
+        return n;
+      });
+    },
+
+    /** Keeps what a row has as something to start new ones with, or puts it in place of an earlier template. Links to other rows aren't part of it. */
+    async saveTemplate(session: Session | null, id: string, rowId: string, input: { name: string; templateId?: string | undefined }): Promise<RowTemplate> {
+      const s = core.allow(session, "editor");
+      return db.transaction(async (tx) => {
+        const d = await hold(tx, s, id);
+        const [row] = await live(tx, id, [rowId]);
+        const old = d.templates.find((t) => t.id === input.templateId);
+        if (input.templateId && !old) throw new TeamError("not_found", "That template doesn't exist any more.");
+        const name = required(input.name || old?.name || "", "The template's name", 80);
+        if (d.templates.some((t) => t !== old && t.name.toLowerCase() === name.toLowerCase())) throw new TeamError("conflict", `There's already a template called “${name}”.`);
+        if (!old && d.templates.length >= TABLE_LIMITS.templates) throw new TeamError("invalid", `A database can have ${TABLE_LIMITS.templates} templates at most.`);
+        const next: RowTemplate = { id: old?.id ?? newId("tpl"), name, title: row!.name, data: row!.data };
+        await changeTemplates(tx, id, old ? d.templates.map((t) => (t === old ? next : t)) : [...d.templates, next]);
+        await core.emit(tx, s, "databases", id);
+        return next;
+      });
+    },
+    async removeTemplate(session: Session | null, id: string, templateId: string): Promise<void> {
+      const s = core.allow(session, "editor");
+      await db.transaction(async (tx) => {
+        const d = await hold(tx, s, id);
+        await changeTemplates(tx, id, d.templates.filter((t) => t.id !== templateId));
+        await core.emit(tx, s, "databases", id);
       });
     },
 
@@ -860,6 +1116,7 @@ export function createDatabases(core: Core, comments: Comments) {
             ? await tx.insert(rowLinks).values({ relation: f.relation.id, ...link }).onConflictDoNothing().returning()
             : await tx.delete(rowLinks).where(and(eq(rowLinks.relation, f.relation.id), eq(rowLinks.a, link.a), eq(rowLinks.b, link.b))).returning();
           if (!done.length) return;
+          await tx.update(tableRows).set({ updatedAt: sql`now()`, updatedBy: s.user.id }).where(inArray(tableRows.id, [rowId, other.id]));
           // Both rows changed, so both say so.
           const pair = other.fields.find((x) => x.id === f.relation!.field);
           const say = (name: string) => (on ? `added “${titled(name)}”` : `took out “${titled(name)}”`);
@@ -871,12 +1128,12 @@ export function createDatabases(core: Core, comments: Comments) {
       });
     },
 
-    async row(session: Session | null, id: string, rowId: string, today?: string) {
+    async row(session: Session | null, id: string, rowId: string, now?: Now) {
       const s = core.allow(session, "viewer");
       const { fill, ...d } = await ready(db, await one(s, id));
       const [plain] = await db.select().from(tableRows).where(liveRow(id, rowId));
       if (!plain) throw noRow();
-      const r = (await fill(db, s, [plain], today))[0]!;
+      const r = (await fill(db, s, [plain], now))[0]!;
       const about: Pointer = { kind: "row", id: rowId };
       const [history, linked, { refs }] = await Promise.all([comments.history(s, about), core.linked(s, about), wordsFor(s, d.fields, [r])]);
       return { database: d, row: r, title: titled(r.name), history, linked, refs: Object.fromEntries(refs) };
@@ -905,7 +1162,7 @@ export function createDatabases(core: Core, comments: Comments) {
     },
 
     /** Saves how the database is being looked at: over a view, or as a new one. */
-    async saveView(session: Session | null, id: string, input: { viewId?: string | undefined; name?: string | undefined; config: ViewConfig }): Promise<TableViewRow> {
+    async saveView(session: Session | null, id: string, input: { viewId?: string | undefined; name?: string | undefined; config: SavedConfig }): Promise<TableViewRow> {
       const s = core.allow(session, "editor");
       return db.transaction(async (tx) => {
         const d = await hold(tx, s, id);
@@ -917,7 +1174,7 @@ export function createDatabases(core: Core, comments: Comments) {
         if (input.viewId) [saved] = await tx.update(tableViews).set({ config, ...(input.name !== undefined ? { name: required(input.name, "The view's name", 80) } : {}) }).where(and(eq(tableViews.id, input.viewId), eq(tableViews.databaseId, id))).returning();
         else {
           if (views.length >= TABLE_LIMITS.views) throw new TeamError("invalid", `A database can have ${TABLE_LIMITS.views} views at most.`);
-          [saved] = await tx.insert(tableViews).values({ id: newId("viw"), databaseId: id, name: required(input.name ?? "", "The view's name", 80), config }).returning();
+          [saved] = await tx.insert(tableViews).values({ id: newId("viw"), databaseId: id, name: required(input.name ?? "", "The view's name", 80), config, position: Math.max(0, ...views.map((v) => v.position)) + 1 }).returning();
         }
         if (!saved) throw new TeamError("not_found", "That view doesn't exist any more.");
         await core.emit(tx, s, "databases", id);
@@ -925,25 +1182,58 @@ export function createDatabases(core: Core, comments: Comments) {
       });
     },
 
+    async renameView(session: Session | null, id: string, viewId: string, name: string): Promise<void> {
+      const s = core.allow(session, "editor");
+      const clean = required(name, "The view's name", 80);
+      await db.transaction(async (tx) => {
+        await hold(tx, s, id);
+        const done = await tx.update(tableViews).set({ name: clean }).where(and(eq(tableViews.id, viewId), eq(tableViews.databaseId, id))).returning();
+        if (!done.length) throw new TeamError("not_found", "That view doesn't exist any more.");
+        await core.tellFavourites(tx, s, "view", [viewId]);
+        await core.emit(tx, s, "databases", id);
+      });
+    },
+
+    /** Moves a view one place among the others, for everyone. */
+    async moveView(session: Session | null, id: string, viewId: string, by: -1 | 1): Promise<void> {
+      const s = core.allow(session, "editor");
+      await db.transaction(async (tx) => {
+        await hold(tx, s, id);
+        const views = await tx.select().from(tableViews).where(eq(tableViews.databaseId, id)).orderBy(...inOrder);
+        const at = views.findIndex((v) => v.id === viewId);
+        if (at < 0) throw new TeamError("not_found", "That view doesn't exist any more.");
+        const [moved] = views.splice(at, 1);
+        views.splice(Math.max(0, at + by), 0, moved!);
+        for (const [i, v] of views.entries()) if (v.position !== i + 1) await tx.update(tableViews).set({ position: i + 1 }).where(eq(tableViews.id, v.id));
+        await core.emit(tx, s, "databases", id);
+      });
+    },
+
     async removeView(session: Session | null, id: string, viewId: string): Promise<void> {
       const s = core.allow(session, "editor");
       await db.transaction(async (tx) => {
         await hold(tx, s, id);
-        await tx.delete(tableViews).where(and(eq(tableViews.id, viewId), eq(tableViews.databaseId, id)));
+        if ((await tx.delete(tableViews).where(and(eq(tableViews.id, viewId), eq(tableViews.databaseId, id))).returning()).length) {
+          await core.tellFavourites(tx, s, "view", [viewId]);
+          await core.forget(tx, "view", [viewId]);
+        }
         await core.emit(tx, s, "databases", id);
       });
     },
 
     /** The rows a view shows, with every field, as a CSV file. */
-    async exportCsv(session: Session | null, id: string, o: { viewId?: string | undefined; config?: ViewConfig | undefined; today?: string | undefined } = {}): Promise<{ name: string; csv: string }> {
+    async exportCsv(session: Session | null, id: string, o: { viewId?: string | undefined; config?: SavedConfig | undefined } & Now = {}): Promise<{ name: string; csv: string }> {
       const s = core.allow(session, "viewer");
       const d = await ready(db, await one(s, id));
       const [view] = o.viewId ? await db.select().from(tableViews).where(and(eq(tableViews.id, o.viewId), eq(tableViews.databaseId, id))) : [];
-      const rows = await look(s, d, checkView(d, o.config ?? view?.config ?? PLAIN_VIEW), o.today);
+      const rows = await look(s, d, checkView(d, o.config ?? view?.config ?? PLAIN_VIEW), o);
       const { words } = await wordsFor(s, d.fields, rows);
       const all = people(s);
       const cell = (v: CellValue | undefined, f: TableField): string => {
         if (v === undefined) return "";
+        // As it is, not as it's shown, so nothing is rounded and it can be read again.
+        if (typeof v === "number" && f.type !== "duration" && f.total?.how !== "percent") return String(v);
+        if (f.type === "lookup") return display(v, f, words);
         // The ID comes along, so the file can be imported again.
         if (f.type === "link") return `${words.link(String(v)) ?? ""} (${v})`.trim();
         // Two people can share a name.
@@ -1010,8 +1300,8 @@ export function createDatabases(core: Core, comments: Comments) {
           for (const c of columns) {
             if (!c) continue;
             const text = line[c.i] ?? "";
-            const v = fromText(text, c.f.type, { people: everyone, option: (o) => c.options!.option(o), row: (name) => targets.get(c.f.id)?.byName.get(name.toLowerCase()) });
-            if (v === undefined) say(`${c.f.name}: “${text.trim().slice(0, 40)}” isn't ${{ text: "short enough", number: "a number", date: "a date like 2026-12-31", choice: "a choice that can be added", choices: "a list of choices that can be added", person: "one person here", checkbox: "yes or no", link: "a link from here", total: "", formula: "", files: "a list of files from here", rows: "a list of rows from there" }[c.f.type]}.`);
+            const v = fromText(text, c.f.type, { people: everyone, option: (o) => c.options!.option(o), row: (name) => targets.get(c.f.id)?.byName.get(name.toLowerCase()), format: c.f.format });
+            if (v === undefined) say(`${c.f.name}: “${text.trim().slice(0, 40)}” isn't ${EXPECTED[c.f.type]}.`);
             else if (v !== null && c.f.relation) {
               if (each(v).some((x) => !targets.get(c.f.id)!.ids.has(x))) say(`${c.f.name}: a row it links to isn't there.`);
               joins.push({ row: n, f: c.f, to: each(v) });

@@ -1,7 +1,7 @@
 "use client";
 
 import { kindLabel, type EntityRef } from "@platform/team/model";
-import { each, GONE, type CellValue, type TableField } from "@platform/team/table";
+import { each, GONE, hrefOf, isComputed, RATING, sayDuration, type CellValue, type TableField } from "@platform/team/table";
 import { useEffect, useId, useRef, useState, useTransition, type KeyboardEvent } from "react";
 import { reach } from "@/components/forms";
 import Link from "@/components/link";
@@ -45,7 +45,7 @@ export function Cell({ databaseId, rowId, field, value, refs, people, label, lon
     );
   const same = { "aria-label": label, "aria-invalid": bad || undefined };
   // Worked out from the rest: to read, like for anyone else.
-  if (field.type === "total" || field.type === "formula") return <Words field={field} value={value} refs={refs} people={people} />;
+  if (isComputed(field.type)) return <Words field={field} value={value} refs={refs} people={people} />;
   switch (field.type) {
     case "checkbox":
       return <Tick {...same} value={value === true} save={(v) => save(v || null)} />;
@@ -57,15 +57,37 @@ export function Cell({ databaseId, rowId, field, value, refs, people, label, lon
     }
     case "choices":
       return <Several {...same} value={each(value).join(",")} options={field.options ?? []} save={(v) => save(v ? v.split(",") : null)} />;
+    case "rating":
+      return <Pick {...same} value={value === undefined ? "" : String(value)} options={STARS} save={(v) => save(v ? Number(v) : null)} />;
+    case "duration":
+      return <Typed {...same} type="text" value={value === undefined ? "" : sayDuration(value as number)} long={false} hint="1h 30m" save={(v) => save(v || null)} />;
+    case "url":
+    case "email":
+    case "phone": {
+      const href = value === undefined ? undefined : hrefOf(field.type, String(value));
+      return (
+        <span className="cell__address">
+          <Typed {...same} type={field.type} value={value === undefined ? "" : String(value)} long={false} save={(v) => save(v || null)} />
+          {href && (
+            <a href={href} aria-label={`${GO[field.type]} ${String(value)}`} {...(field.type === "url" ? { target: "_blank", rel: "noopener noreferrer nofollow" } : {})}>
+              {GO[field.type]}
+            </a>
+          )}
+        </span>
+      );
+    }
     case "link":
       return <LinkTo label={label} value={value as string | undefined} target={refs[String(value)]} save={save} />;
     case "files":
     case "rows":
       return <Pointers label={label} field={field} databaseId={databaseId} rowId={rowId} value={each(value)} refs={refs} long={long} onError={onError} />;
     default:
-      return <Typed {...same} type={field.type} value={value === undefined ? "" : String(value)} long={long} save={(v) => save(v || null)} />;
+      return <Typed {...same} type={field.type === "number" || field.type === "date" ? field.type : "text"} value={value === undefined ? "" : String(value)} long={long} save={(v) => save(v || null)} />;
   }
 }
+
+const GO = { url: "Open", email: "Write", phone: "Call" };
+const STARS = Array.from({ length: RATING }, (_, i) => ({ id: String(i + 1), name: `${"★".repeat(i + 1)} ${i + 1} of ${RATING}` }));
 
 type Common = { "aria-label": string; "aria-invalid": true | undefined };
 
@@ -116,12 +138,13 @@ function useDraft<T>(server: T, save: Save<T>) {
   };
 }
 
-function Typed({ value, save, type, long, ...rest }: Common & { value: string; save: Save<string>; type: "text" | "number" | "date"; long: boolean }) {
+function Typed({ value, save, type, long, hint, ...rest }: Common & { value: string; save: Save<string>; type: "text" | "number" | "date" | "url" | "email" | "phone"; long: boolean; hint?: string }) {
   // Mentions are typed and shown as @names, and saved with their IDs.
   const seen = type === "text" ? toVisible(value) : { text: value, tokens: new Map<string, string>() };
   const { draft, dirty, edit, submit, undo } = useDraft(seen.text, (v) => save(toRaw(v, seen.tokens)));
   const props = {
     ...rest,
+    placeholder: hint,
     value: draft,
     onChange: (e: { target: { value: string } }) => edit(e.target.value),
     onBlur: () => submit(draft),
@@ -133,7 +156,7 @@ function Typed({ value, save, type, long, ...rest }: Common & { value: string; s
   };
   // A one-line box would drop the line breaks.
   if (type === "text" && (long || draft.includes("\n"))) return <textarea {...props} rows={long ? 3 : 1} maxLength={5000} />;
-  return <input {...props} type={type === "date" ? "date" : "text"} inputMode={type === "number" ? "decimal" : undefined} className={type === "number" ? "is-number" : undefined} maxLength={type === "date" ? undefined : 5000} autoComplete="off" />;
+  return <input {...props} type={type === "date" ? "date" : "text"} inputMode={type === "number" ? "decimal" : type === "phone" ? "tel" : type === "url" || type === "email" ? type : undefined} className={type === "number" ? "is-number" : undefined} maxLength={type === "date" ? undefined : 5000} autoComplete="off" />;
 }
 
 function Tick({ value, save, ...rest }: Common & { value: boolean; save: Save<boolean> }) {

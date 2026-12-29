@@ -17,7 +17,7 @@ import { CONTACT_STAGES, TASK_STATUSES } from "../../model";
 import { NOTIFICATION_TYPES, type InboxSource, type NoticeKind, type NotificationType } from "../../notices";
 import type { PlanKind } from "../../day";
 import type { TaskView } from "../../tasks";
-import type { RowData, TableField, ViewConfig } from "../../table";
+import type { RowData, RowTemplate, SavedConfig, TableField } from "../../table";
 
 const at = (name: string) => timestamp(name, { withTimezone: true, mode: "date", precision: 3 });
 const created = () => at("created_at").notNull().defaultNow();
@@ -1330,6 +1330,10 @@ export const databases = pgTable(
     name: text("name").notNull(),
     /** In the order they're shown. Every row also has a name. */
     fields: jsonb("fields").$type<TableField[]>().notNull().default([]),
+    /** What new rows can start with. */
+    templates: jsonb("templates").$type<RowTemplate[]>().notNull().default([]),
+    /** The highest number a row has had, so none is given twice. */
+    lastNumber: integer("last_number").notNull().default(0),
     createdBy: text("created_by").notNull(),
     createdAt: created(),
     ...trash,
@@ -1352,6 +1356,8 @@ export const tableRows = pgTable(
     createdBy: text("created_by").notNull(),
     createdAt: created(),
     updatedAt: at("updated_at").notNull().defaultNow(),
+    /** Null when it was last changed before this was kept. */
+    updatedBy: text("updated_by"),
     ...trash,
   },
   (t) => [uniqueIndex("team_rows_number_key").on(t.databaseId, t.number), searchable("team_rows_search", t.search), index("team_rows_deleted_idx").on(t.deletedAt).where(sql`${t.deletedAt} IS NOT NULL`)],
@@ -1379,7 +1385,9 @@ export const tableViews = pgTable(
     id: text("id").primaryKey(),
     databaseId: text("database_id").notNull().references(() => databases.id, { onDelete: "cascade" }),
     name: text("name").notNull(),
-    config: jsonb("config").$type<ViewConfig>().notNull(),
+    config: jsonb("config").$type<SavedConfig>().notNull(),
+    /** The order they're shown in. Those with the same go by age. */
+    position: integer("position").notNull().default(0),
     createdAt: created(),
   },
   (t) => [index("team_views_database_idx").on(t.databaseId)],

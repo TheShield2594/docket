@@ -3,7 +3,7 @@ import { asc, eq } from "drizzle-orm";
 import { toNames } from "../src/formula";
 import * as tables from "../src/server/db/schema";
 import { mentionToken } from "../src/text/index";
-import { FIELD_TYPES, fromList, isFixed, NAME, TABLE_LIMITS, type CellValue, type FieldType, type TableField, type ViewConfig } from "../src/table";
+import { FIELD_TYPES, fromList, isComputed, isFixed, NAME, sayDuration, TABLE_LIMITS, type CellValue, type FieldType, type TableField, type SavedConfig } from "../src/table";
 import { setup, type Setup } from "./helpers";
 
 it("reads names with commas between them", () => {
@@ -16,8 +16,8 @@ describe.skipIf(!h)("databases", () => {
   afterAll(() => h?.drop());
   const { team, db, maria, james, lena, other } = h ?? ({} as Setup);
   const dbs = team?.databases;
-  const view = (x: Partial<ViewConfig>): ViewConfig => ({ layout: "table", filters: [], ...x });
-  const names = async (id: string, x: Partial<ViewConfig>, who = maria) => (await dbs.open(who, id, { config: view(x) })).rows.map((r) => r.name);
+  const view = (x: Partial<SavedConfig>): SavedConfig => ({ layout: "table", filters: [], ...x });
+  const names = async (id: string, x: Partial<SavedConfig>, who = maria) => (await dbs.open(who, id, { config: view(x) })).rows.map((r) => r.name);
   const fieldsOf = async (id: string) => (await dbs.open(maria, id)).database.fields;
   /** Agrees to whatever it asks. */
   const change = async (who: typeof maria, db: string, field: string, to: string) => {
@@ -30,7 +30,7 @@ describe.skipIf(!h)("databases", () => {
 
   it("makes a table with every kind of field", async () => {
     id = (await dbs.create(maria, "Suppliers")).id;
-    for (const type of FIELD_TYPES.filter((t) => !["rows", "total", "formula"].includes(t))) f[type] = await dbs.addField(maria, id, { name: `The ${type}`, type, options: ["Big", "Small"] });
+    for (const type of FIELD_TYPES.filter((t) => !["rows", "total", "formula", "lookup"].includes(t))) f[type] = await dbs.addField(maria, id, { name: `The ${type}`, type, options: ["Big", "Small"] });
     task = (await team.tasks.create(maria, { title: "Call them" })).id;
     const [big, small] = f.choice.options!;
     const row = (name: string, x: Partial<Record<FieldType, CellValue>>) => dbs.addRow(maria, id, { name, data: Object.fromEntries(Object.entries(x).map(([k, v]) => [f[k as FieldType].id, v])) });
@@ -112,7 +112,7 @@ describe.skipIf(!h)("databases", () => {
       for (const to of kinds.filter((t) => t !== from)) {
         const d = (await dbs.create(maria, `${from} to ${to}`)).id;
         const field = await dbs.addField(maria, d, { name: "V", type: from, options: ["Big", "2027-01-02", "10", "Leeds, UK", '5" pipe'] });
-        const cells: CellValue[] = { text: values.text!, number: [0, -1.5, 1e21, 1], date: ["2027-01-02"], choice: field.options?.map((o) => o.id) ?? [], choices: [field.options?.map((o) => o.id) ?? [], [field.options?.[3]?.id ?? ""], [field.options?.[4]?.id ?? "", field.options?.[0]?.id ?? ""]], person: [james.user.id], checkbox: [true], link: [`task:${task}`, `user:${james.user.id}`], files: [], rows: [], total: [], formula: [] }[from];
+        const cells = ({ text: values.text!, number: [0, -1.5, 1e21, 1], date: ["2027-01-02"], choice: field.options?.map((o) => o.id) ?? [], choices: [field.options?.map((o) => o.id) ?? [], [field.options?.[3]?.id ?? ""], [field.options?.[4]?.id ?? "", field.options?.[0]?.id ?? ""]], person: [james.user.id], checkbox: [true], link: [`task:${task}`, `user:${james.user.id}`], url: ["https://example.test/a?b=1"], email: ["jo@example.test"], phone: ["+44 20 7946 0000"], rating: [1, 5], duration: [0, 5, 90, 120], files: [] } as Partial<Record<FieldType, CellValue[]>>)[from]!;
         for (const v of cells) await dbs.addRow(maria, d, { name: "", data: { [field.id]: v } });
         const before = (await dbs.open(maria, d)).rows;
         const asked = await dbs.changeType(maria, d, field.id, to);
@@ -136,7 +136,7 @@ describe.skipIf(!h)("databases", () => {
           const was = say(before[i]!.data[field.id], field.options);
           const text = keep && r.data[keep.id];
           if (text === undefined) expect(say(r.data[field.id], options), `${from} → ${to}`).toEqual(was);
-          else expect(String(text), `${from} → ${to}`).toContain(from === "person" ? james.user.id : from === "link" ? String(was).split(":")[1] : from === "checkbox" ? "Yes" : from === "choices" ? (was as string[])[0] : String(was));
+          else expect(String(text), `${from} → ${to}`).toContain(from === "person" ? james.user.id : from === "link" ? String(was).split(":")[1] : from === "checkbox" ? "Yes" : from === "duration" ? sayDuration(was as number) : from === "choices" ? (was as string[])[0] : String(was));
         }
       }
   });
@@ -223,7 +223,10 @@ describe.skipIf(!h)("databases", () => {
     expect(seen.rows.map((r) => r.name)).toEqual(["Long", "Backwards", "Later"]);
     expect(seen).toMatchObject({ total: 5, undated: 1, config: { layout: "timeline", dateBy: from.id, endBy: to.id } });
     const o = { dateBy: from.id, endBy: to.id };
-    const dates = async () => Object.values((await dbs.row(maria, d, long)).row.data);
+    const dates = async () => {
+      const { data } = (await dbs.row(maria, d, long)).row;
+      return [data[from.id], data[to.id]];
+    };
     await dbs.moveDays(james, d, long, { ...o, days: 9 });
     expect(await dates()).toEqual(["2027-01-29", "2027-03-11"]);
     await dbs.moveDays(james, d, long, { ...o, days: -90, end: true });
@@ -356,7 +359,7 @@ describe.skipIf(!h)("databases", () => {
     };
     await add("Walls", 100.1, "2027-01-10", true);
     const roof = await add("Roof", 50.2, "2027-02-10", false);
-    const of = async (today?: string) => (await dbs.row(lena, p, build, today)).row.data;
+    const of = async (today?: string) => (await dbs.row(lena, p, build, { today })).row.data;
     expect(await of("2027-02-10")).toMatchObject({ [n.id]: 2, [sum.id]: 150.3, [gross.id]: 180.36, [last.id]: "2027-02-10", [pct.id]: 50, [list.id]: "Walls, Roof", [state.id]: "On time", [big.id]: true });
     expect((await of("2027-02-11"))[state.id]).toBe("Late");
     // None of it is kept in the row, or can be written to.
@@ -398,7 +401,7 @@ describe.skipIf(!h)("databases", () => {
     expect((await fieldsOf(p)).find((x) => x.name === "Sum")!.broken).toContain("deleted");
     // One that's broken can still be renamed.
     await dbs.updateField(maria, p, state.id, { name: "Status", formula: toNames(state.formula!, await fieldsOf(p)) });
-    expect((await dbs.open(maria, p, { config: view({ sort: { field: sum.id, desc: true } }) })).config.sort).toBeUndefined();
+    expect((await dbs.open(maria, p, { config: view({ sort: { field: sum.id, desc: true } }) })).config.sorts).toEqual([]);
   });
 
   it("totals a full database quickly", async () => {
@@ -480,7 +483,10 @@ describe.skipIf(!h)("databases", () => {
     const n = before.length;
     expect((await dbs.importCsv(maria, { id, bytes: Buffer.from(csv) })).rows).toBe(n);
     const after = (await dbs.open(maria, id)).rows;
-    expect(after.slice(n).map((r) => [r.name, r.data])).toEqual(before.map((r) => [r.name, r.data]));
+    // When a row was added, and its number, are its own.
+    const own = new Set((await fieldsOf(id)).filter((x) => isComputed(x.type)).map((x) => x.id));
+    const told = (r: (typeof before)[number]) => [r.name, Object.fromEntries(Object.entries(r.data).filter(([k]) => !own.has(k)))];
+    expect(after.slice(n).map(told)).toEqual(before.map(told));
     expect((await dbs.exportCsv(maria, id, { config: view({ filters: [{ field: NAME, op: "is", value: "bolt" }] }) })).csv.trim().split("\r\n")).toHaveLength(3);
   });
 

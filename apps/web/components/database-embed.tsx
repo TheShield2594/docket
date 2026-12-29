@@ -98,14 +98,13 @@ const titled = (name: string) => name || "Untitled";
 type OnError = (message: string | undefined) => void;
 
 function Rows({ id, v, heading, onError }: { id: string; v: EmbeddedView; heading: string; onError: OnError }) {
-  const sort = v.config.sort;
   return (
     <div className={v.canEdit ? "grid is-open" : "grid"} role="region" aria-labelledby={heading} tabIndex={0}>
       <table>
         <thead>
           <tr>
             {[{ id: NAME, name: "Name" }, ...v.fields].map((f) => (
-              <th key={f.id} scope="col" aria-sort={sort?.field === f.id ? (sort.desc ? "descending" : "ascending") : undefined}>
+              <th key={f.id} scope="col" aria-sort={v.config.sorts[0]?.field === f.id ? (v.config.sorts[0].desc ? "descending" : "ascending") : undefined}>
                 {f.name}
               </th>
             ))}
