@@ -6,7 +6,7 @@ import { Rich } from "@/components/rich";
 import { fullDate, localInput } from "@/lib/dates";
 import { orNotFound, requireSession } from "@/lib/guard";
 import { team } from "@/lib/platform";
-import { timeZone } from "@/lib/time";
+import { hourClock, timeZone } from "@/lib/time";
 import { cancelScheduled, changeScheduled, sendScheduledNow } from "../actions";
 import { ChatFrame } from "../frame";
 
@@ -15,6 +15,7 @@ export const metadata: Metadata = { title: "Scheduled messages" };
 export default async function Scheduled() {
   const session = await requireSession();
   const [waiting, tz] = await Promise.all([orNotFound(team().chat.scheduled(session)), timeZone()]);
+  const clock = await hourClock();
   return (
     <ChatFrame session={session} current="/chat/scheduled" title="Scheduled messages">
       <p className="note">Only you see these until they&apos;re sent.</p>
@@ -23,7 +24,7 @@ export default async function Scheduled() {
         {waiting.map((x) => (
           <li key={x.id} className="scheduled">
             <p className="note">
-              {x.problem ? <strong className="is-late">Not sent.</strong> : <time dateTime={x.sendAt.toISOString()}>{fullDate(x.sendAt, tz)}</time>} To {x.where}
+              {x.problem ? <strong className="is-late">Not sent.</strong> : <time dateTime={x.sendAt.toISOString()}>{fullDate(x.sendAt, tz, clock)}</time>} To {x.where}
               {x.replyTo !== null && <>, in reply to “{plainText(x.replyTo, 60) || "a deleted message"}”</>}
             </p>
             {x.problem && <p className="form-error">{x.problem} Change the time to try again, or cancel it.</p>}

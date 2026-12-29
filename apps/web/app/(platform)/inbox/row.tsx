@@ -1,5 +1,6 @@
 "use client";
 
+import { useClock } from "@/components/clock";
 import { kindLabel } from "@platform/team/model";
 import { HAPPENED } from "@platform/team/notices";
 import type { InboxItem } from "@platform/team/server";
@@ -39,6 +40,7 @@ export function InboxRow({
   onPreview?: () => boolean;
   rowRef?: (el: HTMLLIElement | null) => void;
 }) {
+  const clock = useClock();
   const isSnoozed = Boolean(n.snoozedUntilAt && n.snoozedUntilAt.getTime() > Date.now());
   const act = inboxActs(n, canEdit).find((a) => a !== "reply");
   const className = ["row", n.readAt ? "" : "row--unread", active ? "is-active" : "", selected ? "is-selected" : ""].filter(Boolean).join(" ");
@@ -63,13 +65,13 @@ export function InboxRow({
         {n.excerpt && n.excerpt !== n.about.title && <span className="row__sub">{n.excerpt}</span>}
       </Link>
       {isSnoozed && n.snoozedUntilAt && (
-        <span className="kind" title={`Snoozed until ${fullDate(n.snoozedUntilAt, tz)}`}>
-          until {brief(n.snoozedUntilAt, tz)}
+        <span className="kind" title={`Snoozed until ${fullDate(n.snoozedUntilAt, tz, clock)}`}>
+          until {brief(n.snoozedUntilAt, tz, clock)}
         </span>
       )}
       <span className="kind">{kindLabel(n.about.kind)}</span>
-      <time dateTime={n.createdAt.toISOString()} title={fullDate(n.createdAt, tz)}>
-        {brief(n.createdAt, tz)}
+      <time dateTime={n.createdAt.toISOString()} title={fullDate(n.createdAt, tz, clock)}>
+        {brief(n.createdAt, tz, clock)}
       </time>
       {n.type === "reminder" && n.about.join && !done && (
         <a href={n.about.join} target="_blank" rel="noopener" className="button" aria-label={`Join: ${n.about.title} (opens in a new tab)`}>

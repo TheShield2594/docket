@@ -1,5 +1,6 @@
 "use client";
 
+import { useClock } from "@/components/clock";
 import type { ChannelGuest } from "@platform/team/server";
 import { useState, useTransition, type FormEvent } from "react";
 import { ActionButton } from "@/components/forms";
@@ -8,6 +9,7 @@ import { inviteGuest, newGuestLink, removeGuest, type GuestLink } from "./action
 
 /** People from outside in this channel, and letting one in. */
 export function Guests({ channelId, title, guests, canEdit, tz }: { channelId: string; title: string; guests: ChannelGuest[]; canEdit: boolean; tz: string }) {
+  const clock = useClock();
   const [link, setLink] = useState<{ name: string; url: string }>();
   const [error, setError] = useState<string>();
   const [pending, start] = useTransition();
@@ -37,7 +39,7 @@ export function Guests({ channelId, title, guests, canEdit, tz }: { channelId: s
               {g.name}
               <span className="note">
                 {" "}
-                {g.joined ? "" : "hasn't opened the link, "}until {brief(g.expiresAt, tz)}, invited by {g.invitedBy}
+                {g.joined ? "" : "hasn't opened the link, "}until {brief(g.expiresAt, tz, clock)}, invited by {g.invitedBy}
               </span>
               {canEdit && (
                 <span className="guests__tools">

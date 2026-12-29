@@ -1,10 +1,11 @@
+import { hourClock } from "@/lib/time";
 import type { Session } from "@platform/auth";
 import { PRIORITIES, TASK_STATUS_LABEL } from "@platform/team/model";
 import { TeamError, type InboxItem, type MessageView } from "@platform/team/server";
 import type { ReactNode } from "react";
 import { Rich } from "@/components/rich";
 import { TaskMark } from "@/components/task-mark";
-import { brief, dayLabel, dayOf, fullDate, timeOnly } from "@/lib/dates";
+import { brief, dayLabel, dayOf, fullDate, sayTime, timeOnly } from "@/lib/dates";
 import { team } from "@/lib/platform";
 import { splitQuote } from "@/lib/quote";
 
@@ -20,17 +21,20 @@ const Fact = ({ name, children }: { name: string; children: ReactNode }) => (
     <dd>{children}</dd>
   </div>
 );
-const Said = ({ who, at, tz, children }: { who: string; at: Date; tz: string; children: ReactNode }) => (
-  <li>
-    <p className="talk__by">
-      <strong>{who}</strong>{" "}
-      <time dateTime={at.toISOString()} title={fullDate(at, tz)}>
-        {brief(at, tz)}
-      </time>
-    </p>
-    {children}
-  </li>
-);
+async function Said({ who, at, tz, children }: { who: string; at: Date; tz: string; children: ReactNode }) {
+  const clock = await hourClock();
+  return (
+    <li>
+      <p className="talk__by">
+        <strong>{who}</strong>{" "}
+        <time dateTime={at.toISOString()} title={fullDate(at, tz, clock)}>
+          {brief(at, tz, clock)}
+        </time>
+      </p>
+      {children}
+    </li>
+  );
+}
 const Messages = ({ list, tz }: { list: MessageView[]; tz: string }) => (
   <div className="talk"><ol>
     {list.map((m) => (
@@ -53,6 +57,7 @@ export async function Preview({ session, n, tz }: { session: Session; n: InboxIt
 
 async function body(session: Session, n: InboxItem, tz: string): Promise<ReactNode> {
   const id = n.about.id;
+  const clock = await hourClock();
   switch (n.about.kind) {
     case "task": {
       const { task: t, history } = await team().tasks.get(session, id);
@@ -64,7 +69,7 @@ async function body(session: Session, n: InboxItem, tz: string): Promise<ReactNo
               <TaskMark status={t.status} /> {TASK_STATUS_LABEL[t.status]}
             </Fact>
             <Fact name="Assigned to">{t.assigneeName ?? "Nobody"}</Fact>
-            {t.dueOn && <Fact name="Due">{dayLabel(t.dueOn)}{t.dueTime && ` at ${t.dueTime}`}{t.dueTime && t.dueTz !== tz && ` (${t.dueTz})`}</Fact>}
+            {t.dueOn && <Fact name="Due">{dayLabel(t.dueOn)}{t.dueTime && ` at ${sayTime(t.dueTime, clock)}`}{t.dueTime && t.dueTz !== tz && ` (${t.dueTz})`}</Fact>}
             {t.priority > 0 && <Fact name="Priority">{PRIORITIES[t.priority]}</Fact>}
           </dl>
           {t.body && <Rich text={start(t.body)} base={3} />}
@@ -109,7 +114,7 @@ async function body(session: Session, n: InboxItem, tz: string): Promise<ReactNo
       return (
         <>
           <dl className="facts">
-            <Fact name="When">{e.allDay ? `${dayLabel(dayOf(e.startsAt, "UTC"))}${dayOf(last, "UTC") === dayOf(e.startsAt, "UTC") ? "" : ` to ${dayLabel(dayOf(last, "UTC"))}`}, all day` : `${fullDate(e.startsAt, tz)} to ${dayOf(e.startsAt, tz) === dayOf(e.endsAt, tz) ? timeOnly(e.endsAt, tz) : fullDate(e.endsAt, tz)}`}</Fact>
+            <Fact name="When">{e.allDay ? `${dayLabel(dayOf(e.startsAt, "UTC"))}${dayOf(last, "UTC") === dayOf(e.startsAt, "UTC") ? "" : ` to ${dayLabel(dayOf(last, "UTC"))}`}, all day` : `${fullDate(e.startsAt, tz, clock)} to ${dayOf(e.startsAt, tz) === dayOf(e.endsAt, tz) ? timeOnly(e.endsAt, tz, clock) : fullDate(e.endsAt, tz, clock)}`}</Fact>
             {e.location && <Fact name="Where">{e.location}</Fact>}
             {people.length > 0 && <Fact name="Who">{people.map((p) => p.name).join(", ")}</Fact>}
           </dl>

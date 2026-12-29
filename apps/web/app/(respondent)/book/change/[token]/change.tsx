@@ -40,7 +40,7 @@ export function Change({ startsAt, endsAt, tz: pageTz, state, lastDay, load, mov
       setAgain((n) => n + 1);
     }
   };
-  const words = (iso: string) => `${say(iso, tz, longDay)}, ${say(iso, tz, time)}`;
+  const words = (iso: string) => `${say(iso, tz, longDay)}, ${time(iso, tz)}`;
   const back = () => {
     setDoing(null);
     setChosen(undefined);
@@ -50,7 +50,7 @@ export function Change({ startsAt, endsAt, tz: pageTz, state, lastDay, load, mov
     <>
       <p aria-live="polite">
         <strong>
-          {words(startsAt)} to {say(endsAt, tz, time)}
+          {words(startsAt)} to {time(endsAt, tz)}
         </strong>{" "}
         ({tz.replaceAll("_", " ")} time){state === "cancelled" && ". This booking is cancelled"}
         {state === "over" && ". It has started or is over, so it can't be changed"}.

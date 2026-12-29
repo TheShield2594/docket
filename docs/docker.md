@@ -58,7 +58,7 @@ changed or removed whom, under Settings, Workspace. All of that is kept beside t
 your data. That isn't a backup: see [Back up](#back-up).
 
 In their settings, everyone can change their name, picture, address and password, see where they're signed in,
-choose a light or dark look and a time zone, and turn on two-step sign-in with an authenticator app. That app's key is kept encrypted with `SESSION_SECRET`: if that changes, everyone is signed
+choose a light or dark look, a 12-hour or 24-hour clock and a time zone, and turn on two-step sign-in with an authenticator app. That app's key is kept encrypted with `SESSION_SECRET`: if that changes, everyone is signed
 out, and people with two-step sign-in need a recovery code or `people codes-off`.
 
 There's no signing in with Google or your organisation's accounts. If that's not enough for who can reach the server, put it behind a VPN, or a proxy that asks

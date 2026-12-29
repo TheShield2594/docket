@@ -11,7 +11,7 @@ import { Seen } from "@/components/shell";
 import { dayOf, fullDate, localInput, timeOnly } from "@/lib/dates";
 import { orNotFound, requireSession } from "@/lib/guard";
 import { auth, team } from "@/lib/platform";
-import { timeZone } from "@/lib/time";
+import { hourClock, timeZone } from "@/lib/time";
 import { markSeen } from "../../inbox/actions";
 import { PlanButton } from "../../today/plan";
 import { missedBooking } from "../booking/actions";
@@ -36,6 +36,7 @@ export async function generateMetadata(props: Props): Promise<Metadata> {
 
 export default async function EventPage(props: Props) {
   const [{ session, event: e, people, answer, reminder, series, guests, mailbox, locked, calendar, linked, team: inTeam, meeting }, tz] = await Promise.all([load(props), timeZone()]);
+  const clock = await hourClock();
   const today = dayOf(new Date(), tz);
   const main = { kind: "event", id: series?.id ?? e.id };
   const isToday = e.allDay ? dayOf(e.startsAt, "UTC") <= today && today < dayOf(e.endsAt, "UTC") : dayOf(e.startsAt, tz) <= today && today <= dayOf(new Date(e.endsAt.getTime() - 1), tz);
@@ -80,7 +81,7 @@ export default async function EventPage(props: Props) {
             <div>
               <dt>When</dt>
               <dd>
-                {e.allDay ? `${longDay(firstDay)}${lastDay === firstDay ? "" : ` to ${longDay(lastDay)}`}, all day` : `${fullDate(e.startsAt, tz)} to ${sameDay ? timeOnly(e.endsAt, tz) : fullDate(e.endsAt, tz)}`}
+                {e.allDay ? `${longDay(firstDay)}${lastDay === firstDay ? "" : ` to ${longDay(lastDay)}`}, all day` : `${fullDate(e.startsAt, tz, clock)} to ${sameDay ? timeOnly(e.endsAt, tz, clock) : fullDate(e.endsAt, tz, clock)}`}
               </dd>
             </div>
             {series && (

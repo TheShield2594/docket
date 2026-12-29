@@ -3,7 +3,7 @@ import type { Session } from "@platform/auth";
 import { ANSWER_LABEL, type Answer } from "../../calendar";
 import { LIMITS, PRIORITIES, TASK_STATUS_LABEL, TASK_STATUSES, type EntityRef, type TaskStatus } from "../../model";
 import type { CellValue } from "../../table";
-import { fromLocal, localInput } from "../../time";
+import { fromLocal, localInput, timeOnly } from "../../time";
 import { TeamError, type Core } from "../core";
 import type { AssistantDraftRow } from "../db/schema";
 import type { Revision } from "../events";
@@ -56,7 +56,7 @@ export function createDrafts(core: Core, team: Services) {
     const pending = d.status === "pending";
     const field = (name: string, type: DraftField["type"], value: unknown, options?: DraftField["options"]) => (pending ? { field: { name, type, value: value === null || value === undefined ? "" : String(value), options } } : {});
     const EVENT: Record<string, string> = { title: "Title", startsAt: "Starts", endsAt: "Ends", location: "Where", body: "Details" };
-    const sayEvent = (k: string, v: unknown, tz: string) => (!v ? "None" : k === "startsAt" || k === "endsAt" ? `${new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: tz }).format(new Date(String(v)))} (${tz.replaceAll("_", " ")})` : String(v));
+    const sayEvent = (k: string, v: unknown, tz: string) => (!v ? "None" : k === "startsAt" || k === "endsAt" ? `${new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: tz }).format(new Date(String(v)))}, ${timeOnly(new Date(String(v)), tz, core.auth.clockOf(s.user.id))} (${tz.replaceAll("_", " ")})` : String(v));
     const whichTime = () => (a.at ? [{ label: "Which time", text: sayEvent("startsAt", a.at, a.tz!) }] : []);
     const EVENT_FIELD: Record<string, [name: string, type: DraftField["type"]]> = { title: ["title", "line"], startsAt: ["starts", "datetime"], endsAt: ["ends", "datetime"], location: ["location", "line"], body: ["details", "long"] };
     const eventField = (k: string, v: unknown, tz: string) => field(...EVENT_FIELD[k]!, k === "startsAt" || k === "endsAt" ? localInput(new Date(String(v)), tz) : v);

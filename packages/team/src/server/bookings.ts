@@ -128,7 +128,7 @@ export function createBookings(core: Core, desk: BookingDesk) {
 
   function checkHours(hours: WeekHours): WeekHours {
     const ok = Array.isArray(hours) && hours.length === 7 && hours.every((day) => day.length <= BOOKING_LIMITS.ranges && day.every(([a, b], i) => Number.isInteger(a) && Number.isInteger(b) && a >= 0 && b <= 1440 && a < b && (i === 0 || day[i - 1]![1] <= a)));
-    if (!ok) throw new TeamError("invalid", "Write each day's hours like 09:00-12:30, 13:30-17:00, or leave it empty.");
+    if (!ok) throw new TeamError("invalid", "Write each day's hours like 9:00 AM-12:30 PM or 13:30-17:00, or leave it empty.");
     return hours;
   }
 
@@ -183,7 +183,7 @@ export function createBookings(core: Core, desk: BookingDesk) {
   }
   function checkSpecial(special: SpecialHours): SpecialHours {
     const days = Object.keys(special);
-    if (days.length > BOOKING_LIMITS.special || days.some((d) => !/^\d{4}-\d{2}-\d{2}$/.test(d) || Number.isNaN(Date.parse(d)))) throw new TeamError("invalid", "Write each day on its own line, like 2027-05-04 10:00-12:00, or 2027-05-05 off.");
+    if (days.length > BOOKING_LIMITS.special || days.some((d) => !/^\d{4}-\d{2}-\d{2}$/.test(d) || Number.isNaN(Date.parse(d)))) throw new TeamError("invalid", "Write each day on its own line, like 2027-05-04 10:00 AM-12:00 PM, or 2027-05-05 off.");
     for (const d of days) checkHours([special[d]!, [], [], [], [], [], []]);
     // Days gone by are only in the way.
     return Object.fromEntries(Object.entries(special).filter(([d]) => d >= addDays(new Date().toISOString().slice(0, 10), -2)));

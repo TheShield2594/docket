@@ -6,7 +6,7 @@ import { fullDate } from "@/lib/dates";
 import { requireSession } from "@/lib/guard";
 import { pictureUrl } from "@/lib/picture";
 import { accounts, auth } from "@/lib/platform";
-import { timeZone } from "@/lib/time";
+import { hourClock, timeZone } from "@/lib/time";
 import { Picture } from "../account";
 import { nameWorkspace, requireCodes } from "../actions";
 
@@ -27,6 +27,7 @@ export default async function WorkspacePage() {
   const without = a.accounts(session).filter((p) => !p.codes);
   const you = without.some((p) => p.user.id === session.user.id);
   const [history, tz] = [a.history(session), await timeZone()];
+  const clock = await hourClock();
   return (
     <SettingsFrame current="/settings/workspace" className="settings">
       <h1>Workspace</h1>
@@ -74,7 +75,7 @@ export default async function WorkspacePage() {
                   {e.by} {e.did}
                 </span>
                 <time className="note" dateTime={e.at}>
-                  {fullDate(new Date(e.at), tz)}
+                  {fullDate(new Date(e.at), tz, clock)}
                 </time>
               </li>
             ))}

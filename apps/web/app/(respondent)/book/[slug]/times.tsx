@@ -1,13 +1,14 @@
 "use client";
 
-import { addDays, dayOf } from "@platform/team/time";
+import { addDays, dayOf, timeOnly } from "@platform/team/time";
 import { useEffect, useRef, useState } from "react";
 import type { Times } from "./actions";
 
 const DAYS = 14;
 export const say = (iso: string, tz: string, o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("en-GB", { ...o, timeZone: tz }).format(new Date(iso));
 export const longDay = { weekday: "long", day: "numeric", month: "long" } as const;
-export const time = { hour: "2-digit", minute: "2-digit" } as const;
+/** People from outside have no setting, so they get a 12-hour clock. */
+export const time = (iso: string, tz: string) => timeOnly(new Date(iso), tz, "12");
 export const LOST = "Couldn't reach the server. Check your connection and try again.";
 
 /** Free times, two weeks at a time. What `load` asks for is fixed while this is shown: give it another `key` to start again. */
@@ -74,7 +75,7 @@ export function TimePicker({ pageTz, tz, lastDay, start, load, onPick }: { pageT
               {its.map((t) => (
                 <li key={t}>
                   <button type="button" className="bk-pick" onClick={() => onPick(t, from)}>
-                    {say(t, tz, time)}
+                    {time(t, tz)}
                   </button>
                 </li>
               ))}

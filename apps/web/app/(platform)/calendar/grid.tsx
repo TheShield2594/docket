@@ -1,12 +1,13 @@
 "use client";
 
+import { useClock } from "@/components/clock";
 import { wallClock } from "@platform/team/time";
 import { useRouter } from "next/navigation";
 import { useEffect, useLayoutEffect, useOptimistic, useRef, useState, useTransition, type FormEvent, type PointerEvent as Press } from "react";
 import { reach } from "@/components/forms";
 import Link from "@/components/link";
 import { drawn, isOn, moment, moved, place, snap, stretched, type GridEvent } from "@/lib/calendar-grid";
-import { dayLabel, dayOf, localInput, timeOnly } from "@/lib/dates";
+import { dayLabel, dayOf, localInput, sayTime, timeOnly } from "@/lib/dates";
 import { addQuickly, moveEvent, planTask } from "./actions";
 import { AskMove, type Change, type Scope } from "./ask";
 import { EventLine, eventClass, Said, TaskLine, type DueTask } from "./item";
@@ -14,7 +15,7 @@ import { EventLine, eventClass, Said, TaskLine, type DueTask } from "./item";
 /** How tall an hour is. */
 const HOUR = 48;
 const px = (minutes: number) => (minutes / 60) * HOUR;
-const clock = (m: number) => `${String(Math.floor(m / 60) % 24).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+const at24 = (m: number) => `${String(Math.floor(m / 60) % 24).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
 const head = (day: string, o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("en-GB", { ...o, timeZone: "UTC" }).format(new Date(`${day}T12:00:00Z`));
 
 interface Props {
@@ -37,6 +38,8 @@ type Drawn = { day: string; from: number; to: number };
 
 /** Days side by side with hours down the side. Draw to add an event, drag one to move it, or its lower edge to change when it ends. */
 export function Grid({ days, events, tasks, plan, tz, today, canEdit, keep = planTask, carry = "", from: opensAt = 450 }: Props) {
+  const clock = useClock();
+  const say = (m: number) => sayTime(at24(m), clock);
   const router = useRouter();
   const [shown, shift] = useOptimistic(events, (all: GridEvent[], c: Change) => all.map((e) => (e.href === c.event.href ? { ...e, starts: c.starts, ends: c.ends } : e)));
   const [pending, start] = useTransition();
@@ -256,7 +259,7 @@ export function Grid({ days, events, tasks, plan, tz, today, canEdit, keep = pla
           <div className="grid__hours" aria-hidden="true">
             {Array.from({ length: 23 }, (_, h) => (
               <span key={h} style={{ top: px((h + 1) * 60) }}>
-                {clock((h + 1) * 60)}
+                {sayTime(at24((h + 1) * 60), clock).replace(":00 ", " ")}
               </span>
             ))}
           </div>
@@ -294,7 +297,7 @@ export function Grid({ days, events, tasks, plan, tz, today, canEdit, keep = pla
                       >
                         <span className="grid__title">{e.title}</span>{" "}
                         <time dateTime={e.starts}>
-                          {timeOnly(new Date(e.starts), tz)} to {timeOnly(new Date(e.ends), tz)}
+                          {timeOnly(new Date(e.starts), tz, clock)} to {timeOnly(new Date(e.ends), tz, clock)}
                         </time>
                         {e.location && <span className="grid__where">{e.location}</span>}
                         <Said e={e} />
@@ -305,7 +308,7 @@ export function Grid({ days, events, tasks, plan, tz, today, canEdit, keep = pla
                 </ul>
                 {draft?.day === d && (
                   <div className="grid__draft" style={{ top: px(draft.from), height: px(draft.to - draft.from) - 2 }}>
-                    {clock(draft.from)} to {clock(draft.to)}
+                    {say(draft.from)} to {say(draft.to)}
                   </div>
                 )}
                 {draft?.day === d && adding && (
@@ -321,7 +324,7 @@ export function Grid({ days, events, tasks, plan, tz, today, canEdit, keep = pla
                   >
                     <label>
                       <span className="sr-only">
-                        Title, {clock(draft.from)} to {clock(draft.to)}
+                        Title, {say(draft.from)} to {say(draft.to)}
                       </span>
                       <input name="title" required maxLength={200} autoFocus autoComplete="off" placeholder="New event" />
                     </label>

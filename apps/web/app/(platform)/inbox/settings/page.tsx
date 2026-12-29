@@ -4,11 +4,11 @@ import type { Metadata } from "next";
 import { ActionButton, ActionForm } from "@/components/forms";
 import Link from "@/components/link";
 import { SettingsFrame } from "@/components/settings-frame";
-import { brief } from "@/lib/dates";
+import { brief, sayTime } from "@/lib/dates";
 import { orNotFound, requireSession } from "@/lib/guard";
 import { team } from "@/lib/platform";
 import { thisDevice } from "@/lib/push-device";
-import { timeZone } from "@/lib/time";
+import { hourClock, timeZone } from "@/lib/time";
 import { removeDevice, saveInboxRules, saveNotices, setMuted } from "../actions";
 import { ThisBrowser } from "./this-browser";
 
@@ -17,6 +17,7 @@ export const metadata: Metadata = { title: "Notifications" };
 export default async function NoticesPage() {
   const session = await requireSession();
   const [tz, here, rules] = await Promise.all([timeZone(), thisDevice(), orNotFound(team().inbox.rules(session))]);
+  const clock = await hourClock();
   const { push, digest } = team().notices.offered;
   const { settings: v, devices, muted } = await orNotFound(team().notices.settings(session, tz));
   const others = devices.filter((d) => d.id !== here);
@@ -68,7 +69,7 @@ export default async function NoticesPage() {
               {others.map((d) => (
                 <li key={d.id} className="row">
                   <span className="row__main">{d.label}</span>
-                  <span>since {brief(d.createdAt, tz)}</span>
+                  <span>since {brief(d.createdAt, tz, clock)}</span>
                   <ActionButton action={removeDevice.bind(null, d.id)} className="quiet" aria-label={`Turn off: ${d.label}`}>
                     Turn off
                   </ActionButton>
@@ -91,7 +92,7 @@ export default async function NoticesPage() {
                 <select name="hour" defaultValue={v.digestHour}>
                   {Array.from({ length: 24 }, (_, h) => (
                     <option key={h} value={h}>
-                      {asTime(h * 60)}
+                      {sayTime(asTime(h * 60), clock)}
                     </option>
                   ))}
                 </select>
@@ -108,7 +109,7 @@ export default async function NoticesPage() {
                   <option value="">Never</option>
                   {Array.from({ length: 24 }, (_, h) => (
                     <option key={h} value={h}>
-                      At {asTime(h * 60)}
+                      At {sayTime(asTime(h * 60), clock)}
                     </option>
                   ))}
                 </select>

@@ -5,7 +5,7 @@ import Link from "@/components/link";
 import { brief, fullDate } from "@/lib/dates";
 import { orNotFound, requireSession } from "@/lib/guard";
 import { auth, team } from "@/lib/platform";
-import { timeZone } from "@/lib/time";
+import { hourClock, timeZone } from "@/lib/time";
 import { createNote } from "./actions";
 
 export const metadata: Metadata = { title: "Notes" };
@@ -16,6 +16,7 @@ export default async function NotesPage({ searchParams }: { searchParams: Promis
   const session = await requireSession();
   const { q, new: adding } = await searchParams;
   const [docs, templates, tz] = await Promise.all([orNotFound(team().notes.list(session, q)), team().notes.templates(session), timeZone()]);
+  const clock = await hourClock();
   const canEdit = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role !== "viewer";
   const me = session.user.id;
   const searching = !!q?.trim();
@@ -48,8 +49,8 @@ export default async function NotesPage({ searchParams }: { searchParams: Promis
               </Link>
               {n.isPrivate && <span className="kind">{n.createdBy !== me ? "shared with you" : n.isShared ? "shared in chat" : "only you"}</span>}
               <span className="row__who">{n.updatedByName}</span>
-              <time dateTime={n.updatedAt.toISOString()} title={fullDate(n.updatedAt, tz)}>
-                {brief(n.updatedAt, tz)}
+              <time dateTime={n.updatedAt.toISOString()} title={fullDate(n.updatedAt, tz, clock)}>
+                {brief(n.updatedAt, tz, clock)}
               </time>
             </div>
             {kids.length > 0 && (

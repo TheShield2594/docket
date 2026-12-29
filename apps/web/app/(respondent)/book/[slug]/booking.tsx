@@ -45,7 +45,7 @@ export function Booking({ page, stamp, trap, load, book }: Props) {
         </h2>
         <p>
           <strong>
-            {say(done.startsAt, tz, longDay)}, {say(done.startsAt, tz, time)} to {say(done.endsAt, tz, time)}
+            {say(done.startsAt, tz, longDay)}, {time(done.startsAt, tz)} to {time(done.endsAt, tz)}
           </strong>{" "}
           ({tz.replaceAll("_", " ")} time), with {new Intl.ListFormat("en-GB").format(done.with)}.
         </p>
@@ -80,7 +80,7 @@ export function Booking({ page, stamp, trap, load, book }: Props) {
         }}
       >
         <h2 className="dk-page__title" tabIndex={-1} ref={heading}>
-          {say(chosen, tz, longDay)}, {say(chosen, tz, time)}
+          {say(chosen, tz, longDay)}, {time(chosen, tz)}
         </h2>
         <p className="dk-hint">
           {lengthOf(minutes)}, {tz.replaceAll("_", " ")} time.{" "}

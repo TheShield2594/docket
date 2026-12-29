@@ -9,7 +9,7 @@ import { bytes } from "@/lib/bytes";
 import { brief, fullDate } from "@/lib/dates";
 import { orNotFound, requireSession } from "@/lib/guard";
 import { auth, team } from "@/lib/platform";
-import { timeZone } from "@/lib/time";
+import { hourClock, timeZone } from "@/lib/time";
 import { setFavourite } from "../inbox/actions";
 import { Chooser } from "./chooser";
 import { createFolder, deleteFolder, moveFolder, renameFolder } from "./actions";
@@ -35,6 +35,7 @@ export default async function FilesPage({ searchParams }: { searchParams: Promis
   const sort = isFileSort(p.sort) ? p.sort : undefined;
   const down = p.desc === "1";
   const [list, favourites, places, used, tz] = await Promise.all([orNotFound(team().files.list(session, { folderId: p.folder, space: wanted, show, q: p.q, sort, desc: down })), team().favourites.list(session), team().files.places(session), team().files.used(session), timeZone()]);
+  const clock = await hourClock();
   const { space, folder, path, folders, files } = list;
   const role = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role;
   const canEdit = role !== "viewer";
@@ -107,8 +108,8 @@ export default async function FilesPage({ searchParams }: { searchParams: Promis
               {!plain && (f.ownerId || f.channelId) && <span className="kind">{f.ownerId ? "only you" : "private chat"}</span>}
               <span className="count">{bytes(f.size)}</span>
               <span className="row__who">{sort === "owner" ? f.createdByName : f.updatedByName}</span>
-              <time dateTime={f.updatedAt.toISOString()} title={fullDate(f.updatedAt, tz)}>
-                {brief(f.updatedAt, tz)}
+              <time dateTime={f.updatedAt.toISOString()} title={fullDate(f.updatedAt, tz, clock)}>
+                {brief(f.updatedAt, tz, clock)}
               </time>
               {star("file", f.id, f.name)}
             </li>

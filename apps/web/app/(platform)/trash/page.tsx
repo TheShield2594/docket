@@ -6,7 +6,7 @@ import { daysLeft } from "@platform/team/trash-rules";
 import { brief, fullDate } from "@/lib/dates";
 import { orNotFound, requireSession } from "@/lib/guard";
 import { auth, team } from "@/lib/platform";
-import { timeZone } from "@/lib/time";
+import { hourClock, timeZone } from "@/lib/time";
 import { erase, putBack } from "./actions";
 
 export const metadata: Metadata = { title: "Trash" };
@@ -17,6 +17,7 @@ export default async function TrashPage() {
   const session = await requireSession();
   if (auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role === "viewer") notFound();
   const [items, tz] = await Promise.all([orNotFound(team().trash.list(session)), timeZone()]);
+  const clock = await hourClock();
   const now = new Date();
   return (
     <div className="page">
@@ -41,8 +42,8 @@ export default async function TrashPage() {
               </span>
               {t.isPrivate && <span className="kind">private</span>}
               <span className="row__who">{t.deletedByName}</span>
-              <time dateTime={t.deletedAt.toISOString()} title={`Deleted ${fullDate(t.deletedAt, tz)}`}>
-                {brief(t.deletedAt, tz)}
+              <time dateTime={t.deletedAt.toISOString()} title={`Deleted ${fullDate(t.deletedAt, tz, clock)}`}>
+                {brief(t.deletedAt, tz, clock)}
               </time>
               <span className="count">{left(daysLeft(t.deletedAt, now))}</span>
               <ActionButton action={putBack.bind(null, t.kind, t.id)} aria-label={`Put back ${t.title}`}>

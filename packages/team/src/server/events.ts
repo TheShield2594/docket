@@ -14,7 +14,7 @@ import { DEFAULT_REMINDER, isAnswer, meetingLink, MOST_REMINDERS, REMINDERS, typ
 import { LIMITS, type EntityRef } from "../model";
 import { describeRule, firstTime, fromRule, monthlyShift, repeatProblem, rezone, times, toRule, wallTimes, weekdayOf, type Repeat } from "../repeat";
 import { outsideText } from "../text/index";
-import { DAY, dayOf, fromWallClock, localInput, validZone, wallClock } from "../time";
+import { DAY, dayOf, fromWallClock, localInput, timeOnly, validZone, wallClock } from "../time";
 import { like, optional, required, TeamError, type Core, type Tx } from "./core";
 import { bookings, calendarDeletions, calendarPrefs, calendars, eventAnswers, eventGuests, eventReminders, events, eventTemplates, files, noticeSettings, remindersGiven, teamCalendars, type EventAnswerRow, mailboxes, mailMessages, type CalendarRow, type EventGuestRow, type EventRow, type EventTemplateRow, type GuestStatus, type MailboxRow } from "./db/schema";
 import { PROVIDER_NAME } from "./calendars/index";
@@ -298,7 +298,8 @@ export function createEvents(core: Core, mail: Invitations, /** Where this platf
   /** Mails each guest on their own, so they don't see each other's addresses. */
   async function tell(tx: Tx, s: Session, box: MailboxRow, main: EventRow, guests: EventGuestRow[], method: IcsMethod, parts: EventRow[], isNew: boolean) {
     const first = parts[0]!;
-    const say = (d: Date) => new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: main.tz }).format(d);
+    // Guests have no setting, so they get a 12-hour clock.
+    const say = (d: Date) => `${new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: main.tz }).format(d)} at ${timeOnly(d, main.tz, "12")}`;
     const what = method === "CANCEL" ? "Cancelled" : isNew ? "Invitation" : "Changed";
     const organiser = { name: box.ownerId ? s.user.name : box.name, address: box.address };
     const asked = (s as ForGuest).forGuest;
@@ -980,7 +981,7 @@ export function createEvents(core: Core, mail: Invitations, /** Where this platf
             const [first] = await tx.insert(remindersGiven).values({ ...it, minutes, clearAt: new Date(e.startsAt.getTime() + DAY) }).onConflictDoNothing().returning({ id: remindersGiven.eventId });
             if (!first) return 0;
             const tz = p.tz ?? zoneOf.get(key(e.workspaceId, who)) ?? e.tz;
-            const time = new Intl.DateTimeFormat("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit", timeZone: tz }).format(e.startsAt);
+            const time = `${new Intl.DateTimeFormat("en-GB", { weekday: "short", timeZone: tz }).format(e.startsAt)} ${timeOnly(e.startsAt, tz, core.auth.clockOf(who))}`;
             await core.notify(tx, { workspaceId: e.workspaceId }, who, "reminder", { kind: "event", id: e.id }, `${time} (${tz.replaceAll("_", " ")})${e.location ? `, ${e.location}` : ""}`);
             return 1;
           });

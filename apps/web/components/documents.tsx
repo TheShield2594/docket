@@ -1,3 +1,4 @@
+import { hourClock } from "@/lib/time";
 import { plainText } from "@platform/team/text";
 import Link from "@/components/link";
 import { ActionForm } from "@/components/forms";
@@ -7,7 +8,8 @@ import type { team } from "@/lib/platform";
 type Doc = Awaited<ReturnType<ReturnType<typeof team>["notes"]["list"]>>[number];
 
 /** The front page of notes and of canvases: find one, start one, or open one. */
-export function Documents({ docs, title, one, base, me, tz, q, adding, canEdit, create, none }: { docs: Doc[]; title: string; one: string; base: string; me: string; tz: string; q: string | undefined; adding: string | undefined; canEdit: boolean; create: (data: FormData) => Promise<{ error?: string } | void>; none: string }) {
+export async function Documents({ docs, title, one, base, me, tz, q, adding, canEdit, create, none }: { docs: Doc[]; title: string; one: string; base: string; me: string; tz: string; q: string | undefined; adding: string | undefined; canEdit: boolean; create: (data: FormData) => Promise<{ error?: string } | void>; none: string }) {
+  const clock = await hourClock();
   return (
     <div className="page">
       <header className="bar">
@@ -41,8 +43,8 @@ export function Documents({ docs, title, one, base, me, tz, q, adding, canEdit, 
               </Link>
               {n.isPrivate && <span className="kind">{n.createdBy !== me ? "shared with you" : n.isShared ? "shared in chat" : "only you"}</span>}
               <span className="row__who">{n.updatedByName}</span>
-              <time dateTime={n.updatedAt.toISOString()} title={fullDate(n.updatedAt, tz)}>
-                {brief(n.updatedAt, tz)}
+              <time dateTime={n.updatedAt.toISOString()} title={fullDate(n.updatedAt, tz, clock)}>
+                {brief(n.updatedAt, tz, clock)}
               </time>
             </li>
           ))}

@@ -1,8 +1,9 @@
 "use client";
 
+import { useClock } from "@/components/clock";
 import { parseQuickEvent } from "@platform/team/event-input";
 import { describeRepeat } from "@platform/team/repeat";
-import { addDays, dayOf, localInput } from "@platform/team/time";
+import { addDays, dayOf, localInput, timeOnly } from "@platform/team/time";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useTransition } from "react";
 import { reach } from "@/components/forms";
@@ -14,6 +15,7 @@ const lasts = (minutes: number) => [Math.floor(minutes / 60) && `${Math.floor(mi
 
 /** An event from one line. What was understood is shown while it's typed, and nothing is added before it's been seen. */
 export function QuickEvent({ people, me, boxes, tz }: { people: { id: string; name: string }[]; me: string; boxes: { id: string; address: string }[]; tz: string }) {
+  const clock = useClock();
   const router = useRouter();
   const [text, setText] = useState("");
   const [now, setNow] = useState<Date>();
@@ -77,7 +79,7 @@ export function QuickEvent({ people, me, boxes, tz }: { people: { id: string; na
               <div>
                 <dt>Time</dt>
                 <dd>
-                  {e.allDay ? "All day" : `${localInput(e.startsAt, tz).slice(11)} to ${localInput(e.endsAt, tz).slice(11)}${last === first ? "" : ` on ${say(last)}`}`} {e.assumed.time && <span className="tag">no time given</span>}
+                  {e.allDay ? "All day" : `${timeOnly(e.startsAt, tz, clock)} to ${timeOnly(e.endsAt, tz, clock)}${last === first ? "" : ` on ${say(last)}`}`} {e.assumed.time && <span className="tag">no time given</span>}
                 </dd>
               </div>
               {!e.allDay && (

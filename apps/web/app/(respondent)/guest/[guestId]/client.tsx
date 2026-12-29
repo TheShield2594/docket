@@ -1,5 +1,6 @@
 "use client";
 
+import { timeOnly } from "@platform/team/time";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
@@ -9,7 +10,9 @@ export function Time({ at, day = false }: { at: string; day?: boolean }) {
   useEffect(() => {
     const d = new Date(at);
     const today = d.toDateString() === new Date().toDateString();
-    setText(new Intl.DateTimeFormat("en-GB", day ? { day: "numeric", month: "long" } : { ...(today ? {} : { day: "numeric", month: "short" }), hour: "2-digit", minute: "2-digit" }).format(d));
+    const date = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: day ? "long" : "short" }).format(d);
+    const time = timeOnly(d, Intl.DateTimeFormat().resolvedOptions().timeZone, "12");
+    setText(day ? date : today ? time : `${date}, ${time}`);
   }, [at, day]);
   return <time dateTime={at}>{text}</time>;
 }

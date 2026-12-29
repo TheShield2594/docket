@@ -1,11 +1,12 @@
-import type { Member } from "@platform/auth";
+import { hourClock } from "@/lib/time";
+import type { Clock, Member } from "@platform/auth";
 import { CONTACT_STAGE_LABEL, TASK_STATUS_LABEL, PRIORITIES, kindLabel, type EntityRef, type TaskStatus } from "@platform/team/model";
 import type { HistoryItem } from "@platform/team/server";
 import { plainText } from "@platform/team/text";
 import { Avatar } from "./avatar";
 import Link from "./link";
 import type { ReactNode } from "react";
-import { brief, dayLabel, fullDate } from "@/lib/dates";
+import { brief, dayLabel, fullDate, sayTime } from "@/lib/dates";
 import { resolveDiscussion } from "@/app/(platform)/comment-actions";
 import { About, AnchorField, Answer, Comment } from "./comment";
 import { ActionButton, ActionForm } from "./forms";
@@ -56,7 +57,7 @@ export function PeopleOptions({ members, none = "Nobody" }: { members: Member[];
 
 export { TaskMark } from "./task-mark";
 
-function change(h: Extract<HistoryItem, { type: "change" }>, names: (id: string | null | undefined) => string): string {
+function change(h: Extract<HistoryItem, { type: "change" }>, names: (id: string | null | undefined) => string, clock: Clock): string {
   const { from, to } = h.row.detail;
   switch (h.row.type) {
     case "created":
@@ -76,7 +77,7 @@ function change(h: Extract<HistoryItem, { type: "change" }>, names: (id: string 
     case "dueOn":
       return to ? `set it due ${dayLabel(to)}` : "removed the due date";
     case "dueTime":
-      return to ? `set it due at ${to}` : "removed the due time";
+      return to ? `set it due at ${sayTime(to, clock)}` : "removed the due time";
     case "sectionId":
       return to ? "moved it to another section" : "took it out of its section";
     case "label":
@@ -102,13 +103,14 @@ function change(h: Extract<HistoryItem, { type: "change" }>, names: (id: string 
 
 type Said = Extract<HistoryItem, { type: "comment" }>;
 
-export function Discussion({ items, tz, members, me, canEdit, comment, attach, about }: { items: HistoryItem[]; tz: string; members: Member[]; /** Who's looking. */ me: string; canEdit: boolean; comment: (data: FormData) => Promise<{ error?: string }>; attach?: Attach | undefined; /** On a note, comments can be about a part of it. `gone` has the ones whose part has been deleted. */ about?: { gone: string[] } }) {
+export async function Discussion({ items, tz, members, me, canEdit, comment, attach, about }: { items: HistoryItem[]; tz: string; members: Member[]; /** Who's looking. */ me: string; canEdit: boolean; comment: (data: FormData) => Promise<{ error?: string }>; attach?: Attach | undefined; /** On a note, comments can be about a part of it. `gone` has the ones whose part has been deleted. */ about?: { gone: string[] } }) {
+  const clock = await hourClock();
   const names = (id: string | null | undefined) => members.find((m) => m.user.id === id)?.user.name ?? "a former member";
   const answers = new Map<string, Said[]>();
   for (const h of items) if (h.type === "comment" && h.row.parentId) answers.set(h.row.parentId, [...(answers.get(h.row.parentId) ?? []), h]);
   const when = (at: Date) => (
-    <time dateTime={at.toISOString()} title={fullDate(at, tz)}>
-      {brief(at, tz)}
+    <time dateTime={at.toISOString()} title={fullDate(at, tz, clock)}>
+      {brief(at, tz, clock)}
     </time>
   );
   const one = (h: Said, hasAnswers = false) =>
@@ -120,7 +122,7 @@ export function Discussion({ items, tz, members, me, canEdit, comment, attach, a
           <Avatar name={h.name} picture={members.find((m) => m.user.id === h.row.authorId)?.user.picture} size={20} />
           <strong>{h.name}</strong> {when(h.at)}
           {h.row.editedAt && (
-            <span className="note" title={fullDate(h.row.editedAt, tz)}>
+            <span className="note" title={fullDate(h.row.editedAt, tz, clock)}>
               {" "}
               edited
             </span>
@@ -177,7 +179,7 @@ export function Discussion({ items, tz, members, me, canEdit, comment, attach, a
             <li key={h.row.id} className={`talk__${h.type}`}>
               {h.type === "change" ? (
                 <p>
-                  <strong>{h.name}</strong> {change(h, names)} {when(h.at)}
+                  <strong>{h.name}</strong> {change(h, names, clock)} {when(h.at)}
                 </p>
               ) : (
                 whole(h)

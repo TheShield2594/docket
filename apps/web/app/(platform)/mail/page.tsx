@@ -8,7 +8,7 @@ import { ActionButton, ActionForm } from "@/components/forms";
 import { brief, fullDate } from "@/lib/dates";
 import { orNotFound, requireSession } from "@/lib/guard";
 import { auth, team } from "@/lib/platform";
-import { timeZone } from "@/lib/time";
+import { hourClock, timeZone } from "@/lib/time";
 import { Several } from "./several";
 import { cancelScheduled, checkMail, discardDraft, removeSearch, rescheduleScheduled, saveSearch, setArchived, setFlagged, setTrashed } from "./actions";
 
@@ -32,6 +32,7 @@ export default async function MailPage({ searchParams }: { searchParams: Promise
   // A label shows what has it wherever that is, apart from the trash.
   const view = p.label || p.view === "all" ? "all" : (VIEWS.find((v) => v.id === p.view)?.id ?? "inbox");
   const tz = await timeZone();
+  const clock = await hourClock();
   const query = { mailboxId: p.box || undefined, view: view as MailView, labelId: p.label || undefined, q: p.q };
   const [boxes, labels, threads, drafts, scheduled, searches] = await Promise.all([
     orNotFound(team().mail.mailboxes(session)),
@@ -206,13 +207,13 @@ export default async function MailPage({ searchParams }: { searchParams: Promise
                         <span className="row__subject">{m.subject || "(no subject)"}</span> <span className="row__snip">{m.text.replace(/\s+/g, " ").trim().slice(0, 200)}</span>
                       </span>
                       <span className="row__tags">
-                        <span className="kind is-urgent">scheduled {fullDate(m.sendAt!, tz)}</span>
+                        <span className="kind is-urgent">scheduled {fullDate(m.sendAt!, tz, clock)}</span>
                         {boxes.length > 1 && <span className="kind">{m.mailboxName}</span>}
                         {m.authorName && <span className="kind">{m.authorName}</span>}
                       </span>
                     </Link>
-                    <time dateTime={m.sendAt!.toISOString()} title={fullDate(m.sendAt!, tz)}>
-                      {brief(m.sendAt!, tz)}
+                    <time dateTime={m.sendAt!.toISOString()} title={fullDate(m.sendAt!, tz, clock)}>
+                      {brief(m.sendAt!, tz, clock)}
                     </time>
                     {canEdit && (
                       <span className="mail-scheduled__acts">
@@ -256,8 +257,8 @@ export default async function MailPage({ searchParams }: { searchParams: Promise
                   </span>
                 </Link>
                 {boxes.length > 1 && <span className="kind">{d.mailboxName}</span>}
-                <time dateTime={d.updatedAt.toISOString()} title={fullDate(d.updatedAt, tz)}>
-                  {brief(d.updatedAt, tz)}
+                <time dateTime={d.updatedAt.toISOString()} title={fullDate(d.updatedAt, tz, clock)}>
+                  {brief(d.updatedAt, tz, clock)}
                 </time>
                 {canEdit && <ActionButton action={discardDraft.bind(null, d.id, d.rev)} confirm="Throw away this draft?" className="quiet" aria-label={`Discard draft: ${d.subject || d.to || "no subject"}`}>
                   Discard
@@ -294,8 +295,8 @@ export default async function MailPage({ searchParams }: { searchParams: Promise
                   {(t.snoozedUntil || t.remindIfNoReplyAt || t.labels.length > 0 || t.flagged || t.mutedAt || t.isShared || t.assigneeName) && (
                     <span className="row__tags">
                     {t.needsFollowUp && <span className="kind is-urgent">Needs follow-up</span>}
-                    {t.remindIfNoReplyAt && !t.needsFollowUp && <span className="kind">follow-up {brief(t.remindIfNoReplyAt, tz)}</span>}
-                    {t.snoozedUntil && <span className="kind">until {brief(t.snoozedUntil, tz)}</span>}
+                    {t.remindIfNoReplyAt && !t.needsFollowUp && <span className="kind">follow-up {brief(t.remindIfNoReplyAt, tz, clock)}</span>}
+                    {t.snoozedUntil && <span className="kind">until {brief(t.snoozedUntil, tz, clock)}</span>}
                     {t.labels.map((l) => (
                       <span key={l.id} className="kind">
                         {l.name}
@@ -308,8 +309,8 @@ export default async function MailPage({ searchParams }: { searchParams: Promise
                     </span>
                   )}
                 </Link>
-                <time dateTime={t.lastAt.toISOString()} title={fullDate(t.lastAt, tz)}>
-                  {brief(t.lastAt, tz)}
+                <time dateTime={t.lastAt.toISOString()} title={fullDate(t.lastAt, tz, clock)}>
+                  {brief(t.lastAt, tz, clock)}
                 </time>
                 {canEdit && t.trashedAt && (
                   <ActionButton action={setTrashed.bind(null, t.id, false)} className="quiet" aria-label={`Restore: ${t.subject}`}>

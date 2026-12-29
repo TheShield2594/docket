@@ -4,6 +4,7 @@ import { JOINING, nextUp, placed, stepped, untilText, type PlanOrder } from "@pl
 import type { TaskStatus } from "@platform/team/model";
 import { useEffect, useOptimistic, useRef, useState, useTransition, type FormEvent, type ReactNode } from "react";
 import { CallLink } from "@/components/call-link";
+import { useClock } from "@/components/clock";
 import { ActionButton, reach } from "@/components/forms";
 import Link from "@/components/link";
 import { TaskMark } from "@/components/task-mark";
@@ -238,6 +239,7 @@ export interface Meeting {
 }
 /** The meeting that's on or comes next, kept current while the page is open. */
 export function Next({ meetings, tz, now: first, calls }: { meetings: (Meeting & { meeting: string | null })[]; tz: string; now: Date; calls: boolean }) {
+  const clock = useClock();
   const [now, setNow] = useState(first);
   useEffect(() => {
     setNow(new Date());
@@ -249,7 +251,7 @@ export function Next({ meetings, tz, now: first, calls }: { meetings: (Meeting &
   const { event: e, minutes } = next;
   return (
     <p className="next">
-      <span className="next__when">{minutes <= 0 ? `Until ${timeOnly(e.endsAt, tz)}` : minutes < 60 ? `Next, ${untilText(minutes)}` : `Next, at ${timeOnly(e.startsAt, tz)}`}</span>
+      <span className="next__when">{minutes <= 0 ? `Until ${timeOnly(e.endsAt, tz, clock)}` : minutes < 60 ? `Next, ${untilText(minutes)}` : `Next, at ${timeOnly(e.startsAt, tz, clock)}`}</span>
       <Link href={e.href}>{e.title}</Link>
       {minutes <= JOINING &&
         (e.meeting ? (

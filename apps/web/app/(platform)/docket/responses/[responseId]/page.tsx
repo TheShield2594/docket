@@ -8,6 +8,7 @@ import { orNotFound, requireSession } from "@/lib/guard";
 import { Linked } from "@/components/record";
 import { auth, inbox, team } from "@/lib/platform";
 import { addNote, assign, assignToMe, close, decide, editNote, removeResponse, reopen, setStatus, undoDecision } from "../actions";
+import { hourClock } from "@/lib/time";
 import { dateTime, humanise, standing } from "../labels";
 import "@platform/docket/ui/renderer.css";
 import "../inbox.css";
@@ -63,6 +64,7 @@ export default async function ResponsePage({ params, searchParams }: Props) {
   const r = d.response;
   const linked = await team().linked(session, { kind: "response", id });
   const tz = d.form.definition.settings.timezone;
+  const clock = await hourClock();
   const wf = d.form.workflow;
 
   const prepared = preparePublished(d.form.id, r.formVersion, d.form.definition);
@@ -86,7 +88,7 @@ export default async function ResponsePage({ params, searchParams }: Props) {
           <span className={`ib-shape ib-shape--${s.shape}`} aria-hidden="true" />
           {s.text}
         </span>
-        <span>Submitted {dateTime(r.submittedAt!, tz)}</span>
+        <span>Submitted {dateTime(r.submittedAt!, tz, clock)}</span>
         <span>Version {r.formVersion} of the form</span>
         {r.overLimit && <span className="ib-tag">arrived over the plan limit</span>}
       </div>
@@ -126,7 +128,7 @@ export default async function ResponsePage({ params, searchParams }: Props) {
                 {d.notes.map((n) => (
                   <li key={n.id}>
                     <p className="rd-note__by">
-                      <strong>{n.authorName}</strong> · {dateTime(n.createdAt, tz)}
+                      <strong>{n.authorName}</strong> · {dateTime(n.createdAt, tz, clock)}
                       {n.editedAt && <span className="note"> · edited</span>}
                     </p>
                     <p className="rd-note__body">{n.body}</p>
@@ -163,7 +165,7 @@ export default async function ResponsePage({ params, searchParams }: Props) {
             <ol className="rd-activity">
               {d.activity.map((a) => (
                 <li key={a.id}>
-                  <time dateTime={a.at.toISOString()}>{dateTime(a.at, tz)}</time>
+                  <time dateTime={a.at.toISOString()}>{dateTime(a.at, tz, clock)}</time>
                   <span>
                     {a.actorType === "user" ? <strong>{a.actorName}</strong> : a.actorType === "respondent" ? <strong>Respondent</strong> : <strong>System</strong>}{" "}
                     {describe(a, names)}
@@ -278,7 +280,7 @@ export default async function ResponsePage({ params, searchParams }: Props) {
               <h2 id="close-h">{closed ? "Closed" : "Close"}</h2>
               {closed ? (
                 <>
-                  <p className="note">Closed {dateTime(r.closedAt!, tz)}. Reopen it to change its stage or decision.</p>
+                  <p className="note">Closed {dateTime(r.closedAt!, tz, clock)}. Reopen it to change its stage or decision.</p>
                   <form action={reopen.bind(null, id)}>
                     <button type="submit">Reopen</button>
                   </form>
@@ -298,7 +300,7 @@ export default async function ResponsePage({ params, searchParams }: Props) {
             <h2 id="record-h">Record</h2>
             <p className="note">
               {keepDays
-                ? `This form deletes responses ${keepDays} days after they're submitted. This one goes on ${dateTime(new Date(r.submittedAt!.getTime() + keepDays * 86_400_000), tz).replace(/,.*$/, "")}.`
+                ? `This form deletes responses ${keepDays} days after they're submitted. This one goes on ${dateTime(new Date(r.submittedAt!.getTime() + keepDays * 86_400_000), tz, clock).replace(/,.*$/, "")}.`
                 : "This form keeps responses until someone deletes them."}
             </p>
             {role === "admin" && (

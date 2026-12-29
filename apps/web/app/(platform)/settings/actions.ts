@@ -1,6 +1,6 @@
 "use server";
 
-import { AccountError, SESSION_COOKIE, THEMES, type Session, type Theme } from "@platform/auth";
+import { AccountError, CLOCKS, SESSION_COOKIE, THEMES, type Clock, type Session, type Theme } from "@platform/auth";
 import { spam } from "@platform/docket/server";
 import { encode } from "uqr";
 import { revalidatePath } from "next/cache";
@@ -81,6 +81,11 @@ export async function setTheme(data: FormData): Promise<Result> {
   const theme = text(data, "theme") as Theme;
   if (!THEMES.includes(theme)) return { error: "Choose one of the themes." };
   return attempt(async (s) => mustHaveAccounts().setPrefs(s, { theme }));
+}
+export async function setClock(data: FormData): Promise<Result> {
+  const clock = text(data, "clock") as Clock;
+  if (!CLOCKS.includes(clock)) return { error: "Choose a 12-hour or a 24-hour clock." };
+  return attempt(async (s) => mustHaveAccounts().setPrefs(s, { clock }));
 }
 export async function setTimeZone(data: FormData): Promise<Result> {
   const tz = text(data, "tz");

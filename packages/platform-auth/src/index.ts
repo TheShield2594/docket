@@ -7,7 +7,7 @@
  * password (see people.ts). Modules depend only on the `Auth` interface.
  */
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { createPeopleAuth, type PeopleAuth } from "./people";
+import { createPeopleAuth, type Clock, type PeopleAuth } from "./people";
 
 export * from "./people";
 export { newPassword } from "./codes";
@@ -52,6 +52,8 @@ export interface Auth {
   requireWorkspaceRole(session: Session | null, workspaceId: string, role: Role): Member;
   /** Everyone in a workspace, for the assignee picker. */
   listWorkspaceMembers(workspaceId: string): Member[];
+  /** How someone wants times written, for what is sent to them. 12 hours unless they've chosen otherwise. */
+  clockOf(userId: string): Clock;
 }
 
 export const RANK: Record<Role, number> = { viewer: 0, editor: 1, admin: 2 };
@@ -109,6 +111,8 @@ export function createDevAuth(options: DevAuthOptions): DevAuth {
     listWorkspaceMembers(workspaceId) {
       return options.members.filter((m) => m.workspaceId === workspaceId);
     },
+
+    clockOf: () => "12",
   };
 }
 

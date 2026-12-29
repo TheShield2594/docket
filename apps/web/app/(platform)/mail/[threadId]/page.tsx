@@ -18,7 +18,7 @@ import { orNotFound, requireSession } from "@/lib/guard";
 import { auth, team } from "@/lib/platform";
 import { splitQuote } from "@/lib/quote";
 import { SNOOZES } from "@platform/team/snooze";
-import { timeZone } from "@/lib/time";
+import { hourClock, timeZone } from "@/lib/time";
 import { addSender } from "../../contacts/actions";
 import { saveAttachment } from "../../files/actions";
 import { makeTaskFrom } from "../../tasks/actions";
@@ -47,6 +47,7 @@ export default async function ThreadPage({ params, searchParams }: Props) {
   const { reply } = await searchParams;
   const { threadId: id } = await params;
   const [{ thread, mailbox, messages, linked, labels }, seen, draft, tz, usable, snippets] = await Promise.all([orNotFound(team().mail.thread(session, id)), orNotFound(team().shares.seenBy(session, { kind: "thread", id })), team().mail.draft(session, { threadId: id }), timeZone(), team().mail.labels(session), team().mail.snippets(session)]);
+  const clock = await hourClock();
   // Kept apart from the messages, and never sent with them.
   const notes = mailbox.shared ? await team().mail.notes(session, id) : [];
   const choices = usable.filter((l) => l.shared === mailbox.shared);
@@ -71,9 +72,9 @@ export default async function ThreadPage({ params, searchParams }: Props) {
         <Link href="/mail" data-hotkey="u">
           Mail
         </Link>{" "}
-        / {mailbox.name} {thread.trashedAt && <span className="kind">in the trash</span>} {thread.mutedAt && <span className="kind">muted</span>} {thread.snoozedUntil && <span className="kind">snoozed until {fullDate(thread.snoozedUntil, tz)}</span>}{" "}
+        / {mailbox.name} {thread.trashedAt && <span className="kind">in the trash</span>} {thread.mutedAt && <span className="kind">muted</span>} {thread.snoozedUntil && <span className="kind">snoozed until {fullDate(thread.snoozedUntil, tz, clock)}</span>}{" "}
         {needsFollowUp && <span className="kind is-urgent">Needs follow-up</span>}{" "}
-        {thread.remindIfNoReplyAt && !needsFollowUp && <span className="kind">follow-up due {fullDate(thread.remindIfNoReplyAt, tz)}</span>} <SeenByBadge seen={seen} />
+        {thread.remindIfNoReplyAt && !needsFollowUp && <span className="kind">follow-up due {fullDate(thread.remindIfNoReplyAt, tz, clock)}</span>} <SeenByBadge seen={seen} />
       </p>
       <header className="bar">
         <h1>{thread.subject}</h1>
@@ -120,8 +121,8 @@ export default async function ThreadPage({ params, searchParams }: Props) {
                       <strong>{m.from.name || m.from.address}</strong>
                       {m.authorName && !m.from.name.includes(m.authorName) && <span className="note"> ({m.authorName})</span>}
                       <span className="mails__peek">{body.slice(0, 120)}</span>
-                      <time dateTime={m.sentAt.toISOString()} title={fullDate(m.sentAt, tz)}>
-                        {brief(m.sentAt, tz)}
+                      <time dateTime={m.sentAt.toISOString()} title={fullDate(m.sentAt, tz, clock)}>
+                        {brief(m.sentAt, tz, clock)}
                       </time>
                     </summary>
                     <p className="mails__to">
@@ -132,7 +133,7 @@ export default async function ThreadPage({ params, searchParams }: Props) {
                     </p>
                     <Approved list={approvals.get(m.id)} tz={tz} />
                     {(m.state === "queued" || m.state === "sending") && (
-                      <p className="mails__state">{m.error ? `${m.error} It will be tried again.` : m.state === "queued" && m.sendAt && m.sendAt.getTime() > Date.now() ? `Scheduled for ${fullDate(m.sendAt, tz)}` : "Sending…"}</p>
+                      <p className="mails__state">{m.error ? `${m.error} It will be tried again.` : m.state === "queued" && m.sendAt && m.sendAt.getTime() > Date.now() ? `Scheduled for ${fullDate(m.sendAt, tz, clock)}` : "Sending…"}</p>
                     )}
                     {m.state === "failed" && (
                       <p className="mails__state is-late" role="status">
@@ -207,8 +208,8 @@ export default async function ThreadPage({ params, searchParams }: Props) {
                         <li key={n.row.id} className="talk__comment">
                           <p className="talk__by">
                             <strong>{n.name}</strong>{" "}
-                            <time dateTime={n.at.toISOString()} title={fullDate(n.at, tz)}>
-                              {brief(n.at, tz)}
+                            <time dateTime={n.at.toISOString()} title={fullDate(n.at, tz, clock)}>
+                              {brief(n.at, tz, clock)}
                             </time>
                           </p>
                           <Rich text={n.row.body} />
@@ -231,7 +232,7 @@ export default async function ThreadPage({ params, searchParams }: Props) {
               {thread.remindIfNoReplyAt ? (
                 <>
                   <p className={needsFollowUp ? "mail-followup__due is-urgent" : "mail-followup__set"}>
-                    {needsFollowUp ? "Needs follow-up" : `Reminder ${fullDate(thread.remindIfNoReplyAt, tz)}`}
+                    {needsFollowUp ? "Needs follow-up" : `Reminder ${fullDate(thread.remindIfNoReplyAt, tz, clock)}`}
                   </p>
                   <ActionButton action={clearFollowUp.bind(null, id)} className="quiet">
                     Clear reminder

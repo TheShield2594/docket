@@ -1,5 +1,6 @@
 "use client";
 
+import { useClock } from "@/components/clock";
 import { useEffect, useRef } from "react";
 import type { GridEvent } from "@/lib/calendar-grid";
 import { dayOf, timeOnly } from "@/lib/dates";
@@ -11,6 +12,7 @@ const say = (day: string) => new Intl.DateTimeFormat("en-GB", { weekday: "short"
 
 /** Before something that was dragged is moved: which times of it, and that guests will hear. */
 export function AskMove({ change, tz, onAnswer }: { change: Change | null; tz: string; /** Without a scope, it stays where it was. */ onAnswer: (scope?: Scope) => void }) {
+  const clock = useClock();
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     if (change) dialog.current?.showModal();
@@ -23,7 +25,7 @@ export function AskMove({ change, tz, onAnswer }: { change: Change | null; tz: s
           <h2 id="move-h">Move “{change.event.title}”?</h2>
           <p>
             {say(dayOf(new Date(change.starts), change.event.allDay ? "UTC" : tz))}
-            {change.event.allDay ? "" : `, ${timeOnly(new Date(change.starts), tz)} to ${timeOnly(new Date(change.ends), tz)}`}.{change.event.told && " Guests will be told."}
+            {change.event.allDay ? "" : `, ${timeOnly(new Date(change.starts), tz, clock)} to ${timeOnly(new Date(change.ends), tz, clock)}`}.{change.event.told && " Guests will be told."}
           </p>
           <div className="inline">
             {change.event.at ? (

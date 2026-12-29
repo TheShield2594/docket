@@ -7,7 +7,7 @@ import { Rich } from "@/components/rich";
 import { fullDate } from "@/lib/dates";
 import { orNotFound, requireSession } from "@/lib/guard";
 import { team } from "@/lib/platform";
-import { timeZone } from "@/lib/time";
+import { hourClock, timeZone } from "@/lib/time";
 import { approve, ask, change, reject, remove, stop } from "../actions";
 import { STATUS } from "../status";
 
@@ -53,7 +53,8 @@ export default async function RunPage({ params }: { params: Promise<{ runId: str
 const isGoing = (run: RunView) => run.status === "waiting" || run.status === "running";
 
 /** One question, its answer, what that's from, and what it drafted. */
-function Turn({ run, first, tz }: { run: RunView; first: boolean; tz: string }) {
+async function Turn({ run, first, tz }: { run: RunView; first: boolean; tz: string }) {
+  const clock = await hourClock();
   const going = isGoing(run);
   const Heading = first ? "h1" : "h2";
   const chosen = run.drafts.filter((d) => d.variant && d.status === "pending").length > 1;
@@ -120,7 +121,7 @@ function Turn({ run, first, tz }: { run: RunView; first: boolean; tz: string }) 
       )}
       {!going && (
         <p className="note">
-          Asked {fullDate(run.createdAt, tz)}.{run.sent.length === 0 && " Nothing was sent to a provider."}
+          Asked {fullDate(run.createdAt, tz, clock)}.{run.sent.length === 0 && " Nothing was sent to a provider."}
         </p>
       )}
     </article>
@@ -149,7 +150,8 @@ function Field({ label, f }: { label: string; f: DraftField }) {
   );
 }
 
-function Draft({ d, tz }: { d: DraftView; tz: string }) {
+async function Draft({ d, tz }: { d: DraftView; tz: string }) {
+  const clock = await hourClock();
   return (
     <li className="draft" aria-label={d.variant ? `${d.what}: ${d.variant}` : d.what}>
       <h4>
@@ -203,7 +205,7 @@ function Draft({ d, tz }: { d: DraftView; tz: string }) {
       {d.status === "approving" && <p className="is-late">This was interrupted while it was being done. Check whether it happened: it won&apos;t be tried again.</p>}
       {d.status === "approved" && (
         <p className="note">
-          Done. You approved it {fullDate(d.decidedAt!, tz)}. {d.made && <Link href={d.made.href}>Open it</Link>}
+          Done. You approved it {fullDate(d.decidedAt!, tz, clock)}. {d.made && <Link href={d.made.href}>Open it</Link>}
         </p>
       )}
       {d.status === "rejected" && <p className="note">{d.variant ? "Not used. Nothing was done." : "You rejected this. Nothing was done."}</p>}

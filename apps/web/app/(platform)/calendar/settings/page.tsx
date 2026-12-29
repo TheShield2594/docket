@@ -6,7 +6,7 @@ import { SettingsFrame } from "@/components/settings-frame";
 import { fullDate } from "@/lib/dates";
 import { orNotFound, requireSession } from "@/lib/guard";
 import { auth, team } from "@/lib/platform";
-import { timeZone } from "@/lib/time";
+import { hourClock, timeZone } from "@/lib/time";
 import { Flash } from "../../flash";
 import { connectCalendar, disconnectCalendar, reconnectCalendar, removeTeamCalendar, removeTemplate, saveSettings, setUpCalendar, showTeamCalendar, syncCalendars } from "../actions";
 import { OtherCalendars } from "./others";
@@ -18,6 +18,7 @@ export default async function CalendarSettings({ searchParams }: { searchParams:
   const session = await requireSession();
   const { connected, problem } = await searchParams;
   const [calendars, tz, own, teams, templates] = await Promise.all([orNotFound(team().calendars.list(session)), timeZone(), team().events.settings(session), team().teamCalendars.list(session), team().events.templates(session)]);
+  const clock = await hourClock();
   const members = auth().listWorkspaceMembers(session.workspaceId).map((m) => ({ id: m.user.id, name: m.user.name }));
   const nameOf = (id: string) => members.find((m) => m.id === id)?.name ?? "someone who left";
   // Each account, with its other calendars after it.
@@ -137,7 +138,7 @@ export default async function CalendarSettings({ searchParams }: { searchParams:
                   <span className="row__line">
                     <span className={`dot dot--tint is-${c.colour}`} aria-hidden="true" /> <strong>{c.title || `${c.name} Calendar`}</strong> · {c.address}
                   </span>
-                  <span className="row__sub">{c.lastSyncAt ? `Last synced ${fullDate(c.lastSyncAt, tz)}` : "Not synced yet"}</span>
+                  <span className="row__sub">{c.lastSyncAt ? `Last synced ${fullDate(c.lastSyncAt, tz, clock)}` : "Not synced yet"}</span>
                   {c.lastError && <span className="form-error">{c.lastError}</span>}
                   <details className="edit">
                     <summary>How it shows</summary>

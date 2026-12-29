@@ -10,7 +10,7 @@ import { dueTime } from "./due";
 import { orNotFound, requireSession } from "@/lib/guard";
 import { isShown } from "@/lib/menu";
 import { auth, chosenApps, team } from "@/lib/platform";
-import { timeZone } from "@/lib/time";
+import { hourClock, timeZone } from "@/lib/time";
 import { addProject, addSection, addTask, archiveProject, moveSection, moveTask, removeLabel, removeSection, renameLabel, renameSection } from "./actions";
 import { Board } from "./board";
 import { OwnOrder } from "./own-order";
@@ -22,6 +22,7 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
   const session = await requireSession();
   const p = await searchParams;
   const [projects, views, allSections, labels, tz] = await Promise.all([team().tasks.projects(session), team().tasks.views(session), team().tasks.sections(session), team().tasks.labels(session), timeZone()]);
+  const clock = await hourClock();
   const role = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role;
   const canEdit = role !== "viewer";
   const saved = views.find((v) => v.id === p.saved);
@@ -67,7 +68,7 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
           </Link>
         ))}
         {t.projectName && !project && view.group !== "project" && view.group !== "section" && <span className="kind hide-s">{t.projectName}</span>}
-        {t.dueOn && <span className={late ? "row__due is-late" : "row__due"}>{late ? "Overdue " : ""}{dayLabel(t.dueOn)}{t.dueTime && ` ${dueTime(t, tz)}`}</span>}
+        {t.dueOn && <span className={late ? "row__due is-late" : "row__due"}>{late ? "Overdue " : ""}{dayLabel(t.dueOn)}{t.dueTime && ` ${dueTime(t, tz, clock)}`}</span>}
         {view.group !== "assignee" && <span className="row__who">{t.assigneeName ?? "Nobody"}</span>}
         {canEdit && (
           <ActionButton action={moveTask.bind(null, t.id, isFinished(t.status) ? "todo" : "done")} hotkey="e" className="quiet" aria-label={`${isFinished(t.status) ? "Reopen" : "Done"}: ${t.title}`}>
@@ -256,7 +257,7 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
               group={view.group}
               columns={groups.map(({ key, label }) => ({ key, label }))}
               canEdit={canEdit}
-              cards={groups.flatMap((g) => g.items.map((t) => ({ id: t.id, ref: t.ref, title: t.title, isPrivate: t.isPrivate, at: g.key, status: t.status, done: isFinished(t.status), priority: t.priority, dueOn: t.dueOn, late: isLate(t, today), assigneeName: t.assigneeName, projectName: t.projectName, dueTime: dueTime(t, tz), labels: t.labels.map((l) => l.name), repeatRule: t.repeatRule, subtaskTotal: t.subtaskTotal, subtaskDone: t.subtaskDone })))}
+              cards={groups.flatMap((g) => g.items.map((t) => ({ id: t.id, ref: t.ref, title: t.title, isPrivate: t.isPrivate, at: g.key, status: t.status, done: isFinished(t.status), priority: t.priority, dueOn: t.dueOn, late: isLate(t, today), assigneeName: t.assigneeName, projectName: t.projectName, dueTime: dueTime(t, tz, clock), labels: t.labels.map((l) => l.name), repeatRule: t.repeatRule, subtaskTotal: t.subtaskTotal, subtaskDone: t.subtaskDone })))}
             />
           ) : tasks.length === 0 && !(project && view.group === "section" && sections.length > 0) ? (
             <div className="empty">

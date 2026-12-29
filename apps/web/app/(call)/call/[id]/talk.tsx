@@ -1,5 +1,7 @@
 "use client";
 
+import { useClock } from "@/components/clock";
+import { timeOnly } from "@/lib/dates";
 import { CALL_REACTIONS, CALL_TEXT, CALL_TOPIC, decodeTalk, encodeTalk, type CallTalk } from "@platform/team/call-talk";
 import { RoomEvent, type Participant, type RemoteParticipant, type Room } from "livekit-client";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
@@ -86,9 +88,9 @@ const linked = (text: string) =>
       x
     ),
   );
-const clock = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
 
 export function ChatPanel({ talk, onError }: { talk: Talk; onError: (e: string) => void }) {
+  const clock = useClock();
   const list = useRef<HTMLUListElement>(null);
   const [text, setText] = useState("");
   useEffect(() => {
@@ -110,7 +112,7 @@ export function ChatPanel({ talk, onError }: { talk: Talk; onError: (e: string) 
       <ul ref={list} className="panel__said" tabIndex={0} aria-label="Messages in the call">
         {talk.said.map((m) => (
           <li key={m.id}>
-            <strong>{m.mine ? "You" : m.by}</strong> <time>{clock.format(m.at)}</time>
+            <strong>{m.mine ? "You" : m.by}</strong> <time>{timeOnly(m.at, Intl.DateTimeFormat().resolvedOptions().timeZone, clock)}</time>
             <p>{linked(m.text)}</p>
           </li>
         ))}

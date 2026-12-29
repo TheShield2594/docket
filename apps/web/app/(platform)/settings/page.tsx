@@ -8,7 +8,7 @@ import { requireSession } from "@/lib/guard";
 import { browserName } from "@/lib/browser-name";
 import { brief } from "@/lib/dates";
 import { accounts, auth, platformMail } from "@/lib/platform";
-import { timeZone } from "@/lib/time";
+import { hourClock, timeZone } from "@/lib/time";
 import { Codes, EmailForm, PasswordForm, Picture } from "./account";
 import { rename, signOut, signOutDevice, signOutOthers } from "./actions";
 
@@ -22,6 +22,7 @@ export default async function SettingsPage() {
   const security = a?.security(session);
   const devices = a?.devices(session) ?? [];
   const [tz, now] = [await timeZone(), new Date()];
+  const clock = await hourClock();
   return (
     <SettingsFrame current="/settings" className="settings">
       <h1>Your account</h1>
@@ -74,8 +75,8 @@ export default async function SettingsPage() {
                 <span className="row__main">
                   {browserName(d.agent)}
                   <span className="row__sub">
-                    Since {brief(d.at, tz, now)}
-                    {!d.here && `, last used around ${brief(d.used, tz, now)}`}
+                    Since {brief(d.at, tz, clock, now)}
+                    {!d.here && `, last used around ${brief(d.used, tz, clock, now)}`}
                   </span>
                 </span>
                 {d.here ? <span className="kind">this one</span> : <ActionButton action={signOutDevice.bind(null, d.id)}>Sign out</ActionButton>}

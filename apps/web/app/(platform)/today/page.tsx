@@ -13,7 +13,7 @@ import { orNotFound, requireSession } from "@/lib/guard";
 import { isShown } from "@/lib/menu";
 import { auth, chosenApps, inbox, team } from "@/lib/platform";
 import { thisDevice } from "@/lib/push-device";
-import { timeZone } from "@/lib/time";
+import { hourClock, timeZone } from "@/lib/time";
 import { isMyEvent, isOver, stillWaiting } from "@/lib/today";
 import { Grid } from "../calendar/grid";
 import { shownTo } from "../calendar/shown";
@@ -50,6 +50,7 @@ function Part({ id, title, count, more, children }: { id: string; title: string;
 export default async function TodayPage() {
   const session = await requireSession();
   const tz = await timeZone();
+  const clock = await hourClock();
   const now = new Date();
   const today = dayOf(now, tz);
   const me = session.user.id;
@@ -95,7 +96,7 @@ export default async function TodayPage() {
       href: e?.href ?? p.about.href,
       status: t?.status,
       due: t?.dueOn && t.dueOn <= today ? { text: t.dueOn < today ? `Overdue ${dayLabel(t.dueOn)}` : "Due today", late: t.dueOn < today } : undefined,
-      when: time ? `${timeOnly(time.startsAt, tz)} to ${timeOnly(time.endsAt, tz)}` : e ? "All day" : undefined,
+      when: time ? `${timeOnly(time.startsAt, tz, clock)} to ${timeOnly(time.endsAt, tz, clock)}` : e ? "All day" : undefined,
       blockId: p.block?.id,
       done: t ? isFinished(t.status) : p.kind === "event" && (!e || isOver(e, now)),
     };
@@ -200,7 +201,7 @@ export default async function TodayPage() {
                 const over = isOver(e, now);
                 return (
                   <li key={e.href} data-row className="row">
-                    <span className="today__when">{e.allDay ? "All day" : dayOf(e.startsAt, tz) < today ? `Until ${brief(e.endsAt, tz, now)}` : timeOnly(e.startsAt, tz)}</span>
+                    <span className="today__when">{e.allDay ? "All day" : dayOf(e.startsAt, tz) < today ? `Until ${brief(e.endsAt, tz, clock, now)}` : timeOnly(e.startsAt, tz, clock)}</span>
                     <Link href={e.href} className="row__main">
                       <span className={over ? "row__line is-quiet" : "row__line"}>{e.title}</span>
                       {e.location && <span className="row__sub">{e.location}</span>}
@@ -259,8 +260,8 @@ export default async function TodayPage() {
                   </Link>
                   <span className="kind">{humanise(r.status)}</span>
                   <span className="row__who">{r.assigneeId ? "You" : "Nobody"}</span>
-                  <time dateTime={r.submittedAt.toISOString()} title={fullDate(r.submittedAt, tz)}>
-                    {brief(r.submittedAt, tz, now)}
+                  <time dateTime={r.submittedAt.toISOString()} title={fullDate(r.submittedAt, tz, clock)}>
+                    {brief(r.submittedAt, tz, clock, now)}
                   </time>
                 </li>
               ))}

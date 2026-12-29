@@ -7,7 +7,7 @@ import { TaskMark } from "@/components/record";
 import { addDays, dayOf, fromLocal, timeOnly } from "@/lib/dates";
 import { orNotFound, requireSession } from "@/lib/guard";
 import { auth, team } from "@/lib/platform";
-import { timeZone } from "@/lib/time";
+import { hourClock, timeZone } from "@/lib/time";
 import { isMyEvent } from "@/lib/today";
 import { moveTask } from "../../tasks/actions";
 import { endDay, planFor, takeOff } from "../actions";
@@ -18,6 +18,7 @@ export const metadata: Metadata = { title: "Look back on the day" };
 export default async function ReviewPage() {
   const session = await requireSession();
   const tz = await timeZone();
+  const clock = await hourClock();
   const today = dayOf(new Date(), tz);
   const tomorrow = addDays(today, 1);
   const canEdit = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role !== "viewer";
@@ -102,7 +103,7 @@ export default async function ReviewPage() {
         <ul className="rows">
           {events.map((e) => (
             <li key={e.href} className="row">
-              <span className="today__when">{e.allDay ? "All day" : timeOnly(e.startsAt, tz)}</span>
+              <span className="today__when">{e.allDay ? "All day" : timeOnly(e.startsAt, tz, clock)}</span>
               <Link href={e.href} className="row__main">
                 <span className="row__line">{e.title}</span>
               </Link>
@@ -110,7 +111,7 @@ export default async function ReviewPage() {
           ))}
           {nextUp.map((p) => (
             <li key={planKey(p)} className="row">
-              <span className="today__when">{p.block ? timeOnly(p.block.startsAt, tz) : p.evening ? "Evening" : "Planned"}</span>
+              <span className="today__when">{p.block ? timeOnly(p.block.startsAt, tz, clock) : p.evening ? "Evening" : "Planned"}</span>
               <Link href={p.about.href} className="row__main">
                 <span className="row__line">{p.about.title}</span>
               </Link>

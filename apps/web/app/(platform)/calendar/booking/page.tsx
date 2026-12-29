@@ -1,11 +1,11 @@
-import { BOOKING_LIMITS, BOOKING_MODES, OFFICE_HOURS, showHours, showSpecial } from "@platform/team/booking";
+import { BOOKING_LIMITS, BOOKING_MODES, OFFICE_HOURS, showHours, showSpecial, type SpecialHours } from "@platform/team/booking";
 import type { Metadata } from "next";
 import { ActionButton, ActionForm } from "@/components/forms";
 import Link from "@/components/link";
 import { SettingsFrame } from "@/components/settings-frame";
 import { orNotFound, requireSession } from "@/lib/guard";
 import { auth, team } from "@/lib/platform";
-import { timeZone } from "@/lib/time";
+import { hourClock, timeZone } from "@/lib/time";
 import { fullDate, timeOnly } from "@/lib/dates";
 import { leavePage, missedBooking, removePage, saveHours, setPageOpen, stopHours } from "./actions";
 import { CopyTimes } from "./copy-times";
@@ -13,11 +13,13 @@ import { PageForm } from "./form";
 
 export const metadata: Metadata = { title: "Booking pages" };
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const EXAMPLE = { "2027-05-04": [[600, 720]], "2027-05-05": [] } satisfies SpecialHours;
 
 export default async function BookingSettings({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const session = await requireSession();
   const past = (await searchParams).past !== undefined;
   const [pages, mine, bookable, boxes, here, booked] = await Promise.all([orNotFound(team().bookings.pages(session)), team().bookings.availability(session), team().bookings.bookable(session), team().mail.mailboxes(session), timeZone(), team().bookings.booked(session, past)]);
+  const clock = await hourClock();
   const role = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role;
   const canEdit = role !== "viewer";
   const sending = boxes.filter((b) => b.transport === "imap").map((b) => ({ id: b.id, address: b.address }));
@@ -92,7 +94,7 @@ export default async function BookingSettings({ searchParams }: { searchParams: 
                   <Link href={`/calendar/${b.id}`}>
                     <strong>{b.name || b.email}</strong>
                   </Link>{" "}
-                  · {fullDate(b.startsAt, here)} to {timeOnly(b.endsAt, here)}
+                  · {fullDate(b.startsAt, here, clock)} to {timeOnly(b.endsAt, here, clock)}
                 </span>
                 <span className="row__sub">
                   {[b.cancelled && "Cancelled", b.missed && "Didn't come", b.page ?? "A page that's been deleted", b.name && b.email, b.with.length > 1 && `with ${b.with.join(", ")}`].filter(Boolean).join(" · ")}
@@ -131,12 +133,12 @@ export default async function BookingSettings({ searchParams }: { searchParams: 
                 {DAYS.map((d, i) => (
                   <label key={d}>
                     {d}
-                    <input name={`day${i}`} defaultValue={showHours(hours[i]!)} placeholder="Not free" autoComplete="off" />
+                    <input name={`day${i}`} defaultValue={showHours(hours[i]!, clock)} placeholder="Not free" autoComplete="off" />
                   </label>
                 ))}
               </div>
               <p className="note">
-                Like 09:00-12:30, 13:30-17:00, in {tz.replaceAll("_", " ")} time.
+                Like {showHours([[540, 750], [810, 1020]], clock)}, in {tz.replaceAll("_", " ")} time.
                 {mine && mine.tz !== here && ` You're in ${here.replaceAll("_", " ")} time now: clear your hours and save them again to use that.`}
               </p>
               <div className="fields__row">
@@ -155,10 +157,10 @@ export default async function BookingSettings({ searchParams }: { searchParams: 
               </div>
               <label>
                 Days that are different
-                <textarea name="special" rows={3} defaultValue={showSpecial(mine?.special ?? {})} placeholder={"2027-05-04 10:00-12:00\n2027-05-05 off"} aria-describedby="special-note" />
+                <textarea name="special" rows={3} defaultValue={showSpecial(mine?.special ?? {}, clock)} placeholder={showSpecial(EXAMPLE, clock)} aria-describedby="special-note" />
               </label>
               <p className="note" id="special-note">
-                One day a line, such as 2027-05-04 10:00-12:00, or 2027-05-05 off. They take the place of that weekday&apos;s hours.
+                One day a line, such as {showSpecial({ "2027-05-04": EXAMPLE["2027-05-04"] }, clock)}, or 2027-05-05 off. They take the place of that weekday&apos;s hours.
               </p>
               <button>Save your hours</button>
             </ActionForm>

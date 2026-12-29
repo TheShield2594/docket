@@ -1,7 +1,7 @@
 import { mentionToken } from "@platform/team/text";
 import { describe, expect, it } from "vitest";
 import { toRaw, toVisible } from "../components/mention-input";
-import { addDays, addMonths, dayOf, fromLocal, localInput, monthWeeks, validZone } from "../lib/dates";
+import { addDays, addMonths, brief, dayOf, fromLocal, fullDate, localInput, monthWeeks, sayTime, validZone } from "../lib/dates";
 import { splitQuote } from "../lib/quote";
 
 describe("dates", () => {
@@ -17,6 +17,13 @@ describe("dates", () => {
   it("refuses anything that isn't a time", () => {
     expect(fromLocal("tomorrow", "UTC").getTime()).toBeNaN();
     expect(validZone("Not/AZone")).toBe("UTC");
+  });
+  it("writes times on either clock", () => {
+    expect(["00:00", "00:05", "09:30", "12:00", "13:30", "23:59", "24:00"].map((t) => sayTime(t, "12"))).toEqual(["12:00 AM", "12:05 AM", "9:30 AM", "12:00 PM", "1:30 PM", "11:59 PM", "12:00 AM"]);
+    const at = new Date("2026-12-30T18:00:00Z");
+    expect(fullDate(at, "America/New_York", "12")).toBe("Wed, 30 Dec 2026, 1:00 PM");
+    expect(fullDate(at, "America/New_York", "24")).toBe("Wed, 30 Dec 2026, 13:00");
+    expect([brief(at, "UTC", "12", at), brief(at, "UTC", "24", at)]).toEqual(["6:00 PM", "18:00"]);
   });
   it("puts a moment on the right day", () => {
     expect(dayOf(new Date("2026-12-23T23:30:00Z"), "Asia/Tokyo")).toBe("2026-12-24");
