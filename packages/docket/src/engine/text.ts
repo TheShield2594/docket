@@ -12,6 +12,15 @@ export function optionText(field: Field, value: unknown, holder: Record<string, 
   return (hasOptions(field) ? field.options : []).find((o) => o.value === value)?.label ?? String(value);
 }
 
+/** Longer than any campaign name. What's over is cut off, as the respondent couldn't do anything about it. */
+export const MAX_HIDDEN = 500;
+
+/** A hidden field's value as it's stored: one line of text, or null if there's nothing to keep. */
+export function hiddenValue(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  return value.replace(/[\u0000-\u001f\u007f\s]+/g, " ").trim().slice(0, MAX_HIDDEN) || null;
+}
+
 /** `14:30` as `2:30 PM`. Fixed locale so server and browser say the same. */
 export function timeText(value: string): string {
   if (!TIME_PATTERN.test(value)) return value;

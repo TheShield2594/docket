@@ -70,5 +70,12 @@ main:has(> .wide) { max-width: 1680px; }
 .wide > .cols > aside { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 0 24px; align-items: start; }
 @media (max-width: 900px) { .wide > .cols { grid-template-columns: 1fr; } }
 .builder-h { font-size: 17px; margin: 8px 0 0; }
+/* Making a prefilled link */
+.pl-row { display: grid; gap: 4px; }
+.pl-row :is(input, select) { width: 100%; min-height: 40px; }
+.pl-row [aria-invalid] { border-color: var(--bad-line); }
+.pl-problem { color: var(--bad); font-size: 14px; }
+.pl-problem:empty { display: none; }
+.pl-made { margin-top: 16px; }
 .changes-details summary { cursor: pointer; color: var(--muted); }
 .scroll { overflow-x: auto; }

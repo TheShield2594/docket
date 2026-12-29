@@ -1,6 +1,6 @@
 import { checkPattern } from "./safe-pattern";
 import type { Field, GroupField } from "./fields";
-import { hasOptions } from "./fields";
+import { canPrefill, hasOptions, isLocked } from "./fields";
 import type { FormDefinition, Page, Section } from "./form";
 import { RESERVED_DOCKET_IDS } from "./form";
 import { isIsoDate, otherTextKey } from "./ids";
@@ -88,11 +88,13 @@ export function checkStructure(def: FormDefinition): Issue[] {
         const fieldPath: IssuePath = [...sectionPath, "fields", fi];
         claim(fieldIds, field.id, fieldPath, "field");
         checkField(field, fieldPath, issues);
+        if (isLocked(field) && !canPrefill(field)) issues.push(cantLock(fieldPath));
         if (field.type === "group") {
           field.fields.forEach((child, ci) => {
             const childPath: IssuePath = [...fieldPath, "fields", ci];
             claim(fieldIds, child.id, childPath, "field");
             checkField(child, childPath, issues);
+            if (isLocked(child)) issues.push(cantLock(childPath));
           });
         }
       });
@@ -143,6 +145,8 @@ export function checkStructure(def: FormDefinition): Issue[] {
   }
   return issues;
 }
+
+const cantLock = (path: IssuePath): Issue => ({ path: [...path, "prefill"], code: "cant_lock", message: "A link can't fill in this question, so it can't be locked to one. That goes for questions in repeating groups, and boxes that have to be ticked." });
 
 function checkField(field: Field, path: IssuePath, issues: Issue[]): void {
   const range = (lo: number | undefined, hi: number | undefined, loKey: string, hiKey: string) => {

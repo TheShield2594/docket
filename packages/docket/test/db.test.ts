@@ -68,7 +68,7 @@ describe.skipIf(!h)("database", () => {
   it("applies migrations once and is safe to run again", async () => {
     await runMigrations(h.db, [docketMigrations]);
     const { rows } = await h.pool.query("select count(*)::int as n from docket_migrations");
-    expect(rows[0].n).toBe(3);
+    expect(rows[0].n).toBe(4);
     const { rows: names } = await h.pool.query("select table_name from information_schema.tables where table_schema = 'public' order by 1");
     expect(names.map((r) => r.table_name)).toEqual([
       "docket_files",
@@ -78,6 +78,7 @@ describe.skipIf(!h)("database", () => {
       "docket_limit_mail_off",
       "docket_migrations",
       "docket_outbox",
+      "docket_prefill_keys",
       "docket_response_activity",
       "docket_response_notes",
       "docket_response_revisions",

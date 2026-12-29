@@ -1,7 +1,8 @@
 import { evaluateSource, type Environment } from "../logic/evaluator";
+import type { Value } from "../logic/values";
 import { checkPattern } from "../schema/safe-pattern";
 import type { Field, FileField } from "../schema/fields";
-import { isChoiceField, ratingScale } from "../schema/fields";
+import { isChoiceField, isLocked, ratingScale } from "../schema/fields";
 import { OTHER_OPTION_VALUE, ROW_ID_KEY, TIME_PATTERN, isIsoDate, otherTextKey } from "../schema/ids";
 import { ADDRESS_PARTS, MAX_ADDRESS_PART, fileRefSchema, readAddress, readRanking, readSignature } from "../schema/response";
 import { looksLikeDate } from "../schema/structure";
@@ -123,6 +124,31 @@ export function checkAnswers(form: PreparedForm, state: FormState, answers: unkn
     checkField(entry.field, s, raw, env, (code, message) => errors.push({ fieldId: id, pageId, key: id, code, message }));
   }
   return errors;
+}
+
+/**
+ * Whether a field would take this answer, as far as can be told without the others. Its rules
+ * and date limits count, except where working them out means reading another answer: those are
+ * checked when the form is sent. So it comes out the same whatever else has been filled in.
+ * @param seen the answer as logic sees it
+ */
+export function accepted(field: Field, value: unknown, seen: Value, today: string): boolean {
+  let alone = true;
+  const env: Environment = { today, lookup: (id) => (id === field.id ? seen : ((alone = false), null)) };
+  const settled = (expr: string) => {
+    alone = true;
+    evaluateSource(expr, env);
+    return alone;
+  };
+  const limit = (bound: string | undefined) => (bound !== undefined && (looksLikeDate(bound) || settled(bound)) ? bound : undefined);
+  const onItsOwn = {
+    ...field,
+    ...("validations" in field ? { validations: field.validations?.filter((r) => settled(r.expr)) } : {}),
+    ...(field.type === "date" ? { min: limit(field.min), max: limit(field.max) } : {}),
+  } as Field;
+  let ok = true;
+  checkField(onItsOwn, { visible: true, required: false, value: null }, { [field.id]: value }, env, () => (ok = false));
+  return ok;
 }
 
 type Report = (code: AnswerErrorCode, message: string) => void;
@@ -325,6 +351,7 @@ function dateBound(bound: string | undefined, env: Environment): string | null {
 }
 
 function requiredMessage(field: Field): string {
+  if (isLocked(field)) return "Open the form from the link you were sent. That's what fills this in.";
   switch (field.type) {
     case "single_choice":
     case "dropdown":

@@ -85,7 +85,7 @@ Every field has:
 | `requiredIf` | expr? | Required only when the expression is true. If both are set, `required: true` wins |
 | `visibleIf` | expr? | Hidden fields are not validated, and their values are dropped on submit **[DECIDE-4]** |
 | `validations` | `{ expr, message }[]`? | Cross-field rules, e.g. `end_date >= start_date` |
-| `prefill` | `{ param?, user? }`? | URL parameter name and/or signed-in user attribute (`email`, `name`). `hidden` fields read their parameter; for questions people see it's kept but not used yet |
+| `prefill` | `{ param?, user?, locked? }`? | Where an answer to begin with comes from: a URL parameter, the signed-in person's `email` or `name`, or with `locked` only a signed link. See **Prefilled answers** below |
 | `width` | `"full" \| "half"`? | Layout hint only |
 
 **How IDs work in the builder:** when you add a field, the builder suggests an
@@ -125,6 +125,36 @@ the team apart from the answers, under "Not shown to the respondent". Their IDs
 are listed in the response's `prefilledFields`. Anyone can change a link, so
 they say where someone probably came from and prove nothing. They can't go in a
 repeating group.
+
+**Prefilled answers.** A question with `prefill` can be filled in when the form
+opens. In order, the first of these that has an answer the question accepts:
+
+1. a **signed link**, `?p=<answers>.<signature>`: the answers are JSON by field ID
+   in base64url, and the signature is the HMAC-SHA256 of that base64url text with
+   the form's own key, also in base64url, without padding. Editors see the key on the form's
+   page and can replace it, which stops the links signed before it from working;
+2. the parameter named by `param`. Choices take option values, `multi_choice`
+   several with commas between, `checkbox` `true` or `false`;
+3. with `user`, the account of whoever is signed in to Docket. Never in a form
+   shown on another site.
+
+What a question wouldn't accept is ignored without an error. Rules and limits
+that depend on other answers are left until the form is sent. Questions in
+repeating groups, files, rankings, addresses, signatures and boxes that have to be
+ticked can't be prefilled: signing and agreeing are for people to do themselves.
+
+With `locked`, only a signed link counts. The respondent sees the answer but gets
+no control for it, and the server puts the signed answer in place of whatever
+the browser sends, or leaves it empty if there's no valid signature. "Save and
+finish later" keeps signed answers with the saved ones, as its link doesn't
+carry them.
+
+The page takes these parameters out of the address bar once it has them, so
+reloading it starts an empty form: open the link again instead. They can
+still be in a server's or proxy's log, and a signature hides nothing, so links
+aren't the place for private details. `prefilledFields` records which answers were
+prefilled and left as they were. For questions people can change that's what
+their browser says; for locked ones it's certain.
 
 **Options.** `{ "value": "in", "label": "Indiana" }`. The `value` is the stored
 data and follows the same freeze rule as field IDs. Only the label is free to

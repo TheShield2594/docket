@@ -1,9 +1,9 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { answersFromLink } from "@platform/docket/engine";
 import { findPublishedForm } from "@platform/docket/server";
 import { db } from "@/lib/platform";
 import { RespondentPage } from "../../f/[slug]/respondent-page";
+import { startFrom } from "../../f/[slug]/start";
 
 export const dynamic = "force-dynamic";
 
@@ -36,5 +36,6 @@ export default async function EmbeddedForm({ params, searchParams }: Props) {
       </RespondentPage>
     );
   }
-  return <RespondentPage slug={slug} form={form} embedded start={{ initialAnswers: answersFromLink(form.definition, await searchParams) }} />;
+  // Another site's page shouldn't get to show people's account details, even back to themselves.
+  return <RespondentPage slug={slug} form={form} embedded start={await startFrom(form, await searchParams, { account: false })} />;
 }

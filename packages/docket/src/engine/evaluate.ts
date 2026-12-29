@@ -7,8 +7,7 @@ import type { FormDefinition, Page, Section } from "../schema/form";
 import { OTHER_OPTION_VALUE, ROW_ID_KEY, otherTextKey } from "../schema/ids";
 import { readAddress, readRanking, readSignature, type ResponseData, type Row } from "../schema/response";
 import type { FormIndex } from "../schema/structure";
-import { hiddenValue } from "./prefill";
-import { addressText, pipedText } from "./text";
+import { addressText, pipedText, hiddenValue } from "./text";
 
 /** A form that passed `validateFormDefinition`, with its index and evaluation order. */
 export interface PreparedForm {
@@ -286,7 +285,7 @@ export function evaluateForm(form: PreparedForm, answers: unknown, options: Eval
 }
 
 /** The answer as logic sees it. Wrongly typed answers read as `null` (and fail `checkAnswers`). */
-function answerValue(field: Field, value: unknown): Value {
+export function answerValue(field: Field, value: unknown): Value {
   if (value === undefined || value === null) return null;
   switch (field.type) {
     case "number":

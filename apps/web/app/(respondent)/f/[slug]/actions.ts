@@ -7,6 +7,7 @@ import { todayIn, type EmailLinkRequest, type EmailLinkResult, type RendererSubm
 import { db, docketMail, responses, spamGuard, visitorIp } from "@/lib/platform";
 
 const UNAVAILABLE = "This form isn't taking responses any more.";
+const STALE_LINK = "The link you opened has been replaced, so your answers can't be sent with it. Ask whoever sent it for a new one.";
 const TOO_LARGE = "Your answers are too long to send. Shorten the longest ones and try again.";
 
 /**
@@ -39,9 +40,10 @@ export async function submitResponse(slug: string, submission: RendererSubmissio
     return { ok: true, title, message, reference: responseReference(newId("rsp")) };
   }
 
-  const out = await responses().submit(form, { answers: submission?.answers ?? {}, resumeToken: submission?.resumeToken, today });
+  const out = await responses().submit(form, { answers: submission?.answers ?? {}, resumeToken: submission?.resumeToken, signed: submission?.signed, prefilled: submission?.prefilled, today });
   if (!out.ok) {
     if (out.reason === "too_large") return { ok: false, message: TOO_LARGE };
+    if (out.reason === "stale_link") return { ok: false, message: STALE_LINK };
     return { ok: false, message: "Some answers need another look.", errors: out.errors };
   }
   return {
@@ -77,9 +79,11 @@ export async function saveProgress(slug: string, request: SaveRequest): Promise<
     answers: request?.answers ?? {},
     lastPageId: request?.lastPageId,
     token: request?.token,
+    signed: request?.signed,
+    prefilled: request?.prefilled,
     today: todayIn(form.definition.settings.timezone),
   });
-  if (!out.ok) return { ok: false, message: out.reason === "too_large" ? TOO_LARGE : "This form doesn't offer saving and finishing later." };
+  if (!out.ok) return { ok: false, message: out.reason === "too_large" ? TOO_LARGE : out.reason === "stale_link" ? STALE_LINK : "This form doesn't offer saving and finishing later." };
   return { ok: true, token: out.token, path: `/f/${slug}/resume/${out.token}`, expiresAt: out.expiresAt.toISOString() };
 }
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answersFromLink, checkAnswers, evaluateForm, processSubmission, type PreparedForm } from "../src/engine";
+import { checkAnswers, evaluateForm, prefillAnswers, processSubmission, type PreparedForm } from "../src/engine";
 import { timeText } from "../src/engine/text";
 import { diffForPublish, MAX_DRAWING, type FormDefinitionInput } from "../src/schema";
 import { answerColumns, cellText } from "../src/server/export";
@@ -168,11 +168,11 @@ describe("hidden fields", () => {
     { id: "name", type: "text", label: "Name" },
   ];
   it("are read from the link, by parameter or by ID", () => {
-    const def = form(fields);
-    expect(answersFromLink(def, { utm_source: "  news\n letter ", ref: ["one", "two"], name: "Not hidden", other: "x" })).toEqual({ source: "news letter", ref: "one" });
-    expect(answersFromLink(def, { source: "by ID doesn't count when there's a parameter", ref: "" })).toEqual({});
-    expect(answersFromLink(def, { ref: "x".repeat(900) }).ref).toHaveLength(500);
-    expect(answersFromLink(form([{ id: "a", type: "hidden", label: "A", prefill: { param: "toString" } }]), {})).toEqual({});
+    const read = (f: Parameters<typeof prepare>[0], params: Record<string, string | string[]>) => prefillAnswers(prepare(f), { params }, { today: "2026-12-12" });
+    expect(read(fields, { utm_source: "  news\n letter ", ref: ["one", "two"], name: "Not hidden", other: "x" })).toEqual({ source: "news letter", ref: "one" });
+    expect(read(fields, { source: "by ID doesn't count when there's a parameter", ref: "" })).toEqual({});
+    expect(read(fields, { ref: "x".repeat(900) }).ref).toHaveLength(500);
+    expect(read([{ id: "a", type: "hidden", label: "A", prefill: { param: "toString" } }], {})).toEqual({});
   });
   it("are kept wherever they are in the form, work in logic, and never cause an error", () => {
     const f = prepare([], {

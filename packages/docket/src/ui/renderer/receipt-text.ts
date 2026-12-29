@@ -1,6 +1,6 @@
 import type { FormState, PreparedForm, RowRef } from "../../engine/evaluate";
 import { addressText, optionText, pipedText } from "../../engine/text";
-import { ratingScale, type Field, type GroupField } from "../../schema/fields";
+import { isLocked, ratingScale, type Field, type GroupField } from "../../schema/fields";
 import { readSignature, type FileRef, type Row } from "../../schema/response";
 import { formatCalculated } from "./format";
 
@@ -48,7 +48,7 @@ export function answerText(field: Field, holder: Record<string, unknown>): strin
 /** Fields that belong on a receipt: everything answerable, and calculated values that are shown. */
 const listed = (f: Field) => f.type !== "content" && f.type !== "group" && f.type !== "hidden" && !(f.type === "calculated" && f.display === "hidden");
 
-export type ReceiptItem = { id: string; label: string; text: string; /** A signature's drawing, as an SVG path. */ drawing?: string } | { id: string; label: string; rows: { id: string; name: string; items: ReceiptItem[] }[] };
+export type ReceiptItem = { id: string; label: string; text: string; /** A signature's drawing, as an SVG path. */ drawing?: string; /** Where it came from, for the team. */ note?: string } | { id: string; label: string; rows: { id: string; name: string; items: ReceiptItem[] }[] };
 export interface ReceiptSection {
   id: string;
   title: string | null;
@@ -97,6 +97,13 @@ export function teamItems({ index }: PreparedForm, state: FormState): ReceiptIte
       ? [{ id: field.id, label: state.render(field.label), text: answerText(field, state.data) }]
       : [],
   );
+}
+
+/** What the team is told about an answer the respondent didn't type. */
+export function originNote({ index }: PreparedForm, id: string, prefilled: readonly string[]): string | undefined {
+  const field = index.fields.get(id)?.field;
+  if (!field || !prefilled.includes(id)) return undefined;
+  return isLocked(field) ? "From a signed link" : field.type === "hidden" ? undefined : "Prefilled";
 }
 
 /** What a group with no rows says. */

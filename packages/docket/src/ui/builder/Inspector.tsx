@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useState } from "react";
-import { AUTOCOMPLETE_TOKENS, FIELD_TYPES, type Field, type FieldType, type Option, type ValidationRule } from "../../schema/fields";
+import { AUTOCOMPLETE_TOKENS, FIELD_TYPES, canPrefill, type Field, type FieldType, type Option, type Prefill, type ValidationRule } from "../../schema/fields";
 import type { FormDefinition } from "../../schema/form";
 import type { Issue } from "../../schema/structure";
 import { BoolProp, ListProp, NumberProp, Problems, SelectProp, TextProp } from "./controls";
@@ -280,6 +280,20 @@ function FieldInspector(props: InspectorProps & { field: Field }) {
   const bool = (key: string, label: string, extra: Partial<Parameters<typeof BoolProp>[0]> = {}) => (
     <BoolProp label={label} value={f[key] as boolean | undefined} issues={issue(key)} onChange={(v) => set(key)(v || undefined)} {...extra} />
   );
+  const prefill: Prefill = ("prefill" in field && field.prefill) || {};
+  const setPrefill = (patch: Prefill) => {
+    const next = Object.fromEntries(Object.entries({ ...prefill, ...patch }).filter(([, v]) => v)) as Prefill;
+    // Once locked, it listens to nothing else.
+    set("prefill")(next.locked ? { locked: true } : Object.keys(next).length ? next : undefined);
+  };
+  const lock = (
+    <BoolProp
+      label="Only from a signed link, and locked"
+      hint="For things people shouldn't change, such as a case number. They see it, unless it's hidden, but can't edit it, and an ordinary link can't fill it in. Make signed links on this page, under Prefilled link."
+      value={prefill.locked}
+      onChange={(v) => setPrefill({ locked: v })}
+    />
+  );
   const autocomplete = (
     <SelectProp
       label="Fill from the browser's saved details"
@@ -321,19 +335,22 @@ function FieldInspector(props: InspectorProps & { field: Field }) {
       {field.type === "hidden" ? (
         <>
           {text("label", "Name", { hint: "Only the team sees it. Respondents aren't shown this field or what's in it." })}
-          <TextProp
-            label="Read from the link"
-            code
-            hint={
-              <>
-                The part of the link that fills it in. <code>{field.prefill?.param ?? id}</code> reads <code>/f/my-form?{field.prefill?.param ?? id}=newsletter</code>. Anyone can change a link, so don&apos;t rely on it as proof, and tell people if it says who they are.
-              </>
-            }
-            placeholder={id}
-            value={field.prefill?.param}
-            issues={issue("prefill")}
-            onChange={(v) => set("prefill")(v ? { param: v } : undefined)}
-          />
+          {!prefill.locked && (
+            <TextProp
+              label="Read from the link"
+              code
+              hint={
+                <>
+                  The part of the link that fills it in. <code>{field.prefill?.param ?? id}</code> reads <code>/f/my-form?{field.prefill?.param ?? id}=newsletter</code>. Anyone can change a link, so don&apos;t rely on it as proof, and tell people if it says who they are.
+                </>
+              }
+              placeholder={id}
+              value={field.prefill?.param}
+              issues={issue("prefill")}
+              onChange={(v) => setPrefill({ param: v })}
+            />
+          )}
+          {lock}
         </>
       ) : field.type === "content" ? (
         <>
@@ -365,6 +382,40 @@ function FieldInspector(props: InspectorProps & { field: Field }) {
       ) : null}
 
       <TypeProps field={field} text={text} num={num} bool={bool} set={set} issue={issue} autocomplete={autocomplete} />
+
+      {!inGroup && field.type !== "hidden" && (canPrefill(field) || prefill.locked) && (
+        <fieldset className="bd-fieldset">
+          <legend className="bd-legend">Prefill</legend>
+          <Problems id={`${id}-prefill-problems`} issues={issue("prefill")} />
+          {!prefill.locked && (
+            <TextProp
+              label="Read from the link"
+              code
+              hint={
+                <>
+                  The part of the link that fills this in. <code>{prefill.param ?? id}</code> reads <code>/f/my-form?{prefill.param ?? id}=…</code>. People can still change the answer. Links end up in logs and histories, so keep personal details out of them.
+                </>
+              }
+              value={prefill.param}
+              onChange={(v) => setPrefill({ param: v })}
+            />
+          )}
+          {!prefill.locked && (field.type === "text" || field.type === "email") && (
+            <SelectProp
+              label="Fill in from their account"
+              hint="Only for people signed in to Docket. Nobody has to be."
+              value={prefill.user}
+              options={[
+                { value: "", label: "No" },
+                { value: "email", label: "Their email address" },
+                ...(field.type === "text" ? [{ value: "name" as const, label: "Their name" }] : []),
+              ]}
+              onChange={(v) => setPrefill({ user: v || undefined })}
+            />
+          )}
+          {lock}
+        </fieldset>
+      )}
 
       {field.type === "group" && (
         <AddField label="Add a question to this group" allowGroup={false} onAdd={(type) => create((d) => ops.addField(d, section.id, type, { groupId: id }), "field")} />

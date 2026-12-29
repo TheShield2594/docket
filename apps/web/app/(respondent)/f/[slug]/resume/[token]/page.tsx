@@ -40,7 +40,7 @@ export default async function ResumeForm({ params }: Props) {
       slug={slug}
       form={form}
       notice={<p className="dk-resumed">Welcome back. Your saved answers are filled in below. This link works until {until}.</p>}
-      start={saved ? { initialAnswers: saved.answers, initialPageId: saved.lastPageId, resumeToken: token } : undefined}
+      start={saved ? { initialAnswers: saved.answers, prefill: { fields: saved.prefilled }, initialPageId: saved.lastPageId, resumeToken: token } : undefined}
     />
   );
 }
