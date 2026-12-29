@@ -7,7 +7,7 @@
  */
 import { PROVIDERS, type Provider } from "@platform/llm/model";
 import { sql, type SQL } from "drizzle-orm";
-import { bigint, bigserial, boolean, check, customType, date, foreignKey, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, type AnyPgColumn } from "drizzle-orm/pg-core";
+import { bigint, bigserial, boolean, check, customType, date, doublePrecision, foreignKey, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, type AnyPgColumn } from "drizzle-orm/pg-core";
 import type { PullChecks, PullState } from "../../model";
 import type { CallState } from "../../call-rules";
 import type { NoteAnchor } from "../../note-anchor";
@@ -49,6 +49,14 @@ export const projects = pgTable(
   (t) => [index("team_projects_workspace_idx").on(t.workspaceId)],
 );
 
+/** Parts of a project, in the order people put them. */
+export const taskSections = pgTable(
+  "team_task_sections",
+  { id: text("id").primaryKey(), workspaceId: workspace(), projectId: text("project_id").notNull().references(() => projects.id, { onDelete: "cascade" }), name: text("name").notNull(), position: doublePrecision("position").notNull(), createdBy: text("created_by").notNull(), createdAt: created() },
+  (t) => [index("team_task_sections_project_idx").on(t.projectId, t.position)],
+);
+export type TaskSectionRow = typeof taskSections.$inferSelect;
+
 export const tasks = pgTable(
   "team_tasks",
   {
@@ -63,7 +71,14 @@ export const tasks = pgTable(
     projectId: text("project_id").references(() => projects.id, { onDelete: "set null" }),
     /** Another task this one is a checklist item of. */
     parentTaskId: text("parent_task_id").references((): AnyPgColumn => tasks.id, { onDelete: "set null" }),
+    /** The part of its project it's in. Always one of `projectId`'s. */
+    sectionId: text("section_id").references(() => taskSections.id, { onDelete: "set null" }),
+    /** Where people put it by hand, lowest first. */
+    position: doublePrecision("position").notNull().default(0),
     dueOn: date("due_on", { mode: "string" }),
+    /** `HH:MM` on the clock in `dueTz`. Null for any time that day. */
+    dueTime: text("due_time"),
+    dueTz: text("due_tz"),
     /** Canonical recurrence such as `weekly`, `weekdays` or `weekly:2`. */
     repeatRule: text("repeat_rule"),
     /** Original due date of the repeating series, kept when an occurrence is clamped. */
@@ -78,12 +93,72 @@ export const tasks = pgTable(
     index("team_tasks_list_idx").on(t.workspaceId, t.status, t.assigneeId),
     index("team_tasks_due_idx").on(t.workspaceId, t.dueOn),
     index("team_tasks_parent_idx").on(t.workspaceId, t.parentTaskId),
+    index("team_tasks_position_idx").on(t.workspaceId, t.position),
+    index("team_tasks_section_idx").on(t.sectionId),
     searchable("team_tasks_title_search", t.title),
     searchable("team_tasks_body_search", t.body),
     check("team_tasks_status", sql`${t.status} IN ('backlog', 'todo', 'doing', 'done', 'cancelled')`),
     check("team_tasks_priority", sql`${t.priority} BETWEEN 0 AND 3`),
   ],
 );
+
+/** Words to sort tasks by, across projects. */
+export const taskLabels = pgTable(
+  "team_task_labels",
+  { id: text("id").primaryKey(), workspaceId: workspace(), name: text("name").notNull(), createdBy: text("created_by").notNull(), createdAt: created() },
+  (t) => [uniqueIndex("team_task_labels_name_key").on(t.workspaceId, sql`lower(${t.name})`)],
+);
+export type TaskLabelRow = typeof taskLabels.$inferSelect;
+
+export const labelledTasks = pgTable(
+  "team_labelled_tasks",
+  { taskId: text("task_id").notNull().references(() => tasks.id, { onDelete: "cascade" }), labelId: text("label_id").notNull().references(() => taskLabels.id, { onDelete: "cascade" }) },
+  (t) => [primaryKey({ columns: [t.taskId, t.labelId] }), index("team_labelled_tasks_label_idx").on(t.labelId)],
+);
+
+/**
+ * When to tell someone about a task. With `before`, it goes to whoever has the task by then, and
+ * moves with its due date. With `userId`, it's one person's own "remind me later", gone once given.
+ */
+export const taskReminders = pgTable(
+  "team_task_reminders",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: workspace(),
+    taskId: text("task_id").notNull().references(() => tasks.id, { onDelete: "cascade" }),
+    userId: text("user_id"),
+    /** Minutes before it's due. */
+    before: integer("before"),
+    /** Null while there's nothing to wait for: no due date, or the task is finished. */
+    remindAt: at("remind_at"),
+    /** Dealt with: it was given, or its time had gone before anyone could be told. */
+    givenAt: at("given_at"),
+    createdAt: created(),
+  },
+  (t) => [
+    uniqueIndex("team_task_reminders_before_key").on(t.taskId, t.before).where(sql`${t.userId} IS NULL`),
+    uniqueIndex("team_task_reminders_own_key").on(t.taskId, t.userId).where(sql`${t.userId} IS NOT NULL`),
+    index("team_task_reminders_due_idx").on(t.remindAt).where(sql`${t.givenAt} IS NULL`),
+    check("team_task_reminders_kind", sql`(${t.userId} IS NULL) = (${t.before} IS NOT NULL)`),
+  ],
+);
+export type TaskReminderRow = typeof taskReminders.$inferSelect;
+
+/** Time someone set aside for a task. Only they see it. */
+export const taskFocus = pgTable(
+  "team_task_focus",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: workspace(),
+    taskId: text("task_id").notNull().references(() => tasks.id, { onDelete: "cascade" }),
+    userId: text("user_id").notNull(),
+    startedAt: at("started_at").notNull(),
+    minutes: integer("minutes").notNull(),
+    endedAt: at("ended_at"),
+  },
+  (t) => [index("team_task_focus_task_idx").on(t.taskId, t.userId, t.startedAt), uniqueIndex("team_task_focus_open_key").on(t.workspaceId, t.userId).where(sql`${t.endedAt} IS NULL`)],
+);
+export type TaskFocusRow = typeof taskFocus.$inferSelect;
 
 /**
  * Private things shared with the people in a conversation, who can then read

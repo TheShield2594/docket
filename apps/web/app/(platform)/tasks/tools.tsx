@@ -21,7 +21,7 @@ const options = (all: object) =>
   ));
 
 /** What's shown and how. It all lives in the address, so a view can be linked to, and saved under a name. */
-export function Filters({ view, saved, people, canEdit }: { view: TaskView; saved: SavedView | undefined; people: { id: string; name: string }[]; canEdit: boolean }) {
+export function Filters({ view, saved, people, labels, canEdit }: { view: TaskView; saved: SavedView | undefined; people: { id: string; name: string }[]; labels: { id: string; name: string }[]; canEdit: boolean }) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const go = (change: Record<string, unknown>) => start(() => router.push(taskHref(cleanTaskView({ ...view, ...change }), saved?.id), { scroll: false }));
@@ -52,6 +52,7 @@ export function Filters({ view, saved, people, canEdit }: { view: TaskView; save
       {pick("Status", "status", view.status, <><option value="">Any</option>{TASK_STATUSES.map((s) => <option key={s} value={s}>{TASK_STATUS_LABEL[s]}</option>)}</>)}
       {pick("Priority", "priority", view.priority, <><option value="">Any</option>{PRIORITIES.map((p, i) => i > 0 && <option key={p} value={i}>{i === 3 ? p : `${p} or above`}</option>)}</>)}
       {pick("Due", "due", view.due, <><option value="">Any time</option>{options(TASK_DUE)}</>)}
+      {(labels.length > 0 || view.label) && pick("Label", "label", view.label, <><option value="">Any</option>{view.label && !labels.some((l) => l.id === view.label) && <option value={view.label}>A deleted label</option>}{labels.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</>)}
       {pick("Sort by", "sort", view.sort, options(TASK_SORTS))}
       {pick(board ? "Columns" : "Group by", "group", view.group, options(board ? { ...TASK_GROUPS, none: undefined } : TASK_GROUPS))}
       <label className="check">

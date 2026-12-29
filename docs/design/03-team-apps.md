@@ -118,6 +118,14 @@ stopping sharing ends that at once. Each page says who can see it.
   can see tasks, so making one from something private asks first. Ways of looking at tasks
   can be saved, and are shared by everyone.
 
+- **Reminders** on a task are kept as minutes before it's due, so they move with it, and are given by the
+  worker to whoever has the task by then. A due time stays on the clock of whoever set it; a day without a time counts
+  from 09:00. One whose time has gone before it could be given, such as on a task made late, is dropped. "Remind me
+  later" is for one person, and comes back as a new notification.
+- **Sections** belong to a project. **Own order** is one order for all tasks, kept as a number on each, so moving
+  one usually changes only that one, and it's the same order in every list. It's a way of sorting to choose; what was the default still is.
+- **Labels** are shared by the workspace and made by using them.
+- **Focus** times work on one task. Each session is kept with the task, and only the person who did it sees it.
 - **Favourites** are notes, canvases and databases someone keeps in their own sidebar, up to 50.
 
 ## Trash

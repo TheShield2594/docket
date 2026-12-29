@@ -1,12 +1,17 @@
 import type { Session } from "@platform/auth";
 import { newId } from "@platform/core";
-import { and, asc, count, desc, eq, gte, ilike, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, exists, gte, ilike, inArray, isNotNull, isNull, lt, lte, or, sql } from "drizzle-orm";
 import { isFinished, LIMITS, TASK_STATUS_LABEL, TASK_STATUSES, type EntityRef, type TaskStatus } from "../model";
+import { FOCUS_DEFAULT, FOCUS_MOST, focusEnd, focusSpent } from "../focus";
+import { sendAtError } from "../mail-schedule";
+import { ORDER_STEP, placeBefore } from "../order";
+import { isTime, REMIND_MOST, reminderAt, REMINDERS_MOST } from "../task-remind";
 import { cleanTaskView, nextDueOn, normalizeRepeatRule, TASK_DEPTH, type TaskView } from "../tasks";
+import { validZone } from "../time";
 import { outsideText } from "../text/index";
 import { like, optional, required, TeamError, type Core, type Pointer, type Tx } from "./core";
 import type { Comments } from "./comments";
-import { projects, tasks, taskViews, type ProjectRow, type TaskRow, type TaskViewRow } from "./db/schema";
+import { labelledTasks, notifications, projects, taskFocus, taskLabels, taskReminders, tasks, taskSections, taskViews, type ProjectRow, type TaskFocusRow, type TaskLabelRow, type TaskReminderRow, type TaskRow, type TaskSectionRow, type TaskViewRow } from "./db/schema";
 
 export interface TaskInput {
   title: string;
@@ -19,6 +24,14 @@ export interface TaskInput {
   parentId?: string | null | undefined;
   /** `YYYY-MM-DD`. */
   dueOn?: string | null | undefined;
+  /** `HH:MM`, on the clock in `tz`. Needs a date. */
+  dueTime?: string | null | undefined;
+  /** Where the person giving the time is. */
+  tz?: string | undefined;
+  /** A part of the project. Choosing one chooses its project too. */
+  sectionId?: string | null | undefined;
+  /** Minutes before it's due to remind whoever has it. Only when it's made. */
+  reminders?: number[] | undefined;
   /** Canonical repeat rule, or natural text such as "every 2 weeks". */
   repeatRule?: string | null | undefined;
   /** What the task was made from, such as a mail thread. */
@@ -37,10 +50,15 @@ export interface TaskListItem extends TaskRow {
   ref: string;
   assigneeName: string | null;
   projectName: string | null;
+  sectionName: string | null;
+  labels: Label[];
   /** Direct checklist items, and how many of them are finished. */
   subtaskTotal: number;
   subtaskDone: number;
 }
+
+export type Label = Pick<TaskLabelRow, "id" | "name">;
+type Listed = { t: TaskRow; projectName: string | null; sectionName: string | null };
 
 export const taskRef = (t: Pick<TaskRow, "number">): string => `T-${t.number}`;
 
@@ -50,6 +68,12 @@ function checkDate(value: string | null | undefined): string | null {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== value) throw new TeamError("invalid", "That due date isn't a real date.");
   return value;
 }
+function checkTime(value: string | null | undefined): string | null {
+  if (!value) return null;
+  if (!isTime(value)) throw new TeamError("invalid", "That due time isn't a real time.");
+  return value;
+}
+const tooManyReminders = () => new TeamError("invalid", `A task can have ${REMINDERS_MOST} reminders at most.`);
 function checkStatus(value: string): TaskStatus {
   if (!(TASK_STATUSES as readonly string[]).includes(value)) throw new TeamError("invalid", `"${value}" isn't a task status.`);
   return value as TaskStatus;
@@ -58,6 +82,22 @@ function checkPriority(value: number): number {
   if (!Number.isInteger(value) || value < 0 || value > 3) throw new TeamError("invalid", "Choose a priority from the list.");
   return value;
 }
+
+/** Moves a task's reminders along with it. One whose time has gone already isn't given late. Call after its due date, time or status changes. */
+export async function moveReminders(tx: Tx, t: TaskRow, now = new Date()): Promise<void> {
+  if (t.finishedAt) await tx.delete(taskReminders).where(and(eq(taskReminders.taskId, t.id), isNotNull(taskReminders.userId)));
+  for (const r of await tx.select().from(taskReminders).where(and(eq(taskReminders.taskId, t.id), isNull(taskReminders.userId)))) {
+    const remindAt = t.finishedAt ? null : reminderAt(t, r.before!);
+    // One that's due this moment, and that the worker hasn't got to yet, is left for it.
+    if (remindAt?.getTime() !== r.remindAt?.getTime()) await tx.update(taskReminders).set({ remindAt, givenAt: remindAt && remindAt <= now ? now : null }).where(eq(taskReminders.id, r.id));
+  }
+}
+const newReminder = (t: TaskRow, before: number, now: Date) => {
+  const remindAt = t.finishedAt ? null : reminderAt(t, before);
+  return { id: newId("rmd"), workspaceId: t.workspaceId, taskId: t.id, before, remindAt, givenAt: remindAt && remindAt <= now ? now : null };
+};
+/** After everything else in the order people made. */
+const last = (workspaceId: string) => sql<number>`(select coalesce(max(t.position), 0) + ${ORDER_STEP}::float8 from ${tasks} t where t.workspace_id = ${workspaceId})`;
 
 /**
  * Adds the next occurrence for a recurring task that was just completed.
@@ -90,8 +130,13 @@ export async function addNextOccurrence(
       priority: completed.priority,
       assigneeId: completed.assigneeId,
       projectId: completed.projectId,
+      sectionId: completed.sectionId,
+      // It takes the place of the one before it.
+      position: completed.position,
       parentTaskId: completed.parentTaskId,
       dueOn: nextDue,
+      dueTime: completed.dueTime,
+      dueTz: completed.dueTz,
       repeatRule: rule,
       repeatAnchor: anchor,
       createdBy: o.createdBy ?? s.user.id,
@@ -99,6 +144,9 @@ export async function addNextOccurrence(
       updatedAt: now,
     })
     .returning();
+  const [reminders, labels] = [await tx.select().from(taskReminders).where(and(eq(taskReminders.taskId, completed.id), isNull(taskReminders.userId))), await tx.select().from(labelledTasks).where(eq(labelledTasks.taskId, completed.id))];
+  if (reminders.length) await tx.insert(taskReminders).values(reminders.map((r) => newReminder(next!, r.before!, now)));
+  if (labels.length) await tx.insert(labelledTasks).values(labels.map((l) => ({ taskId: nextId, labelId: l.labelId })));
   const about = { kind: "task", id: completed.id };
   const nextAbout = { kind: "task", id: nextId };
   await core.log(tx, s, about, "repeated", { from: completed.dueOn, to: nextDue });
@@ -128,7 +176,7 @@ export function createTasks(core: Core, comments: Comments) {
       const [t] = await tx.select().from(tasks).where(mine(s, id));
       if (!t) return null;
       const said = await comments.history(s, { kind: "task", id });
-      const facts = [`${taskRef(t)}: ${t.title}`, `Status: ${TASK_STATUS_LABEL[t.status]}`, `Assigned to: ${core.nameOf(s, t.assigneeId) ?? "nobody"}`, `Due: ${t.dueOn ?? "no date"}`];
+      const facts = [`${taskRef(t)}: ${t.title}`, `Status: ${TASK_STATUS_LABEL[t.status]}`, `Assigned to: ${core.nameOf(s, t.assigneeId) ?? "nobody"}`, `Due: ${t.dueOn ?? "no date"}${t.dueTime ? ` at ${t.dueTime} (${t.dueTz})` : ""}`];
       return { text: [...facts, "", outsideText(t.body), ...said.flatMap((h) => (h.type === "comment" && !h.row.deletedAt ? [`${h.name}: ${outsideText(h.row.body)}`] : []))].join("\n").trim() };
     },
   });
@@ -140,8 +188,39 @@ export function createTasks(core: Core, comments: Comments) {
     return id;
   }
 
-  const baseItem = (s: Session) => (r: { t: TaskRow; projectName: string | null }): Omit<TaskListItem, "subtaskTotal" | "subtaskDone"> => ({ ...r.t, ref: taskRef(r.t), assigneeName: core.nameOf(s, r.t.assigneeId), projectName: r.projectName });
-  const select = () => db.select({ t: tasks, projectName: projects.name }).from(tasks).leftJoin(projects, eq(projects.id, tasks.projectId));
+  const baseItem = (s: Session) => (r: Listed): Omit<TaskListItem, "subtaskTotal" | "subtaskDone" | "labels"> => ({ ...r.t, ref: taskRef(r.t), assigneeName: core.nameOf(s, r.t.assigneeId), projectName: r.projectName, sectionName: r.sectionName });
+  const select = () => db.select({ t: tasks, projectName: projects.name, sectionName: taskSections.name }).from(tasks).leftJoin(projects, eq(projects.id, tasks.projectId)).leftJoin(taskSections, eq(taskSections.id, tasks.sectionId));
+
+  async function labelsOf(ids: string[]): Promise<Map<string, Label[]>> {
+    const out = new Map<string, Label[]>();
+    if (!ids.length) return out;
+    const rows = await db.select({ taskId: labelledTasks.taskId, id: taskLabels.id, name: taskLabels.name }).from(labelledTasks).innerJoin(taskLabels, eq(taskLabels.id, labelledTasks.labelId)).where(inArray(labelledTasks.taskId, ids)).orderBy(sql`lower(${taskLabels.name})`);
+    for (const { taskId, id, name } of rows) out.set(taskId, [...(out.get(taskId) ?? []), { id, name }]);
+    return out;
+  }
+  async function mustFindSection(tx: Tx, s: Session, id: string): Promise<TaskSectionRow> {
+    const [row] = await tx.select().from(taskSections).where(and(eq(taskSections.id, id), eq(taskSections.workspaceId, s.workspaceId)));
+    if (!row) throw new TeamError("invalid", "That section doesn't exist any more.");
+    return row;
+  }
+  /** The project and section to put a task in. A section brings its project; another project leaves the section behind. */
+  async function checkPlace(tx: Tx, s: Session, to: { projectId?: string | null | undefined; sectionId?: string | null | undefined }, was: { projectId: string | null; sectionId: string | null }): Promise<{ projectId: string | null; sectionId: string | null }> {
+    const picked = to.sectionId && to.sectionId !== was.sectionId ? await mustFindSection(tx, s, to.sectionId) : null;
+    if (picked && (to.projectId === undefined || (to.projectId || null) === was.projectId || to.projectId === picked.projectId)) {
+      return { projectId: picked.projectId === was.projectId ? was.projectId : await checkProject(tx, s, picked.projectId), sectionId: picked.id };
+    }
+    const wanted = to.projectId === undefined ? was.projectId : to.projectId || null;
+    // An unchanged project stays valid even after it's archived.
+    const projectId = wanted === was.projectId ? wanted : await checkProject(tx, s, wanted);
+    return { projectId, sectionId: projectId === was.projectId && to.sectionId !== null && to.sectionId !== "" ? was.sectionId : null };
+  }
+  /** One change to the order at a time, so two can't take the same place. */
+  const holdOrder = (tx: Tx, s: Session) => tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`task-order:${s.workspaceId}`}))`);
+  const labelName = (name: string) => required(name.replace(/\s+/g, " "), "The label", 40);
+  function checkBefore(before: number): number {
+    if (!Number.isInteger(before) || before < 0 || before > REMIND_MOST) throw new TeamError("invalid", "Choose when to be reminded from the list.");
+    return before;
+  }
 
   async function countsFor(s: Session, ids: string[]): Promise<Map<string, { total: number; done: number }>> {
     const wanted = [...new Set(ids)];
@@ -160,11 +239,12 @@ export function createTasks(core: Core, comments: Comments) {
     }
     return counts;
   }
-  async function listItems(s: Session, rows: { t: TaskRow; projectName: string | null }[]): Promise<TaskListItem[]> {
-    const counts = await countsFor(s, rows.map((r) => r.t.id));
+  async function listItems(s: Session, rows: Listed[]): Promise<TaskListItem[]> {
+    const ids = rows.map((r) => r.t.id);
+    const [counts, labels] = await Promise.all([countsFor(s, ids), labelsOf(ids)]);
     return rows.map((r) => {
       const c = counts.get(r.t.id);
-      return { ...baseItem(s)(r), subtaskTotal: c?.total ?? 0, subtaskDone: c?.done ?? 0 };
+      return { ...baseItem(s)(r), labels: labels.get(r.t.id) ?? [], subtaskTotal: c?.total ?? 0, subtaskDone: c?.done ?? 0 };
     });
   }
 
@@ -214,10 +294,21 @@ export function createTasks(core: Core, comments: Comments) {
     return q.due === "week" ? lte(tasks.dueOn, day(today, 7)) : undefined;
   }
   function order(sort: TaskQuery["sort"]) {
-    const due = sql`${tasks.dueOn} ASC NULLS LAST`;
-    const by = sort === "due" ? [due, desc(tasks.priority)] : sort === "updated" ? [desc(tasks.updatedAt)] : sort === "created" ? [desc(tasks.createdAt)] : sort === "title" ? [sql`lower(${tasks.title})`] : [desc(tasks.priority), due];
+    const due = sql`${tasks.dueOn} ASC NULLS LAST, ${tasks.dueTime} ASC NULLS LAST`;
+    const by = sort === "due" ? [due, desc(tasks.priority)] : sort === "updated" ? [desc(tasks.updatedAt)] : sort === "created" ? [desc(tasks.createdAt)] : sort === "title" ? [sql`lower(${tasks.title})`] : sort === "manual" ? [asc(tasks.position)] : [desc(tasks.priority), due];
     // Finished ones stay at the end, latest first, whatever the order.
     return [sql`${tasks.finishedAt} DESC NULLS FIRST`, ...by, asc(tasks.number)];
+  }
+
+  const openFocus = (s: Session) => and(eq(taskFocus.workspaceId, s.workspaceId), eq(taskFocus.userId, s.user.id), isNull(taskFocus.endedAt));
+  async function endFocus(tx: Tx, s: Session, now: Date): Promise<TaskFocusRow | null> {
+    const [open] = await tx.select().from(taskFocus).where(openFocus(s)).for("update");
+    if (!open) return null;
+    const ended = { ...open, endedAt: focusEnd(open, now) ?? now };
+    // One stopped straight away was a slip, and isn't worth keeping.
+    if (focusSpent(ended, now) < 1) await tx.delete(taskFocus).where(eq(taskFocus.id, open.id));
+    else await tx.update(taskFocus).set({ endedAt: ended.endedAt }).where(eq(taskFocus.id, open.id));
+    return ended;
   }
 
   const service = {
@@ -232,6 +323,7 @@ export function createTasks(core: Core, comments: Comments) {
             query.status ? eq(tasks.status, query.status) : query.finished ? undefined : isNull(tasks.finishedAt),
             query.priority ? gte(tasks.priority, query.priority) : undefined,
             dueFilter(query),
+            query.label ? exists(db.select({ x: sql`1` }).from(labelledTasks).where(and(eq(labelledTasks.taskId, tasks.id), eq(labelledTasks.labelId, query.label)))) : undefined,
             query.q?.trim() ? or(ilike(tasks.title, like(query.q)), ilike(tasks.body, like(query.q))) : undefined,
           ),
         )
@@ -266,15 +358,28 @@ export function createTasks(core: Core, comments: Comments) {
       const [row] = await select().where(mine(s, id));
       if (!row) throw notFound();
       const about = { kind: "task", id };
-      const [history, linked, childRows, parentRows] = await Promise.all([
+      const [history, linked, childRows, parentRows, reminders, focus] = await Promise.all([
         comments.history(s, about),
         core.linked(s, about),
         select().where(and(eq(tasks.workspaceId, s.workspaceId), eq(tasks.parentTaskId, id))).orderBy(sql`${tasks.finishedAt} DESC NULLS FIRST`, asc(tasks.number)).limit(200),
         row.t.parentTaskId ? select().where(mine(s, row.t.parentTaskId)).limit(1) : Promise.resolve([]),
+        db.select().from(taskReminders).where(and(eq(taskReminders.taskId, id), or(isNull(taskReminders.userId), eq(taskReminders.userId, s.user.id)))).orderBy(asc(taskReminders.before)),
+        db.select().from(taskFocus).where(and(eq(taskFocus.taskId, id), eq(taskFocus.userId, s.user.id))).orderBy(desc(taskFocus.startedAt)).limit(200),
       ]);
       const [task] = await listItems(s, [row]);
       const [subtasks, parent] = await Promise.all([listItems(s, childRows), parentRows.length ? listItems(s, parentRows) : Promise.resolve([])]);
-      return { task: task!, subtasks, parent: parent[0] ?? null, history, linked };
+      return {
+        task: task!,
+        subtasks,
+        parent: parent[0] ?? null,
+        history,
+        linked,
+        /** The task's own reminders, and this person's "remind me later". */
+        reminders: reminders.filter((r) => !r.userId),
+        later: reminders.find((r) => r.userId)?.remindAt ?? null,
+        /** This person's time on it, the latest first. */
+        focus,
+      };
     },
 
     async create(session: Session | null, input: TaskInput): Promise<TaskRow> {
@@ -285,6 +390,10 @@ export function createTasks(core: Core, comments: Comments) {
       const assigneeId = core.mustBeMember(s, input.assigneeId || null);
       const repeatRule = checkRepeat(input.repeatRule);
       const dueOn = checkDate(input.dueOn);
+      const dueTime = checkTime(input.dueTime);
+      if (dueTime && !dueOn) throw new TeamError("invalid", "Choose the day it's due as well as the time.");
+      const reminders = [...new Set(input.reminders ?? [])].map(checkBefore);
+      if (reminders.length > REMINDERS_MOST) throw tooManyReminders();
       return db.transaction(async (tx) => {
         const now = new Date();
         const parentTaskId = await checkParent(tx, s, null, input.parentId);
@@ -299,9 +408,12 @@ export function createTasks(core: Core, comments: Comments) {
             status,
             priority: checkPriority(input.priority ?? 0),
             assigneeId,
-            projectId: await checkProject(tx, s, input.projectId),
+            ...(await checkPlace(tx, s, input, { projectId: null, sectionId: null })),
+            position: last(s.workspaceId),
             parentTaskId,
             dueOn,
+            dueTime,
+            dueTz: dueOn ? validZone(input.tz) : null,
             repeatRule,
             repeatAnchor: repeatRule && dueOn ? dueOn : null,
             createdBy: s.user.id,
@@ -311,6 +423,7 @@ export function createTasks(core: Core, comments: Comments) {
           })
           .returning();
         const about = { kind: "task", id: row!.id };
+        if (reminders.length) await tx.insert(taskReminders).values(reminders.map((b) => newReminder(row!, b, now)));
         await core.log(tx, s, about, "created");
         if (input.from) await core.linkSource(tx, s, about, input.from);
         await core.recordText(tx, s, about, body);
@@ -337,7 +450,7 @@ export function createTasks(core: Core, comments: Comments) {
     },
 
     /** Changes only the fields given. */
-    async update(session: Session | null, id: string, patch: Partial<Omit<TaskInput, "from">>, o: { today?: string | undefined } | string = {}): Promise<TaskRow> {
+    async update(session: Session | null, id: string, patch: Partial<Omit<TaskInput, "from" | "reminders">>, o: { today?: string | undefined } | string = {}): Promise<TaskRow> {
       const s = core.allow(session, "editor");
       const localToday = (typeof o === "string" ? o : o.today) ?? patch.today;
       return db.transaction(async (tx) => {
@@ -350,22 +463,30 @@ export function createTasks(core: Core, comments: Comments) {
         if (patch.status !== undefined) set.status = checkStatus(patch.status);
         if (patch.priority !== undefined) set.priority = checkPriority(patch.priority);
         if (patch.assigneeId !== undefined) set.assigneeId = core.mustBeMember(s, patch.assigneeId || null);
-        // An unchanged project stays valid even after it's archived.
-        if (patch.projectId !== undefined) set.projectId = (patch.projectId || null) === row.projectId ? row.projectId : await checkProject(tx, s, patch.projectId);
+        if (patch.projectId !== undefined || patch.sectionId !== undefined) Object.assign(set, await checkPlace(tx, s, patch, row));
         if (patch.parentId !== undefined) set.parentTaskId = (patch.parentId || null) === row.parentTaskId ? row.parentTaskId : await checkParent(tx, s, id, patch.parentId);
         if (patch.dueOn !== undefined) {
           set.dueOn = checkDate(patch.dueOn);
           if ((set.dueOn ?? null) !== row.dueOn) set.repeatAnchor = set.dueOn ?? null;
         }
+        if (patch.dueTime !== undefined) set.dueTime = checkTime(patch.dueTime);
+        const dueOn = set.dueOn === undefined ? row.dueOn : set.dueOn;
+        if (!dueOn) {
+          if (set.dueTime && set.dueTime !== row.dueTime) throw new TeamError("invalid", "Choose the day it's due as well as the time.");
+          set.dueTime = null;
+        }
+        // A time belongs to the clock of whoever gave it. Changing only the day keeps that clock.
+        if (dueOn && patch.tz && (!row.dueTz || (set.dueTime && set.dueTime !== row.dueTime))) set.dueTz = validZone(patch.tz);
         if (patch.repeatRule !== undefined) {
           set.repeatRule = checkRepeat(patch.repeatRule);
           if (!set.repeatRule) set.repeatAnchor = null;
         }
 
-        const changed = (Object.keys(set) as (keyof typeof set)[]).filter((k) => k !== "repeatAnchor" && set[k] !== row[k]);
+        const changed = (Object.keys(set) as (keyof typeof set)[]).filter((k) => k !== "repeatAnchor" && k !== "dueTz" && set[k] !== row[k]);
         if (!changed.length) return row;
         if (changed.includes("status")) set.finishedAt = isFinished(set.status!) ? (row.finishedAt ?? new Date()) : null;
         const [updated] = await tx.update(tasks).set({ ...set, updatedAt: new Date() }).where(eq(tasks.id, id)).returning();
+        if (changed.some((k) => k === "dueOn" || k === "dueTime" || k === "status")) await moveReminders(tx, updated!);
         for (const k of changed) {
           const text = (v: unknown) => (v === null || v === undefined ? null : String(v));
           // Long text isn't copied into the history, only the fact that it changed.
@@ -404,6 +525,222 @@ export function createTasks(core: Core, comments: Comments) {
         await tx.delete(tasks).where(eq(tasks.id, id));
         await core.emit(tx, s, "tasks", id);
       });
+    },
+
+    /** Puts a task just before another in the order people made, or last. With `patch`, somewhere else too, such as another section. */
+    async place(session: Session | null, id: string, beforeId: string | null, patch?: Pick<TaskInput, "sectionId" | "projectId" | "assigneeId" | "priority" | "status">, o: { today?: string | undefined } = {}): Promise<void> {
+      const s = core.allow(session, "editor");
+      if (patch && Object.values(patch).some((v) => v !== undefined)) await service.update(s, id, patch, o);
+      await db.transaction(async (tx) => {
+        await holdOrder(tx, s);
+        const all = await tx.select({ id: tasks.id, position: tasks.position }).from(tasks).where(eq(tasks.workspaceId, s.workspaceId)).orderBy(asc(tasks.position), asc(tasks.number));
+        if (!all.some((t) => t.id === id)) throw notFound();
+        for (const x of placeBefore(all, id, beforeId)) await tx.update(tasks).set({ position: x.position }).where(eq(tasks.id, x.id));
+        await core.emit(tx, s, "tasks", id);
+      });
+    },
+
+    /** The sections of a project, or of every project that isn't archived, in order. */
+    async sections(session: Session | null, projectId?: string): Promise<(TaskSectionRow & { projectName: string })[]> {
+      const s = core.allow(session, "viewer");
+      const rows = await db
+        .select({ x: taskSections, projectName: projects.name })
+        .from(taskSections)
+        .innerJoin(projects, eq(projects.id, taskSections.projectId))
+        .where(and(eq(taskSections.workspaceId, s.workspaceId), projectId ? eq(taskSections.projectId, projectId) : isNull(projects.archivedAt)))
+        .orderBy(asc(projects.name), asc(projects.id), asc(taskSections.position), asc(taskSections.id));
+      return rows.map((r) => ({ ...r.x, projectName: r.projectName }));
+    },
+    async addSection(session: Session | null, projectId: string, name: string): Promise<TaskSectionRow> {
+      const s = core.allow(session, "editor");
+      const clean = required(name, "The section name", 80);
+      return db.transaction(async (tx) => {
+        await holdOrder(tx, s);
+        await checkProject(tx, s, projectId || "none");
+        const there = await tx.select({ position: taskSections.position }).from(taskSections).where(eq(taskSections.projectId, projectId));
+        if (there.length >= 50) throw new TeamError("invalid", "A project can have 50 sections at most.");
+        const [row] = await tx.insert(taskSections).values({ id: newId("sec"), workspaceId: s.workspaceId, projectId, name: clean, position: Math.max(0, ...there.map((x) => x.position)) + ORDER_STEP, createdBy: s.user.id }).returning();
+        await core.emit(tx, s, "tasks");
+        return row!;
+      });
+    },
+    async renameSection(session: Session | null, id: string, name: string): Promise<void> {
+      const s = core.allow(session, "editor");
+      await mustFindSection(db, s, id);
+      await db.update(taskSections).set({ name: required(name, "The section name", 80) }).where(eq(taskSections.id, id));
+      await core.emit(db, s, "tasks");
+    },
+    /** Swaps a section with the one before or after it. */
+    async moveSection(session: Session | null, id: string, by: -1 | 1): Promise<void> {
+      const s = core.allow(session, "editor");
+      await db.transaction(async (tx) => {
+        await holdOrder(tx, s);
+        const { projectId } = await mustFindSection(tx, s, id);
+        const all = await tx.select({ id: taskSections.id, position: taskSections.position }).from(taskSections).where(eq(taskSections.projectId, projectId)).orderBy(asc(taskSections.position), asc(taskSections.id));
+        const at = all.findIndex((x) => x.id === id);
+        if (!all[at + by]) return;
+        for (const x of placeBefore(all, id, (by < 0 ? all[at - 1] : all[at + 2])?.id ?? null)) await tx.update(taskSections).set({ position: x.position }).where(eq(taskSections.id, x.id));
+        await core.emit(tx, s, "tasks");
+      });
+    },
+    /** Its tasks stay in the project. */
+    async removeSection(session: Session | null, id: string): Promise<void> {
+      const s = core.allow(session, "editor");
+      await mustFindSection(db, s, id);
+      await db.delete(taskSections).where(eq(taskSections.id, id));
+      await core.emit(db, s, "tasks");
+    },
+
+    /** Every label, and how many unfinished tasks have it. */
+    async labels(session: Session | null): Promise<(Label & { open: number })[]> {
+      const s = core.allow(session, "viewer");
+      return db
+        .select({ id: taskLabels.id, name: taskLabels.name, open: count(tasks.id) })
+        .from(taskLabels)
+        .leftJoin(labelledTasks, eq(labelledTasks.labelId, taskLabels.id))
+        .leftJoin(tasks, and(eq(tasks.id, labelledTasks.taskId), isNull(tasks.finishedAt)))
+        .where(eq(taskLabels.workspaceId, s.workspaceId))
+        .groupBy(taskLabels.id)
+        .orderBy(sql`lower(${taskLabels.name})`);
+    },
+    /** Puts a label on a task by its name, making the label if there's none. */
+    async addLabel(session: Session | null, id: string, name: string): Promise<Label> {
+      const s = core.allow(session, "editor");
+      const clean = labelName(name);
+      return db.transaction(async (tx) => {
+        const [t] = await tx.select().from(tasks).where(mine(s, id)).for("update");
+        if (!t) throw notFound();
+        const named = and(eq(taskLabels.workspaceId, s.workspaceId), sql`lower(${taskLabels.name}) = lower(${clean})`);
+        await tx.insert(taskLabels).values({ id: newId("lbl"), workspaceId: s.workspaceId, name: clean, createdBy: s.user.id }).onConflictDoNothing();
+        const [label] = await tx.select().from(taskLabels).where(named).for("share");
+        if (!label) throw new TeamError("conflict", "That label was just deleted. Try again.");
+        const added = await tx.insert(labelledTasks).values({ taskId: id, labelId: label.id }).onConflictDoNothing().returning();
+        if (added.length) {
+          await core.log(tx, s, { kind: "task", id }, "label", { to: label.name });
+          await core.emit(tx, s, "tasks", id);
+        }
+        return { id: label.id, name: label.name };
+      });
+    },
+    async takeLabel(session: Session | null, id: string, labelId: string): Promise<void> {
+      const s = core.allow(session, "editor");
+      await db.transaction(async (tx) => {
+        const [t] = await tx.select().from(tasks).where(mine(s, id)).for("update");
+        if (!t) throw notFound();
+        const [gone] = await tx.delete(labelledTasks).where(and(eq(labelledTasks.taskId, id), eq(labelledTasks.labelId, labelId))).returning();
+        if (!gone) return;
+        const [label] = await tx.select().from(taskLabels).where(eq(taskLabels.id, labelId));
+        await core.log(tx, s, { kind: "task", id }, "label", { from: label!.name });
+        await core.emit(tx, s, "tasks", id);
+      });
+    },
+    async renameLabel(session: Session | null, id: string, name: string): Promise<void> {
+      const s = core.allow(session, "editor");
+      const clean = labelName(name);
+      const [other] = await db.select().from(taskLabels).where(and(eq(taskLabels.workspaceId, s.workspaceId), sql`lower(${taskLabels.name}) = lower(${clean})`));
+      if (other && other.id !== id) throw new TeamError("conflict", "There's a label with that name already.");
+      const rows = await db.update(taskLabels).set({ name: clean }).where(and(eq(taskLabels.id, id), eq(taskLabels.workspaceId, s.workspaceId))).returning();
+      if (!rows.length) throw new TeamError("not_found", "That label doesn't exist any more.");
+      await core.emit(db, s, "tasks");
+    },
+    /** Takes a label off everything. Whoever made it can, and admins. A saved view that asks for it shows nothing. */
+    async removeLabel(session: Session | null, id: string): Promise<void> {
+      const s = core.allow(session, "editor");
+      const [row] = await db.select().from(taskLabels).where(and(eq(taskLabels.id, id), eq(taskLabels.workspaceId, s.workspaceId)));
+      if (!row) throw new TeamError("not_found", "That label doesn't exist any more.");
+      if (row.createdBy !== s.user.id) core.allow(s, "admin");
+      await db.delete(taskLabels).where(eq(taskLabels.id, id));
+      await core.emit(db, s, "tasks");
+    },
+
+    /** Reminds whoever has the task, this many minutes before it's due. Whoever made it, if nobody has it. */
+    async addReminder(session: Session | null, id: string, before: number): Promise<TaskReminderRow> {
+      const s = core.allow(session, "editor");
+      checkBefore(before);
+      return db.transaction(async (tx) => {
+        const [t] = await tx.select().from(tasks).where(mine(s, id)).for("update");
+        if (!t) throw notFound();
+        const all = await tx.select().from(taskReminders).where(and(eq(taskReminders.taskId, id), isNull(taskReminders.userId)));
+        const same = all.find((r) => r.before === before);
+        if (same) return same;
+        if (all.length >= REMINDERS_MOST) throw tooManyReminders();
+        const [row] = await tx.insert(taskReminders).values(newReminder(t, before, new Date())).returning();
+        await core.emit(tx, s, "tasks", id);
+        return row!;
+      });
+    },
+    async removeReminder(session: Session | null, id: string, reminderId: string): Promise<void> {
+      const s = core.allow(session, "editor");
+      await db.delete(taskReminders).where(and(eq(taskReminders.id, reminderId), eq(taskReminders.taskId, id), eq(taskReminders.workspaceId, s.workspaceId), isNull(taskReminders.userId)));
+      await core.emit(db, s, "tasks", id);
+    },
+    /** Reminds this person again at a time of their choosing, and puts away what's in their inbox now. Null takes that back. */
+    async remindLater(session: Session | null, id: string, at: Date | null): Promise<void> {
+      const s = core.allow(session, "viewer");
+      if (at && sendAtError(at)) throw new TeamError("invalid", "Choose a time to be reminded that's still to come, within a year.");
+      await db.transaction(async (tx) => {
+        const [t] = await tx.select().from(tasks).where(mine(s, id)).for("update");
+        if (!t) throw notFound();
+        const own = and(eq(taskReminders.taskId, id), eq(taskReminders.userId, s.user.id));
+        await tx.delete(taskReminders).where(own);
+        if (at) {
+          if (t.finishedAt) throw new TeamError("invalid", "This task is finished.");
+          await tx.insert(taskReminders).values({ id: newId("rmd"), workspaceId: s.workspaceId, taskId: id, userId: s.user.id, remindAt: at });
+          const put = await tx.update(notifications).set({ doneAt: new Date(), readAt: sql`coalesce(${notifications.readAt}, now())` }).where(and(eq(notifications.workspaceId, s.workspaceId), eq(notifications.userId, s.user.id), eq(notifications.type, "taskdue"), eq(notifications.entityId, id), isNull(notifications.doneAt))).returning({ id: notifications.id });
+          if (put.length) await core.emit(tx, s, "inbox", undefined, [s.user.id]);
+        }
+        await core.emit(tx, s, "tasks", id, [s.user.id]);
+      });
+    },
+    /** Worker: gives the reminders that are due, each once. What becomes of the row goes with the notification. Returns how many were told. */
+    async remindDue(now = new Date()): Promise<number> {
+      return db.transaction(async (tx) => {
+        const due = await tx
+          .select({ r: taskReminders, t: tasks })
+          .from(taskReminders)
+          .innerJoin(tasks, eq(tasks.id, taskReminders.taskId))
+          .where(and(lte(taskReminders.remindAt, now), isNull(taskReminders.givenAt), isNull(tasks.finishedAt)))
+          .orderBy(asc(taskReminders.remindAt))
+          .limit(100)
+          .for("update", { of: taskReminders, skipLocked: true });
+        let told = 0;
+        for (const { r, t } of due) {
+          if (r.userId) await tx.delete(taskReminders).where(eq(taskReminders.id, r.id));
+          else await tx.update(taskReminders).set({ givenAt: now }).where(eq(taskReminders.id, r.id));
+          if (await core.notify(tx, { workspaceId: r.workspaceId }, r.userId ?? t.assigneeId ?? t.createdBy, "taskdue", { kind: "task", id: t.id }, t.dueOn ? `Due ${t.dueOn}${t.dueTime ? ` at ${t.dueTime} (${t.dueTz})` : ""}` : "")) told++;
+          await core.emit(tx, r, "tasks", t.id);
+        }
+        return told;
+      });
+    },
+
+    /** Starts working on a task for a while. Whatever this person was working on before ends. */
+    async startFocus(session: Session | null, id: string, minutes: number = FOCUS_DEFAULT): Promise<TaskFocusRow> {
+      const s = core.allow(session, "viewer");
+      if (!Number.isInteger(minutes) || minutes < 1 || minutes > FOCUS_MOST) throw new TeamError("invalid", `Choose between 1 and ${FOCUS_MOST} minutes.`);
+      return db.transaction(async (tx) => {
+        const [t] = await tx.select({ id: tasks.id }).from(tasks).where(mine(s, id)).for("share");
+        if (!t) throw notFound();
+        // One at a time each, also when two pages start one at once.
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`focus:${s.workspaceId}:${s.user.id}`}))`);
+        const now = new Date();
+        await endFocus(tx, s, now);
+        const [row] = await tx.insert(taskFocus).values({ id: newId("foc"), workspaceId: s.workspaceId, taskId: id, userId: s.user.id, startedAt: now, minutes }).returning();
+        await core.emit(tx, s, "tasks", id, [s.user.id]);
+        return row!;
+      });
+    },
+    /** Ends this person's session, now or when its time ran out. */
+    async stopFocus(session: Session | null): Promise<void> {
+      const s = core.allow(session, "viewer");
+      const ended = await endFocus(db, s, new Date());
+      if (ended) await core.emit(db, s, "tasks", ended.taskId, [s.user.id]);
+    },
+    /** What this person is working on, or null. */
+    async focusing(session: Session | null, now = new Date()): Promise<{ focus: TaskFocusRow; title: string } | null> {
+      const s = core.allow(session, "viewer");
+      const [r] = await db.select({ focus: taskFocus, title: tasks.title }).from(taskFocus).innerJoin(tasks, eq(tasks.id, taskFocus.taskId)).where(openFocus(s));
+      return r && !focusEnd(r.focus, now) ? r : null;
     },
 
     async views(session: Session | null): Promise<TaskViewRow[]> {

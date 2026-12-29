@@ -64,7 +64,7 @@ async function body(session: Session, n: InboxItem, tz: string): Promise<ReactNo
               <TaskMark status={t.status} /> {TASK_STATUS_LABEL[t.status]}
             </Fact>
             <Fact name="Assigned to">{t.assigneeName ?? "Nobody"}</Fact>
-            {t.dueOn && <Fact name="Due">{dayLabel(t.dueOn)}</Fact>}
+            {t.dueOn && <Fact name="Due">{dayLabel(t.dueOn)}{t.dueTime && ` at ${t.dueTime}`}{t.dueTime && t.dueTz !== tz && ` (${t.dueTz})`}</Fact>}
             {t.priority > 0 && <Fact name="Priority">{PRIORITIES[t.priority]}</Fact>}
           </dl>
           {t.body && <Rich text={start(t.body)} base={3} />}

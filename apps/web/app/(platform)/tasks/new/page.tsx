@@ -1,5 +1,5 @@
 import { kindLabel, PRIORITIES } from "@platform/team/model";
-import { REPEAT_FREQUENCIES, formatRepeatRule } from "@platform/team/tasks";
+import { REMIND_BEFORE, REPEAT_FREQUENCIES, formatRepeatRule, remindLabel } from "@platform/team/tasks";
 import type { Metadata } from "next";
 import { ActionForm } from "@/components/forms";
 import { MentionInput } from "@/components/mention-input";
@@ -66,6 +66,21 @@ export default async function NewTask({ searchParams }: { searchParams: Promise<
           <label>
             Due
             <input name="due" type="date" />
+          </label>
+          <label>
+            Time
+            <input name="time" type="time" />
+          </label>
+          <label>
+            Remind
+            <select name="reminder" defaultValue="">
+              <option value="">No reminder</option>
+              {REMIND_BEFORE.map((b) => (
+                <option key={b} value={b}>
+                  {remindLabel(b)}
+                </option>
+              ))}
+            </select>
           </label>
           <label>
             Repeat

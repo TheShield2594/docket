@@ -15,7 +15,7 @@ import { GITHUB } from "./comments";
 import { TeamError, type Core, type Tx } from "./core";
 import { activity, comments, github, links, pulls, tasks, type PullRow } from "./db/schema";
 import type { SecretBox } from "./mail/secret";
-import { addNextOccurrence } from "./tasks";
+import { addNextOccurrence, moveReminders } from "./tasks";
 
 const API = "https://api.github.com";
 const MINUTE = 60_000;
@@ -139,6 +139,7 @@ export function createGitHub(core: Core, o: { secrets: SecretBox; fetch?: typeof
         .limit(1);
       if (left.length) continue;
       const [updated] = await tx.update(tasks).set({ status: "done", finishedAt: now, updatedAt: now }).where(eq(tasks.id, taskId)).returning();
+      await moveReminders(tx, updated!, now);
       await tx.insert(activity).values({ id: newId("act"), workspaceId, kind: "task", entityId: taskId, at: now, actorId: GITHUB, type: "status", detail: { from: t.status, to: "done" } });
       await core.emit(tx, { workspaceId }, "tasks", taskId);
       await addNextOccurrence(core, tx, { workspaceId, user: { id: GITHUB, name: "GitHub", email: "" } }, updated!, { today: now.toISOString().slice(0, 10), now, createdBy: updated!.createdBy });

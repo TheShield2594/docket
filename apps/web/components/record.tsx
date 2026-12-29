@@ -74,6 +74,12 @@ function change(h: Extract<HistoryItem, { type: "change" }>, names: (id: string 
       return `set the priority to ${PRIORITIES[Number(to)]?.toLowerCase()}`;
     case "dueOn":
       return to ? `set it due ${dayLabel(to)}` : "removed the due date";
+    case "dueTime":
+      return to ? `set it due at ${to}` : "removed the due time";
+    case "sectionId":
+      return to ? "moved it to another section" : "took it out of its section";
+    case "label":
+      return to ? `added the label ${to}` : `took off the label ${from}`;
     case "repeated":
       return to ? `repeated it, next due ${dayLabel(to)}` : "repeated it";
     case "cell":

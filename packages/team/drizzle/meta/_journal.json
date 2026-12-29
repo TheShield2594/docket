@@ -281,6 +281,13 @@
       "when": 1798507972768,
       "tag": "0039_notes_discussions",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1798510485924,
+      "tag": "0040_task_reminders_sections",
+      "breakpoints": true
     }
   ]
 }
