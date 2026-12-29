@@ -78,6 +78,10 @@ describe("answers from a link", () => {
     const fields: Fields = [{ id: "a", type: "text", label: "A", prefill: { param: "p" } }];
     expect(from(fields, { params: { p: "Ada" } })).toEqual({ a: "Ada" });
     expect(from(fields, { params: { p: "x.y" }, signed: {} })).toEqual({});
+    // Nor when its signature doesn't hold, as after the key's been replaced.
+    const old = signAnswers("old key", { b: "C1" });
+    for (const p of [old, [old, "Ada"]]) expect(from(fields, { params: { p }, signed: null })).toEqual({});
+    expect(from(fields, { params: { p: "ada.lovelace" }, signed: null })).toEqual({ a: "ada.lovelace" });
   });
 
   it("leaves rules about other answers for later", () => {

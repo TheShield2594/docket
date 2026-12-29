@@ -8,6 +8,9 @@ import { hiddenValue } from "./text";
 /** The query parameter that carries signed answers. */
 export const SIGNED_PARAM = "p";
 
+/** What signed answers look like: the answers, a full stop and the signature. */
+export const SIGNED_SHAPE = /^([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]{43})$/;
+
 type Params = Readonly<Record<string, string | string[] | undefined>>;
 
 /** Where answers to begin with can come from. */
@@ -66,14 +69,17 @@ function convert(field: PrefillableField, given: unknown): unknown {
  */
 export function prefillAnswers(form: Pick<PreparedForm, "definition">, sources: PrefillSources, { today }: { today: string }): Record<string, unknown> {
   const own = (from: Readonly<Record<string, unknown>> | null | undefined, key: string | null | undefined) => (from && key && Object.hasOwn(from, key) ? from[key] : undefined);
+  // The signed part of a link is never an answer itself, even if a field was set up to read
+  // that parameter, and even if its signature doesn't hold, as when the key's been replaced.
+  const plain = [own(sources.params, SIGNED_PARAM)].flat()[0];
+  const taken = Boolean(sources.signed) || (typeof plain === "string" && SIGNED_SHAPE.test(plain));
   const out: Record<string, unknown> = {};
   for (const field of fillable(form.definition)) {
     const param = paramOf(field);
     const about = field.type !== "hidden" && !isLocked(field) ? field.prefill?.user : undefined;
     const offers = [
       own(sources.signed, field.id),
-      // In a signed link, this parameter is the signed part, even if a field was set up to read it.
-      sources.signed && param === SIGNED_PARAM ? undefined : own(sources.params, param),
+      taken && param === SIGNED_PARAM ? undefined : own(sources.params, param),
       about && sources.user?.[about],
     ];
     const value = offers.map((v) => convert(field, v)).find((v) => v !== undefined && accepted(field, v, answerValue(field, v), today));
