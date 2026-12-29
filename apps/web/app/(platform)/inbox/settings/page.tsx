@@ -1,4 +1,4 @@
-import { asTime, INBOX_SOURCE_LABEL, NOTICE_KIND_LABEL, NOTICE_TYPE_LABEL, NOTIFICATION_TYPES, type InboxSource, type NoticeKind } from "@platform/team/notices";
+import { ASKED_FOR, asTime, INBOX_SOURCE_LABEL, NOTICE_KIND_LABEL, NOTICE_TYPE_LABEL, NOTIFICATION_TYPES, type InboxSource, type NoticeKind } from "@platform/team/notices";
 import { kindLabel } from "@platform/team/model";
 import type { Metadata } from "next";
 import { ActionButton, ActionForm } from "@/components/forms";
@@ -37,7 +37,7 @@ export default async function NoticesPage() {
                 <select name={`type:${t}`} defaultValue={rules.offTypes.includes(t) ? "off" : rules.pinned.includes(t) ? "top" : "in"}>
                   <option value="top">At the top</option>
                   <option value="in">In the inbox</option>
-                  <option value="off">Keep out</option>
+                  {!ASKED_FOR.includes(t) && <option value="off">Keep out</option>}
                 </select>
               </label>
             ))}

@@ -32,7 +32,7 @@ export const SEARCH_HELP: { example: string; means: string }[] = [
 ];
 
 /** A day as people type it, or null when there's no such day. */
-function readDay(value: string, today: string): string | null {
+export function readDay(value: string, today: string): string | null {
   const word = value.toLowerCase();
   if (word === "today") return today;
   if (word === "yesterday") return addDays(today, -1);
@@ -44,7 +44,7 @@ function readDay(value: string, today: string): string | null {
 }
 
 /** One word, an operator with its value, or something in quotation marks. */
-const PART = /(?:([a-z]+):)?(?:"([^"]*)"|(\S+))/giu;
+export const PART = /(?:([a-z]+):)?(?:"([^"]*)"|(\S+))/giu;
 
 /** `today` is the day where the person is. */
 export function parseMailSearch(raw: string, today: string): MailSearch {

@@ -2,11 +2,17 @@
 
 import type { Session } from "@platform/auth";
 import { redirect } from "next/navigation";
-import { attempt, text } from "@/lib/actions";
+import { resolveSchedule } from "@platform/team/mail-schedule";
+import { attempt, maybe, text } from "@/lib/actions";
 import { requireSession } from "@/lib/guard";
 import { team } from "@/lib/platform";
+import { timeZone } from "@/lib/time";
 
+/** Sends a message, or puts it aside for later when the form says so. A time that's been filled in always counts. */
 export async function post(channelId: string, parentId: string | undefined, data: FormData) {
+  const { sendAt, error } = resolveSchedule({ preset: maybe(data, "preset"), at: maybe(data, "at") }, await timeZone());
+  if (error) return { error };
+  if (sendAt) return attempt((s) => team().chat.schedule(s, channelId, text(data, "body"), sendAt, parentId));
   return attempt((s) => team().chat.post(s, channelId, text(data, "body"), parentId));
 }
 export async function editMessage(id: string, data: FormData) {
@@ -56,4 +62,46 @@ export async function newGuestLink(id: string): Promise<GuestLink> {
 }
 export async function removeGuest(id: string) {
   return attempt((s) => team().guests.remove(s, id));
+}
+
+export async function pinMessage(id: string, on: boolean) {
+  return attempt((s) => team().chat.pin(s, id, on));
+}
+export async function saveMessage(id: string, on: boolean) {
+  return attempt((s) => team().chat.save(s, id, on));
+}
+export async function followThread(id: string, on: boolean) {
+  return attempt((s) => team().chat.follow(s, id, on));
+}
+export async function remindOfMessage(id: string, data: FormData) {
+  const { sendAt, error } = resolveSchedule({ preset: maybe(data, "preset"), at: maybe(data, "at") }, await timeZone());
+  if (error || !sendAt) return { error: error?.startsWith("Choose a time") ? error : "Choose when to be reminded." };
+  return attempt((s) => team().chat.remind(s, id, sendAt));
+}
+export async function dropReminder(id: string) {
+  return attempt((s) => team().chat.remind(s, id, null));
+}
+export async function changeScheduled(id: string, data: FormData) {
+  const { sendAt, error } = resolveSchedule({ at: text(data, "at") }, await timeZone());
+  if (error || !sendAt) return { error: error ?? "Choose a date and time to send it." };
+  return attempt((s) => team().chat.reschedule(s, id, { body: text(data, "body"), sendAt }));
+}
+export async function cancelScheduled(id: string) {
+  return attempt((s) => team().chat.cancelScheduled(s, id));
+}
+export async function sendScheduledNow(id: string) {
+  return attempt((s) => team().chat.sendScheduledNow(s, id));
+}
+/** `to` is a channel, or `with:` someone. */
+export async function forwardMessage(id: string, data: FormData) {
+  const to = text(data, "to");
+  if (!to) return { error: "Choose where to send it." };
+  let href = "";
+  const result = await attempt(async (s) => {
+    const channelId = to.startsWith("with:") ? (await team().chat.openDm(s, [to.slice(5)])).id : to;
+    const m = await team().chat.forward(s, id, { channelId, note: text(data, "note"), confirmed: data.get("confirmed") === "on" });
+    href = `/chat/${m.channelId}?at=${m.id}`;
+  });
+  if (result.error) return result;
+  redirect(href);
 }

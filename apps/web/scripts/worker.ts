@@ -3,6 +3,7 @@
  * Puts snoozed mail back in the inbox when it's due.
  * Files mail in people's accounts as they did here, for mailboxes set to do that.
  * Puts people out of calls they may no longer be in, and notices when a call is over.
+ * Sends chat messages scheduled for later, and reminds people of messages.
  * Keeps events in step with people's connected calendars.
  * Sends receipts and news about form responses, if the platform sends mail.
  * Tells people about notifications outside the app: pushes to their browsers, and a daily email.
@@ -92,6 +93,8 @@ await Promise.all([
   ...(team.notices.offered.push ? [keep("Notifications", () => team.notices.push(), 2_000)] : []),
   ...(team.notices.offered.digest ? [keep("Daily emails", () => team.notices.sendDigests(), 60_000)] : []),
   keep("Call worker", () => team.calls.sweep(), 10_000),
+  keep("Scheduled messages", () => team.chat.sendDue()),
+  keep("Message reminders", () => team.chat.remindDue(), 10_000),
   keep("Reminders", () => team.events.remind(), 20_000),
   keep("Calendar worker", () => team.calendars.syncAll()),
   keep("GitHub worker", () => team.github.refresh()),

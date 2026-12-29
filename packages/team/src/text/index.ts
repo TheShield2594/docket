@@ -42,7 +42,7 @@ export function readEmbed(line: string): Embed | null {
   return m && { label: m[2]!, id: m[3]!, query: m[4] ?? "" };
 }
 /** The same text with a plain link where a database is shown. */
-const unembed = (text: string): string => text.replace(new RegExp(EMBED, "gm"), "$1");
+export const unembed = (text: string): string => text.replace(new RegExp(EMBED, "gm"), "$1");
 
 /** Every distinct thing a text mentions, in order. */
 export function findMentions(text: string): Mention[] {
@@ -64,6 +64,9 @@ export function shorten(text: string, max: number): string {
   for (const m of text.matchAll(new RegExp(MENTION, "g"))) if (m.index < end && m.index + m[0].length > end) end = m.index;
   return `${text.slice(0, cut(text, end)).trimEnd()}…`;
 }
+
+/** The text with people named instead of mentioned, for repeating what someone said without calling anyone again. */
+export const unmention = (text: string): string => text.replace(new RegExp(MENTION, "g"), (all, label: string, kind: string) => (kind === "user" ? label : all));
 
 /** The text as one plain line, for previews and notifications. */
 export function plainText(text: string, max = 160): string {

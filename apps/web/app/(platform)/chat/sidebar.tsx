@@ -2,15 +2,18 @@ import type { Member, Session } from "@platform/auth";
 import type { ChannelView } from "@platform/team/server";
 import Link from "@/components/link";
 import { ActionForm } from "@/components/forms";
+import { team } from "@/lib/platform";
 import { createChannel } from "./actions";
 
-export function ChatSidebar({ channels, current, members, session, canCreate }: { channels: ChannelView[]; current?: string; members: Member[]; session: Session; canCreate: boolean }) {
+export async function ChatSidebar({ channels, current, members, session, canCreate }: { channels: ChannelView[]; /** A channel's ID, or a page's address. */ current?: string; members: Member[]; session: Session; canCreate: boolean }) {
   const rooms = channels.filter((c) => c.type !== "dm");
   const dms = channels.filter((c) => c.type === "dm");
   const others = members.filter((m) => m.user.id !== session.user.id);
   // People first, with the conversation if there is one; then group conversations.
   const direct = others.map((m) => ({ id: m.user.id, name: m.user.name, c: dms.find((c) => c.memberIds.length === 2 && c.memberIds.includes(m.user.id)) }));
   const groups = dms.filter((c) => c.memberIds.length > 2);
+  const waiting = await team().chat.scheduled(session);
+  const stuck = waiting.filter((x) => x.problem).length;
   const row = (c: ChannelView, label: string) => (
     <li key={c.id}>
       <Link href={`/chat/${c.id}`} aria-current={c.id === current ? "page" : undefined} className={c.unread && c.id !== current ? "is-unread" : undefined}>
@@ -27,6 +30,28 @@ export function ChatSidebar({ channels, current, members, session, canCreate }: 
   );
   return (
     <aside className="aside" aria-label="Conversations">
+      <form action="/chat/search" className="aside__find" role="search">
+        <input type="search" name="q" aria-label="Search messages" placeholder="Search messages" autoComplete="off" />
+      </form>
+      <ul className="aside__own">
+        <li>
+          <Link href="/chat/saved" aria-current={current === "/chat/saved" ? "page" : undefined}>
+            Saved
+          </Link>
+        </li>
+        <li>
+          <Link href="/chat/scheduled" aria-current={current === "/chat/scheduled" ? "page" : undefined}>
+            Scheduled
+            {waiting.length > 0 && <span className="count">{waiting.length}</span>}
+            {stuck > 0 && (
+              <span className="side__n">
+                {stuck}
+                <span className="sr-only"> not sent</span>
+              </span>
+            )}
+          </Link>
+        </li>
+      </ul>
       <h2>Channels</h2>
       <ul>
         {rooms.filter((c) => c.joined).map((c) => row(c, `# ${c.name}`))}

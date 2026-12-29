@@ -8,23 +8,26 @@ import { TaskMark } from "@/components/record";
 import { Rich } from "@/components/rich";
 import { brief, fullDate } from "@/lib/dates";
 import { makeTaskFrom } from "../tasks/actions";
-import { editMessage, react, removeMessage } from "./actions";
+import { dropReminder, editMessage, pinMessage, react, remindOfMessage, removeMessage, saveMessage } from "./actions";
+import { CopyLink } from "./client";
+import { When } from "./later";
 
-export function Message({ m, approvals, tz, canEdit, isAdmin, open, threadHref }: { m: MessageView; approvals: ReadonlyMap<string, Approval[]>; tz: string; canEdit: boolean; isAdmin: boolean; /** In a channel everyone can read. */ open: boolean; threadHref?: string }) {
+export function Message({ m, approvals, tz, canEdit, isAdmin, open, at, threadHref }: { m: MessageView; approvals: ReadonlyMap<string, Approval[]>; tz: string; canEdit: boolean; isAdmin: boolean; /** In a channel everyone can read. */ open: boolean; /** The message a link goes to. */ at?: string | undefined; threadHref?: string }) {
   if (m.deletedAt)
     return (
       <div className="msg">
         <p className="note">This message was deleted.</p>
       </div>
     );
+  const marks = [m.editedAt && "edited", m.pinnedBy && `pinned by ${m.pinnedBy}`, m.saved && "saved", m.remindAt && `reminder ${brief(m.remindAt, tz)}`].filter(Boolean);
   return (
-    <div className="msg" id={m.id}>
+    <div className={m.id === at ? "msg is-here" : "msg"} id={m.id} data-message={m.id}>
       <p className="msg__by">
         <strong>{m.authorName}</strong>{" "}
         <time dateTime={m.createdAt.toISOString()} title={fullDate(m.createdAt, tz)}>
           {brief(m.createdAt, tz)}
         </time>
-        {m.editedAt && <span className="note"> edited</span>}
+        {marks.length > 0 && <span className="note"> {marks.join(", ")}</span>}
       </p>
       <Rich text={m.body} base={3} plainLinks={!!m.guestName} />
       <Approved list={approvals.get(m.id)} tz={tz} />
@@ -63,6 +66,28 @@ export function Message({ m, approvals, tz, canEdit, isAdmin, open, threadHref }
               </ActionButton>
             ))}
           </p>
+        </details>
+        <details name="message-menu">
+          <summary>More</summary>
+          <div className="msg__more">
+            <CopyLink path={`/chat/${m.channelId}?at=${m.id}`} />
+            <ActionButton action={saveMessage.bind(null, m.id, !m.saved)} className="linky">
+              {m.saved ? "Remove from saved" : "Save for later"}
+            </ActionButton>
+            <ActionButton action={pinMessage.bind(null, m.id, !m.pinnedBy)} className="linky">
+              {m.pinnedBy ? "Unpin" : "Pin for everyone here"}
+            </ActionButton>
+            <Link href={`/chat/forward?m=${m.id}`}>Forward</Link>
+            {m.remindAt ? (
+              <ActionButton action={dropReminder.bind(null, m.id)} className="linky">
+                Remove reminder
+              </ActionButton>
+            ) : (
+              <ActionForm action={remindOfMessage.bind(null, m.id)} className="when">
+                <When label="Remind me" button="Set" />
+              </ActionForm>
+            )}
+          </div>
         </details>
         {canEdit && (
           <ActionButton action={makeTaskFrom.bind(null, `message:${m.id}`, !open)} className="linky" {...(open ? {} : { confirm: "Make a task from this message? Everyone in the workspace will see the task, with this message's text in it." })}>

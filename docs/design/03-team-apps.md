@@ -34,7 +34,8 @@ optional assistant, in one package
 | Private notes and canvases | The person who made them, and whoever they share them with |
 | Something in the trash | Whoever could delete it: the person who made it and, unless it was private, admins |
 | Favourites | Only the person whose they are |
-| Private channels and direct messages | Their members, admins included only if added |
+| Private channels and direct messages, and what's pinned there | Their members, admins included only if added |
+| Saved messages, reminders and scheduled messages | Only the person whose they are |
 | A channel with guests | Its guests too, from when they were invited unless they're given all of it. Nothing else here |
 | Titles and states of linked GitHub pull requests | Everyone in the workspace, whatever the repository. Never guests |
 | Personal mailboxes | Their owner, and for single conversations, whoever they share them with |
@@ -297,6 +298,25 @@ The drawing is our own, in SVG. What was compared:
 | y-excalidraw 2 | MIT | Joins Excalidraw to Yjs, but leaves the rest of the above |
 
 It can do less than those: no freeform styling, images or export yet.
+
+## Chat
+
+- **Search.** `from:`, `in:`, `before:`, `after:`, `has:file`, `has:link` and `is:thread` narrow a search
+  down. What isn't one of them, or makes no sense as one, is searched for as it was typed. Channels someone
+  isn't in are left out of the query itself, so `in:` a private one finds the same as `in:` one that
+  doesn't exist.
+- **Links to a message** (`/chat/…?at=…`) open its channel there, or its thread. They never give
+  access: whoever isn't in the channel gets the same page as for one that doesn't exist.
+- **Pins** are the channel's: anyone in it can add and remove them, and it says who did. **Saved** messages
+  and **reminders** are each person's own. A reminder comes to the inbox once, also for someone who keeps
+  chat out of it. All of them go when the message is deleted, and out of sight for whoever leaves its channel.
+- **Scheduled messages** are sent by the worker, as their author, with what they may do by then. One is deleted
+  in the same step that posts it, so it's sent once however many workers there are. If it
+  can't be sent, it stays with its author, with the reason.
+- **Forwarding** repeats the words, without mentioning people again, and links back for those who can open the
+  original. Something said in private has to be confirmed first, and where it was said isn't named.
+- **Threads** tell whoever wrote in them or follows them. Someone who stopped following hears nothing more
+  until they write there again.
 
 ## Calls
 

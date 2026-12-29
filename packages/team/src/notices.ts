@@ -1,7 +1,7 @@
 /** Notifications in words, and when someone wants them outside the app. Shared by server and browser. */
 import { addDays, fromLocal } from "./time";
 
-export const NOTIFICATION_TYPES = ["mention", "assigned", "comment", "reply", "dm", "mail", "invited", "answered", "booked", "reminder"] as const;
+export const NOTIFICATION_TYPES = ["mention", "assigned", "comment", "reply", "dm", "mail", "invited", "answered", "booked", "reminder", "remindme"] as const;
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
 
 /** What people choose between, and which notifications each covers. */
@@ -10,7 +10,7 @@ export const NOTICE_KINDS = {
   assigned: ["assigned"],
   replies: ["comment", "reply"],
   direct: ["dm"],
-  events: ["invited", "answered", "booked", "reminder"],
+  events: ["invited", "answered", "booked", "reminder", "remindme"],
   mail: ["mail"],
 } as const satisfies Record<string, readonly NotificationType[]>;
 export type NoticeKind = keyof typeof NOTICE_KINDS;
@@ -38,6 +38,7 @@ export const NOTICE_TYPE_LABEL: Record<NotificationType, string> = {
   answered: "Answers to your invitations",
   booked: "Bookings with you",
   reminder: "Event reminders",
+  remindme: "Reminders you set yourself",
 };
 
 /** Where a notification comes from: the kinds of thing each part of the app has. */
@@ -61,11 +62,13 @@ export interface InboxRules {
 export const NO_RULES: InboxRules = { offTypes: [], offSources: [], pinned: [] };
 /** The kinds of thing someone's rules keep out. */
 export const offKinds = (rules: InboxRules): string[] => rules.offSources.flatMap((x) => [...INBOX_SOURCES[x]]);
+/** Asked for one by one, so nothing said about a kind of thing or a part of the app keeps them out. */
+export const ASKED_FOR: readonly NotificationType[] = ["remindme"];
 /** Whether a notification gets into this person's inbox at all. */
-export const reachesInbox = (rules: InboxRules, type: NotificationType, kind: string): boolean => !rules.offTypes.includes(type) && !offKinds(rules).includes(kind);
+export const reachesInbox = (rules: InboxRules, type: NotificationType, kind: string): boolean => ASKED_FOR.includes(type) || (!rules.offTypes.includes(type) && !offKinds(rules).includes(kind));
 /** Only what's known, each once and in the usual order. Something that never arrives can't be at the top. */
 export function cleanRules(input: { offTypes: readonly string[]; offSources: readonly string[]; pinned: readonly string[] }): InboxRules {
-  const offTypes = NOTIFICATION_TYPES.filter((t) => input.offTypes.includes(t));
+  const offTypes = NOTIFICATION_TYPES.filter((t) => input.offTypes.includes(t) && !ASKED_FOR.includes(t));
   return {
     offTypes,
     offSources: (Object.keys(INBOX_SOURCES) as InboxSource[]).filter((x) => input.offSources.includes(x)),
@@ -85,6 +88,7 @@ export const HAPPENED: Record<NotificationType, string> = {
   booked: "A booking:",
   answered: "An answer about",
   reminder: "Starting soon:",
+  remindme: "You asked to be reminded of",
 };
 /** The same without saying who or what. This is what goes through other companies' servers. */
 export const GENERIC: Record<NotificationType, string> = {
@@ -98,6 +102,7 @@ export const GENERIC: Record<NotificationType, string> = {
   booked: "A booking with you was made or changed.",
   answered: "Someone answered an invitation.",
   reminder: "Something in your calendar starts soon.",
+  remindme: "Here's a reminder you asked for.",
 };
 export const sentence = (n: { type: NotificationType; actorName: string | null; title: string }): string => `${n.actorName ? `${n.actorName} ` : ""}${HAPPENED[n.type]}${n.type === "dm" ? "" : ` ${n.title}`}`;
 export const waiting = (n: number): string => (n === 1 ? "1 thing is waiting for you" : `${n} things are waiting for you`);

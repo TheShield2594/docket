@@ -14,6 +14,7 @@
     "./event-input": "./src/event-input.ts",
     "./snooze": "./src/snooze.ts",
     "./mail-search": "./src/mail-search.ts",
+    "./chat-search": "./src/chat-search.ts",
     "./mail-rules": "./src/mail-rules.ts",
     "./canvas": "./src/canvas.ts",
     "./diff": "./src/diff.ts",

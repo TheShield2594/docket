@@ -241,6 +241,58 @@ export const reactions = pgTable(
   (t) => [primaryKey({ columns: [t.messageId, t.userId, t.emoji] })],
 );
 
+/** Messages kept at hand for everyone who can see the channel. */
+export const messagePins = pgTable(
+  "team_message_pins",
+  {
+    messageId: text("message_id").primaryKey().references(() => messages.id, { onDelete: "cascade" }),
+    channelId: text("channel_id").notNull().references(() => channels.id, { onDelete: "cascade" }),
+    pinnedBy: text("pinned_by").notNull(),
+    createdAt: created(),
+  },
+  (t) => [index("team_message_pins_channel_idx").on(t.channelId, t.createdAt)],
+);
+
+/** Messages someone keeps for themselves. Nobody else sees that they did. */
+export const savedMessages = pgTable(
+  "team_saved_messages",
+  { userId: text("user_id").notNull(), messageId: text("message_id").notNull().references(() => messages.id, { onDelete: "cascade" }), workspaceId: workspace(), createdAt: created() },
+  (t) => [primaryKey({ columns: [t.userId, t.messageId] }), index("team_saved_messages_list_idx").on(t.workspaceId, t.userId, t.createdAt)],
+);
+
+/** When someone wants to be reminded of a message. One each, gone once it's given. */
+export const messageReminders = pgTable(
+  "team_message_reminders",
+  { userId: text("user_id").notNull(), messageId: text("message_id").notNull().references(() => messages.id, { onDelete: "cascade" }), workspaceId: workspace(), remindAt: at("remind_at").notNull(), createdAt: created() },
+  (t) => [primaryKey({ columns: [t.userId, t.messageId] }), index("team_message_reminders_due_idx").on(t.remindAt)],
+);
+
+/** Whether someone hears of replies in a thread, where they've said so. Without a row, those who've written in it do. */
+export const threadFollows = pgTable(
+  "team_thread_follows",
+  { userId: text("user_id").notNull(), messageId: text("message_id").notNull().references(() => messages.id, { onDelete: "cascade" }), following: boolean("following").notNull(), createdAt: created() },
+  (t) => [primaryKey({ columns: [t.userId, t.messageId] }), index("team_thread_follows_message_idx").on(t.messageId)],
+);
+
+/** Messages waiting for their time. Only whoever wrote one sees it. Sending it deletes the row in the same transaction, so it's sent once. */
+export const scheduledMessages = pgTable(
+  "team_scheduled_messages",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: workspace(),
+    channelId: text("channel_id").notNull().references(() => channels.id, { onDelete: "cascade" }),
+    parentId: text("parent_id").references(() => messages.id, { onDelete: "cascade" }),
+    authorId: text("author_id").notNull(),
+    body: text("body").notNull(),
+    sendAt: at("send_at").notNull(),
+    /** Why it couldn't be sent. It isn't tried again until its author changes it. */
+    problem: text("problem"),
+    createdAt: created(),
+  },
+  (t) => [index("team_scheduled_messages_author_idx").on(t.workspaceId, t.authorId, t.sendAt), index("team_scheduled_messages_due_idx").on(t.sendAt).where(sql`${t.problem} IS NULL`)],
+);
+export type ScheduledMessageRow = typeof scheduledMessages.$inferSelect;
+
 /**
  * People from outside who can read and write in one channel, and nothing else. They aren't
  * members, and never have a session: see guests.ts.

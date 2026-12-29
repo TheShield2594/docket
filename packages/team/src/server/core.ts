@@ -12,7 +12,7 @@ import { and, desc, eq, exists, inArray, isNull, or, sql, type SQL, type SQLWrap
 import type { EntityRef, LiveTopic } from "../model";
 import { NO_RULES, reachesInbox, type InboxRules } from "../notices";
 import { findMentions, plainText } from "../text/index";
-import { activity, channelMembers, counters, dayPlans, favourites, inboxRules, links, mutes, notifications, pushDevices, shares, type NotificationType } from "./db/schema";
+import { activity, channelMembers, counters, dayPlans, favourites, inboxRules, links, messagePins, messageReminders, mutes, notifications, pushDevices, savedMessages, shares, type NotificationType } from "./db/schema";
 import { LIVE_CHANNEL } from "./live";
 
 export type TeamErrorCode = "not_found" | "invalid" | "conflict";
@@ -281,6 +281,8 @@ export function createCore({ db, auth }: { db: Database; auth: Auth }) {
     await tx.delete(notifications).where(and(eq(notifications.kind, kind), inArray(notifications.entityId, ids)));
     await tx.delete(mutes).where(and(eq(mutes.kind, kind), inArray(mutes.entityId, ids)));
     await tx.delete(favourites).where(and(eq(favourites.kind, kind), inArray(favourites.entityId, ids)));
+    // A deleted message keeps its place, so what people did with it has to go by itself.
+    if (kind === "message") for (const t of [messagePins, savedMessages, messageReminders]) await tx.delete(t).where(inArray(t.messageId, ids));
     if (kind === "task" || kind === "event") await tx.delete(dayPlans).where(and(eq(dayPlans.kind, kind), inArray(dayPlans.entityId, ids)));
     await unshareAll(tx, kind, ids);
   }

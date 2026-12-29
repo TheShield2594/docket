@@ -8,6 +8,7 @@ import { createBookings } from "./bookings";
 import { createCalendars } from "./calendars/index";
 import { createCalls, type CallServer } from "./calls";
 import { createChat } from "./chat";
+import { createMessageTools } from "./message-tools";
 import { createComments } from "./comments";
 import { createCompanies } from "./companies";
 import { createContacts } from "./contacts";
@@ -66,6 +67,7 @@ export function createTeam({ db, auth, mail, calendars, calls: callServer, model
     favourites: createFavourites(core),
     chat: {
       ...chat.service,
+      ...createMessageTools(core, chat),
       async leave(session: Session | null, channelId: string): Promise<void> {
         await chat.service.leave(session, channelId);
         await calls.left(channelId);
@@ -114,6 +116,7 @@ export type { Trashed } from "./trash";
 export { newPushKeys, pushFromEnv, type NoticeDeps, type NoticeSettings } from "./notices";
 export type { Around } from "./companies";
 export type { ChannelView, MessageView } from "./chat";
+export type { FoundMessage, ScheduledView } from "./message-tools";
 export type { GuestPage, GuestSaid, GuestView as ChannelGuest } from "./guests";
 export type { GitHubSettings, TaskPull } from "./github";
 export type { HistoryItem } from "./comments";

@@ -5,11 +5,11 @@
  */
 import type { Session } from "@platform/auth";
 import { newId } from "@platform/core";
-import { and, asc, count, desc, eq, exists, ilike, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, exists, gt, ilike, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
 import { LIMITS, REACTIONS, type EntityRef } from "../model";
 import { outsideText, plainText } from "../text/index";
 import { like, optional, required, TeamError, type Core, type Tx } from "./core";
-import { channelMembers, channels, links, messages, reactions, type ChannelRow, type MessageRow } from "./db/schema";
+import { channelMembers, channels, links, messagePins, messageReminders, messages, reactions, savedMessages, threadFollows, type ChannelRow, type MessageRow } from "./db/schema";
 
 export const MESSAGE_PAGE = 50;
 /** Replies shown under a message before the rest fold into the thread. */
@@ -30,6 +30,12 @@ export interface MessageView extends MessageRow {
   replies: MessageView[];
   /** Tasks made from it. */
   tasks: EntityRef[];
+  /** Who pinned it for the channel, if anyone did. */
+  pinnedBy: string | null;
+  /** Kept by this person, for themselves. */
+  saved: boolean;
+  /** When this person is reminded of it. */
+  remindAt: Date | null;
 }
 
 export function createChat(core: Core) {
@@ -67,7 +73,7 @@ export function createChat(core: Core) {
     title: plainText(r.m.body, 90),
     detail: `${authorOf(s, r.m)} in ${hash(s, r.c)}`,
     isPrivate: r.c.type !== "public",
-    href: `/chat/${r.c.id}?thread=${r.m.parentId ?? r.m.id}`,
+    href: `/chat/${r.c.id}?thread=${r.m.parentId ?? r.m.id}&at=${r.m.id}`,
   });
   const findMessages = (tx: Tx) => tx.select({ m: messages, c: channels }).from(messages).innerJoin(channels, eq(channels.id, messages.channelId));
   core.register({
@@ -93,7 +99,8 @@ export function createChat(core: Core) {
   async function join(tx: Tx, channelId: string, userIds: string[]) {
     if (userIds.length) await tx.insert(channelMembers).values(userIds.map((userId) => ({ channelId, userId, lastReadAt: new Date() }))).onConflictDoNothing();
   }
-  async function mustOwn(tx: Tx, s: Session, id: string) {
+  /** A message to do something with, held until the change is done. */
+  async function mustFind(tx: Tx, s: Session, id: string) {
     const [r] = await findMessages(tx).where(and(eq(messages.id, id), visible(s), isNull(messages.deletedAt))).for("update", { of: messages });
     if (!r) throw new TeamError("not_found", "That message doesn't exist.");
     return r;
@@ -103,10 +110,17 @@ export function createChat(core: Core) {
   async function views(s: Session, rows: MessageRow[]): Promise<MessageView[]> {
     if (!rows.length) return [];
     const ids = rows.map((r) => r.id);
-    const [all, made] = await Promise.all([
+    const mine = <T extends typeof savedMessages | typeof messageReminders>(t: T) => and(eq(t.userId, s.user.id), inArray(t.messageId, ids));
+    const [all, made, pins, saved, reminders] = await Promise.all([
       db.select().from(reactions).where(inArray(reactions.messageId, ids)).orderBy(asc(reactions.createdAt)),
       db.select().from(links).where(and(eq(links.workspaceId, s.workspaceId), eq(links.toKind, "message"), inArray(links.toId, ids), eq(links.fromKind, "task"), eq(links.source, "source"))).orderBy(asc(links.createdAt)),
+      db.select().from(messagePins).where(inArray(messagePins.messageId, ids)),
+      db.select().from(savedMessages).where(mine(savedMessages)),
+      db.select().from(messageReminders).where(mine(messageReminders)),
     ]);
+    const pinned = new Map(pins.map((p) => [p.messageId, p.pinnedBy]));
+    const kept = new Set(saved.map((x) => x.messageId));
+    const due = new Map(reminders.map((x) => [x.messageId, x.remindAt]));
     const tasks = await core.resolve(s, made.map((l) => ({ kind: "task", id: l.fromId })));
     return rows.map((m) => {
       const by = new Map<string, string[]>();
@@ -119,6 +133,9 @@ export function createChat(core: Core) {
         replyCount: 0,
         replies: [],
         tasks: made.flatMap((l) => (l.toId === m.id ? (tasks.get(`task:${l.fromId}`) ?? []) : [])),
+        pinnedBy: core.nameOf(s, pinned.get(m.id) ?? null),
+        saved: kept.has(m.id),
+        remindAt: due.get(m.id) ?? null,
       };
     });
   }
@@ -128,6 +145,17 @@ export function createChat(core: Core) {
     if (!/^[\p{L}\p{N}][\p{L}\p{N}_-]*$/u.test(clean)) throw new TeamError("invalid", "Use letters, numbers and dashes for the channel name.");
     return clean;
   };
+
+  /** Who hears of replies in a thread: whoever has written in it or follows it, without those who've stopped following it. */
+  async function followers(tx: Tx, root: MessageRow): Promise<Set<string>> {
+    const [wrote, said] = await Promise.all([
+      tx.selectDistinct({ id: messages.authorId }).from(messages).where(and(eq(messages.parentId, root.id), isNull(messages.deletedAt))),
+      tx.select().from(threadFollows).where(eq(threadFollows.messageId, root.id)),
+    ]);
+    const who = new Set([root.authorId, ...wrote.map((w) => w.id)]);
+    for (const f of said) who[f.following ? "add" : "delete"](f.userId);
+    return who;
+  }
 
   /** Posts a message as part of a larger change. */
   async function postIn(tx: Tx, s: Session, channelId: string, body: string, parentId?: string): Promise<MessageRow> {
@@ -146,8 +174,9 @@ export function createChat(core: Core) {
     if (c.type === "dm") {
       for (const id of await membersOf(tx, c.id)) if (!told.has(id)) await core.notify(tx, s, id, "dm", { kind: "channel", id: c.id }, text);
     } else if (root) {
-      const others = await tx.selectDistinct({ id: messages.authorId }).from(messages).where(and(eq(messages.parentId, root.id), isNull(messages.deletedAt)));
-      for (const id of new Set([root.authorId, ...others.map((o) => o.id)])) if (!told.has(id)) await core.notify(tx, s, id, "reply", { kind: "message", id: root.id }, text);
+      // Writing in a thread is following it again.
+      await tx.delete(threadFollows).where(and(eq(threadFollows.messageId, root.id), eq(threadFollows.userId, s.user.id)));
+      for (const id of await followers(tx, root)) if (!told.has(id)) await core.notify(tx, s, id, "reply", { kind: "message", id: root.id }, text);
     }
     await core.emit(tx, s, "chat", c.id, await audience(tx, c));
     return row!;
@@ -231,14 +260,22 @@ export function createChat(core: Core) {
       await core.emit(db, s, "chat", c.id, [s.user.id, ...(await membersOf(db, c.id))]);
     },
 
-    /** The newest messages (oldest first), each with its first replies. `before` is a message ID, for older ones. */
-    async messages(session: Session | null, channelId: string, before?: string): Promise<{ messages: MessageView[]; more: boolean }> {
+    /**
+     * The newest messages (oldest first), each with its first replies. `before` is a message ID, for older ones, and `around`
+     * one to show with what was said before and after it. `newer` says whether more was said since the last of these.
+     */
+    async messages(session: Session | null, channelId: string, before?: string, around?: string): Promise<{ messages: MessageView[]; more: boolean; newer: boolean }> {
       const s = core.allow(session, "viewer");
       await mustSee(db, s, channelId);
-      const [edge] = before ? await db.select().from(messages).where(and(eq(messages.id, before), eq(messages.channelId, channelId))) : [];
+      const [edge] = before || around ? await db.select().from(messages).where(and(eq(messages.id, (around ?? before)!), eq(messages.channelId, channelId), isNull(messages.parentId))) : [];
+      const here = and(eq(messages.channelId, channelId), isNull(messages.parentId));
       const older = edge ? or(lt(messages.createdAt, edge.createdAt), and(eq(messages.createdAt, edge.createdAt), lt(messages.id, edge.id))) : undefined;
-      const rows = await db.select().from(messages).where(and(eq(messages.channelId, channelId), isNull(messages.parentId), older)).orderBy(desc(messages.createdAt), desc(messages.id)).limit(MESSAGE_PAGE + 1);
-      const page = rows.slice(0, MESSAGE_PAGE).reverse();
+      const later = edge ? or(gt(messages.createdAt, edge.createdAt), and(eq(messages.createdAt, edge.createdAt), gt(messages.id, edge.id))) : undefined;
+      const middle = around && edge;
+      const back = middle ? MESSAGE_PAGE / 2 : MESSAGE_PAGE;
+      const rows = await db.select().from(messages).where(and(here, older)).orderBy(desc(messages.createdAt), desc(messages.id)).limit(back + 1);
+      const after = edge ? await db.select().from(messages).where(and(here, later)).orderBy(asc(messages.createdAt), asc(messages.id)).limit(middle ? back + 1 : 1) : [];
+      const page = [...rows.slice(0, back).reverse(), ...(middle ? [edge, ...after.slice(0, back)] : [])];
       const replyRows = page.length ? await db.select().from(messages).where(and(inArray(messages.parentId, page.map((m) => m.id)), isNull(messages.deletedAt))).orderBy(asc(messages.createdAt), asc(messages.id)) : [];
       const byParent = new Map<string, MessageRow[]>();
       for (const r of replyRows) byParent.set(r.parentId!, [...(byParent.get(r.parentId!) ?? []), r]);
@@ -247,10 +284,10 @@ export function createChat(core: Core) {
       const out = page
         .map((m) => ({ ...viewed.get(m.id)!, replyCount: byParent.get(m.id)?.length ?? 0, replies: (byParent.get(m.id) ?? []).slice(0, INLINE_REPLIES).map((r) => viewed.get(r.id)!) }))
         .filter((m) => !m.deletedAt || m.replyCount);
-      return { messages: out, more: rows.length > MESSAGE_PAGE };
+      return { messages: out, more: rows.length > back, newer: middle ? after.length > back : !!edge };
     },
 
-    async thread(session: Session | null, channelId: string, messageId: string): Promise<{ root: MessageView; replies: MessageView[] }> {
+    async thread(session: Session | null, channelId: string, messageId: string): Promise<{ root: MessageView; replies: MessageView[]; following: boolean }> {
       const s = core.allow(session, "viewer");
       await mustSee(db, s, channelId);
       const rows = await db
@@ -262,7 +299,26 @@ export function createChat(core: Core) {
       const root = all.find((m) => m.id === messageId);
       if (!root) throw new TeamError("not_found", "That message doesn't exist.");
       const replies = all.filter((m) => m !== root);
-      return { root: { ...root, replyCount: replies.length }, replies };
+      return { root: { ...root, replyCount: replies.length }, replies, following: (await followers(db, root)).has(s.user.id) };
+    },
+
+    /** Where a message is: the thread it's in, or the message itself. Null once it's gone. */
+    async place(session: Session | null, channelId: string, messageId: string): Promise<{ root: string; isReply: boolean } | null> {
+      const s = core.allow(session, "viewer");
+      const [r] = await findMessages(db).where(and(visible(s), eq(channels.id, channelId), eq(messages.id, messageId), isNull(messages.deletedAt)));
+      return r ? { root: r.m.parentId ?? r.m.id, isReply: !!r.m.parentId } : null;
+    },
+
+    /** Hears of replies in a thread from now on, or no longer. */
+    async follow(session: Session | null, messageId: string, on: boolean): Promise<void> {
+      const s = core.allow(session, "viewer");
+      await db.transaction(async (tx) => {
+        // The first message may have been deleted, with the thread still going.
+        const [r] = await findMessages(tx).where(and(eq(messages.id, messageId), visible(s), isNull(messages.parentId)));
+        if (!r) throw new TeamError("not_found", "That thread doesn't exist.");
+        await tx.insert(threadFollows).values({ messageId, userId: s.user.id, following: on }).onConflictDoUpdate({ target: [threadFollows.userId, threadFollows.messageId], set: { following: on } });
+        await core.emit(tx, s, "chat", r.c.id, [s.user.id]);
+      });
     },
 
     async post(session: Session | null, channelId: string, body: string, parentId?: string): Promise<MessageRow> {
@@ -274,7 +330,7 @@ export function createChat(core: Core) {
       const s = core.allow(session, "viewer");
       const text = required(body, "The message", LIMITS.body);
       await db.transaction(async (tx) => {
-        const { m, c } = await mustOwn(tx, s, messageId);
+        const { m, c } = await mustFind(tx, s, messageId);
         if (m.authorId !== s.user.id) throw new TeamError("invalid", "Only the person who wrote a message can change it.");
         await tx.update(messages).set({ body: text, editedAt: new Date() }).where(eq(messages.id, m.id));
         await core.recordText(tx, s, { kind: "message", id: m.id }, text);
@@ -286,7 +342,7 @@ export function createChat(core: Core) {
     async remove(session: Session | null, messageId: string): Promise<void> {
       const s = core.allow(session, "viewer");
       await db.transaction(async (tx) => {
-        const { m, c } = await mustOwn(tx, s, messageId);
+        const { m, c } = await mustFind(tx, s, messageId);
         if (m.authorId !== s.user.id) core.allow(s, "admin");
         await tx.update(messages).set({ body: "", deletedAt: new Date() }).where(eq(messages.id, m.id));
         await tx.delete(reactions).where(eq(reactions.messageId, m.id));
@@ -300,7 +356,7 @@ export function createChat(core: Core) {
       const s = core.allow(session, "viewer");
       if (!(REACTIONS as readonly string[]).includes(emoji)) throw new TeamError("invalid", "Choose one of the reactions shown.");
       await db.transaction(async (tx) => {
-        const { m, c } = await mustOwn(tx, s, messageId);
+        const { m, c } = await mustFind(tx, s, messageId);
         const mine = and(eq(reactions.messageId, m.id), eq(reactions.userId, s.user.id), eq(reactions.emoji, emoji));
         const gone = await tx.delete(reactions).where(mine).returning();
         if (!gone.length) await tx.insert(reactions).values({ messageId: m.id, userId: s.user.id, emoji });
@@ -321,6 +377,6 @@ export function createChat(core: Core) {
       return changed.length > 0;
     },
   };
-  return { service, postIn, mustSee, label: hash, audience };
+  return { service, postIn, mustSee, label: hash, audience, visible, findMessages, views, mustFind, followers };
 }
 export type Chat = ReturnType<typeof createChat>;
