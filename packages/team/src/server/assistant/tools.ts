@@ -244,7 +244,7 @@ export async function useTool({ core, team, s, settings, tz, keep, saw, typed, s
       return JSON.stringify({ total: all.length, notes: all.slice(0, LISTED).map((n) => ({ kind: "note", id: n.id, title: n.title, private: n.isPrivate, changed: n.updatedAt.toISOString(), link: link("note", n.id, n.title) })) });
     }
     case "list_databases":
-      return JSON.stringify((await team.databases.list(s)).slice(0, LISTED).map((d) => ({ kind: "database", id: d.id, name: d.name, rows: d.count, link: link("database", d.id, d.name) })));
+      return JSON.stringify((await team.databases.list(s)).filter((d) => !hidden({ kind: "database", isPrivate: d.isPrivate }, settings)).slice(0, LISTED).map((d) => ({ kind: "database", id: d.id, name: d.name, private: d.isPrivate, rows: d.count, link: link("database", d.id, d.name) })));
     case "database": {
       const ref = await look("database", str(input, "id", 200));
       saw(ref, true);

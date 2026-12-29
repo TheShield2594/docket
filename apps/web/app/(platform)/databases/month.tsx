@@ -4,9 +4,9 @@ import type { RowView } from "@platform/team/server";
 import { daysIn } from "@platform/team/table";
 import { useEffect, useRef, useState } from "react";
 import { ActionForm } from "@/components/forms";
-import Link from "@/components/link";
 import { addRowOn } from "./actions";
 import { useDays } from "./use-days";
+import { RowLink, Written } from "./row-link";
 
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const long = (day: string, o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("en-GB", { ...o, timeZone: "UTC" }).format(new Date(`${day}T12:00:00Z`));
@@ -98,8 +98,9 @@ export function MonthOf({ databaseId, rows, dateBy, endBy, month, weeks, today, 
                     <ul>
                       {some.map(({ r, from, to }) => (
                         <li key={r.id}>
-                          <Link
-                            href={`/databases/${databaseId}/${r.id}`}
+                          <RowLink
+                            databaseId={databaseId}
+                            rowId={r.id}
                             className={canEdit ? "cal__event can-move" : "cal__event"}
                             draggable={canEdit}
                             // From the day it was taken by, so a long one keeps its place under the pointer.
@@ -115,10 +116,10 @@ export function MonthOf({ databaseId, rows, dateBy, endBy, month, weeks, today, 
                             }
                           >
                             {from < day && <span aria-hidden="true">← </span>}
-                            {r.name || "Untitled"}
+                            {r.name || "Untitled"} <Written on={r.written} />
                             {from < day && <span className="sr-only"> (continued)</span>}
                             {to > day && <span aria-hidden="true"> →</span>}
-                          </Link>
+                          </RowLink>
                         </li>
                       ))}
                     </ul>
@@ -134,7 +135,7 @@ export function MonthOf({ databaseId, rows, dateBy, endBy, month, weeks, today, 
           ))}
         </tbody>
       </table>
-      {canEdit && <p className="note">Drag a row to another day, or press Shift with an arrow key while it has the focus.</p>}
+      {canEdit && <p className="note">Drag a row to another day, or press Shift with an arrow key while it has the focus. Shift and a click opens it beside the calendar.</p>}
     </>
   );
 }

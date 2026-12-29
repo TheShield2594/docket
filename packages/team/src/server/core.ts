@@ -53,6 +53,8 @@ export interface EntityProvider {
   now?(tx: Tx, ids: string[]): Promise<Map<string, string>>;
   /** Whose it is, or null if everyone can see it. With this, its owner can share it with the people in a conversation. */
   owner?(tx: Tx, s: Session, id: string): Promise<string | null>;
+  /** What it's a part of, for something that's seen by whoever sees that, as a row is by those who see its database. */
+  partOf?(tx: Tx, s: Session, id: string): Promise<Pointer | null>;
 }
 
 export interface Reading {
@@ -343,6 +345,12 @@ export function createCore({ db, auth }: { db: Database; auth: Auth }) {
     read,
     /** Whose a thing is, null if it's everyone's, or undefined if its kind can't be shared. */
     ownerOf: async (tx: Tx, s: Session, p: Pointer): Promise<string | null | undefined> => providers.get(p.kind)?.owner?.(tx, s, p.id),
+    /** Whose a thing or what it's a part of is, and everyone who can see it, or null if everybody can. */
+    async closedTo(tx: Tx, s: Session, p: Pointer): Promise<{ ownerId: string; audience: string[] } | null> {
+      const whole = (await providers.get(p.kind)?.partOf?.(tx, s, p.id)) ?? p;
+      const ownerId = await providers.get(whole.kind)?.owner?.(tx, s, whole.id);
+      return ownerId ? { ownerId, audience: [ownerId, ...(await shareAudience(tx, whole.kind, whole.id))] } : null;
+    },
     sharedWith,
     shareAudience,
     sharedOnes,

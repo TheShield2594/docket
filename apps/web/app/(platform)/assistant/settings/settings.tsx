@@ -46,7 +46,7 @@ export function Settings({ settings: s }: { settings: AssistantSettings }) {
           <input type="checkbox" name="excludeMail" defaultChecked={s.excludeMail} /> Mail
         </label>
         <label className="check">
-          <input type="checkbox" name="excludePrivate" defaultChecked={s.excludePrivate} /> Private notes, canvases, files, events, mailboxes, channels and direct messages
+          <input type="checkbox" name="excludePrivate" defaultChecked={s.excludePrivate} /> Private notes, canvases, databases, files, events, mailboxes, channels and direct messages
         </label>
         <label className="check">
           <input type="checkbox" name="excludeResponses" defaultChecked={s.excludeResponses} /> Form responses

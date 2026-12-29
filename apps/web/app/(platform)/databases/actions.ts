@@ -12,13 +12,16 @@ const lines = (s: string) => s.split(/\r?\n/);
 export async function createDatabase(data: FormData) {
   let id = "";
   const result = await attempt(async (s) => {
-    id = (await team().databases.create(s, text(data, "name"))).id;
+    id = (await team().databases.create(s, text(data, "name"), data.has("private"))).id;
   });
   if (result.error) return result;
   redirect(`/databases/${id}`);
 }
 export async function renameDatabase(id: string, data: FormData) {
   return attempt((s) => team().databases.rename(s, id, text(data, "name")));
+}
+export async function setPrivate(id: string, isPrivate: boolean) {
+  return attempt((s) => team().databases.setPrivate(s, id, isPrivate));
 }
 export async function deleteDatabase(id: string) {
   const result = await attempt((s) => team().databases.remove(s, id));

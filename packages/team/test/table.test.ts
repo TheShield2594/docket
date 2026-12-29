@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { momentIn, prepare } from "../src/formula";
-import { alsoWith, cleanView, conditions, display, fromText, hrefOf, matches, NAME, opsFor, readDuration, readPasted, sameNumber, sayDuration, sayNumber, sorted, TABLE_LIMITS, toText, upgradeView, type Filter, type FilterNode, type Layout, type Named, type RowData, type SavedConfig, type Sort, type TableField, type Words } from "../src/table";
+import { alsoWith, cleanView, columnsOf, grouped, NO_VALUE, pageOfGroups, periodOf, shownFields, conditions, display, fromText, hrefOf, matches, NAME, opsFor, readDuration, readPasted, sameNumber, sayDuration, sayNumber, sorted, TABLE_LIMITS, toText, upgradeView, type Filter, type FilterNode, type Layout, type Named, type RowData, type SavedConfig, type Sort, type TableField, type Words } from "../src/table";
 
 const fields: TableField[] = [
   { id: "n", name: "Cost", type: "number" },
@@ -205,5 +205,101 @@ describe("cells copied from a spreadsheet", () => {
   });
   it("aren't seen in a single value", () => {
     for (const one of ["hello", "hello\n", "", '"a"']) expect(readPasted(one)).toBeNull();
+  });
+});
+
+describe("which fields a view shows", () => {
+  const ids = (v: Partial<SavedConfig>, of = fields) => shownFields(of, view(v)).map((f) => f.id).join("");
+  it("is all of them in the database's order for views from before this could be chosen", () => {
+    for (const layout of ["table", "board"] as const) {
+      const old = { layout, filters: [], sort: { field: "n", desc: true }, groupBy: "c" };
+      expect(ids(old)).toBe("ncdp");
+      expect(Object.keys(view(old)).sort()).toEqual(["dateBy", "filters", "groupBy", "layout", "sorts"]);
+    }
+  });
+  it("keeps a view's own order, and leaves out what it hides", () => {
+    expect(ids({ columns: [{ id: "p" }, { id: "n", hidden: true }, { id: "d" }] })).toBe("pdc");
+    expect(columnsOf(fields, view({ columns: [{ id: "p", width: 220 }] }))[0]).toMatchObject({ hidden: false, width: 220 });
+  });
+  it("shows new fields, unless the view says not to", () => {
+    const more = [...fields, { id: "x", name: "New", type: "text" } satisfies TableField];
+    const columns = [{ id: "c" }, { id: "n" }, { id: "d" }, { id: "p" }];
+    expect(ids({ columns }, more)).toBe("cndpx");
+    expect(shownFields(more, view({ columns, hideNew: true })).map((f) => f.id).join("")).toBe("cndp");
+    // With nothing chosen there's nothing to call new.
+    expect(view({ hideNew: true }).hideNew).toBeUndefined();
+  });
+  it("drops fields that are gone, repeats, and widths that make no sense", () => {
+    const columns = [{ id: "gone" }, { id: "p", width: 5 }, { id: "p", hidden: true }, { id: NAME, hidden: true, width: 9999 }, { id: "n", width: NaN }];
+    expect(view({ columns }).columns).toEqual([{ id: "p", width: 80 }, { id: NAME, width: 800 }, { id: "n" }]);
+    expect(view({ columns: "nonsense" as never }).columns).toBeUndefined();
+    expect(view({ columns: [null as never, { id: "p" }] }).columns).toEqual([{ id: "p" }]);
+  });
+});
+
+describe("rows in groups", () => {
+  const more: TableField[] = [...fields, { id: "m", name: "Tags", type: "choices", options: [{ id: "x", name: "X" }, { id: "y", name: "Y" }] }, { id: "t", name: "Ticked", type: "checkbox" }, { id: "r", name: "Rows", type: "rows" }];
+  const some = [row("a", { c: "done", m: ["x", "y"], t: true, d: "2026-12-28", p: "u2", r: ["note:1"] }), row("b", { c: "done", m: ["y"], d: "2027-01-03", p: "u1" }), row("c", { d: "2027-01-04", r: ["row:gone", "note:1"] })];
+  const by = (field: string, x: object = {}) => grouped(some, more, { field, ...x }, words).map((g) => `${g.label}:${g.rows.map((r) => r.name).join("")}`);
+  it("has one for each choice, and one for rows without", () => {
+    expect(by("c")).toEqual(["Open:", "Done:ab", "No value:c"]);
+    expect(by("c", { hideEmpty: true })).toEqual(["Done:ab", "No value:c"]);
+    expect(by("c", { order: "down" })).toEqual(["Done:ab", "Open:", "No value:c"]);
+    expect(by("c", { order: "most" })).toEqual(["Done:ab", "Open:", "No value:c"]);
+    expect(by("c", { order: "fewest" })).toEqual(["Open:", "Done:ab", "No value:c"]);
+  });
+  it("shows a row in the group of each of its choices or linked rows", () => {
+    expect(by("m")).toEqual(["X:a", "Y:ab", "No value:c"]);
+    expect(by("r")).toEqual(["Deleted, or you can't see it:c", "Plan:ac", "No value:b"]);
+  });
+  it("goes by people and ticks", () => {
+    expect(by("p")).toEqual(["Ann:b", "Bo:a", "No value:c"]);
+    expect(by("t")).toEqual(["Ticked:a", "Not ticked:bc"]);
+  });
+  it("puts dates together by day, week or month", () => {
+    expect(by("d")).toEqual(["December 2026:a", "January 2027:bc", "No value:"]);
+    // Weeks start on Monday: the 28th of December and the 3rd of January are in one.
+    expect(by("d", { per: "week" })).toEqual(["Week of 28 December 2026:ab", "Week of 4 January 2027:c", "No value:"]);
+    expect(by("d", { per: "day", hideEmpty: true })).toHaveLength(3);
+    // The Monday before the year 0.
+    expect(periodOf("0000-01-01", "week")).toBe("-000001-12-27");
+    expect([periodOf("2027-01-03", "week"), periodOf("2027-01-04", "week"), periodOf("2027-01-04 23:59:00", "day")]).toEqual(["2026-12-28", "2027-01-04", "2027-01-04"]);
+  });
+  it("keeps the view's order in each", () => {
+    const up = grouped(sorted(some, more, [{ field: NAME, desc: true }], words), more, { field: "c" }, words);
+    expect(up[1]!.rows.map((r) => r.name)).toEqual(["b", "a"]);
+  });
+  it("is dropped from a view when the field goes or becomes another kind, and views from before don't have it", () => {
+    const g = { field: "c", per: "week" as const, order: "up" as const, closed: ["open", "open"], totals: { n: "sum" as const, d: "sum" as const, gone: "sum" as const } };
+    expect(view({ group: g }).group).toEqual({ field: "c", closed: ["open"], totals: { n: "sum" } });
+    expect(view({ group: { field: "n" } }).group).toBeUndefined();
+    expect(view({ group: { field: "gone" } }).group).toBeUndefined();
+    // A table has always had the field a board would use. That was never a group.
+    expect(view({ groupBy: "c" }).group).toBeUndefined();
+  });
+  it("shows a page at a time, and nothing twice", () => {
+    const groups = [["a", 3], ["b", 0], ["c", 4], ["d", 2], ["e", 0]].map(([key, n]) => ({ key: String(key), label: "", rows: Array.from({ length: Number(n) }, (_, i) => `${key}${i}`) }));
+    const at = (page: number, closed: string[] = []) => pageOfGroups(groups, closed, page, 4);
+    const say = (page: number, closed?: string[]) => at(page, closed).groups.map((g) => `${g.more ? "…" : ""}${g.key}${g.rows.length}/${g.count}`).join(" ");
+    expect(at(1).pages).toBe(3);
+    expect([say(1), say(2), say(3)]).toEqual(["a3/3 b0/0 c1/4", "…c3/4 d1/2", "…d1/2 e0/0"]);
+    expect([say(1, ["c"]), say(2, ["c"])]).toEqual(["a3/3 b0/0 c0/4 d1/2", "…d1/2 e0/0"]);
+    expect(say(1, ["a", "c", "d"])).toBe("a0/3 b0/0 c0/4 d0/2 e0/0");
+    expect(at(99).page).toBe(3);
+    expect(pageOfGroups([], [], 1, 4)).toEqual({ pages: 1, page: 1, groups: [] });
+    expect(NO_VALUE).toBe("none");
+  });
+});
+
+describe("a gallery", () => {
+  const pictures: TableField[] = [...fields, { id: "u", name: "Picture", type: "url" }, { id: "f", name: "Files", type: "files" }];
+  it("has a cover from files or a web address, and a size", () => {
+    const g = (x: Partial<SavedConfig>) => cleanView(upgradeView({ layout: "gallery", filters: [], ...x }), pictures);
+    expect(g({ cover: "u", size: "large" })).toMatchObject({ layout: "gallery", cover: "u", size: "large" });
+    expect(g({ cover: "f" }).cover).toBe("f");
+    for (const cover of ["n", "gone"]) expect(g({ cover }).cover).toBeUndefined();
+    expect(g({ size: "huge" as never }).size).toBeUndefined();
+    // It needs no field at all.
+    expect(cleanView(upgradeView({ layout: "gallery", filters: [] }), []).layout).toBe("gallery");
   });
 });

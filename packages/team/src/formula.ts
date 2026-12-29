@@ -4,7 +4,7 @@
  * value can't be out of date. A formula can only read and calculate, always ends,
  * and has a kind that's known before it runs. Shared by server and browser.
  */
-import { display, each, isComputed, isDay, kindOf, NAME, totalKind, totalsFor, type CellValue, type Kind, type Named, type RowData, type TableField } from "./table";
+import { display, each, isComputed, isDay, kindOf, NAME, totalKind, totalsFor, type CellValue, type Kind, type Named, type RowData, type TableField, type Total } from "./table";
 import { plainText } from "./text/index";
 import { addDays, DAY } from "./time";
 
@@ -310,6 +310,29 @@ export function momentIn(at: Date, tz = "UTC"): string {
   return clocks.get(tz)!.format(at);
 }
 
+/** One value made of all of these, from a field of this kind. Empty ones are undefined, and count for "percent ticked". */
+export function addUp(how: Total, all: (CellValue | undefined)[], source: TableField, person: (id: string) => string): Value {
+  const some = all.filter((v): v is CellValue => v !== undefined);
+  const numbers = some as number[];
+  const days = numbers.length && typeof some[0] === "string" ? (some as string[]).map((d) => d.slice(0, 10)).sort() : [];
+  const add = () => numbers.reduce((a, b) => a + b, 0);
+  const each1 = (v: CellValue) => (source.type === "text" ? plainText(String(v), 200) : display(v, source, { person, link: () => undefined }));
+  const value: Record<typeof how, () => Value> = {
+    count: () => all.length,
+    filled: () => some.length,
+    ticked: () => some.length,
+    percent: () => (all.length ? tidy(Math.round((some.length / all.length) * 100)) : undefined),
+    sum: () => (some.length ? tidy(add()) : undefined),
+    average: () => (some.length ? tidy(add() / some.length) : undefined),
+    min: () => (some.length ? numbers.reduce((a, b) => Math.min(a, b)) : undefined),
+    max: () => (some.length ? numbers.reduce((a, b) => Math.max(a, b)) : undefined),
+    earliest: () => days[0],
+    latest: () => days.at(-1),
+    list: () => [...new Set(some.flatMap((v) => (source.type === "choices" ? each(v).map((x) => each1([x])) : each1(v))).filter(Boolean))].join(", ").slice(0, TEXT),
+  };
+  return value[how]();
+}
+
 /**
  * Gets a database's fields ready to be worked out. `targets` has the fields of the
  * databases its rows are linked to. Without it, as when it's one of those itself,
@@ -415,24 +438,7 @@ export function prepare(fields: TableField[], targets: Map<string, TableField[]>
     needs.add(via);
     steps.push((data, _name, o) => {
       const rows = each(data[via]).flatMap((p) => o.linked(p) ?? []);
-      const some = valuesOf(rows, from, o).filter((v): v is CellValue => v !== undefined);
-      const numbers = some as number[];
-      const days = numbers.length && typeof some[0] === "string" ? (some as string[]).map((d) => d.slice(0, 10)).sort() : [];
-      const add = () => numbers.reduce((a, b) => a + b, 0);
-      const each1 = (v: CellValue) => (source.type === "text" ? plainText(String(v), 200) : display(v, source, { person: o.person, link: () => undefined }));
-      const value: Record<typeof how, () => Value> = {
-        filled: () => some.length,
-        ticked: () => some.length,
-        percent: () => (rows.length ? tidy(Math.round((some.length / rows.length) * 100)) : undefined),
-        sum: () => (some.length ? tidy(add()) : undefined),
-        average: () => (some.length ? tidy(add() / some.length) : undefined),
-        min: () => (some.length ? numbers.reduce((a, b) => Math.min(a, b)) : undefined),
-        max: () => (some.length ? numbers.reduce((a, b) => Math.max(a, b)) : undefined),
-        earliest: () => days[0],
-        latest: () => days.at(-1),
-        list: () => [...new Set(some.flatMap((v) => (source.type === "choices" ? each(v).map((x) => each1([x])) : each1(v))).filter(Boolean))].join(", ").slice(0, TEXT),
-      };
-      put(data, f.id, value[how]());
+      put(data, f.id, addUp(how, valuesOf(rows, from, o), source, o.person));
     });
     return totalKind(how);
   }

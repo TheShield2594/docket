@@ -1,12 +1,17 @@
 "use client";
 
 import type { LiveTopic } from "@platform/team/model";
-import { kindOf, NAME, type TableField } from "@platform/team/table";
+import type { RowGroup, RowView } from "@platform/team/server";
+import { kindOf, NAME, shownFields, TOTALS, type TableField } from "@platform/team/table";
 import type { Embed } from "@platform/team/text";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useState, type CSSProperties } from "react";
 import { Cell } from "@/app/(platform)/databases/cell";
+import { Card, Gallery } from "@/app/(platform)/databases/gallery";
+import { RowLink, Written } from "@/app/(platform)/databases/row-link";
 import { Words } from "@/app/(platform)/databases/words";
+import { factsOf } from "@/lib/cards";
 import type { EmbeddedView } from "@/lib/embed";
+import { viewQuery, withFolded } from "@/lib/view";
 import Link from "./link";
 import { TOPIC } from "./refs";
 import type { LiveDetail } from "./shell";
@@ -22,6 +27,7 @@ function useView(id: string, query: string): State {
     const stop = new AbortController();
     /** Links and totals change with rows of other databases. */
     let wide = false;
+    let shown = new Set<string>();
     let turn = 0;
     const load = async () => {
       timer = undefined;
@@ -33,6 +39,7 @@ function useView(id: string, query: string): State {
         // What cells link to is shown by name, so a change to one of those matters too.
         topics = new Set(["databases", ...Object.values(next.view?.refs ?? {}).flatMap((r) => TOPIC[r.kind] ?? [])]);
         wide = !!next.view?.fields.some((f) => f.type === "rows");
+        shown = new Set(next.view?.rows.map((r) => r.id));
         setState(next);
       } catch {
         // Offline: keep showing what's here. Being back asks again.
@@ -42,7 +49,9 @@ function useView(id: string, query: string): State {
     const soon = (ms: number) => (timer ??= setTimeout(() => void load(), ms));
     const onLive = (event: Event) => {
       const e = (event as CustomEvent<LiveDetail>).detail;
-      if (e.data === undefined && topics.has(e.topic) && (e.topic !== "databases" || wide || !e.id || e.id === id)) soon(300);
+      // Text in one of its rows: the first of it puts a mark beside the name.
+      if (e.data === undefined && e.topic === "rows" && e.id && shown.has(e.id)) soon(3000);
+      else if (e.data === undefined && topics.has(e.topic) && (e.topic !== "databases" || wide || !e.id || e.id === id)) soon(300);
     };
     const onOpen = () => soon(0);
     void load();
@@ -60,7 +69,9 @@ function useView(id: string, query: string): State {
 
 /** A database view inside a note. Its cells can be changed there by whoever could change them in the database. */
 export function DatabaseEmbed({ label, id, query }: Embed) {
-  const { view: v, error } = useView(id, query);
+  /** With other groups folded away than the note says. Only for whoever is looking, until they leave. */
+  const [folded, setFolded] = useState<{ of: string; query: string } | null>(null);
+  const { view: v, error } = useView(id, folded?.of === query ? folded.query : query);
   const heading = useId();
   const [bad, setBad] = useState<string>();
   if (!v) return <p className="embed note">{error ?? `Loading ${label}…`}</p>;
@@ -78,13 +89,13 @@ export function DatabaseEmbed({ label, id, query }: Embed) {
           {v.lostView && ". The view this showed was deleted, so this is every row"}
         </span>
       </p>
-      {v.rows.length === 0 ? <p className="note">{v.config.filters.length ? "No rows match its filters." : "No rows yet."}</p> : by ? <Columns id={id} v={v} by={by} onError={setBad} /> : <Rows id={id} v={v} heading={heading} onError={setBad} />}
+      {v.total === 0 ? <p className="note">{v.config.filters.length ? "No rows match its filters." : "No rows yet."}</p> : by ? <Columns id={id} v={v} by={by} onError={setBad} /> : v.config.layout === "gallery" ? <Gallery databaseId={id} name={v.name} fields={v.fields} rows={v.rows} refs={v.refs} people={v.people} config={v.config} /> : <Rows id={id} v={v} heading={heading} onError={setBad} onFold={(g) => setFolded({ of: query, query: viewQuery(withFolded(v.config, g.key, !g.closed), new URLSearchParams(query).get("view")).toString() })} />}
       {bad && (
         <p className="form-error" role="alert">
           {bad}
         </p>
       )}
-      {v.total > v.rows.length && (
+      {v.more && (
         <p className="note">
           These are the first {v.rows.length}. <Link href={href}>See them all</Link>
         </p>
@@ -97,33 +108,65 @@ const titled = (name: string) => name || "Untitled";
 
 type OnError = (message: string | undefined) => void;
 
-function Rows({ id, v, heading, onError }: { id: string; v: EmbeddedView; heading: string; onError: OnError }) {
+function Rows({ id, v, heading, onError, onFold }: { id: string; v: EmbeddedView; heading: string; onError: OnError; onFold(g: RowGroup): void }) {
+  const fields = shownFields(v.fields, v.config);
+  const sized = (field: string): CSSProperties | undefined => {
+    const width = v.config.columns?.find((c) => c.id === field)?.width;
+    return width ? { width, minWidth: width, maxWidth: width } : undefined;
+  };
+  const row = (r: RowView) => (
+    <tr key={r.id}>
+      <th scope="row" style={sized(NAME)}>
+        <RowLink databaseId={id} rowId={r.id}>
+          {titled(r.name)}
+        </RowLink>{" "}
+        <Written on={r.written} />
+      </th>
+      {fields.map((f) => (
+        <td key={f.id} className={`is-${kindOf(f)}`} style={sized(f.id)}>
+          {v.canEdit ? <Cell databaseId={id} rowId={r.id} field={f} value={r.data[f.id]} refs={v.refs} people={v.people} label={`${f.name}, ${titled(r.name)}`} onError={onError} /> : <Words field={f} value={r.data[f.id]} refs={v.refs} people={v.people} />}
+        </td>
+      ))}
+    </tr>
+  );
+  const byId = new Map(v.rows.map((r) => [r.id, r]));
   return (
-    <div className={v.canEdit ? "grid is-open" : "grid"} role="region" aria-labelledby={heading} tabIndex={0}>
+    <div className={["grid", v.canEdit && "is-open", v.config.freeze && "is-frozen"].filter(Boolean).join(" ")} role="region" aria-labelledby={heading} tabIndex={0}>
       <table>
         <thead>
           <tr>
-            {[{ id: NAME, name: "Name" }, ...v.fields].map((f) => (
-              <th key={f.id} scope="col" aria-sort={v.config.sorts[0]?.field === f.id ? (v.config.sorts[0].desc ? "descending" : "ascending") : undefined}>
+            {[{ id: NAME, name: "Name" }, ...fields].map((f) => (
+              <th key={f.id} scope="col" style={sized(f.id)} aria-sort={v.config.sorts[0]?.field === f.id ? (v.config.sorts[0].desc ? "descending" : "ascending") : undefined}>
                 {f.name}
               </th>
             ))}
           </tr>
         </thead>
-        <tbody>
-          {v.rows.map((r) => (
-            <tr key={r.id}>
-              <th scope="row">
-                <Link href={`/databases/${id}/${r.id}`}>{titled(r.name)}</Link>
-              </th>
-              {v.fields.map((f) => (
-                <td key={f.id} className={`is-${kindOf(f)}`}>
-                  {v.canEdit ? <Cell databaseId={id} rowId={r.id} field={f} value={r.data[f.id]} refs={v.refs} people={v.people} label={`${f.name}, ${titled(r.name)}`} onError={onError} /> : <Words field={f} value={r.data[f.id]} refs={v.refs} people={v.people} />}
-                </td>
-              ))}
-            </tr>
-          ))}
-        </tbody>
+        {v.groups ? (
+          v.groups.map((g) => (
+            <tbody key={g.key}>
+              <tr className="grid__group">
+                <th scope="rowgroup" colSpan={fields.length + 1}>
+                  <button type="button" className="quiet" aria-expanded={!g.closed} onClick={() => onFold(g)}>
+                    <span aria-hidden="true">{g.closed ? "▸" : "▾"}</span> {g.label}
+                  </button>{" "}
+                  <span className="count">{g.count}</span>
+                  {g.totals.filter((x) => x.text).map((x) => (
+                    <span key={x.field} className="grid__total">
+                      <span className="note">
+                        {v.fields.find((f) => f.id === x.field)?.name}, {TOTALS[x.how].toLowerCase()}
+                      </span>{" "}
+                      {x.text}
+                    </span>
+                  ))}
+                </th>
+              </tr>
+              {g.rowIds.flatMap((x) => byId.get(x) ?? []).map(row)}
+            </tbody>
+          ))
+        ) : (
+          <tbody>{v.rows.map(row)}</tbody>
+        )}
       </table>
     </div>
   );
@@ -137,7 +180,7 @@ function Columns({ id, v, by, onError }: { id: string; v: EmbeddedView; by: Tabl
   };
   // Only columns with something in them, except for choices, where an empty one says something.
   const columns = [{ id: "", name: `No ${by.name.toLowerCase()}` }, ...known, { id: "former", name: "Former member" }].map((c) => ({ ...c, rows: v.rows.filter((r) => at(r) === c.id) })).filter((c) => c.rows.length || (by.type === "choice" && c.id && c.id !== "former"));
-  const rest = v.fields.filter((f) => f.id !== by.id);
+  const rest = shownFields(v.fields, v.config).filter((f) => f.id !== by.id);
   return (
     <div className="board" role="region" aria-label={`By ${by.name.toLowerCase()}`} tabIndex={0}>
       {columns.map((c) => (
@@ -148,17 +191,11 @@ function Columns({ id, v, by, onError }: { id: string; v: EmbeddedView; by: Tabl
           <ul>
             {c.rows.map((r) => (
               <li key={r.id}>
-                <Link href={`/databases/${id}/${r.id}`}>{titled(r.name)}</Link>
-                <p className="card__meta">
-                  {rest
-                    .filter((f) => r.data[f.id] !== undefined)
-                    .slice(0, 4)
-                    .map((f) => (
-                      <span key={f.id} title={f.name}>
-                        {kindOf(f) === "checkbox" ? f.name : <Words field={f} value={r.data[f.id]} refs={v.refs} people={v.people} plain />}
-                      </span>
-                    ))}
-                </p>
+                <RowLink databaseId={id} rowId={r.id}>
+                  {titled(r.name)}
+                </RowLink>{" "}
+                <Written on={r.written} />
+                <Card facts={factsOf(r, rest, v.config)} row={r} refs={v.refs} people={v.people} />
                 {v.canEdit && <Cell databaseId={id} rowId={r.id} field={by} value={r.data[by.id]} refs={v.refs} people={v.people} label={`${by.name}, ${titled(r.name)}`} onError={onError} />}
               </li>
             ))}

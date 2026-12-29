@@ -1,7 +1,7 @@
-import { NAME, type ViewConfig } from "@platform/team/table";
+import { NAME, type TableField, type ViewConfig } from "@platform/team/table";
 import { describe, expect, it } from "vitest";
 import { embedFrom } from "../lib/embed";
-import { viewFrom, viewQuery } from "../lib/view";
+import { viewFrom, viewQuery, withColumns, withFolded, withMoved, withWidth } from "../lib/view";
 
 const from = (query: string) => {
   const q = new URLSearchParams(query);
@@ -32,5 +32,55 @@ describe("a database's address", () => {
     const e = embedFrom(`https://x.test/databases/dbs_1?${viewQuery(nested, "viw_1")}&at=2027-01`, "https://x.test")!;
     expect(from(e.query)).toEqual(nested);
     expect(e.query).not.toContain("at=");
+  });
+});
+
+describe("how a view shows its fields", () => {
+  const fields: TableField[] = ["fld_a", "fld_b", "fld_c"].map((id) => ({ id, name: id, type: "text" }));
+  const plain: ViewConfig = { layout: "table", filters: [], sorts: [] };
+  const full: ViewConfig = {
+    ...plain,
+    columns: [{ id: NAME, width: 300 }, { id: "fld_b", hidden: true }, { id: "fld_a", width: 120 }, { id: "fld_c", hidden: true, width: 200 }],
+    hideNew: true,
+    freeze: true,
+    group: { field: "fld_b", per: "week", order: "most", hideEmpty: true, closed: ["none", "2026-12-28", "note:nte_1"], totals: { fld_a: "sum", fld_c: "filled" } },
+    cover: "fld_c",
+    size: "large",
+  };
+  it("is in its address, and goes into a note with it", () => {
+    expect(from(viewQuery(full).toString())).toEqual({ ...full, any: undefined, groupBy: undefined, dateBy: undefined, endBy: undefined });
+    expect(from(embedFrom(`https://x.test/databases/dbs_1?${viewQuery(full)}`, "https://x.test")!.query)).toMatchObject(full);
+  });
+  it("isn't mentioned when nothing was chosen", () => {
+    expect(viewQuery(plain).toString()).toBe("layout=table");
+    expect(Object.keys(from("layout=table")!)).not.toContain("columns");
+  });
+  it("fits fifty fields in what a note can hold", () => {
+    const columns = Array.from({ length: 50 }, (_, i) => ({ id: `fld_${String(i).padStart(26, "0")}`, hidden: true, width: 200 }));
+    expect(embedFrom(`https://x.test/databases/dbs_1?${viewQuery({ ...plain, columns })}`, "https://x.test")).not.toBeNull();
+  });
+  it("can hide, widen and move one without touching the rest", () => {
+    const wide = withWidth(plain, fields, "fld_b", 200);
+    expect(wide.columns).toEqual([{ id: "fld_a" }, { id: "fld_b", width: 200 }, { id: "fld_c" }]);
+    expect(withWidth(wide, fields, NAME, 400).columns![0]).toEqual({ id: NAME, width: 400 });
+    expect(withWidth(wide, fields, "fld_b", undefined)).toEqual(plain);
+    expect(withMoved(wide, fields, "fld_c", "fld_a").columns!.map((c) => c.id)).toEqual(["fld_c", "fld_a", "fld_b"]);
+    expect(withMoved(wide, fields, "fld_a", "fld_c").columns!.map((c) => c.id)).toEqual(["fld_b", "fld_c", "fld_a"]);
+    expect(withMoved(plain, fields, "gone", "fld_a")).toBe(plain);
+  });
+  it("follows the database again once it's the same", () => {
+    expect(withColumns({ ...plain, columns: [{ id: "fld_a", hidden: true }] }, fields, fields.map((f) => ({ id: f.id })))).toEqual(plain);
+  });
+  it("keeps a choice of every field for cards, until it's taken back", () => {
+    const all = fields.map((f) => ({ id: f.id }));
+    const cards: ViewConfig = { ...plain, layout: "gallery" };
+    expect(withColumns({ ...cards, columns: [{ id: "fld_a", hidden: true }] }, fields, all).columns).toEqual(all);
+    expect(withColumns({ ...cards, columns: all }, fields, [])).toEqual(cards);
+  });
+  it("folds one group and opens it again", () => {
+    const g = { ...plain, group: { field: "fld_b" } };
+    expect(withFolded(withFolded(g, "x", true), "x", true).group!.closed).toEqual(["x"]);
+    expect(withFolded(withFolded(g, "x", true), "x", false).group!.closed).toEqual([]);
+    expect(withFolded(plain, "x", true)).toBe(plain);
   });
 });

@@ -20,7 +20,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     const v = await team().databases.open(session, (await params).id, { viewId, config: viewFrom(search), today: dayOf(new Date(), tz), tz });
     const rows = v.rows.slice(0, MOST);
     const people = auth().listWorkspaceMembers(session.workspaceId).map((m) => ({ id: m.user.id, name: m.user.name }));
-    const body: EmbeddedView = { name: v.database.name, view: v.view?.name ?? null, lostView: !!viewId && !v.view, fields: v.database.fields, config: v.config, rows, refs: v.refs, total: v.total, people, canEdit: auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role !== "viewer" };
+    const body: EmbeddedView = { name: v.database.name, view: v.view?.name ?? null, lostView: !!viewId && !v.view, fields: v.database.fields, config: v.config, rows, groups: v.groups, refs: v.refs, total: v.total, more: v.pages > 1 || v.rows.length > rows.length, people, canEdit: v.canChange && auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role !== "viewer" };
     return Response.json(body, { headers: { "Cache-Control": "private, no-store" } });
   } catch (e) {
     if (e instanceof AccessDenied) return new Response(e.message, { status: 403 });

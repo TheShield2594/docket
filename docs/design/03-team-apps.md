@@ -32,7 +32,9 @@ optional assistant, in one package
 | Files and folders in Only me | Only the person who put them there |
 | Files attached to something private | Whoever can see that thing |
 | Images on a canvas | Whoever can see the canvas |
-| Private notes and canvases | The person who made them, and whoever they share them with |
+| Private notes, canvases and databases | The person who made them, and whoever they share them with. Not even an admin |
+| What's written in a row, and its discussion | Whoever can see its database |
+| Files in a row, and their names | Whoever can see the file. One added in a private database is only its owner's, even if the database is shared |
 | Something in the trash | Whoever could delete it: the person who made it and, unless it was private, admins |
 | Favourites | Only the person whose they are |
 | Private channels and direct messages, and what's pinned there | Their members, admins included only if added |
@@ -51,7 +53,7 @@ Mentioning or linking something never gives access to it: links, search results 
 notifications are worked out for the person looking, and anything they may not see
 is left out.
 
-**Sharing.** The owner of a private note, canvas or mail conversation can share it with the
+**Sharing.** The owner of a private note, canvas, database or mail conversation can share it with the
 people in a channel or direct message. They can read it, not change it. Who can see it
 follows who is in the conversation now, so leaving it, being taken out or the owner
 stopping sharing ends that at once. Each page says who can see it.
@@ -92,7 +94,7 @@ stopping sharing ends that at once. Each page says who can see it.
   online before leaving it. Edits the server still refuses after 60 days are dropped.
   Opening a page takes a connection: notes can't be opened while offline yet.
 - **Databases in a note.** `/database`, or pasting the address of a database's page on an empty
-  line, shows its rows there as a table or a board. It's written
+  line, shows its rows there as a table or board, or as a gallery, with the view's own fields and groups. It's written
   `!@[Name](database:id){view=…}`, or with filters in the braces as they are in the address. Rows
   are read as whoever is looking and again whenever something changes, up to 100 of them. A link
   to something they may not see says so without naming it, and so does a database that's gone.
@@ -145,7 +147,8 @@ is still deleted at once.
   used is removed, it loses it, and its history says what it was.
 - After 30 days the worker deletes things for good. Browsers keep edits made offline for 60, so
   those can still be sent if a note is put back.
-- Files added in a note stay in Files.
+- Files added in a note, or in a row, stay in Files.
+- What's written in a row goes with it, and comes back with it. Nobody but its owner finds a private database, or its rows, in the trash.
 - A folder takes everything in it along, and brings it back. What was deleted before it stays in the trash by
   itself. If the folder something was in is gone, or is for other people now, it goes back to the top.
 - A deleted file keeps its versions and still counts as storage. When it's deleted for good, its versions, what
@@ -495,7 +498,7 @@ including the escaping of formulas. A response can be linked from a row.
   A link is kept once, in `team_row_links`, and read from both sides, so the two can't disagree. A row in the
   trash isn't shown as linked, and is again once it's back. Deleting either field deletes both, and so does deleting
   a database for good.
-- **Files** in a field are uploaded to shared Files, so everyone can see them. A private file added
+- **Files** in a field are uploaded to shared Files, so everyone can see them, or to Only me if the database is private. A private file added
   some other way only shows to people who may see it.
 - **Totals and formulas** are worked out each time a row is read and never stored, so they can't be out of date. They
   can be filtered, sorted, exported and shown in every view, but search doesn't look through them, and importing a
@@ -516,13 +519,13 @@ including the escaping of formulas. A response can be linked from a row.
 - A choice in use can't be removed until the rows using it are changed.
 - **A link shows its title only to people who may see what it points at**, in the
   table, in exports and in a row's history.
-- **Templates** start a new row with a name and values. One is made from a row, without its links to other rows, and
+- **Templates** start a new row with a name and values. One is made from a row, without its links to other rows or its text, and
   holds a copy, so changing the row later doesn't change it. When a field changes kind, templates change with the rows, and lose nothing either.
-- **Copying rows** takes their values and links to other rows, not their discussion.
+- **Copying rows** takes their values, their text and links to other rows, not their discussion.
 - **Pasting** cells from a spreadsheet goes in from the cell it's pasted in, and lines past the last row become new rows.
   Everything goes in or nothing does, with the reasons. New choices are added, as an import does. What's worked out, and rows of a
   database, are left alone. Ctrl+D takes the value from the row above, and chosen rows can be filled from the first of them.
-- **Views** (a table, board, calendar or timeline, with filters and sorting) are shared by everyone, in one order for everyone.
+- **Views** (a table, board, gallery, calendar or timeline, with filters and sorting) are shared by everyone, in one order for everyone.
   Filters live in the page's address until they're saved.
 - **Filters** can be in groups that need all or any of what's in them, three deep. **Sorting** goes by up to five fields in
   order, with empty cells last either way. Both are worked out in one place (`table.ts`), so every layout, note and export gives the same.
@@ -532,8 +535,33 @@ including the escaping of formulas. A response can be linked from a row.
   end if there is one. The calendar shows a month and the timeline three. Dragging a row, or
   Shift with an arrow key, moves both dates by the same number of days. Rows without a date are counted
   below, with a link to them. In a note, these views show as a table.
+- **Each view has its own fields**: which it shows and in what order, for a table, board, gallery and in notes. A table's columns
+  also have a width, and its names can stay in sight. Fields added later show, unless the view says not to. A view that says nothing
+  about them, as all those from before did, shows every field as the database has them. Hiding a field isn't a way
+  to keep it from someone: everyone who can see the database can show it again, and exports have it.
+- **Groups** put a table's rows together by a choice, several choices, person, checkbox, date (by day, week or month) or linked
+  rows. A row with several is in the group of each, so the counts can add up to more than there are rows. There's always one for rows
+  without a value, unless empty groups are hidden. Counts and totals are of the whole group, also when it's folded away or goes on on the
+  next page. What's folded away is part of the view, up to 100 groups. A board still has its own field for columns.
+- **A gallery** shows rows as cards, with a picture from a field for files or web addresses. The first PNG, JPEG, GIF or WebP file that
+  loads is used, and without one there's the first letter of the name. A picture at a web address is fetched by the
+  browser of whoever looks, so the site it's on learns their IP address, but not which page they're on.
 - **Importing** a CSV file adds every row or none, and says which rows don't fit.
   Columns match fields by name; new ones become text fields.
+- **Text in a row.** Under its fields, a row can have text of its own: the same editor as a note, with the same commands, mentions, links
+  back, live editing and offline edits. A row can be opened as a page, or beside what's on the screen. Shift and a click does that in every view, and
+  ¶ marks rows with something written. Search finds what's in it, and it counts as part of the row for who sees it. The export of everything has
+  it as Markdown files; a CSV file doesn't. It's kept in tables of its own (`team_row_bodies`, `team_row_updates`), so rows without
+  any cost nothing. Unlike a note it has no earlier versions, and a comment can quote it but isn't kept with a part of it.
+- **Private databases** are seen by whoever made them, and read by the people in conversations they're shared with. Those can comment, but not
+  change anything. Existing databases stay open to everyone, and only whoever made one can change that. It covers the
+  whole database: there's nothing that hides single rows or fields.
+  - In an open database linked to a private one, others see that there's a field for its rows, and nothing in it. Its rows
+    aren't in totals, looked up values, filters, groups, exports or histories either: a history says "a row of a private database".
+  - The other half of a pair is called "Linked rows" unless its owner names it, as everyone there can see that name.
+  - Making a database private doesn't take back what's elsewhere already: files in shared Files, names of fields in
+    other databases, copies, and what histories say.
+  - The assistant leaves them out where admins exclude what's private.
 - Limits: 5,000 rows, 50 fields, 200 choices and 50 views. Rows are filtered and
   sorted in the app, not by PostgreSQL, which is quick enough at that size.
 - No automation.

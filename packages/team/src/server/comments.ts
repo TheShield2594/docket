@@ -60,8 +60,7 @@ export function createComments(core: Core) {
   }
   /** Tells the pages of whoever can see it. */
   async function changed(tx: Tx, s: Session, about: Pointer): Promise<void> {
-    const ownerId = await core.ownerOf(tx, s, about);
-    await core.emit(tx, s, TOPIC[about.kind]!, about.id, ownerId ? [ownerId, ...(await core.shareAudience(tx, about.kind, about.id))] : undefined);
+    await core.emit(tx, s, TOPIC[about.kind]!, about.id, (await core.closedTo(tx, s, about))?.audience);
   }
   /** What people's inboxes repeat of a comment. */
   const repeated = (row: CommentRow) => and(eq(notifications.workspaceId, row.workspaceId), eq(notifications.kind, row.kind), eq(notifications.entityId, row.entityId), eq(notifications.actorId, row.authorId), inArray(notifications.type, ["comment", "mention"]), eq(notifications.excerpt, plainText(row.body)));
@@ -116,7 +115,7 @@ export function createComments(core: Core) {
         if (!found || found.parentId) throw notFound();
         const about = { kind: found.kind, id: found.entityId };
         await core.mustSee(s, about, tx);
-        const ownerId = await core.ownerOf(tx, s, about);
+        const ownerId = (await core.closedTo(tx, s, about))?.ownerId;
         if (found.authorId !== s.user.id) {
           core.allow(s, "editor");
           if (ownerId && ownerId !== s.user.id) throw new TeamError("invalid", `Only ${core.nameOf(s, ownerId)} and whoever started a discussion can resolve it.`);

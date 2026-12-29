@@ -12,7 +12,7 @@ import type { createChat } from "./chat";
 import { TeamError, type Core, type Pointer, type Tx } from "./core";
 import { channelMembers, channels, shares } from "./db/schema";
 
-const TOPIC: Record<string, LiveTopic> = { note: "notes", canvas: "canvas", thread: "mail", task: "tasks" };
+const TOPIC: Record<string, LiveTopic> = { note: "notes", canvas: "canvas", thread: "mail", task: "tasks", database: "databases" };
 
 /** Who can see a thing, as far as the person asking may know. */
 export type SeenBy =

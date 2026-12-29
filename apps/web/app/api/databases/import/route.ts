@@ -11,7 +11,7 @@ export async function POST(request: Request) {
   const bytes = await readBody(request, TABLE_LIMITS.csv);
   if (!bytes) return json({ error: `That file is too big. CSV files can be up to ${TABLE_LIMITS.csv / 1_000_000} MB.` }, 413);
   return answer(async () => {
-    const made = await team().databases.importCsv(session, { id: q.get("id") ?? undefined, name: q.get("name") ?? undefined, bytes });
+    const made = await team().databases.importCsv(session, { id: q.get("id") ?? undefined, name: q.get("name") ?? undefined, isPrivate: q.has("private"), bytes });
     revalidatePath("/databases", "layout");
     return made;
   });

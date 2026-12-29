@@ -39,7 +39,7 @@ export function Nav({ items, labelledBy }: { items: NavEntry[]; labelledBy?: str
 export type LiveDetail = LiveEvent & { data?: string };
 /** Everything but these topics only matters on its own pages; these also change the sidebar. */
 const EVERYWHERE: LiveTopic[] = ["inbox", "chat", "mail", "favourites"];
-const PAGES: Record<string, string[]> = { tasks: ["/today", "/tasks", "/calendar", "/chat", "/mail"], notes: ["/notes", "/trash"], canvas: ["/canvas", "/trash"], events: ["/today", "/calendar"], contacts: ["/contacts", "/mail"], files: ["/files", "/trash"], databases: ["/databases", "/trash"], assistant: ["/assistant"], pulls: ["/tasks"] };
+const PAGES: Record<string, string[]> = { tasks: ["/today", "/tasks", "/calendar", "/chat", "/mail"], notes: ["/notes", "/trash"], canvas: ["/canvas", "/trash"], events: ["/today", "/calendar"], contacts: ["/contacts", "/mail"], files: ["/files", "/trash"], databases: ["/databases", "/trash"], rows: ["/databases"], assistant: ["/assistant"], pulls: ["/tasks"] };
 
 /** Keeps the page current. One connection, dropped while the tab is hidden. */
 export function Live() {
@@ -71,7 +71,7 @@ export function Live() {
     const heard = (e: LiveDetail) => {
       window.dispatchEvent(new CustomEvent("team-live", { detail: e }));
       if (e.data !== undefined) return;
-      if (EVERYWHERE.includes(e.topic) || PAGES[e.topic]?.some((p) => path.current.startsWith(p))) refresh(e.topic === "notes" || e.topic === "canvas" ? 3000 : 250);
+      if (EVERYWHERE.includes(e.topic) || PAGES[e.topic]?.some((p) => path.current.startsWith(p))) refresh(["notes", "canvas", "rows"].includes(e.topic) ? 3000 : 250);
     };
     const connected = () => {
       // Anything could have changed while disconnected.

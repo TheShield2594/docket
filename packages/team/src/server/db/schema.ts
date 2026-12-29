@@ -1407,6 +1407,8 @@ export const databases = pgTable(
     templates: jsonb("templates").$type<RowTemplate[]>().notNull().default([]),
     /** The highest number a row has had, so none is given twice. */
     lastNumber: integer("last_number").notNull().default(0),
+    /** Only for whoever made it, and those they share it with. That goes for everything in it. */
+    isPrivate: boolean("is_private").notNull().default(false),
     createdBy: text("created_by").notNull(),
     createdAt: created(),
     ...trash,
@@ -1434,6 +1436,26 @@ export const tableRows = pgTable(
     ...trash,
   },
   (t) => [uniqueIndex("team_rows_number_key").on(t.databaseId, t.number), searchable("team_rows_search", t.search), index("team_rows_deleted_idx").on(t.deletedAt).where(sql`${t.deletedAt} IS NOT NULL`)],
+);
+
+/** What a row says as a page of its own, edited like a note. Only rows someone has written in have one. */
+export const rowBodies = pgTable(
+  "team_row_bodies",
+  {
+    rowId: text("row_id").primaryKey().references(() => tableRows.id, { onDelete: "cascade" }),
+    /** What it says as plain text, for reading and searching. */
+    text: text("text").notNull().default(""),
+    /** The last of its updates. */
+    seq: integer("seq").notNull().default(0),
+    updatedAt: at("updated_at").notNull().defaultNow(),
+  },
+  (t) => [searchable("team_row_bodies_text_idx", t.text)],
+);
+/** Its edits, as Yjs updates. */
+export const rowUpdates = pgTable(
+  "team_row_updates",
+  { rowId: text("row_id").notNull().references(() => tableRows.id, { onDelete: "cascade" }), seq: integer("seq").notNull(), data: bytes("data").notNull() },
+  (t) => [primaryKey({ columns: [t.rowId, t.seq] })],
 );
 
 /** Two rows linked through a pair of fields, one in each database. Kept once, and read from both sides. */

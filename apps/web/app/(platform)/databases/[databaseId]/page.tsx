@@ -1,22 +1,24 @@
 import { TRASH_DAYS } from "@platform/team/model";
-import { alsoWith, canGroup, isDated, type Layout } from "@platform/team/table";
+import { alsoWith, canCover, canGroup, isDated, type Layout, type ViewConfig } from "@platform/team/table";
 import type { Metadata } from "next";
 import { Favourite } from "@/components/favourite";
 import { ActionButton, ActionForm } from "@/components/forms";
 import Link from "@/components/link";
 import { Linked } from "@/components/record";
+import { SeenByBadge, Sharing } from "@/components/seen-by";
 import { addDays, addMonths, dayOf, monthWeeks } from "@/lib/dates";
 import { orNotFound, requireSession } from "@/lib/guard";
 import { auth, team } from "@/lib/platform";
 import { timeZone } from "@/lib/time";
 import { first, viewFrom, viewQuery, type Search } from "@/lib/view";
-import { addRow, deleteDatabase, deleteTemplate, deleteView, moveView, renameDatabase, renameView, saveView } from "../actions";
+import { addRow, deleteDatabase, deleteTemplate, deleteView, moveView, renameDatabase, renameView, saveView, setPrivate } from "../actions";
 import { Board } from "../board";
+import { Gallery } from "../gallery";
 import { MonthOf } from "../month";
 import { ImportCsv } from "../import";
 import { Table } from "../table";
 import { Timeline } from "../timeline";
-import { Dates, EditField, Filters, NewField, Sorts } from "../tools";
+import { Dates, EditField, Filters, Groups, NewField, Pictures, Shown, Sorts } from "../tools";
 
 type Props = { params: Promise<{ databaseId: string }>; searchParams: Promise<Search> };
 
@@ -39,9 +41,11 @@ export default async function DatabasePage({ params, searchParams }: Props) {
   const weeks = monthWeeks(month);
   const last = addDays(`${addMonths(month, 3)}-01`, -1);
   const span = { from: weeks[0]![0]!, to: last };
-  const { database, views, view, config, rows, refs, total, undated, page, pages, linked } = await orNotFound(team().databases.open(session, id, { viewId: first(p.view), config: viewFrom(p), page: Number(first(p.page) ?? 1), span, today, tz }));
+  const { database, canChange, views, view, config, rows, groups: parts, refs, total, undated, page, pages, linked } = await orNotFound(team().databases.open(session, id, { viewId: first(p.view), config: viewFrom(p), page: Number(first(p.page) ?? 1), span, today, tz }));
   const role = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role;
-  const canEdit = role !== "viewer";
+  const canEdit = role !== "viewer" && canChange;
+  const seen = await orNotFound(team().shares.seenBy(session, { kind: "database", id }));
+  const own = canEdit && database.createdBy === session.user.id;
   const all = canEdit ? (await team().databases.choices(session)).map((d) => ({ id: d.id, name: d.name })) : [];
   const targets = canEdit ? await team().databases.targets(session, id) : {};
   const filled = canEdit ? await team().databases.filled(session, id) : {};
@@ -62,9 +66,12 @@ export default async function DatabasePage({ params, searchParams }: Props) {
     return at(q);
   };
   const say = (m: string, o: Intl.DateTimeFormatOptions = { month: "long", year: "numeric" }) => new Intl.DateTimeFormat("en-GB", { ...o, timeZone: "UTC" }).format(new Date(`${m}-15T12:00:00Z`));
-  const layouts: { id: Layout; name: string; when: boolean }[] = [
+  // A gallery starts with pictures if there are any to show.
+  const pictures = (fields.find((f) => f.type === "files") ?? fields.find(canCover))?.id;
+  const layouts: { id: Layout; name: string; when: boolean; with?: Partial<ViewConfig> }[] = [
     { id: "table", name: "Table", when: true },
     { id: "board", name: "Board", when: fields.some(canGroup) },
+    { id: "gallery", name: "Gallery", when: true, with: { cover: config.cover ?? pictures } },
     { id: "calendar", name: "Calendar", when: fields.some((f) => f.type === "date") },
     { id: "timeline", name: "Timeline", when: fields.some((f) => f.type === "date") },
   ];
@@ -76,7 +83,8 @@ export default async function DatabasePage({ params, searchParams }: Props) {
       <p className="crumb">
         <Link href="/databases" data-hotkey="u">
           Databases
-        </Link>
+        </Link>{" "}
+        <SeenByBadge seen={seen} />
       </p>
       <header className="bar">
         <h1>{database.name}</h1>
@@ -94,7 +102,7 @@ export default async function DatabasePage({ params, searchParams }: Props) {
           {layouts
             .filter((l) => l.when)
             .map((l) => (
-              <Link key={l.id} href={at(viewQuery({ ...config, layout: l.id }, viewId, asked))} aria-current={config.layout === l.id ? "page" : undefined}>
+              <Link key={l.id} href={at(viewQuery({ ...config, ...l.with, layout: l.id }, viewId, asked))} aria-current={config.layout === l.id ? "page" : undefined}>
                 {l.name}
               </Link>
             ))}
@@ -102,7 +110,12 @@ export default async function DatabasePage({ params, searchParams }: Props) {
       </header>
 
       <Filters databaseId={id} fields={fields} config={config} viewId={viewId} at={asked} people={people} />
-      <Sorts databaseId={id} fields={fields} config={config} viewId={viewId} at={asked} />
+      <div className="viewing">
+        <Sorts databaseId={id} fields={fields} config={config} viewId={viewId} at={asked} />
+        {config.layout === "table" && <Groups databaseId={id} fields={fields} config={config} viewId={viewId} />}
+        {!dated && <Shown databaseId={id} fields={fields} config={config} viewId={viewId} page={page} />}
+      </div>
+      {config.layout === "gallery" && <Pictures databaseId={id} fields={fields} config={config} viewId={viewId} />}
       {config.layout === "board" && groups.length > 1 && (
         <nav aria-label="Columns" className="tabs">
           {groups.map((g) => (
@@ -143,17 +156,19 @@ export default async function DatabasePage({ params, searchParams }: Props) {
       )}
 
       {config.layout === "board" && by ? (
-        <Board databaseId={id} fields={fields} by={by} rows={rows} refs={refs} people={people} canEdit={canEdit} />
+        <Board databaseId={id} fields={fields} config={config} by={by} rows={rows} refs={refs} people={people} canEdit={canEdit} />
       ) : config.layout === "calendar" ? (
         <MonthOf databaseId={id} rows={rows} dateBy={config.dateBy!} endBy={config.endBy} month={month} weeks={weeks} today={today} canEdit={canEdit} />
       ) : config.layout === "timeline" ? (
         <Timeline databaseId={id} rows={rows} dateBy={config.dateBy!} endBy={config.endBy} from={`${month}-01`} to={last} today={today} canEdit={canEdit} />
-      ) : rows.length === 0 ? (
+      ) : total === 0 ? (
         <div className="empty">
           <p>{config.filters.length ? "No rows match these filters." : canEdit ? "No rows yet. Add one below, or import a CSV file." : "No rows yet."}</p>
         </div>
+      ) : config.layout === "gallery" ? (
+        <Gallery databaseId={id} name={database.name} fields={fields} rows={rows} refs={refs} people={people} config={config} />
       ) : (
-        <Table databaseId={id} name={database.name} fields={fields} rows={rows} refs={refs} people={people} config={config} viewId={viewId} canEdit={canEdit} />
+        <Table databaseId={id} name={database.name} fields={fields} rows={rows} groups={parts} page={page} refs={refs} people={people} config={config} viewId={viewId} canEdit={canEdit} />
       )}
       {canEdit && (
         <ActionForm action={addRow.bind(null, id)} reset className="quick under" aria-label="Add a row">
@@ -198,7 +213,7 @@ export default async function DatabasePage({ params, searchParams }: Props) {
               ))}
               <details className="edit" open={fields.length === 0}>
                 <summary>New field</summary>
-                <NewField databaseId={id} databases={all} fields={fields} targets={targets} />
+                <NewField databaseId={id} isPrivate={database.isPrivate} databases={all} fields={fields} targets={targets} />
               </details>
             </section>
           )}
@@ -245,6 +260,7 @@ export default async function DatabasePage({ params, searchParams }: Props) {
               <p className="note">To make one, or change one, open a row and use it as a template.</p>
             </section>
           )}
+          <Sharing session={session} about={{ kind: "database", id }} seen={seen} note="They can read every row and what’s written in it. Files added while it’s private, and rows of other private databases, stay private." />
           <Linked items={linked} />
           {canEdit && (
             <details className="edit">
@@ -259,12 +275,17 @@ export default async function DatabasePage({ params, searchParams }: Props) {
             </details>
           )}
           <div className="stack">
+            {own && (
+              <ActionButton action={setPrivate.bind(null, id, !database.isPrivate)} confirm={database.isPrivate ? `Open “${database.name}” to everyone in the workspace? They can then see and change every row, with its discussion and what's written in it.` : `Make “${database.name}” private? Only you will see it, until you share it. Databases linked to it no longer show its rows to others. The names of their fields, and what their histories already say, stay.`}>
+                {database.isPrivate ? "Open to the whole workspace" : "Make private"}
+              </ActionButton>
+            )}
             {canEdit && view && (
               <ActionButton action={deleteView.bind(null, id, view.id)} className="quiet danger" confirm={`Delete the view “${view.name}” for everyone? The rows stay.`}>
                 Delete this view
               </ActionButton>
             )}
-            {(role === "admin" || (canEdit && database.createdBy === session.user.id)) && (
+            {canEdit && (role === "admin" || own) && (
               <ActionButton action={deleteDatabase.bind(null, id)} className="quiet danger" confirm={`Delete “${database.name}” with all its rows and their discussions? You can put it back from the trash for ${TRASH_DAYS} days.`}>
                 Delete database
               </ActionButton>

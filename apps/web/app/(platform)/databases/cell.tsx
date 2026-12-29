@@ -45,7 +45,8 @@ export function Cell({ databaseId, rowId, field, value, refs, people, label, lon
     );
   const same = { "aria-label": label, "aria-invalid": bad || undefined };
   // Worked out from the rest: to read, like for anyone else.
-  if (isComputed(field.type)) return <Words field={field} value={value} refs={refs} people={people} />;
+  // So are links to rows of a private database, which only its owner changes.
+  if (isComputed(field.type) || field.closed) return <Words field={field} value={value} refs={refs} people={people} long={long} />;
   switch (field.type) {
     case "checkbox":
       return <Tick {...same} value={value === true} save={(v) => save(v || null)} />;
@@ -383,7 +384,7 @@ function Pointers({ label, field, databaseId, rowId, value, refs, long, onError 
           multiple
           className="quiet cell__add"
           onFile={async (f) => {
-            const file = await sendFile(uploadUrl(f.name, { home: "shared" }), f);
+            const file = await sendFile(uploadUrl(f.name, { row: rowId }), f);
             const error = (await reach(() => point(databaseId, rowId, field.id, `file:${file.id}`, true)))?.error;
             if (error) throw new Error(error);
           }}

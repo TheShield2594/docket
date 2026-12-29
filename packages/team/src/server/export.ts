@@ -56,7 +56,11 @@ export function createExport(apps: Apps) {
     const { rows: companies } = await apps.companies.browse(session, crmViewFrom({}), { tz: o.tz });
     yield file("Companies.csv", toCsv([["Name", "Domain", "Stage", "About"], ...companies.map((c) => [c.name, c.domain ?? "", c.stage, c.about])]));
 
-    for (const d of await apps.databases.list(session)) yield file(path("Databases", d.name, ".csv"), (await apps.databases.exportCsv(session, d.id, { tz: o.tz })).csv);
+    for (const d of await apps.databases.list(session)) {
+      const at = path("Databases", d.name, ".csv");
+      yield file(at, (await apps.databases.exportCsv(session, d.id, { tz: o.tz })).csv);
+      for (const r of await apps.databases.written(session, d.id)) yield file(path(at.replace(/\.csv$/, ""), r.name, ".md"), r.text, r.updatedAt);
+    }
 
     const events = await apps.events.everything(session);
     yield file("Calendar.csv", toCsv([["Title", "Starts", "Ends", "All day", "Repeats", "Location", "Description"], ...events.map((e) => [e.title, iso(e.startsAt), iso(e.endsAt), e.allDay ? "yes" : "", e.rule ? describeRule(e.rule, e.startsAt, e.tz ?? o.tz) : "", e.location, e.body])]));
