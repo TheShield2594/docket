@@ -2,9 +2,10 @@
 
 import { taskHref, type TaskGroup, type TaskView } from "@platform/team/tasks";
 import type { Session } from "@platform/auth";
+import { snoozeUntil } from "@platform/team/snooze";
 import { redirect } from "next/navigation";
 import { attempt, maybe, text } from "@/lib/actions";
-import { dayOf } from "@/lib/dates";
+import { dayOf, fromLocal } from "@/lib/dates";
 import { team } from "@/lib/platform";
 import { readQuickTask } from "@/lib/quick-task";
 import { timeZone } from "@/lib/time";
@@ -17,7 +18,9 @@ const fields = (data: FormData) => ({
   assigneeId: maybe(data, "assignee"),
   projectId: maybe(data, "project"),
   parentId: maybe(data, "parent"),
+  sectionId: maybe(data, "section"),
   dueOn: maybe(data, "due"),
+  dueTime: maybe(data, "time"),
   repeatRule: maybe(data, "repeat"),
 });
 
@@ -44,13 +47,13 @@ function source(value: string) {
 }
 
 export async function addTask(data: FormData) {
-  return attempt(async (s) => team().tasks.create(s, await parsed(data, s)));
+  return attempt(async (s) => team().tasks.create(s, { ...(await parsed(data, s)), tz: await timeZone() }));
 }
 
 export async function createTask(data: FormData) {
   let id = "";
   const result = await attempt(async (s) => {
-    id = (await team().tasks.create(s, { ...(await parsed(data, s)), from: source(text(data, "from")) })).id;
+    id = (await team().tasks.create(s, { ...(await parsed(data, s)), tz: await timeZone(), reminders: data.getAll("reminder").filter(Boolean).map(Number), from: source(text(data, "from")) })).id;
   });
   if (result.error) return result;
   redirect(`/tasks/${id}`);
@@ -61,15 +64,66 @@ export async function addSubtask(parentId: string, data: FormData) {
 }
 
 export async function updateTask(id: string, data: FormData) {
-  return attempt(async (s) => team().tasks.update(s, id, fields(data), { today: dayOf(new Date(), await timeZone()) }));
+  return attempt(async (s) => team().tasks.update(s, id, { ...fields(data), tz: await timeZone() }, { today: dayOf(new Date(), await timeZone()) }));
 }
 export async function moveTask(id: string, status: string) {
   return attempt(async (s) => team().tasks.update(s, id, { status }, { today: dayOf(new Date(), await timeZone()) }));
 }
 /** Moves a card on a board to another column, whatever the columns go by. */
 export async function moveToGroup(id: string, group: TaskGroup, to: string) {
-  const patch = group === "project" ? { projectId: to || null } : group === "assignee" ? { assigneeId: to || null } : group === "priority" ? { priority: Number(to) } : { status: to };
-  return attempt(async (s) => team().tasks.update(s, id, patch, { today: dayOf(new Date(), await timeZone()) }));
+  return attempt(async (s) => team().tasks.update(s, id, groupPatch(group, to), { today: dayOf(new Date(), await timeZone()) }));
+}
+const groupPatch = (group: TaskGroup, to: string) =>
+  group === "project" ? { projectId: to || null } : group === "assignee" ? { assigneeId: to || null } : group === "priority" ? { priority: Number(to) } : group === "section" ? { sectionId: to || null } : { status: to };
+/** Puts a task before another in the order people made, or last. `to` is the heading it's under now. */
+export async function placeTask(id: string, beforeId: string | null, group: TaskGroup, to?: string) {
+  return attempt(async (s) => team().tasks.place(s, id, beforeId, to === undefined || group === "none" ? undefined : groupPatch(group, to), { today: dayOf(new Date(), await timeZone()) }));
+}
+
+export async function addReminder(id: string, data: FormData) {
+  return attempt(async (s) => team().tasks.addReminder(s, id, Number(text(data, "before") || NaN), await timeZone()));
+}
+export async function removeReminder(id: string, reminderId: string) {
+  return attempt((s) => team().tasks.removeReminder(s, id, reminderId));
+}
+/** One of the usual times to put something off until, or one of the person's own. */
+export async function remindLater(id: string, data: FormData) {
+  const tz = await timeZone();
+  const at = snoozeUntil(text(data, "until"), tz) ?? fromLocal(text(data, "at"), tz);
+  return attempt((s) => team().tasks.remindLater(s, id, at));
+}
+export async function dontRemind(id: string) {
+  return attempt((s) => team().tasks.remindLater(s, id, null));
+}
+export async function addLabel(id: string, data: FormData) {
+  return attempt((s) => team().tasks.addLabel(s, id, text(data, "name")));
+}
+export async function takeLabel(id: string, labelId: string) {
+  return attempt((s) => team().tasks.takeLabel(s, id, labelId));
+}
+export async function renameLabel(id: string, data: FormData) {
+  return attempt((s) => team().tasks.renameLabel(s, id, text(data, "name")));
+}
+export async function removeLabel(id: string) {
+  return attempt((s) => team().tasks.removeLabel(s, id));
+}
+export async function addSection(projectId: string, data: FormData) {
+  return attempt((s) => team().tasks.addSection(s, projectId, text(data, "name")));
+}
+export async function renameSection(id: string, data: FormData) {
+  return attempt((s) => team().tasks.renameSection(s, id, text(data, "name")));
+}
+export async function moveSection(id: string, by: -1 | 1) {
+  return attempt((s) => team().tasks.moveSection(s, id, by));
+}
+export async function removeSection(id: string) {
+  return attempt((s) => team().tasks.removeSection(s, id));
+}
+export async function startFocus(id: string, data: FormData) {
+  return attempt((s) => team().tasks.startFocus(s, id, Number(text(data, "minutes"))));
+}
+export async function stopFocus(focusId: string) {
+  return attempt((s) => team().tasks.stopFocus(s, focusId));
 }
 /** Makes a task from something in one go. `openly` once the person has been told everyone will see it. */
 export async function makeTaskFrom(from: string, openly: boolean) {

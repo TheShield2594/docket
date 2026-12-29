@@ -1,5 +1,6 @@
 import { isFinished, PRIORITIES, TASK_STATUS_LABEL, TASK_STATUSES } from "@platform/team/model";
-import { formatRepeatRule, REPEAT_FREQUENCIES } from "@platform/team/tasks";
+import { SNOOZES } from "@platform/team/snooze";
+import { formatRepeatRule, REMIND_BEFORE, REMINDERS_MOST, remindLabel, REPEAT_FREQUENCIES } from "@platform/team/tasks";
 import type { Metadata } from "next";
 import Link from "@/components/link";
 import { Approved } from "@/components/approved";
@@ -11,12 +12,13 @@ import { PullMark } from "@/components/pull-link";
 import { Rich } from "@/components/rich";
 import { SeenByBadge, Sharing } from "@/components/seen-by";
 import { Seen } from "@/components/shell";
-import { dayOf } from "@/lib/dates";
+import { addDays, dayOf, fullDate, localInput } from "@/lib/dates";
 import { orNotFound, requireSession } from "@/lib/guard";
 import { auth, team } from "@/lib/platform";
 import { timeZone } from "@/lib/time";
 import { markSeen } from "../../inbox/actions";
-import { addSubtask, commentOnTask, deleteTask, moveTask, updateTask } from "../actions";
+import { addLabel, addReminder, addSubtask, commentOnTask, deleteTask, dontRemind, moveTask, remindLater, removeReminder, takeLabel, updateTask } from "../actions";
+import { Focus } from "./focus";
 import { PlanButton } from "../../today/plan";
 import { attachPull, detachPull } from "../github/actions";
 
@@ -30,13 +32,15 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 export default async function TaskPage({ params }: Props) {
   const session = await requireSession();
   const { taskId: id } = await params;
-  const [{ task, history, linked, subtasks, parent }, projects, tz, pulls] = await Promise.all([orNotFound(team().tasks.get(session, id)), team().tasks.projects(session), timeZone(), orNotFound(team().github.ofTask(session, id))]);
+  const [{ task, history, linked, subtasks, parent, reminders, later, focus }, sections, labels, focusing, projects, tz, pulls] = await Promise.all([orNotFound(team().tasks.get(session, id)), team().tasks.sections(session), team().tasks.labels(session), team().tasks.focusing(session), team().tasks.projects(session), timeZone(), orNotFound(team().github.ofTask(session, id))]);
   const onPlan = await team().day.has(session, { kind: "task", id }, dayOf(new Date(), tz));
   const members = auth().listWorkspaceMembers(session.workspaceId);
   const role = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role;
   const canEdit = role !== "viewer";
   const update = updateTask.bind(null, id);
   const approvals = await team().assistant.approvals(session, "task", [id]);
+  const ofProject = sections.filter((x) => x.projectId === task.projectId);
+  const now = new Date();
   // A version key, so the fields follow changes other people make.
   const version = task.updatedAt.getTime();
 
@@ -152,10 +156,29 @@ export default async function TaskPage({ params }: Props) {
                   ))}
                 </select>
               </label>
+              {ofProject.length > 0 && (
+                <label>
+                  Section
+                  <select name="section" defaultValue={task.sectionId ?? ""}>
+                    <option value="">None</option>
+                    {ofProject.map((x) => (
+                      <option key={x.id} value={x.id}>
+                        {x.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
               <label>
                 Due
                 <input name="due" type="date" defaultValue={task.dueOn ?? ""} />
               </label>
+              {task.dueOn && (
+                <label>
+                  Time{task.dueTime && task.dueTz && task.dueTz !== tz && <span className="note"> in {task.dueTz}</span>}
+                  <input name="time" type="time" defaultValue={task.dueTime ?? ""} />
+                </label>
+              )}
               <label>
                 Repeat
                 <select name="repeat" defaultValue={task.repeatRule ?? ""}>
@@ -170,6 +193,96 @@ export default async function TaskPage({ params }: Props) {
               </label>
             </fieldset>
           </ActionForm>
+          {(canEdit || task.labels.length > 0) && (
+            <section className="block" aria-labelledby="labels-h">
+              <h2 id="labels-h">Labels</h2>
+              {task.labels.length > 0 && (
+                <ul className="tags">
+                  {task.labels.map((l) => (
+                    <li key={l.id}>
+                      <Link href={`/tasks?view=list&label=${l.id}`}>{l.name}</Link>
+                      {canEdit && (
+                        <ActionButton action={takeLabel.bind(null, id, l.id)} className="quiet" aria-label={`Take off ${l.name}`}>
+                          ×
+                        </ActionButton>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {canEdit && (
+                <ActionForm action={addLabel.bind(null, id)} reset className="aside__add">
+                  <input name="name" required maxLength={40} list="labels" placeholder="A label, new or not" aria-label="Label" autoComplete="off" />
+                  <datalist id="labels">
+                    {labels.filter((l) => !task.labels.some((x) => x.id === l.id)).map((l) => (
+                      <option key={l.id} value={l.name} />
+                    ))}
+                  </datalist>
+                  <button>Add</button>
+                </ActionForm>
+              )}
+            </section>
+          )}
+          <section className="block" aria-labelledby="remind-h">
+            <h2 id="remind-h">Reminders</h2>
+            {reminders.length > 0 && (
+              <ul className="linked">
+                {reminders.map((r) => (
+                  <li key={r.id}>
+                    {remindLabel(r.before!)}{" "}
+                    <span className="note">{r.givenAt ? "gone by" : r.remindAt ? fullDate(r.remindAt, tz) : isFinished(task.status) ? "" : "needs a due date"}</span>{" "}
+                    {canEdit && (
+                      <ActionButton action={removeReminder.bind(null, id, r.id)} className="linky" aria-label={`Remove the reminder ${remindLabel(r.before!).toLowerCase()}`}>
+                        Remove
+                      </ActionButton>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {canEdit && reminders.length < REMINDERS_MOST && (
+              <ActionForm action={addReminder.bind(null, id)} className="aside__add">
+                <select name="before" aria-label="When to remind">
+                  {REMIND_BEFORE.filter((b) => !reminders.some((r) => r.before === b)).map((b) => (
+                    <option key={b} value={b}>
+                      {remindLabel(b)}
+                    </option>
+                  ))}
+                </select>
+                <button>Add</button>
+              </ActionForm>
+            )}
+            <p className="note">
+              {task.assigneeName ? "They go to whoever has the task" : "They go to whoever has the task, or whoever made it while nobody does"}
+              {task.dueOn && !task.dueTime ? ", counted from 09:00 on the day." : "."}
+            </p>
+            {!isFinished(task.status) &&
+              (later ? (
+                <p className="note">
+                  You&apos;ll be reminded {fullDate(later, tz)}.{" "}
+                  <ActionButton action={dontRemind.bind(null, id)} className="linky">
+                    Don&apos;t
+                  </ActionButton>
+                </p>
+              ) : (
+                <details className="edit">
+                  <summary>Remind me later</summary>
+                  <ActionForm action={remindLater.bind(null, id)} className="fields">
+                    {SNOOZES.map((z) => (
+                      <button key={z.id} name="until" value={z.id} formNoValidate>
+                        {z.label}
+                      </button>
+                    ))}
+                    <label>
+                      Or at
+                      <input type="datetime-local" name="at" min={localInput(now, tz)} max={`${addDays(dayOf(now, tz), 364)}T00:00`} required />
+                    </label>
+                    <button>Remind me then</button>
+                  </ActionForm>
+                </details>
+              ))}
+          </section>
+          <Focus taskId={id} tz={tz} now={now} spans={focus.map(({ id, startedAt, minutes, endedAt }) => ({ id, startedAt, minutes, endedAt }))} elsewhere={focusing && focusing.focus.taskId !== id ? focusing.title : null} />
           <PlanButton about={`task:${id}`} on={onPlan} />
           <Sharing session={session} about={{ kind: "task", id }} seen={{ everyone: true }} />
           {(canEdit || pulls.length > 0) && (

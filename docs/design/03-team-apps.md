@@ -118,11 +118,19 @@ stopping sharing ends that at once. Each page says who can see it.
   can see tasks, so making one from something private asks first. Ways of looking at tasks
   can be saved, and are shared by everyone.
 
-- **Favourites** are notes, canvases and databases someone keeps in their own sidebar, up to 50.
+- **Reminders** on a task are kept as minutes before it's due, so they move with it, and are given by the
+  worker to whoever has the task by then. A due time stays on the clock of whoever set it; a day without a time counts
+  from 09:00. One whose time has gone before it could be given, such as on a task made late, is dropped. "Remind me
+  later" is for one person, and comes back as a new notification.
+- **Sections** belong to a project. **Own order** is one order for all tasks, kept as a number on each, so moving
+  one usually changes only that one, and it's the same order in every list. It's a way of sorting to choose; what was the default still is.
+- **Labels** are shared by the workspace and made by using them.
+- **Focus** times work on one task. Each session is kept with the task, and only the person who did it sees it.
+- **Favourites** are notes, canvases, databases and their views, files and folders someone keeps in their own sidebar, up to 50.
 
 ## Trash
 
-Deleted notes, canvases, databases and rows go to the trash, and nothing else shows them. Everything else
+Deleted notes, canvases, databases, rows, files and folders go to the trash, and nothing else shows them. Everything else
 is still deleted at once.
 
 - Putting something back brings its links, discussion, sharing and place with it. Notifications about it
@@ -135,6 +143,10 @@ is still deleted at once.
 - After 30 days the worker deletes things for good. Browsers keep edits made offline for 60, so
   those can still be sent if a note is put back.
 - Files added in a note stay in Files.
+- A folder takes everything in it along, and brings it back. What was deleted before it stays in the trash by
+  itself. If the folder something was in is gone, or is for other people now, it goes back to the top.
+- A deleted file keeps its versions and still counts as storage. When it's deleted for good, its versions, what
+  was read from it and its stored content go with it.
 
 ## Mail
 
@@ -177,9 +189,17 @@ is still deleted at once.
 
 - Files live in storage and their details in the database. Uploading a file again
   adds a version, and older ones can be opened or restored.
-- What a file is comes from its contents, not its name. Only images, PDFs and plain
-  text are shown in the browser. Everything else, HTML and SVG included, is only
-  ever downloaded, so an uploaded file can't run a script here.
+- What a file is comes from its contents, not its name. Only images and PDFs are
+  handed to the browser to show. Everything else, HTML and SVG included, is only
+  ever sent as a download, so an uploaded file can't run a script here.
+- Text, Markdown, CSV and Office files (`docx`, `xlsx`, `pptx`, `odt`, `ods`, `odp`) are read by the server and
+  shown as plain words and tables the page writes itself. HTML and SVG are shown as their source. Office files
+  show without their layout.
+- **Search** finds files by name and by what they say. The worker reads each new version, up to its first part if
+  it's long. A file is only ever found by someone who can open it. What PDFs and pictures say isn't searched.
+- **Starred** and **Recent** are each person's own lists. A file they can no longer see leaves both.
+- Several files and folders can be moved, deleted or downloaded as one zip. Each is tried by itself, and the ones
+  that couldn't be done are listed with why.
 - A file attached to something is seen by the same people. If a note is made private,
   the files added in it go with it, unless they've been moved somewhere since. They
   stay private if the note is shared again. Files added in an event go with it both ways.
@@ -417,9 +437,16 @@ forms**, and doesn't reuse their field definitions or validation:
 What's shared is what's really the same: reading and writing CSV (`@platform/core`),
 including the escaping of formulas. A response can be linked from a row.
 
-- **Fields:** text, number, date, one choice, several choices, person, checkbox, a link to anything,
-  files, rows of a database, totals of linked rows and formulas.
-  Every row also has a name, which is what mentions and search show.
+- **Fields:** text, number, date, one choice, several choices, person, checkbox, web address, email address,
+  phone number, rating, length of time, a link to anything, files, rows of a database, values from linked
+  rows, totals of linked rows, formulas, the row's number, and when and by whom it was added or last changed.
+  Every row also has a name, which is what mentions and search show. A field can have a description.
+- **Money and percentages** are numbers with a way to show them. What's stored, exported and calculated with is the
+  plain number. A length of time is kept in minutes, and exported like 1h 30m.
+- **A web address** is only a link if it starts with http or https, so nothing in a cell can run.
+- **The row's number** is given once and never again, even if the row is deleted. "Last changed" is
+  about someone changing the row, not its fields being changed for everyone. Rows from before this was kept say who
+  added them until someone changes them.
 - **Changing a field's type loses nothing.** Each value is turned into text and read
   back as the new type. If that doesn't give exactly the same thing, the person is
   told how many won't, and what they were is kept in a new text field beside it. If
@@ -437,18 +464,31 @@ including the escaping of formulas. A response can be linked from a row.
 - **A total** goes through the rows linked to a row: how many there are, or one of their fields added up, averaged,
   its earliest or latest date, the percent ticked, or all of it as text. It can use a formula of theirs, but not one that
   uses linked rows itself, so databases can't go round in a circle.
+- **Values from linked rows** show one field of each row linked to a row. What a person sees follows what they may see
+  there: a link or file they can't open says so instead of its name. A filter fits if any of the values does, and
+  "isn't" if none does. Like totals, they can't show a field that uses linked rows itself. In a formula they can only be counted.
 - **A formula** reads fields of its own row, by name in square brackets. It's stored with their IDs, so renaming one changes
   nothing. Kinds are checked when it's saved. If something it uses is deleted or becomes another kind, its cells say
   it can't be worked out and the field says why. The language (`formula.ts`) is our own and small: it can only read and
   calculate, has no loops, and runs no JavaScript. "Today" is the day where the person looking is. On a contact's page
   and for the assistant it's the day in UTC.
-- Files, rows, totals and formulas can't become another kind of field, or the other way round. In CSV files both are lists with
+- Files, rows and whatever is worked out can't become another kind of field, or the other way round. In CSV files both are lists with
   IDs; rows can also be given by name, if only one has it.
 - A choice in use can't be removed until the rows using it are changed.
 - **A link shows its title only to people who may see what it points at**, in the
   table, in exports and in a row's history.
-- **Views** (a table, board, calendar or timeline, with filters and sorting) are shared by everyone.
+- **Templates** start a new row with a name and values. One is made from a row, without its links to other rows, and
+  holds a copy, so changing the row later doesn't change it. When a field changes kind, templates change with the rows, and lose nothing either.
+- **Copying rows** takes their values and links to other rows, not their discussion.
+- **Pasting** cells from a spreadsheet goes in from the cell it's pasted in, and lines past the last row become new rows.
+  Everything goes in or nothing does, with the reasons. New choices are added, as an import does. What's worked out, and rows of a
+  database, are left alone. Ctrl+D takes the value from the row above, and chosen rows can be filled from the first of them.
+- **Views** (a table, board, calendar or timeline, with filters and sorting) are shared by everyone, in one order for everyone.
   Filters live in the page's address until they're saved.
+- **Filters** can be in groups that need all or any of what's in them, three deep. **Sorting** goes by up to five fields in
+  order, with empty cells last either way. Both are worked out in one place (`table.ts`), so every layout, note and export gives the same.
+- **Views, addresses and notes from before** groups and several sorts still open as they were. They're read into the new
+  shape each time (`upgradeView`) and what's stored only changes when someone saves the view.
 - **A calendar and a timeline** place rows by a date field, and by a second one for the day they
   end if there is one. The calendar shows a month and the timeline three. Dragging a row, or
   Shift with an arrow key, moves both dates by the same number of days. Rows without a date are counted
@@ -549,7 +589,7 @@ those in its description and comments, and ones added by hand.
 
 ## Not done yet
 
-- A trash for tasks, files, events and contacts
+- A trash for tasks, events and contacts
 - Guests at all-day events
 - Statistics about bookings, tracking time, and a view of who's away
 - Guests in more than one channel at once with one link, files from guests, and mail to invite them

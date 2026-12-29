@@ -17,7 +17,10 @@ export function Facts({ databaseId, rowId, name, fields, data, refs, people, can
           const value = f.id === NAME ? name || undefined : data[f.id];
           return (
             <div key={f.id}>
-              <dt>{f.name}</dt>
+              <dt>
+                {f.name}
+                {f.description && <span className="facts__why">{f.description}</span>}
+              </dt>
               <dd>{canEdit ? <Cell databaseId={databaseId} rowId={rowId} field={f} value={value} refs={refs} people={people} label={f.name} long={f.id !== NAME} onError={setError} /> : <Words field={f} value={value} refs={refs} people={people} long />}</dd>
             </div>
           );

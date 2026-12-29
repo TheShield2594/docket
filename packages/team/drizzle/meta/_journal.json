@@ -281,6 +281,27 @@
       "when": 1798507972768,
       "tag": "0039_notes_discussions",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1798510485924,
+      "tag": "0040_task_reminders_sections",
+      "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1798510976402,
+      "tag": "0041_file_trash_search",
+      "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1798511565622,
+      "tag": "0042_database_views_rows",
+      "breakpoints": true
     }
   ]
 }

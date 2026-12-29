@@ -12,6 +12,9 @@ export {
   type RepeatRule,
 } from "./task-repeat";
 
+export { DEFAULT_DUE_TIME, isTime, REMIND_BEFORE, REMINDERS_MOST, reminderAt, remindLabel } from "./task-remind";
+export { breakAfter, FOCUS_DEFAULT, FOCUS_MINUTES, focusEnd, focusLeft, focusSpent } from "./focus";
+
 /** Tasks can be nested this many levels deep, root included. */
 export const TASK_DEPTH = 3;
 
@@ -89,9 +92,9 @@ export function taskProgress(items: readonly ({ status?: TaskStatus | undefined;
   return { total, done, open: total - done, percent: total ? Math.round((done / total) * 100) : 0 };
 }
 
-export const TASK_SORTS = { priority: "Priority", due: "Due date", updated: "Last changed", created: "Newest", title: "Title" } as const;
+export const TASK_SORTS = { priority: "Priority", due: "Due date", updated: "Last changed", created: "Newest", title: "Title", manual: "Own order" } as const;
 export type TaskSort = keyof typeof TASK_SORTS;
-export const TASK_GROUPS = { none: "Nothing", status: "Status", project: "Project", assignee: "Person", priority: "Priority" } as const;
+export const TASK_GROUPS = { none: "Nothing", status: "Status", project: "Project", section: "Section", assignee: "Person", priority: "Priority" } as const;
 export type TaskGroup = keyof typeof TASK_GROUPS;
 export const TASK_DUE = { late: "Overdue", week: "Within a week", none: "No date" } as const;
 export type TaskDue = keyof typeof TASK_DUE;
@@ -106,6 +109,8 @@ export interface TaskView {
   /** This or more urgent. */
   priority?: number | undefined;
   due?: TaskDue | undefined;
+  /** A label's ID. */
+  label?: string | undefined;
   q?: string | undefined;
   /** Includes finished tasks. On a board by status, cancelled ones. */
   finished?: boolean | undefined;
@@ -129,6 +134,7 @@ export function cleanTaskView(raw: Partial<Record<keyof TaskView, unknown>>): Ta
     status: (TASK_STATUSES as readonly unknown[]).includes(raw.status) ? (raw.status as TaskStatus) : undefined,
     priority: Number.isInteger(priority) && priority > 0 && priority < PRIORITIES.length ? priority : undefined,
     due: has(TASK_DUE, raw.due) ? raw.due : undefined,
+    label: short(raw.label, 64),
     q: short(raw.q, 200),
     finished: raw.finished === true || raw.finished === "1" || undefined,
     sort: has(TASK_SORTS, raw.sort) ? raw.sort : "priority",
@@ -143,14 +149,14 @@ type Params = Record<string, string | undefined>;
 
 /** The view the address asks for, or nothing if it asks for none. */
 export function taskViewFrom(p: Params): TaskView | undefined {
-  const raw = { layout: p.view, assignee: p.assignee, projectId: p.project, status: p.status, priority: p.priority, due: p.due, q: p.q, finished: p.finished, sort: p.sort, group: p.group };
+  const raw = { layout: p.view, assignee: p.assignee, projectId: p.project, status: p.status, priority: p.priority, due: p.due, label: p.label, q: p.q, finished: p.finished, sort: p.sort, group: p.group };
   return Object.values(raw).some(Boolean) ? cleanTaskView(raw) : undefined;
 }
 
 /** The address for a view, on top of the saved one it started from. */
 export function taskHref(v: TaskView, savedId?: string): string {
   const q = new URLSearchParams({ view: v.layout });
-  const extra = { assignee: v.assignee, project: v.projectId, status: v.status, priority: v.priority, due: v.due, q: v.q, finished: v.finished && "1", sort: v.sort === "priority" ? undefined : v.sort, group: v.group === "none" ? undefined : v.group, saved: savedId };
+  const extra = { assignee: v.assignee, project: v.projectId, status: v.status, priority: v.priority, due: v.due, label: v.label, q: v.q, finished: v.finished && "1", sort: v.sort === "priority" ? undefined : v.sort, group: v.group === "none" ? undefined : v.group, saved: savedId };
   for (const [k, x] of Object.entries(extra)) if (x) q.set(k, String(x));
   return `/tasks?${q}`;
 }
@@ -167,28 +173,36 @@ interface Groupable {
   priority: number;
   projectId: string | null;
   projectName: string | null;
+  sectionId?: string | null;
+  sectionName?: string | null;
   assigneeId: string | null;
   assigneeName: string | null;
 }
 
 /** Splits tasks into groups, in a sensible order. `also` are groups to show even when they're empty. */
-export function groupTasks<T extends Groupable>(items: T[], group: TaskGroup, also: { projects?: { id: string; name: string }[]; people?: { id: string; name: string }[]; statuses?: readonly TaskStatus[]; priorities?: boolean } = {}): Grouped<T>[] {
+export function groupTasks<T extends Groupable>(items: T[], group: TaskGroup, also: { projects?: { id: string; name: string }[]; /** In their own order, which they're kept in. */ sections?: { id: string; name: string }[]; people?: { id: string; name: string }[]; statuses?: readonly TaskStatus[]; priorities?: boolean } = {}): Grouped<T>[] {
   if (group === "none") return [{ key: "", label: "", items }];
   const groups = new Map<string, Grouped<T>>();
   const add = (key: string, label: string) => groups.get(key) ?? groups.set(key, { key, label, items: [] }).get(key)!;
   if (group === "status") for (const s of also.statuses ?? []) add(s, TASK_STATUS_LABEL[s]);
   if (group === "priority" && also.priorities) for (const p of [3, 2, 1, 0]) add(String(p), PRIORITIES[p]!);
   for (const p of (group === "project" && also.projects) || []) add(p.id, p.name);
+  for (const p of (group === "section" && also.sections) || []) add(p.id, p.name);
   for (const p of (group === "assignee" && also.people) || []) add(p.id, p.name);
   for (const t of items) {
     if (group === "status") add(t.status, TASK_STATUS_LABEL[t.status]).items.push(t);
     else if (group === "priority") add(String(t.priority), PRIORITIES[t.priority]!).items.push(t);
     else if (group === "project") add(t.projectId ?? "", t.projectName ?? "No project").items.push(t);
+    else if (group === "section") add(t.sectionId ?? "", t.sectionId ? `${t.projectName}: ${t.sectionName}` : "No section").items.push(t);
     else add(t.assigneeId ?? "", t.assigneeName ?? "Nobody").items.push(t);
   }
   const out = [...groups.values()];
   if (group === "status") return out.sort((a, b) => TASK_STATUSES.indexOf(a.key as TaskStatus) - TASK_STATUSES.indexOf(b.key as TaskStatus));
   if (group === "priority") return out.sort((a, b) => Number(b.key) - Number(a.key));
+  if (group === "section") {
+    const order = new Map((also.sections ?? []).map((x, i) => [x.id, i]));
+    return out.sort((a, b) => Number(!!a.key) - Number(!!b.key) || (order.get(a.key) ?? order.size) - (order.get(b.key) ?? order.size) || a.label.localeCompare(b.label));
+  }
   // What's in no project, or nobody's, comes last.
   return out.sort((a, b) => Number(!a.key) - Number(!b.key) || a.label.localeCompare(b.label));
 }

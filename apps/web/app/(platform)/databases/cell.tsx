@@ -1,8 +1,8 @@
 "use client";
 
 import { kindLabel, type EntityRef } from "@platform/team/model";
-import { each, GONE, type CellValue, type TableField } from "@platform/team/table";
-import { useEffect, useId, useRef, useState, useTransition, type KeyboardEvent } from "react";
+import { each, GONE, hrefOf, isComputed, RATING, sayDuration, type CellValue, type TableField } from "@platform/team/table";
+import { createContext, useContext, useEffect, useId, useRef, useState, useTransition, type KeyboardEvent } from "react";
 import { reach } from "@/components/forms";
 import Link from "@/components/link";
 import { searchAll, toRaw, toVisible } from "@/components/mention-input";
@@ -45,7 +45,7 @@ export function Cell({ databaseId, rowId, field, value, refs, people, label, lon
     );
   const same = { "aria-label": label, "aria-invalid": bad || undefined };
   // Worked out from the rest: to read, like for anyone else.
-  if (field.type === "total" || field.type === "formula") return <Words field={field} value={value} refs={refs} people={people} />;
+  if (isComputed(field.type)) return <Words field={field} value={value} refs={refs} people={people} />;
   switch (field.type) {
     case "checkbox":
       return <Tick {...same} value={value === true} save={(v) => save(v || null)} />;
@@ -57,19 +57,46 @@ export function Cell({ databaseId, rowId, field, value, refs, people, label, lon
     }
     case "choices":
       return <Several {...same} value={each(value).join(",")} options={field.options ?? []} save={(v) => save(v ? v.split(",") : null)} />;
+    case "rating":
+      return <Pick {...same} value={value === undefined ? "" : String(value)} options={STARS} save={(v) => save(v ? Number(v) : null)} />;
+    case "duration":
+      return <Typed {...same} type="text" value={value === undefined ? "" : sayDuration(value as number)} long={false} hint="1h 30m" save={(v) => save(v || null)} />;
+    case "url":
+    case "email":
+    case "phone": {
+      const href = value === undefined ? undefined : hrefOf(field.type, String(value));
+      return (
+        <span className="cell__address">
+          <Typed {...same} type={field.type} value={value === undefined ? "" : String(value)} long={false} save={(v) => save(v || null)} />
+          {href && (
+            <a href={href} aria-label={`${GO[field.type]} ${String(value)}`} {...(field.type === "url" ? { target: "_blank", rel: "noopener noreferrer nofollow" } : {})}>
+              {GO[field.type]}
+            </a>
+          )}
+        </span>
+      );
+    }
     case "link":
       return <LinkTo label={label} value={value as string | undefined} target={refs[String(value)]} save={save} />;
     case "files":
     case "rows":
       return <Pointers label={label} field={field} databaseId={databaseId} rowId={rowId} value={each(value)} refs={refs} long={long} onError={onError} />;
     default:
-      return <Typed {...same} type={field.type} value={value === undefined ? "" : String(value)} long={long} save={(v) => save(v || null)} />;
+      return <Typed {...same} type={field.type === "number" || field.type === "date" ? field.type : "text"} value={value === undefined ? "" : String(value)} long={long} save={(v) => save(v || null)} />;
   }
 }
+
+const GO = { url: "Open", email: "Write", phone: "Call" };
+const STARS = Array.from({ length: RATING }, (_, i) => ({ id: String(i + 1), name: `${"★".repeat(i + 1)} ${i + 1} of ${RATING}` }));
 
 type Common = { "aria-label": string; "aria-invalid": true | undefined };
 
 type Save<T> = (v: T) => Promise<boolean>;
+
+/** Finishes saving a cell's last edit, and says if that worked. */
+type Flush = () => Promise<boolean>;
+/** Edits in a table that aren't saved yet. What changes many cells at once lets them finish first, so none comes after it and undoes it. */
+export const Unsaved = createContext<Set<Flush> | null>(null);
 
 /**
  * What's shown follows the server, except while it has something unsaved in it.
@@ -82,46 +109,69 @@ function useDraft<T>(server: T, save: Save<T>) {
   const latest = useRef(server);
   const edits = useRef(0);
   const sent = useRef(0);
+  const unsaved = useContext(Unsaved);
+  const typed = useRef(server);
+  const saving = useRef<Promise<boolean>>(undefined);
+  const flush = useRef<Flush>(undefined);
+  const settled = () => void (flush.current && unsaved?.delete(flush.current));
+  useEffect(
+    () => () => {
+      if (flush.current) unsaved?.delete(flush.current);
+    },
+    [unsaved],
+  );
   useEffect(() => void (latest.current = server));
   if (server !== base) {
     setBase(server);
     if (!dirty) setDraft(server);
   }
+  /** Saves the last edit, unless that's been done. */
+  const submit = (v: T) => {
+    if (sent.current === edits.current) return;
+    const mine = (sent.current = edits.current);
+    const before = latest.current;
+    saving.current = save(v).then((ok) => {
+      if (edits.current !== mine) return ok;
+      if (!ok) {
+        sent.current = -1;
+        return false;
+      }
+      settled();
+      setDirty(false);
+      // The server may have tidied it up.
+      if (latest.current !== before) setDraft(latest.current);
+      return true;
+    });
+  };
   return {
     draft,
     dirty,
+    submit,
     edit(v: T) {
       edits.current++;
+      typed.current = v;
+      if (flush.current) unsaved?.delete(flush.current);
+      flush.current = () => (submit(typed.current), saving.current ?? Promise.resolve(true));
+      unsaved?.add(flush.current);
       setDirty(true);
       setDraft(v);
     },
-    /** Saves the last edit, unless that's been done. */
-    submit(v: T) {
-      if (sent.current === edits.current) return;
-      const mine = (sent.current = edits.current);
-      const before = latest.current;
-      void save(v).then((ok) => {
-        if (edits.current !== mine) return;
-        if (!ok) return void (sent.current = -1);
-        setDirty(false);
-        // The server may have tidied it up.
-        if (latest.current !== before) setDraft(latest.current);
-      });
-    },
     undo() {
       sent.current = ++edits.current;
+      settled();
       setDirty(false);
       setDraft(latest.current);
     },
   };
 }
 
-function Typed({ value, save, type, long, ...rest }: Common & { value: string; save: Save<string>; type: "text" | "number" | "date"; long: boolean }) {
+function Typed({ value, save, type, long, hint, ...rest }: Common & { value: string; save: Save<string>; type: "text" | "number" | "date" | "url" | "email" | "phone"; long: boolean; hint?: string }) {
   // Mentions are typed and shown as @names, and saved with their IDs.
   const seen = type === "text" ? toVisible(value) : { text: value, tokens: new Map<string, string>() };
   const { draft, dirty, edit, submit, undo } = useDraft(seen.text, (v) => save(toRaw(v, seen.tokens)));
   const props = {
     ...rest,
+    placeholder: hint,
     value: draft,
     onChange: (e: { target: { value: string } }) => edit(e.target.value),
     onBlur: () => submit(draft),
@@ -133,7 +183,7 @@ function Typed({ value, save, type, long, ...rest }: Common & { value: string; s
   };
   // A one-line box would drop the line breaks.
   if (type === "text" && (long || draft.includes("\n"))) return <textarea {...props} rows={long ? 3 : 1} maxLength={5000} />;
-  return <input {...props} type={type === "date" ? "date" : "text"} inputMode={type === "number" ? "decimal" : undefined} className={type === "number" ? "is-number" : undefined} maxLength={type === "date" ? undefined : 5000} autoComplete="off" />;
+  return <input {...props} type={type === "date" ? "date" : "text"} inputMode={type === "number" ? "decimal" : type === "phone" ? "tel" : type === "url" || type === "email" ? type : undefined} className={type === "number" ? "is-number" : undefined} maxLength={type === "date" ? undefined : 5000} autoComplete="off" />;
 }
 
 function Tick({ value, save, ...rest }: Common & { value: boolean; save: Save<boolean> }) {

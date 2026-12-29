@@ -54,6 +54,11 @@ export async function setup(transport: MailTransport = noTransport, oauth?: OAut
       await rm(root, { recursive: true, force: true });
       const c = new pg.Client({ connectionString: adminUrl });
       await c.connect();
+      // The pool says it's closed a little before its connections are. Dropping the database under one is an error nothing catches.
+      for (let i = 0; i < 100; i++) {
+        if (!(await c.query("SELECT 1 FROM pg_stat_activity WHERE datname = $1", [name])).rowCount) break;
+        await new Promise((r) => setTimeout(r, 20));
+      }
       await c.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
       await c.end();
     },

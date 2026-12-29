@@ -1,7 +1,7 @@
 /** Names and limits shared by the server and the browser. No Node or database imports. */
 
 /** Things that can be linked, mentioned and searched. Other modules add kinds through `EntityProvider`. */
-export const TEAM_KINDS = ["task", "note", "canvas", "message", "channel", "thread", "contact", "company", "event", "file", "database", "row", "call", "pull"] as const;
+export const TEAM_KINDS = ["task", "note", "canvas", "message", "channel", "thread", "contact", "company", "event", "file", "folder", "database", "view", "row", "call", "pull"] as const;
 export type TeamKind = (typeof TEAM_KINDS)[number];
 
 /** What a kind is called on screen. */
@@ -46,7 +46,7 @@ export type ContactStage = (typeof CONTACT_STAGES)[number];
 export const CONTACT_STAGE_LABEL: Record<ContactStage, string> = { lead: "Lead", talking: "In conversation", active: "Active", past: "Past" };
 
 /** What can be kept at hand in the sidebar. */
-export const FAVOURITE_KINDS = ["note", "canvas", "database"] as const;
+export const FAVOURITE_KINDS = ["note", "canvas", "database", "view", "file", "folder"] as const;
 /** How long things stay in the trash. Browsers keep edits made offline for longer, so those can still be sent if it's put back. */
 export const TRASH_DAYS = 30;
 /** How many notes deep a note can be. */

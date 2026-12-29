@@ -1,7 +1,7 @@
 "use client";
 
 import { FUNCTIONS, toNames } from "@platform/team/formula";
-import { FIELD_TYPE_LABEL, FIELD_TYPES, hasOptions, isComputed, isFixed, kindOf, NAME, needsValue, opLabel, OPS_FOR, TOTALS, totalsFor, type FieldType, type Filter, type Op, type TableField, type Total, type ViewConfig } from "@platform/team/table";
+import { conditions, CURRENCIES, display, FIELD_TYPE_LABEL, FIELD_TYPES, filterKind, hasOptions, isComputed, isFixed, isGroup, kindOf, NAME, needsValue, opLabel, opsFor, readDuration, sourceOf, TABLE_LIMITS, TOTALS, totalsFor, type FieldType, type Filter, type FilterGroup, type Op, type Sort, type TableField, type Total, type ViewConfig } from "@platform/team/table";
 import { useRouter } from "next/navigation";
 import { useRef, useState, useTransition } from "react";
 import { flushSync } from "react-dom";
@@ -11,40 +11,63 @@ import { viewQuery } from "@/lib/view";
 import { addField, changeType, deleteField, moveField, updateField } from "./actions";
 import type { Person } from "./cell";
 
-const typeOf = (fields: TableField[], id: string): FieldType => {
-  const f = fields.find((x) => x.id === id);
-  return f ? kindOf(f) : "text";
-};
+const NAME_FIELD: TableField = { id: NAME, name: "Name", type: "text" };
+type Choices = (id: string) => { id: string; name: string }[] | null;
+interface Look {
+  databaseId: string;
+  fields: TableField[];
+  config: ViewConfig;
+  viewId: string | null;
+  /** The month a calendar shows, to stay on it. */
+  at?: string | undefined;
+}
 
-/** The filters in use, each with a way to take it off, and one more to add. */
-export function Filters({ databaseId, fields, config, viewId, people }: { databaseId: string; fields: TableField[]; config: ViewConfig; viewId: string | null; people: Person[] }) {
+/** The conditions in use, in groups where there are any, with a way to take each off and to add more. */
+export function Filters({ databaseId, fields, config, viewId, at, people }: Look & { people: Person[] }) {
+  const all = [NAME_FIELD, ...fields];
   const router = useRouter();
-  const [field, setField] = useState<string>(NAME);
-  const type = typeOf(fields, field);
-  const [op, setOp] = useState<Op>("has");
-  const [value, setValue] = useState("");
-  const href = (filters: Filter[]) => `/databases/${databaseId}?${viewQuery({ ...config, filters }, viewId)}`;
-  const nameOf = (id: string) => (id === NAME ? "Name" : fields.find((f) => f.id === id)?.name);
-  const choices = (id: string): { id: string; name: string }[] | null => {
-    const f = fields.find((x) => x.id === id);
-    return f && hasOptions(f) ? (f.options ?? []) : f?.type === "person" ? [{ id: "me", name: "Me" }, ...people] : null;
+  const href = (x: Pick<ViewConfig, "filters" | "any">) => `/databases/${databaseId}?${viewQuery({ ...config, ...x }, viewId, at)}`;
+  const choices: Choices = (id) => {
+    const f = all.find((x) => x.id === id);
+    const of = f && sourceOf(f);
+    return of && hasOptions(of) ? (of.options ?? []) : of && kindOf(of) === "person" ? [{ id: "me", name: "Me" }, ...people] : null;
   };
-  const list = choices(field);
-  const pick = (id: string) => {
-    setField(id);
-    setOp(OPS_FOR[typeOf(fields, id)][0]!);
-    setValue(choices(id)?.[0]?.id ?? "");
+  const say = (f: Filter) => {
+    const field = all.find((x) => x.id === f.field);
+    if (!field) return "";
+    const of = sourceOf(field);
+    const value = !f.value ? "" : (choices(f.field)?.find((c) => c.id === f.value)?.name ?? (kindOf(of) === "number" ? display(Number(f.value), of, { person: () => "", link: () => undefined }) : f.value));
+    return `${field.name} ${opLabel(filterKind(field), f.op)}${value ? ` ${value}` : ""}`;
   };
-  return (
-    <div className="filters">
-      {config.filters.length > 0 && (
-        <ul aria-label="Filters">
-          {config.filters.map((f, i) => {
-            const say = `${nameOf(f.field)} ${opLabel(typeOf(fields, f.field), f.op)}${f.value ? ` ${choices(f.field)?.find((c) => c.id === f.value)?.name ?? f.value}` : ""}`;
-            return (
+  const room = conditions(config.filters).length < TABLE_LIMITS.filters;
+
+  /** One group, the whole filter being the outermost. `change` puts another in its place. */
+  const show = (group: FilterGroup, deep: number, change: (g: FilterGroup) => string) => (
+    <>
+      {group.of.length > 1 && (
+        <label className="inline">
+          Rows that match{" "}
+          <select value={group.any ? "any" : "all"} onChange={(e) => router.push(change({ ...group, any: e.target.value === "any" }), { scroll: false })}>
+            <option value="all">all of these</option>
+            <option value="any">any of these</option>
+          </select>
+        </label>
+      )}
+      {group.of.length > 0 && (
+        <ul aria-label={deep ? "Filters in this group" : "Filters"}>
+          {group.of.map((n, i) => {
+            const without = change({ ...group, of: group.of.filter((_, j) => j !== i) });
+            return isGroup(n) ? (
+              <li key={i} className="filters__group">
+                {show(n, deep + 1, (g) => change({ ...group, of: group.of.map((x, j) => (j === i ? g : x)) }))}
+                <Link href={without} scroll={false}>
+                  Remove group
+                </Link>
+              </li>
+            ) : (
               <li key={i}>
-                {say}{" "}
-                <Link href={href(config.filters.filter((_, j) => j !== i))} aria-label={`Remove filter: ${say}`} scroll={false}>
+                {say(n)}{" "}
+                <Link href={without} aria-label={`Remove filter: ${say(n)}`} scroll={false}>
                   ×
                 </Link>
               </li>
@@ -52,46 +75,127 @@ export function Filters({ databaseId, fields, config, viewId, people }: { databa
           })}
         </ul>
       )}
-      <details className="edit">
-        <summary>Add a filter</summary>
-        <form
-          className="quick"
-          onSubmit={(e) => {
-            e.preventDefault();
-            router.push(href([...config.filters, { field, op, value: needsValue(op) ? value : undefined }]), { scroll: false });
-          }}
-        >
-          <select aria-label="Field" value={field} onChange={(e) => pick(e.target.value)}>
-            <option value={NAME}>Name</option>
-            {fields.filter((f) => !f.broken).map((f) => (
-              <option key={f.id} value={f.id}>
-                {f.name}
-              </option>
-            ))}
-          </select>
-          <select aria-label="Condition" value={op} onChange={(e) => setOp(e.target.value as Op)}>
-            {OPS_FOR[type].map((o) => (
-              <option key={o} value={o}>
-                {opLabel(type, o)}
-              </option>
-            ))}
-          </select>
-          {needsValue(op) &&
-            (list ? (
-              <select aria-label="Value" value={value} required onChange={(e) => setValue(e.target.value)}>
-                {list.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
+      {room && <AddFilter fields={all} choices={choices} inGroup={deep > 0} canNest={deep < TABLE_LIMITS.nested} onAdd={(f, nest) => router.push(change({ ...group, of: [...group.of, nest ? { any: !group.any, of: [f] } : f] }), { scroll: false })} />}
+    </>
+  );
+  return <div className="filters filters--rows">{show({ any: !!config.any, of: config.filters }, 0, (g) => href({ any: g.any, filters: g.of }))}</div>;
+}
+
+function AddFilter({ fields, choices, inGroup, canNest, onAdd }: { fields: TableField[]; choices: Choices; inGroup: boolean; canNest: boolean; onAdd(f: Filter, nest: boolean): void }) {
+  const [id, setId] = useState<string>(NAME);
+  const field = fields.find((f) => f.id === id) ?? fields[0]!;
+  const type = filterKind(field);
+  const [op, setOp] = useState<Op>("has");
+  const [value, setValue] = useState("");
+  const [bad, setBad] = useState(false);
+  const list = choices(field.id);
+  const time = sourceOf(field).type === "duration";
+  const pick = (next: string) => {
+    setId(next);
+    setOp(opsFor(fields.find((f) => f.id === next)!)[0]!);
+    setValue(choices(next)?.[0]?.id ?? "");
+    setBad(false);
+  };
+  return (
+    <details className="edit">
+      <summary>{inGroup ? "Add to this group" : "Add a filter"}</summary>
+      <form
+        className="quick"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const minutes = time && needsValue(op) ? readDuration(value) : undefined;
+          if (time && needsValue(op) && minutes === undefined) return setBad(true);
+          onAdd({ field: field.id, op, value: !needsValue(op) ? undefined : minutes !== undefined ? String(minutes) : value }, (e.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "group");
+          setBad(false);
+        }}
+      >
+        <select aria-label="Field" value={field.id} onChange={(e) => pick(e.target.value)}>
+          {fields.filter((f) => !f.broken).map((f) => (
+            <option key={f.id} value={f.id}>
+              {f.name}
+            </option>
+          ))}
+        </select>
+        <select aria-label="Condition" value={op} onChange={(e) => setOp(e.target.value as Op)}>
+          {opsFor(field).map((o) => (
+            <option key={o} value={o}>
+              {opLabel(type, o)}
+            </option>
+          ))}
+        </select>
+        {needsValue(op) &&
+          (list ? (
+            <select aria-label="Value" value={value} required onChange={(e) => setValue(e.target.value)}>
+              {list.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <input aria-label="Value" aria-invalid={bad || undefined} placeholder={time ? "1h 30m" : undefined} type={type === "date" ? "date" : type === "number" && !time ? "number" : "text"} step="any" required maxLength={type === "text" ? 200 : undefined} value={value} onChange={(e) => setValue(e.target.value)} />
+          ))}
+        <button>Filter</button>
+        {canNest && (
+          <button value="group" className="quiet">
+            Filter in a new group
+          </button>
+        )}
+        {bad && (
+          <p className="form-error" role="alert">
+            Write it like 1h 30m, 1:30 or 45m.
+          </p>
+        )}
+      </form>
+    </details>
+  );
+}
+
+/** What the rows are sorted by, first to last. It's the same in every layout. */
+export function Sorts({ databaseId, fields, config, viewId, at }: Look) {
+  const router = useRouter();
+  const all = [NAME_FIELD, ...fields.filter((f) => !f.broken)];
+  const { sorts } = config;
+  const nameOf = (id: string) => all.find((f) => f.id === id)?.name ?? "";
+  const go = (next: Sort[]) => router.push(`/databases/${databaseId}?${viewQuery({ ...config, sorts: next }, viewId, at)}`, { scroll: false });
+  const left = all.filter((f) => !sorts.some((x) => x.field === f.id));
+  return (
+    <details className="edit">
+      <summary>{sorts.length ? `Sorted by ${sorts.map((x) => nameOf(x.field)).join(", then ")}` : "Sort"}</summary>
+      {sorts.length > 0 && (
+        <ol className="sortlist">
+          {sorts.map((x, i) => (
+            <li key={x.field}>
+              <span>{nameOf(x.field)}</span>
+              <select aria-label={`Order of ${nameOf(x.field)}`} value={x.desc ? "desc" : "asc"} onChange={(e) => go(sorts.map((y) => (y === x ? { ...y, desc: e.target.value === "desc" } : y)))}>
+                <option value="asc">First to last</option>
+                <option value="desc">Last to first</option>
               </select>
-            ) : (
-              <input aria-label="Value" type={type === "date" ? "date" : type === "number" ? "number" : "text"} step="any" required maxLength={type === "text" ? 200 : undefined} value={value} onChange={(e) => setValue(e.target.value)} />
-            ))}
-          <button>Filter</button>
-        </form>
-      </details>
-    </div>
+              {i > 0 && (
+                <button type="button" className="quiet" aria-label={`Sort by ${nameOf(x.field)} sooner`} onClick={() => go([...sorts.slice(0, i - 1), x, sorts[i - 1]!, ...sorts.slice(i + 1)])}>
+                  Move up
+                </button>
+              )}
+              <button type="button" className="quiet" aria-label={`Stop sorting by ${nameOf(x.field)}`} onClick={() => go(sorts.filter((y) => y !== x))}>
+                ×
+              </button>
+            </li>
+          ))}
+        </ol>
+      )}
+      {sorts.length < TABLE_LIMITS.sorts && left.length > 0 && (
+        <select aria-label={sorts.length ? "Then sort by" : "Sort by"} value="" onChange={(e) => go([...sorts, { field: e.target.value, desc: false }])}>
+          <option value="" disabled>
+            {sorts.length ? "Then by…" : "Sort by…"}
+          </option>
+          {left.map((f) => (
+            <option key={f.id} value={f.id}>
+              {f.name}
+            </option>
+          ))}
+        </select>
+      )}
+    </details>
   );
 }
 
@@ -246,10 +350,74 @@ function TotalInputs({ fields, targets, total }: { fields: TableField[]; targets
   );
 }
 
+/** Which linked rows to show something of, and what. */
+function LookupInputs({ fields, targets, lookup }: { fields: TableField[]; targets: Targets; lookup?: TableField["lookup"] | undefined }) {
+  const linked = fields.filter((f) => f.relation && targets[f.relation.database]);
+  const [via, setVia] = useState(lookup?.via ?? linked[0]?.id ?? "");
+  const there = targets[linked.find((f) => f.id === via)?.relation?.database ?? ""] ?? [];
+  const mine = lookup?.via === via ? lookup.of : undefined;
+  if (!linked.length && !lookup) return <p className="note">There&apos;s nothing to show yet. Add a field for rows of a database first.</p>;
+  return (
+    <div className="fields__row">
+      <label>
+        Linked rows
+        <select name="lookupVia" value={via} onChange={(e) => setVia(e.target.value)}>
+          {lookup && !linked.some((f) => f.id === lookup.via) && <option value={lookup.via}>{fields.find((f) => f.id === lookup.via)?.name ?? "A deleted field"} (can&apos;t be reached)</option>}
+          {linked.map((f) => (
+            <option key={f.id} value={f.id}>
+              {f.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        What to show of them
+        <select name="lookupOf" key={via} required defaultValue={mine ?? ""}>
+          <option value="" disabled>
+            Choose a field
+          </option>
+          {mine && mine !== NAME && !there.some((f) => f.id === mine) && <option value={mine}>What it shows now (can&apos;t be reached)</option>}
+          <option value={NAME}>Name</option>
+          {there.map((f) => (
+            <option key={f.id} value={f.id}>
+              {f.name}
+            </option>
+          ))}
+        </select>
+      </label>
+    </div>
+  );
+}
+
+/** Money or a percentage. Only how it looks: the number stays what it is. */
+function FormatInput({ format }: { format?: string | undefined }) {
+  return (
+    <label>
+      Show numbers as
+      <select name="format" defaultValue={format ?? ""}>
+        <option value="">Plain numbers</option>
+        <option value="percent">Percentages, so 25 is 25%</option>
+        {CURRENCIES.map((c) => (
+          <option key={c} value={c}>
+            Money, {c}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+const Description = ({ text }: { text?: string | undefined }) => (
+  <label>
+    What it&apos;s for (optional)
+    <textarea name="description" rows={2} maxLength={TABLE_LIMITS.description} defaultValue={text ?? ""} />
+  </label>
+);
+
 export function NewField({ databaseId, databases, fields, targets }: { databaseId: string; databases: { id: string; name: string }[]; fields: TableField[]; targets: Targets }) {
   const [type, setType] = useState<string>("text");
   /** What was chosen for a total that couldn't be added, to start from again. */
   const [tried, setTried] = useState<TableField["total"]>();
+  const [looked, setLooked] = useState<TableField["lookup"]>();
   return (
     <ActionForm
       action={async (data) => {
@@ -257,6 +425,7 @@ export function NewField({ databaseId, databases, fields, targets }: { databaseI
         // The list of choices has to be back before the form puts what was typed into it.
         flushSync(() => {
           setTried(result.error && data.has("via") ? { via: String(data.get("via")), of: String(data.get("of")) || undefined, how: (data.get("how") ?? "count") as Total } : undefined);
+          setLooked(result.error && data.has("lookupVia") ? { via: String(data.get("lookupVia")), of: String(data.get("lookupOf") ?? "") } : undefined);
           if (result.error) setType((now) => (now === "text" ? String(data.get("type")) : now));
         });
         return result;
@@ -307,6 +476,9 @@ export function NewField({ databaseId, databases, fields, targets }: { databaseI
       )}
       {type === "formula" && <FormulaInput fields={fields} />}
       {type === "total" && <TotalInputs fields={fields} targets={targets} total={tried} />}
+      {type === "lookup" && <LookupInputs fields={fields} targets={targets} lookup={looked} />}
+      {(type === "number" || type === "formula") && <FormatInput />}
+      <Description />
       <button>Add field</button>
     </ActionForm>
   );
@@ -346,6 +518,9 @@ export function EditField({ databaseId, field, fields, targets, pairedWith, fill
           )}
           {field.type === "formula" && <FormulaInput fields={fields} field={field} />}
           {field.type === "total" && <TotalInputs fields={fields} targets={targets} total={field.total} />}
+          {field.type === "lookup" && <LookupInputs fields={fields} targets={targets} lookup={field.lookup} />}
+          {(field.type === "number" || field.type === "formula") && <FormatInput format={field.format} />}
+          <Description text={field.description} />
           <button>Save</button>
         </ActionForm>
         {field.broken && <p className="form-error">It can&apos;t be worked out. {field.broken}</p>}

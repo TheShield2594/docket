@@ -18,6 +18,8 @@ export interface Card {
   done: boolean;
   priority: number;
   dueOn: string | null;
+  dueTime: string | null;
+  labels: string[];
   late: boolean;
   assigneeName: string | null;
   projectName: string | null;
@@ -80,9 +82,14 @@ export function Board({ cards, columns, group, canEdit }: { cards: Card[]; colum
                     <p className="card__meta">
                       <span>{c.ref}</span>
                       {c.priority > 0 && group !== "priority" && <span className={c.priority === 3 ? "is-urgent" : undefined}>{PRIORITIES[c.priority]}</span>}
-                      {c.dueOn && <span className={c.late ? "is-late" : undefined}>{c.late ? "Overdue " : "Due "}{dayLabel(c.dueOn)}</span>}
+                      {c.dueOn && <span className={c.late ? "is-late" : undefined}>{c.late ? "Overdue " : "Due "}{dayLabel(c.dueOn)}{c.dueTime && ` ${c.dueTime}`}</span>}
                       {c.repeatRule && <span title={formatRepeatRule(c.repeatRule)}>↻ {formatRepeatRule(c.repeatRule)}</span>}
                       {c.subtaskTotal > 0 && <span title="Subtasks">☑ {c.subtaskDone}/{c.subtaskTotal}</span>}
+                      {c.labels.map((l) => (
+                        <span key={l} className="tasklabel">
+                          {l}
+                        </span>
+                      ))}
                       {c.projectName && group !== "project" && <span>{c.projectName}</span>}
                       {group !== "assignee" && <span>{c.assigneeName ?? "Nobody"}</span>}
                     </p>

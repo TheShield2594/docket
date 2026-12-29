@@ -912,3 +912,44 @@ button.talk__about:hover { color: var(--text); border-left-color: var(--text); }
 /* A database in a note, for whoever may change its rows. */
 .embed .grid.is-open tbody td { padding: 0; }
 .embed .board li > select { margin-top: 6px; min-height: 32px; padding: 2px 6px; font-size: 13px; }
+
+/* Labels, own order and the focus timer on tasks. */
+.tasklabel { padding: 1px 6px; border: 1px solid var(--line); border-radius: 2px; color: var(--muted); text-decoration: none; }
+.row > .tasklabel { position: relative; z-index: 1; }
+.row > a.tasklabel:hover { color: var(--text); border-color: var(--text); }
+.tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; padding: 0; list-style: none; }
+.tags li { display: inline-flex; align-items: center; padding-left: 8px; border: 1px solid var(--line); border-radius: 2px; font-size: 14px; }
+.tags li button { min-height: 28px; padding: 0 8px; }
+.row.is-before { box-shadow: inset 0 2px 0 var(--text); }
+.group.is-over, div.is-over > .rows { outline: 1px dashed var(--line); }
+.focus { display: flex; align-items: center; gap: 12px; }
+.focus__left { font-family: var(--mono); font-size: 24px; font-variant-numeric: tabular-nums; }
+.aside__add + h2 { margin-top: 16px; }
+
+/* Files: sorting, and what a file says. */
+.sorts { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 8px 0; font-size: 14px; }
+.sorts a { color: var(--muted); text-decoration: none; }
+.sorts a:hover, .sorts a[aria-current] { color: var(--text); }
+.shown pre { max-height: 75vh; overflow: auto; margin: 0; padding: 16px; border: 1px solid var(--line); font: 13px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.shown section + section { margin-top: 32px; }
+
+/* Databases: groups of filters, several sorts, and kinds of field. */
+.filters--rows { display: block; margin-bottom: 4px; }
+.filters--rows label.inline { display: inline-flex; margin: 0 0 8px; }
+.filters--rows label.inline select { width: auto; min-height: 36px; }
+.filters--rows ul { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; list-style: none; margin: 0; padding: 0; }
+.filters--rows li.filters__group { display: block; padding: 8px 10px; border-color: var(--hair); border-left: 2px solid var(--line); }
+.sortlist { display: grid; gap: 4px; margin: 0 0 8px; padding: 0; list-style: none; }
+.sortlist li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 14px; }
+.sortlist li > span { min-width: 120px; }
+.sortlist select { width: auto; min-height: 36px; }
+.grid__name > input.grid__pick { flex: none; width: auto; min-height: 0; margin: 0 4px 0 10px; }
+.grid td > time { display: block; white-space: nowrap; }
+.grid td > .cell__address { display: flex; align-items: center; padding: 0; }
+.cell__address { display: flex; align-items: center; }
+.cell__address > input { flex: 1; min-width: 120px; min-height: 40px; width: 100%; }
+.grid .cell__address > input { padding: 8px 10px; border-color: transparent; background: none; color: var(--text); font-size: 14px; }
+.grid .cell__address > input:hover { border-color: var(--line); }
+.cell__address > a { flex: none; padding: 8px 10px; color: var(--muted); font-size: 13px; }
+.stars { letter-spacing: 1px; white-space: nowrap; }
+.facts__why { display: block; font-size: 13px; color: var(--faint); }

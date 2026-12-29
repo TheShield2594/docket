@@ -13,10 +13,11 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   const q = new URL(request.url).searchParams;
   const search = Object.fromEntries([...new Set(q.keys())].map((k) => [k, q.getAll(k)]));
   const viewId = q.get("view") ?? undefined;
+  const tz = await timeZone();
   try {
     const session = await currentSession();
     if (!session) return new Response("Sign in to continue.", { status: 401 });
-    const v = await team().databases.open(session, (await params).id, { viewId, config: viewFrom(search), today: dayOf(new Date(), await timeZone()) });
+    const v = await team().databases.open(session, (await params).id, { viewId, config: viewFrom(search), today: dayOf(new Date(), tz), tz });
     const rows = v.rows.slice(0, MOST);
     const people = auth().listWorkspaceMembers(session.workspaceId).map((m) => ({ id: m.user.id, name: m.user.name }));
     const body: EmbeddedView = { name: v.database.name, view: v.view?.name ?? null, lostView: !!viewId && !v.view, fields: v.database.fields, config: v.config, rows, refs: v.refs, total: v.total, people, canEdit: auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role !== "viewer" };

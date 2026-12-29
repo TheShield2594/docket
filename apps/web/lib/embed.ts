@@ -20,7 +20,7 @@ export interface EmbeddedView {
 }
 
 /** The parts of a database page's address that say which rows, in what order. */
-const KEEP = ["view", "layout", "by", "date", "end", "sort", "f"];
+const KEEP = ["view", "layout", "by", "date", "end", "sort", "match", "f"];
 
 /** What to show for the address of a database's page here, as someone pastes it. */
 export function embedFrom(text: string, origin: string): Omit<Embed, "label"> | null {
@@ -30,5 +30,6 @@ export function embedFrom(text: string, origin: string): Omit<Embed, "label"> | 
   const m = /^\/databases\/([A-Za-z0-9_]{1,64})\/?$/.exec(url.pathname);
   if (url.origin !== origin || !m) return null;
   const q = new URLSearchParams([...url.searchParams].filter(([k]) => KEEP.includes(k)));
-  return { id: m[1]!, query: q.toString() };
+  // More than a note's line can hold: it stays a link.
+  return q.toString().length > 2000 ? null : { id: m[1]!, query: q.toString() };
 }
