@@ -7,7 +7,7 @@ import { sendAtError } from "../mail-schedule";
 import { ORDER_STEP, placeBefore } from "../order";
 import { isTime, REMIND_MOST, reminderAt, REMINDERS_MOST } from "../task-remind";
 import { cleanTaskView, nextDueOn, normalizeRepeatRule, TASK_DEPTH, type TaskView } from "../tasks";
-import { validZone } from "../time";
+import { sayTime, validZone } from "../time";
 import { outsideText } from "../text/index";
 import { like, optional, required, TeamError, type Core, type Pointer, type Tx } from "./core";
 import type { Comments } from "./comments";
@@ -820,7 +820,8 @@ export function createTasks(core: Core, comments: Comments) {
         for (const { r, t } of due) {
           if (r.userId) await tx.delete(taskReminders).where(eq(taskReminders.id, r.id));
           else await tx.update(taskReminders).set({ givenAt: now }).where(eq(taskReminders.id, r.id));
-          if (await core.notify(tx, { workspaceId: r.workspaceId }, r.userId ?? t.assigneeId ?? t.createdBy, "taskdue", { kind: "task", id: t.id }, t.dueOn ? `Due ${t.dueOn}${t.dueTime ? ` at ${t.dueTime} (${t.dueTz})` : ""}` : "")) told++;
+          const who = r.userId ?? t.assigneeId ?? t.createdBy;
+          if (await core.notify(tx, { workspaceId: r.workspaceId }, who, "taskdue", { kind: "task", id: t.id }, t.dueOn ? `Due ${t.dueOn}${t.dueTime ? ` at ${sayTime(t.dueTime, core.auth.clockOf(who))} (${t.dueTz})` : ""}` : "")) told++;
           await core.emit(tx, r, "tasks", t.id, taskAudience(t));
         }
         return told;

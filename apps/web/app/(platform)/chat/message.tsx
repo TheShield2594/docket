@@ -1,3 +1,4 @@
+import { hourClock } from "@/lib/time";
 import { REACTIONS } from "@platform/team/model";
 import type { MessageView } from "@platform/team/server";
 import { Avatar } from "@/components/avatar";
@@ -13,21 +14,22 @@ import { dropReminder, editMessage, pinMessage, react, remindOfMessage, removeMe
 import { CopyLink } from "./client";
 import { When } from "./later";
 
-export function Message({ m, approvals, tz, canEdit, isAdmin, open, at, threadHref }: { m: MessageView; approvals: ReadonlyMap<string, Approval[]>; tz: string; canEdit: boolean; isAdmin: boolean; /** In a channel everyone can read. */ open: boolean; /** The message a link goes to. */ at?: string | undefined; threadHref?: string }) {
+export async function Message({ m, approvals, tz, canEdit, isAdmin, open, at, threadHref }: { m: MessageView; approvals: ReadonlyMap<string, Approval[]>; tz: string; canEdit: boolean; isAdmin: boolean; /** In a channel everyone can read. */ open: boolean; /** The message a link goes to. */ at?: string | undefined; threadHref?: string }) {
+  const clock = await hourClock();
   if (m.deletedAt)
     return (
       <div className="msg">
         <p className="note">This message was deleted.</p>
       </div>
     );
-  const marks = [m.editedAt && "edited", m.pinnedBy && `pinned by ${m.pinnedBy}`, m.saved && "saved", m.remindAt && `reminder ${brief(m.remindAt, tz)}`].filter(Boolean);
+  const marks = [m.editedAt && "edited", m.pinnedBy && `pinned by ${m.pinnedBy}`, m.saved && "saved", m.remindAt && `reminder ${brief(m.remindAt, tz, clock)}`].filter(Boolean);
   return (
     <div className={m.id === at ? "msg is-here" : "msg"} id={m.id} data-message={m.id}>
       <p className="msg__by">
         <Avatar name={m.authorName} picture={m.authorPicture} size={20} />
         <strong>{m.authorName}</strong>{" "}
-        <time dateTime={m.createdAt.toISOString()} title={fullDate(m.createdAt, tz)}>
-          {brief(m.createdAt, tz)}
+        <time dateTime={m.createdAt.toISOString()} title={fullDate(m.createdAt, tz, clock)}>
+          {brief(m.createdAt, tz, clock)}
         </time>
         {marks.length > 0 && <span className="note"> {marks.join(", ")}</span>}
       </p>

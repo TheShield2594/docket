@@ -3,7 +3,8 @@
  * what's in their calendars. Pure, so the server decides the same way when
  * it offers a time and when it's taken.
  */
-import { addDays, dayOf, DAY, fromLocal, fromWallClock, localInput, wallClock } from "./time";
+import type { Clock } from "@platform/auth";
+import { addDays, dayOf, DAY, fromLocal, fromWallClock, localInput, sayTime, wallClock } from "./time";
 
 const MINUTE = 60_000;
 export const BOOKING_LIMITS = { durations: 5, minMinutes: 5, maxMinutes: 480, ranges: 6, buffer: 240, noticeHours: 24 * 30, daysAhead: 180, hosts: 20, span: 42, name: 80, note: 1000, intro: 2000, special: 60, questions: 8, question: 200, answer: 1000, perDay: 50 } as const;
@@ -39,19 +40,28 @@ export interface HostHours {
   busy: Busy[];
 }
 
-const at = (hhmm: string): number | null => {
-  const m = /^(\d{1,2})[:.](\d{2})$/.exec(hhmm.trim());
-  const n = m ? Number(m[1]) * 60 + Number(m[2]) : NaN;
-  return m && Number(m[2]) < 60 && n <= 1440 ? n : null;
+/** Minutes after midnight, and whether it was said with AM or PM. */
+const at = (text: string): { n: number; half: boolean } | null => {
+  const m = /^(\d{1,2})(?:[:.](\d{2}))?\s*([ap]m)?$/i.exec(text.trim());
+  // Only "9 AM" can go without minutes.
+  if (!m || (!m[2] && !m[3])) return null;
+  const [h, min] = [Number(m[1]), Number(m[2] ?? 0)];
+  if (min > 59 || (m[3] && (h < 1 || h > 12))) return null;
+  const n = (m[3] ? (h % 12) + (/^p/i.test(m[3]) ? 12 : 0) : h) * 60 + min;
+  return n <= 1440 ? { n, half: !!m[3] } : null;
 };
-export const clock = (minutes: number): string => `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
-/** Reads one day's hours, such as `09:00-12:30, 13:30-17:00`. Null when it makes no sense. */
+const hhmm = (minutes: number): string => `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
+/** Reads one day's hours, such as `09:00-12:30, 13:30-17:00` or `9:00 AM-12:30 PM`. Null when it makes no sense. */
 export function readHours(text: string): Range[] | null {
   if (!text.trim()) return [];
   const out: Range[] = [];
   for (const part of text.split(",")) {
-    const [from, to, ...more] = part.split(/[-–]/).map(at);
-    if (from == null || to == null || more.length || from >= to) return null;
+    const [a, b, ...more] = part.split(/[-–]/).map(at);
+    // In "1:00-5:00 PM" the first could be either half of the day.
+    if (!a || !b || more.length || a.half !== b.half) return null;
+    // 12:00 AM as an end is the end of the day.
+    const [from, to] = [a.n, b.half && b.n === 0 ? 1440 : b.n];
+    if (from >= to) return null;
     out.push([from, to]);
   }
   out.sort((a, b) => a[0] - b[0]);
@@ -70,8 +80,8 @@ export function readSpecial(text: string): SpecialHours | null {
   }
   return Object.keys(out).length <= BOOKING_LIMITS.special ? out : null;
 }
-export const showSpecial = (s: SpecialHours): string => Object.keys(s).sort().map((d) => `${d} ${s[d]!.length ? showHours(s[d]!) : "off"}`).join("\n");
-export const showHours = (ranges: Range[]): string => ranges.map(([a, b]) => `${clock(a)}-${clock(b)}`).join(", ");
+export const showSpecial = (s: SpecialHours, clock: Clock): string => Object.keys(s).sort().map((d) => `${d} ${s[d]!.length ? showHours(s[d]!, clock) : "off"}`).join("\n");
+export const showHours = (ranges: Range[], clock: Clock): string => ranges.map(([a, b]) => `${sayTime(hhmm(a), clock)}-${sayTime(hhmm(b), clock)}`).join(", ");
 
 /** Whether a host could take this time: in their hours, far enough off, and clear of everything else with room around it. */
 export function isFree(h: HostHours, start: number, end: number, now: number): boolean {

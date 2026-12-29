@@ -11,7 +11,9 @@ const at = (s: string) => new Date(`${s}Z`);
 
 it("reads and writes days with hours of their own", () => {
   expect(readSpecial("2027-05-04 10:00-12:00\n\n2027-05-05 off\n2027-05-06")).toEqual({ "2027-05-04": [[600, 720]], "2027-05-05": [], "2027-05-06": [] });
-  expect(showSpecial({ "2027-05-05": [], "2027-05-04": [[600, 720]] })).toBe("2027-05-04 10:00-12:00\n2027-05-05 off");
+  expect(showSpecial({ "2027-05-05": [], "2027-05-04": [[600, 720]] }, "24")).toBe("2027-05-04 10:00-12:00\n2027-05-05 off");
+  const said = showSpecial({ "2027-05-05": [], "2027-05-04": [[600, 720]] }, "12");
+  expect([said, readSpecial(said)]).toEqual(["2027-05-04 10:00 AM-12:00 PM\n2027-05-05 off", { "2027-05-04": [[600, 720]], "2027-05-05": [] }]);
   for (const bad of ["tomorrow off", "2027-02-30 off", "2027-05-04 10-12", "2027-05-04 off\n2027-05-04 off"]) expect(readSpecial(bad), bad).toBeNull();
 });
 
@@ -111,10 +113,10 @@ describe.skipIf(!h)("events with colleagues", () => {
     await team.events.answer(lena, e.id, "declined");
     expect(await team.events.remind(at("2027-03-01T08:59"))).toBe(0);
     expect(await team.events.remind(at("2027-03-01T09:00"))).toBe(1);
-    expect(await reminders(james)).toEqual(["Soon Mon 11:00 (Europe/Paris), Room 2"]);
+    expect(await reminders(james)).toEqual(["Soon Mon 11:00 AM (Europe/Paris), Room 2"]);
     expect(await team.events.remind(at("2027-03-01T09:51"))).toBe(2);
     expect(await team.events.remind(at("2027-03-01T09:52"))).toBe(0);
-    expect((await reminders(maria)).sort()).toEqual(["Named nobody Mon 10:00 (UTC)", "Soon Mon 10:00 (UTC), Room 2"]);
+    expect((await reminders(maria)).sort()).toEqual(["Named nobody Mon 10:00 AM (UTC)", "Soon Mon 10:00 AM (UTC), Room 2"]);
     expect(await reminders(lena)).toEqual([]);
     // Moved, it's a new time to be reminded of. Unless they'd rather not.
     await team.events.setReminder(maria, e.id, null);

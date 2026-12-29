@@ -1,8 +1,9 @@
 /** Dates in a person's own time zone. Days are `YYYY-MM-DD` strings. */
 
-import { addDays, dayOf } from "@platform/team/time";
+import type { Clock } from "@platform/auth";
+import { addDays, dayOf, timeOnly } from "@platform/team/time";
 
-export { addDays, dayOf, fromLocal, localInput, validZone } from "@platform/team/time";
+export { addDays, dayOf, fromLocal, localInput, sayTime, timeOnly, validZone } from "@platform/team/time";
 
 /** The weeks (Monday first) that cover a month such as `2026-12`. */
 export function monthWeeks(month: string): string[][] {
@@ -23,14 +24,14 @@ export function addMonths(month: string, n: number): string {
 }
 
 const fmt = (o: Intl.DateTimeFormatOptions) => (d: Date, tz: string) => new Intl.DateTimeFormat("en-GB", { ...o, timeZone: tz }).format(d);
-export const timeOnly = fmt({ hour: "2-digit", minute: "2-digit" });
-export const fullDate = fmt({ weekday: "short", day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+const weekdayDate = fmt({ weekday: "short", day: "numeric", month: "short", year: "numeric" });
+export const fullDate = (d: Date, tz: string, clock: Clock): string => `${weekdayDate(d, tz)}, ${timeOnly(d, tz, clock)}`;
 const shortDay = fmt({ day: "numeric", month: "short" });
 const longDay = fmt({ day: "numeric", month: "short", year: "numeric" });
 
 /** A time today, otherwise a date. */
-export function brief(d: Date, tz: string, now = new Date()): string {
-  if (dayOf(d, tz) === dayOf(now, tz)) return timeOnly(d, tz);
+export function brief(d: Date, tz: string, clock: Clock, now = new Date()): string {
+  if (dayOf(d, tz) === dayOf(now, tz)) return timeOnly(d, tz, clock);
   return dayOf(d, tz).slice(0, 4) === dayOf(now, tz).slice(0, 4) ? shortDay(d, tz) : longDay(d, tz);
 }
 

@@ -3,7 +3,7 @@ import { ActionButton } from "@/components/forms";
 import { fullDate } from "@/lib/dates";
 import { orNotFound, requireSession } from "@/lib/guard";
 import { team } from "@/lib/platform";
-import { timeZone } from "@/lib/time";
+import { hourClock, timeZone } from "@/lib/time";
 import { dropReminder, saveMessage } from "../actions";
 import { ChatFrame, Found } from "../frame";
 
@@ -12,6 +12,7 @@ export const metadata: Metadata = { title: "Saved messages" };
 export default async function Saved() {
   const session = await requireSession();
   const [{ saved, reminders }, tz] = await Promise.all([orNotFound(team().chat.saved(session)), timeZone()]);
+  const clock = await hourClock();
   return (
     <ChatFrame session={session} current="/chat/saved" title="Saved messages">
       <p className="note">Only you see this list.</p>
@@ -37,7 +38,7 @@ export default async function Saved() {
             label="Reminders"
             tools={(m) => (
               <>
-                <span className="kind">{fullDate(m.remindAt!, tz)}</span>
+                <span className="kind">{fullDate(m.remindAt!, tz, clock)}</span>
                 <ActionButton action={dropReminder.bind(null, m.id)} className="quiet">
                   Remove
                 </ActionButton>

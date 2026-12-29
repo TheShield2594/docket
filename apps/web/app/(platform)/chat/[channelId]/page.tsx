@@ -11,7 +11,7 @@ import { brief, dayOf } from "@/lib/dates";
 import { plainText } from "@platform/team/text";
 import { orNotFound, requireSession } from "@/lib/guard";
 import { auth, team } from "@/lib/platform";
-import { timeZone } from "@/lib/time";
+import { hourClock, timeZone } from "@/lib/time";
 import { addMembers, followThread, leave, pinMessage, post } from "../actions";
 import { ReadUpTo, Stream } from "../client";
 import { Guests } from "../guests";
@@ -46,6 +46,7 @@ export default async function ChannelPage({ params, searchParams }: Props) {
     orNotFound(team().chat.pins(session, channelId)),
     team().chat.scheduled(session),
   ]);
+  const clock = await hourClock();
   // Only as far back as the link needs, so a recent message is shown with the rest of today and the box to answer in.
   const around = place && !before && !newestPage.messages.some((m) => m.id === place.root) ? place.root : undefined;
   const page = around ? await orNotFound(team().chat.messages(session, channelId, undefined, around)) : newestPage;
@@ -120,7 +121,7 @@ export default async function ChannelPage({ params, searchParams }: Props) {
                     <li key={p.id}>
                       <Link href={p.href}>{plainText(p.body, 140)}</Link>
                       <span className="note">
-                        {p.authorName}, {brief(p.createdAt, tz)}. Pinned by {p.pinnedBy}.{" "}
+                        {p.authorName}, {brief(p.createdAt, tz, clock)}. Pinned by {p.pinnedBy}.{" "}
                         <ActionButton action={pinMessage.bind(null, p.id, false)} className="linky" aria-label={`Unpin: ${plainText(p.body, 60)}`}>
                           Unpin
                         </ActionButton>

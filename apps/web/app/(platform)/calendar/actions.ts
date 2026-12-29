@@ -10,11 +10,11 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { after } from "next/server";
 import { attempt, maybe, text } from "@/lib/actions";
-import { addDays, dayOf, fromLocal, localInput, validZone } from "@/lib/dates";
+import { addDays, dayOf, fromLocal, localInput, sayTime, validZone } from "@/lib/dates";
 import { CALENDAR_COOKIE } from "@/lib/mail";
 import { messageOf, requireSession } from "@/lib/guard";
 import { team } from "@/lib/platform";
-import { timeZone } from "@/lib/time";
+import { hourClock, timeZone } from "@/lib/time";
 
 /** Sends invitations, and changes to a connected calendar, once the page has been answered. The worker tries again if this can't. */
 const sendSoon = (s: Session) => after(() => Promise.all([team().mail.deliver(), team().calendars.sync(s, false)]).then(() => {}));
@@ -179,12 +179,13 @@ export async function findTime(o: { people: string[]; starts: string; ends: stri
 /** When this person is free in the next week, as words to paste into a message. */
 export async function myFreeTimes(): Promise<{ text: string } | { error: string }> {
   const s = await requireSession();
+  const clock = await hourClock();
   const tz = await timeZone();
   try {
     const { free } = await team().bookings.teamTimes(s, { people: [s.user.id], minutes: 30, from: dayOf(new Date(), tz), days: 7, tz });
     if (!free.length) return { error: "You aren't free in the next 7 days, in the hours you've set." };
     const name = (day: string) => new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" }).format(new Date(`${day}T12:00:00Z`));
-    return { text: [`I'm free at these times (${tz.replaceAll("_", " ")} time):`, ...[...byDay(stretches(free, 30), tz)].map(([d, its]) => `${name(d)}: ${its.map(([a, b]) => `${a} to ${b}`).join(", ")}`)].join("\n") };
+    return { text: [`I'm free at these times (${tz.replaceAll("_", " ")} time):`, ...[...byDay(stretches(free, 30), tz)].map(([d, its]) => `${name(d)}: ${its.map(([a, b]) => `${sayTime(a, clock)} to ${sayTime(b, clock)}`).join(", ")}`)].join("\n") };
   } catch (e) {
     return { error: messageOf(e) };
   }

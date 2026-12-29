@@ -1,3 +1,4 @@
+import { useClock } from "@/components/clock";
 import Link from "@/components/link";
 import type { GridEvent } from "@/lib/calendar-grid";
 import { timeOnly } from "@/lib/dates";
@@ -22,9 +23,10 @@ export const Said = ({ e }: { e: GridEvent }) => (
 
 /** An event on one line. `time` is left out for all-day events and later days of long ones. */
 export function EventLine({ e, tz, time }: { e: GridEvent; tz: string; time: boolean }) {
+  const clock = useClock();
   return (
     <Link href={e.href} className={eventClass(e)}>
-      {time && <time dateTime={e.starts}>{timeOnly(new Date(e.starts), tz)}</time>} {e.title}
+      {time && <time dateTime={e.starts}>{timeOnly(new Date(e.starts), tz, clock)}</time>} {e.title}
       <Said e={e} />
     </Link>
   );

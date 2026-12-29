@@ -341,7 +341,7 @@ dialog::backdrop { background: rgb(0 0 0 / 0.6); }
 .agenda h2 { margin: 0; font-size: 15px; font-weight: 500; }
 .agenda ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
 .agenda li a { white-space: normal; padding: 6px 10px; font-size: 14px; }
-.agenda li a.cal__event { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 12px; }
+.agenda li a.cal__event { display: grid; grid-template-columns: 152px minmax(0, 1fr); gap: 12px; }
 .agenda__when { font-family: var(--mono); font-size: 12px; color: var(--muted); align-content: center; }
 .agenda__where { color: var(--muted); }
 
@@ -916,7 +916,7 @@ html[data-pane] .side > :not(dialog), html[data-pane] .skip { display: none; }
 /* Today */
 .bar > time { color: var(--muted); }
 .today__left { margin-block: 0; color: var(--muted); }
-.today__when { width: 84px; flex: none; font-family: var(--mono); font-size: 12px; }
+.today__when { width: 100px; flex: none; font-family: var(--mono); font-size: 12px; }
 
 /* The inbox, with the chosen one's record beside it where there's room */
 .inbox .group h2 { margin: 20px 0 4px; padding: 0 10px; font-size: 13px; font-weight: 500; color: var(--muted); }

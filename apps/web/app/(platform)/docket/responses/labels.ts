@@ -1,3 +1,6 @@
+import type { Clock } from "@platform/auth";
+import { timeOnly } from "@/lib/dates";
+
 /** Workflow IDs are stored as snake_case ("in_review"); people read "In review". */
 export function humanise(id: string): string {
   const words = id.replace(/[_-]+/g, " ").trim();
@@ -15,8 +18,8 @@ export function standing(r: { status: string; firstStage: string | null; outcome
   return { shape: r.status === r.firstStage ? "new" : "stage", text: humanise(r.status) } as const;
 }
 
-export function dateTime(d: Date, timeZone?: string) {
-  return new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone }).format(d);
+export function dateTime(d: Date, timeZone: string | undefined, clock: Clock) {
+  return `${new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone }).format(d)}, ${timeOnly(d, timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone, clock)}`;
 }
 
 export function shortDate(d: Date, now = new Date()) {

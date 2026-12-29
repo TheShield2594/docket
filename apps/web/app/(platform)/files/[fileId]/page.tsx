@@ -11,7 +11,7 @@ import { bytes } from "@/lib/bytes";
 import { fullDate } from "@/lib/dates";
 import { orNotFound, requireSession } from "@/lib/guard";
 import { auth, team } from "@/lib/platform";
-import { timeZone } from "@/lib/time";
+import { hourClock, timeZone } from "@/lib/time";
 import { deleteFile, openedFile, moveFile, renameFile, restoreFile } from "../actions";
 import { PlaceOptions } from "../places";
 import { Shown } from "./shown";
@@ -26,6 +26,7 @@ export default async function FilePage({ params, searchParams }: Props) {
   const session = await requireSession();
   const { fileId: id } = await params;
   const [{ file, versions, channel, linked }, places, tz] = await Promise.all([orNotFound(team().files.get(session, id)), team().files.places(session), timeZone()]);
+  const clock = await hourClock();
   const role = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role;
   const canEdit = role !== "viewer";
   const wanted = Number((await searchParams).version);
@@ -57,7 +58,7 @@ export default async function FilePage({ params, searchParams }: Props) {
         <div className="record__main">
           {shown.number !== file.version && (
             <p className="flash" role="status">
-              This is version {shown.number}, from {fullDate(shown.createdAt, tz)}.{" "}
+              This is version {shown.number}, from {fullDate(shown.createdAt, tz, clock)}.{" "}
               {canEdit && <ActionButton action={restoreFile.bind(null, id, shown.number)}>Make this the newest again</ActionButton>} <Link href={`/files/${id}`}>See the newest</Link>
             </p>
           )}
@@ -85,7 +86,7 @@ export default async function FilePage({ params, searchParams }: Props) {
               {versions.map((v) => (
                 <li key={v.number}>
                   <Link href={v.number === file.version ? `/files/${id}` : `/files/${id}?version=${v.number}`} aria-current={v.number === shown.number ? "page" : undefined}>
-                    <span>{fullDate(v.createdAt, tz)}</span>
+                    <span>{fullDate(v.createdAt, tz, clock)}</span>
                     <span className="linked__detail">
                       {v.createdByName}, {bytes(v.size)}
                     </span>

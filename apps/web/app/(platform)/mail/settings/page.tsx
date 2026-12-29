@@ -6,7 +6,7 @@ import { fullDate } from "@/lib/dates";
 import { ruleText } from "@platform/team/mail-rules";
 import { orNotFound, requireSession } from "@/lib/guard";
 import { auth, team } from "@/lib/platform";
-import { timeZone } from "@/lib/time";
+import { hourClock, timeZone } from "@/lib/time";
 import { Flash } from "../../flash";
 import { addLabel, addSnippet, reconnectMailbox, removeLabel, removeMailbox, removeRule, removeSnippet, renameLabel, setSignature, settleChanges, setWritesBack, updateSnippet } from "../actions";
 import { AddMailbox } from "./add";
@@ -18,6 +18,7 @@ export default async function MailSettings({ searchParams }: { searchParams: Pro
   const session = await requireSession();
   const { connected, problem } = await searchParams;
   const [boxes, labels, snippets, tz, rules] = await Promise.all([orNotFound(team().mail.mailboxes(session)), team().mail.labels(session), team().mail.snippets(session), timeZone(), team().mail.rules(session)]);
+  const clock = await hourClock();
   const members = auth().listWorkspaceMembers(session.workspaceId).map((m) => ({ id: m.user.id, name: m.user.name }));
   const ruleBoxes = boxes.map((b) => ({ id: b.id, name: b.name, shared: b.ownerId === null }));
   const role = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role;
@@ -40,7 +41,7 @@ export default async function MailSettings({ searchParams }: { searchParams: Pro
                   <strong>{b.name}</strong> · {b.address}
                 </span>
                 <span className="row__sub">
-                  {b.ownerId ? "Only you" : "Shared with everyone"} · {b.transport === "local" ? "internal only" : b.lastError ?? (b.lastSyncAt ? `checked ${fullDate(b.lastSyncAt, tz)}` : "not checked yet")}
+                  {b.ownerId ? "Only you" : "Shared with everyone"} · {b.transport === "local" ? "internal only" : b.lastError ?? (b.lastSyncAt ? `checked ${fullDate(b.lastSyncAt, tz, clock)}` : "not checked yet")}
                 </span>
                 {b.transport === "imap" && <span className="row__sub">{b.writesBack ? "Kept in step with the mail account" : "Changes made here stay here"}</span>}
                 {b.stuck && (

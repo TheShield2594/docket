@@ -14,11 +14,11 @@ export async function saveHours(data: FormData) {
   return attempt((s) => {
     const hours = DAY_NAMES.map((name, i) => {
       const day = readHours(text(data, `day${i}`));
-      if (!day) throw new TeamError("invalid", `${name}: write the hours like 09:00-12:30, 13:30-17:00, or leave it empty.`);
+      if (!day) throw new TeamError("invalid", `${name}: write the hours like 9:00 AM-12:30 PM or 13:30-17:00, with a comma between stretches, or leave it empty.`);
       return day;
     });
     const special = readSpecial(text(data, "special"));
-    if (!special) throw new TeamError("invalid", `Days that are different: write one day a line, like 2027-05-04 10:00-12:00 or 2027-05-05 off, each day once, and at most ${BOOKING_LIMITS.special} of them.`);
+    if (!special) throw new TeamError("invalid", `Days that are different: write one day a line, like 2027-05-04 10:00 AM-12:00 PM or 2027-05-05 off, each day once, and at most ${BOOKING_LIMITS.special} of them.`);
     return team().bookings.setAvailability(s, { special, tz: validZone(text(data, "tz")), hours, bufferBefore: number(data, "before"), bufferAfter: number(data, "after"), noticeHours: number(data, "notice") });
   });
 }

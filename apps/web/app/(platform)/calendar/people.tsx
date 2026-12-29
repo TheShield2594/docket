@@ -1,12 +1,15 @@
 "use client";
 
+import { useClock } from "@/components/clock";
 import { useEffect, useRef, useState } from "react";
+import { sayTime } from "@/lib/dates";
 import { findTime, type Found } from "./actions";
 
 const say = (local: string, o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("en-GB", { ...o, timeZone: "UTC" }).format(new Date(`${local}Z`));
 
 /** Who's coming, and whether they can. Only ever says that someone's busy, never with what. */
 export function People({ members, chosen, when, tz, except, onPick }: { members: { id: string; name: string }[]; chosen: string[]; /** Null when there's no time to look at. */ when: { starts: string; ends: string } | null; tz: string; except?: string | undefined; onPick: (starts: string) => void }) {
+  const clock = useClock();
   const [picked, setWho] = useState(chosen);
   // Who can be asked depends on who can see the event. Those who can't are kept in mind, in case that changes back.
   const who = picked.filter((id) => members.some((m) => m.id === id));
@@ -69,7 +72,7 @@ export function People({ members, chosen, when, tz, except, onPick }: { members:
                   <span className="inline">
                     {its.map((t) => (
                       <button key={t} type="button" aria-pressed={t === starts} onClick={() => onPick(t)}>
-                        {t.slice(11)}
+                        {sayTime(t.slice(11), clock)}
                       </button>
                     ))}
                   </span>

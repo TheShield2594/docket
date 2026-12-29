@@ -247,7 +247,7 @@ describe.skipIf(!h)("the calendar", () => {
     await send();
     const got = await lastFor("bo@y.test");
     expect(got.raw).toMatch(/Content-Type: text\/calendar;[^]*method=REQUEST/i);
-    expect(got.mail.text).toContain("Tuesday, 1 June 2027 at 10:00 (America/New York)");
+    expect(got.mail.text).toContain("Tuesday, 1 June 2027 at 10:00 AM (America/New York)");
     expect(got.events[0]!.description).toBe("See Plan");
     expect(got.utc(got.events[0]!.startDate)).toEqual(e.startsAt);
     expect(got.raw).not.toContain("cy@z.test");

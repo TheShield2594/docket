@@ -1,3 +1,4 @@
+import { hourClock } from "@/lib/time";
 import Link from "@/components/link";
 import { isOn, type GridEvent } from "@/lib/calendar-grid";
 import { dayOf, timeOnly } from "@/lib/dates";
@@ -6,7 +7,8 @@ import { eventClass, Said, TaskLine, type DueTask } from "./item";
 const long = (day: string) => new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" }).format(new Date(`${day}T12:00:00Z`));
 
 /** What's coming, day by day. Days with nothing on are left out. */
-export function Agenda({ days, events, tasks, tz, today }: { days: string[]; events: GridEvent[]; tasks: DueTask[]; tz: string; today: string }) {
+export async function Agenda({ days, events, tasks, tz, today }: { days: string[]; events: GridEvent[]; tasks: DueTask[]; tz: string; today: string }) {
+  const clock = await hourClock();
   const list = days.map((day) => ({ day, events: events.filter((e) => isOn(e, day, tz)).sort((a, b) => Number(b.allDay) - Number(a.allDay)), tasks: tasks.filter((t) => t.dueOn === day) })).filter((d) => d.events.length || d.tasks.length);
   if (!list.length) return <p className="empty">Nothing in these 30 days.</p>;
   return (
@@ -23,7 +25,7 @@ export function Agenda({ days, events, tasks, tz, today }: { days: string[]; eve
               return (
                 <li key={e.href} data-row>
                   <Link href={e.href} className={eventClass(e)}>
-                    <span className="agenda__when">{e.allDay || (!starts && !ends) ? "All day" : `${starts ? timeOnly(new Date(e.starts), tz) : "…"} to ${ends ? timeOnly(new Date(e.ends), tz) : "…"}`}</span>
+                    <span className="agenda__when">{e.allDay || (!starts && !ends) ? "All day" : `${starts ? timeOnly(new Date(e.starts), tz, clock) : "…"} to ${ends ? timeOnly(new Date(e.ends), tz, clock) : "…"}`}</span>
                     <span>
                       {e.title}
                       {e.location && <span className="agenda__where"> {e.location}</span>}

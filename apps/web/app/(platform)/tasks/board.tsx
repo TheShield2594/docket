@@ -19,6 +19,7 @@ export interface Card {
   done: boolean;
   priority: number;
   dueOn: string | null;
+  /** As it's read, on this person's clock. */
   dueTime: string | null;
   labels: string[];
   late: boolean;

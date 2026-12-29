@@ -5,7 +5,7 @@ import Link from "@/components/link";
 import { brief } from "@/lib/dates";
 import { requireSession } from "@/lib/guard";
 import { auth, team } from "@/lib/platform";
-import { timeZone } from "@/lib/time";
+import { hourClock, timeZone } from "@/lib/time";
 import { Flash } from "../flash";
 import { ask, removePrompt, savePrompt } from "./actions";
 import { Connect, Connected } from "./connect";
@@ -17,6 +17,7 @@ export default async function AssistantPage({ searchParams }: { searchParams: Pr
   const session = await requireSession();
   const { untold, prompt } = await searchParams;
   const [status, runs, prompts, tz] = await Promise.all([team().assistant.status(session), team().assistant.runs(session), team().assistant.prompts(session), timeZone()]);
+  const clock = await hourClock();
   const chosen = prompts.find((p) => p.id === prompt);
   const { role } = auth().requireWorkspaceRole(session, session.workspaceId, "viewer");
   const isAdmin = role === "admin";
@@ -105,7 +106,7 @@ export default async function AssistantPage({ searchParams }: { searchParams: Pr
                 <Link href={`/assistant/${r.id}`} className="row__main">
                   <span className="row__line">{r.question.slice(0, 160)}</span>
                   <span className="row__sub">
-                    {STATUS[r.status]} · {brief(r.createdAt, tz)}
+                    {STATUS[r.status]} · {brief(r.createdAt, tz, clock)}
                     {r.count > 1 && ` · ${r.count} questions`}
                   </span>
                 </Link>

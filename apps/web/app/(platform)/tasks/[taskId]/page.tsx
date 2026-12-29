@@ -1,6 +1,6 @@
 import { isFinished, PRIORITIES, TASK_STATUS_LABEL, TASK_STATUSES } from "@platform/team/model";
 import { SNOOZES } from "@platform/team/snooze";
-import { formatRepeatRule, REMIND_BEFORE, REMINDERS_MOST, remindLabel, REPEAT_FREQUENCIES } from "@platform/team/tasks";
+import { DEFAULT_DUE_TIME, formatRepeatRule, REMIND_BEFORE, REMINDERS_MOST, remindLabel, REPEAT_FREQUENCIES } from "@platform/team/tasks";
 import type { SeenBy } from "@platform/team/server";
 import type { Metadata } from "next";
 import Link from "@/components/link";
@@ -14,11 +14,11 @@ import { PullMark } from "@/components/pull-link";
 import { Rich } from "@/components/rich";
 import { SeenByBadge, Sharing } from "@/components/seen-by";
 import { Seen } from "@/components/shell";
-import { addDays, dayOf, fullDate, localInput } from "@/lib/dates";
+import { addDays, dayOf, fullDate, localInput, sayTime } from "@/lib/dates";
 import { orNotFound, requireSession } from "@/lib/guard";
 import { isShown } from "@/lib/menu";
 import { auth, chosenApps, team } from "@/lib/platform";
-import { timeZone } from "@/lib/time";
+import { hourClock, timeZone } from "@/lib/time";
 import { markSeen } from "../../inbox/actions";
 import { addLabel, addReminder, addSubtask, commentOnTask, deleteTask, dontRemind, moveTask, remindLater, removeReminder, setTaskPrivate, takeLabel, updateTask } from "../actions";
 import { Focus } from "./focus";
@@ -36,6 +36,7 @@ export default async function TaskPage({ params }: Props) {
   const session = await requireSession();
   const { taskId: id } = await params;
   const [{ task, history, linked, subtasks, parent, reminders, later, focus }, sections, labels, focusing, projects, tz, pulls] = await Promise.all([orNotFound(team().tasks.get(session, id)), team().tasks.sections(session), team().tasks.labels(session), team().tasks.focusing(session), team().tasks.projects(session), timeZone(), orNotFound(team().github.ofTask(session, id))]);
+  const clock = await hourClock();
   const onPlan = await team().day.has(session, { kind: "task", id }, dayOf(new Date(), tz));
   const members = auth().listWorkspaceMembers(session.workspaceId);
   // Nobody else can have a private one.
@@ -242,7 +243,7 @@ export default async function TaskPage({ params }: Props) {
                 {reminders.map((r) => (
                   <li key={r.id}>
                     {remindLabel(r.before!)}{" "}
-                    <span className="note">{r.givenAt ? "gone by" : r.remindAt ? fullDate(r.remindAt, tz) : isFinished(task.status) ? "" : "needs a due date"}</span>{" "}
+                    <span className="note">{r.givenAt ? "gone by" : r.remindAt ? fullDate(r.remindAt, tz, clock) : isFinished(task.status) ? "" : "needs a due date"}</span>{" "}
                     {canEdit && (
                       <ActionButton action={removeReminder.bind(null, id, r.id)} className="linky" aria-label={`Remove the reminder ${remindLabel(r.before!).toLowerCase()}`}>
                         Remove
@@ -266,12 +267,12 @@ export default async function TaskPage({ params }: Props) {
             )}
             <p className="note">
               {task.assigneeName ? "They go to whoever has the task" : "They go to whoever has the task, or whoever made it while nobody does"}
-              {task.dueOn && !task.dueTime ? ", counted from 09:00 on the day." : "."}
+              {task.dueOn && !task.dueTime ? `, counted from ${sayTime(DEFAULT_DUE_TIME, clock)} on the day.` : "."}
             </p>
             {!isFinished(task.status) &&
               (later ? (
                 <p className="note">
-                  You&apos;ll be reminded {fullDate(later, tz)}.{" "}
+                  You&apos;ll be reminded {fullDate(later, tz, clock)}.{" "}
                   <ActionButton action={dontRemind.bind(null, id)} className="linky">
                     Don&apos;t
                   </ActionButton>

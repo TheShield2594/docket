@@ -3,7 +3,7 @@ import Link from "@/components/link";
 import { fullDate } from "@/lib/dates";
 import { orNotFound, requireSession } from "@/lib/guard";
 import { auth, team } from "@/lib/platform";
-import { timeZone } from "@/lib/time";
+import { hourClock, timeZone } from "@/lib/time";
 import { first, type Search } from "@/lib/view";
 import { History, type Point } from "./history";
 
@@ -17,10 +17,11 @@ export default async function HistoryPage({ params, searchParams }: Props) {
   const session = await requireSession();
   const { noteId: id } = await params;
   const [{ note, canChange }, versions, tz] = await Promise.all([orNotFound(team().notes.get(session, id)), team().notes.versions(session, id), timeZone()]);
+  const clock = await hourClock();
   const member = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role !== "viewer";
   const points: Point[] = [
-    ...versions.map((v) => ({ id: v.id, when: fullDate(v.savedAt, tz), who: v.savedByName })).reverse(),
-    { id: null, when: fullDate(note.updatedAt, tz), who: auth().listWorkspaceMembers(session.workspaceId).find((m) => m.user.id === note.updatedBy)?.user.name ?? "Former member" },
+    ...versions.map((v) => ({ id: v.id, when: fullDate(v.savedAt, tz, clock), who: v.savedByName })).reverse(),
+    { id: null, when: fullDate(note.updatedAt, tz, clock), who: auth().listWorkspaceMembers(session.workspaceId).find((m) => m.user.id === note.updatedBy)?.user.name ?? "Former member" },
   ];
   return (
     <div className="page">

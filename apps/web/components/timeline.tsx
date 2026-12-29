@@ -1,3 +1,4 @@
+import { hourClock } from "@/lib/time";
 import { pageOfTimeline, TIMELINE_KINDS, type TimelineKind } from "@platform/team/timeline";
 import { kindLabel } from "@platform/team/model";
 import type { Around } from "@platform/team/server";
@@ -18,7 +19,8 @@ export function timelineAsked(params: Record<string, string | undefined>): Asked
 }
 
 /** Everything that has happened with a contact or company that whoever's looking can see, newest first. */
-export function Timeline({ around, asked: { show, most }, tz, href, none }: { around: Around; asked: Asked; tz: string; href: string; /** Said when there's nothing at all. */ none: string }) {
+export async function Timeline({ around, asked: { show, most }, tz, href, none }: { around: Around; asked: Asked; tz: string; href: string; /** Said when there's nothing at all. */ none: string }) {
+  const clock = await hourClock();
   const { items, more, counts } = pageOfTimeline(around.timeline, show, most);
   const kinds = (Object.keys(TIMELINE_KINDS) as TimelineKind[]).filter((k) => counts[k] || k === show);
   const at = (kind?: TimelineKind, n?: number) => `${href}?${new URLSearchParams({ ...(kind && { show: kind }), ...(n && { n: String(n) }) })}`;
@@ -26,7 +28,7 @@ export function Timeline({ around, asked: { show, most }, tz, href, none }: { ar
   return (
     <section aria-labelledby="timeline-h">
       <h2 id="timeline-h">Timeline</h2>
-      <p className="note">{around.lastContact ? <>Last contacted <time dateTime={around.lastContact.toISOString()}>{fullDate(around.lastContact, tz)}</time></> : "No mail or meetings with them yet that you can see."}</p>
+      <p className="note">{around.lastContact ? <>Last contacted <time dateTime={around.lastContact.toISOString()}>{fullDate(around.lastContact, tz, clock)}</time></> : "No mail or meetings with them yet that you can see."}</p>
       {kinds.length > 1 && (
         <nav aria-label="What to show" className="tabs tabs--small">
           <Link href={at()} scroll={false} aria-current={show ? undefined : "page"}>
@@ -68,8 +70,8 @@ export function Timeline({ around, asked: { show, most }, tz, href, none }: { ar
                     {inside}
                   </Link>
                 )}
-                <time dateTime={i.at.toISOString()} title={i.allDay ? undefined : fullDate(i.at, tz)}>
-                  {i.allDay ? dayLabel(dayOf(i.at, "UTC")) : brief(i.at, tz)}
+                <time dateTime={i.at.toISOString()} title={i.allDay ? undefined : fullDate(i.at, tz, clock)}>
+                  {i.allDay ? dayLabel(dayOf(i.at, "UTC")) : brief(i.at, tz, clock)}
                 </time>
               </li>
             );

@@ -1,3 +1,4 @@
+import { hourClock } from "@/lib/time";
 import type { Session } from "@platform/auth";
 import type { FoundMessage } from "@platform/team/server";
 import { plainText } from "@platform/team/text";
@@ -22,7 +23,8 @@ export async function ChatFrame({ session, current, title, children }: { session
 }
 
 /** Messages from anywhere in Chat. Each opens where it was said. */
-export function Found({ messages, tz, label, tools }: { messages: FoundMessage[]; tz: string; label: string; tools?: (m: FoundMessage) => ReactNode }) {
+export async function Found({ messages, tz, label, tools }: { messages: FoundMessage[]; tz: string; label: string; tools?: (m: FoundMessage) => ReactNode }) {
+  const clock = await hourClock();
   return (
     <ul className="rows" aria-label={label}>
       {messages.map((m) => (
@@ -35,8 +37,8 @@ export function Found({ messages, tz, label, tools }: { messages: FoundMessage[]
             <span className="row__line">{plainText(m.body, 240)}</span>
           </Link>
           {m.isPrivate && <span className="kind">private</span>}
-          <time dateTime={m.createdAt.toISOString()} title={fullDate(m.createdAt, tz)}>
-            {brief(m.createdAt, tz)}
+          <time dateTime={m.createdAt.toISOString()} title={fullDate(m.createdAt, tz, clock)}>
+            {brief(m.createdAt, tz, clock)}
           </time>
           {tools?.(m)}
         </li>

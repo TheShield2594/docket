@@ -13,9 +13,13 @@ const T = (s: string) => Date.parse(`${s}Z`);
 describe("hours", () => {
   it("reads and writes them", () => {
     expect(readHours("13:30-17:00, 9:00–12.30")).toEqual([[540, 750], [810, 1020]]);
-    expect(showHours([[540, 750], [810, 1440]])).toBe("09:00-12:30, 13:30-24:00");
+    for (const [clock, said] of [["24", "09:00-12:30, 13:30-24:00"], ["12", "9:00 AM-12:30 PM, 1:30 PM-12:00 AM"]] as const) {
+      expect(showHours([[540, 750], [810, 1440]], clock)).toBe(said);
+      expect(readHours(said)).toEqual([[540, 750], [810, 1440]]);
+    }
+    expect(readHours("12:00 AM-1:00 AM, 9am–12pm")).toEqual([[0, 60], [540, 720]]);
     expect(readHours(" ")).toEqual([]);
-    for (const bad of ["9-5", "17:00-09:00", "09:00-12:00, 11:00-13:00", "09:00-25:00", "x", "09:75-10:00", "09:00-10:00-11:00"]) expect(readHours(bad), bad).toBe(null);
+    for (const bad of ["9-5", "17:00-09:00", "09:00-12:00, 11:00-13:00", "09:00-25:00", "x", "09:75-10:00", "09:00-10:00-11:00", "1:00-5:00 PM", "13:00 PM-2:00 PM", "0:30 AM-2:00 AM", "5:00 PM-9:00 AM"]) expect(readHours(bad), bad).toBe(null);
   });
 });
 
@@ -80,7 +84,7 @@ describe.skipIf(!h)("booking pages", () => {
     await team.bookings.setAvailability(maria, hours);
     expect(await times(p.slug)).toEqual(["09:00", "09:30", "10:00", "10:30", "11:00"]);
     await expect(team.bookings.setAvailability(lena, hours)).rejects.toThrow();
-    await expect(team.bookings.setAvailability(maria, { ...hours, hours: [[[5, 1]]] as never })).rejects.toThrow("09:00-12:30");
+    await expect(team.bookings.setAvailability(maria, { ...hours, hours: [[[5, 1]]] as never })).rejects.toThrow("9:00 AM-12:30 PM");
   });
 
   it("never offers a busy time, or says why", async () => {

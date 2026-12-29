@@ -13,7 +13,7 @@ import { Seen } from "@/components/shell";
 import { fullDate } from "@/lib/dates";
 import { orNotFound, requireSession } from "@/lib/guard";
 import { auth, team } from "@/lib/platform";
-import { timeZone } from "@/lib/time";
+import { hourClock, timeZone } from "@/lib/time";
 import { markSeen } from "../../inbox/actions";
 import { commentOnNote, createNote, deleteNote, duplicateNote, renameNote, setPrivate, setTemplate } from "../actions";
 import { NoteEditor } from "./editor";
@@ -30,6 +30,7 @@ export default async function NotePage({ params }: Props) {
   const session = await requireSession();
   const { noteId: id } = await params;
   const [{ note, canChange, canRemove, linked, history, backlinks, path, children, along }, start, versions, seen, tz, gone] = await Promise.all([orNotFound(team().notes.get(session, id)), orNotFound(team().notes.pull(session, id, 0)), team().notes.versions(session, id, 5), orNotFound(team().shares.seenBy(session, { kind: "note", id })), timeZone(), orNotFound(team().notes.detached(session, id))]);
+  const clock = await hourClock();
   const role = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role;
   const canEdit = role !== "viewer" && canChange;
   const own = note.createdBy === session.user.id;
@@ -139,7 +140,7 @@ export default async function NotePage({ params }: Props) {
                     {versions.map((v) => (
                       <li key={v.id}>
                         <Link href={`/notes/${id}/history?at=${v.id}`}>
-                          <span>{fullDate(v.savedAt, tz)}</span>
+                          <span>{fullDate(v.savedAt, tz, clock)}</span>
                           <span className="linked__detail">{v.savedByName}</span>
                         </Link>
                       </li>

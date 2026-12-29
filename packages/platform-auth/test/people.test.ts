@@ -306,5 +306,7 @@ describe("an account", () => {
     auth.setPrefs(ada, { apps: ["tasks"] });
     auth.setPrefs(ada, { apps: undefined });
     expect(auth.prefs(ada).apps).toBeUndefined();
+    auth.setPrefs(ada, { clock: "24" });
+    expect([auth.clockOf(ada.user.id), auth.clockOf(bo.user.id), auth.clockOf("gone")]).toEqual(["24", "12", "12"]);
   });
 });

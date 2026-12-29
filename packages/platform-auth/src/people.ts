@@ -48,8 +48,13 @@ export const THEMES = ["dark", "light", "device"] as const;
 export type Theme = (typeof THEMES)[number];
 /** What someone new has in their menu. They add the rest when they want it. */
 export const BASIC_APPS = ["today", "tasks", "calendar", "notes"];
+export const CLOCKS = ["12", "24"] as const;
+/** How times are written: 1:30 PM or 13:30. */
+export type Clock = (typeof CLOCKS)[number];
 export interface Prefs {
   theme?: Theme | undefined;
+  /** 12 hours unless they've chosen otherwise. */
+  clock?: Clock | undefined;
   /** Instead of the browser's. */
   tz?: string | undefined;
   /** The apps in their menu. All of them, unless they have chosen or are new. */
@@ -575,6 +580,7 @@ export function createPeopleAuth({ secret, file, now = Date.now }: { /** At leas
         return null;
       }),
     prefs: (session) => all().find((p) => p.id === session.user.id)?.prefs ?? {},
+    clockOf: (userId) => all().find((p) => p.id === userId)?.prefs?.clock ?? "12",
     setPrefs: (session, prefs) => own(session, (p) => void (p.prefs = { ...p.prefs, ...prefs })),
     offerCodes(session) {
       const { id, email } = find(all(), session.user.id);

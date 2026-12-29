@@ -3,6 +3,7 @@ import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 import { Avatar } from "@/components/avatar";
 import { CallToast } from "@/components/call-toast";
+import { ClockProvider } from "@/components/clock";
 import { Commands } from "@/components/command-palette";
 import { SendLeftovers } from "@/components/leftovers";
 import Link from "@/components/link";
@@ -12,6 +13,7 @@ import { UndoToast } from "@/components/undo";
 import { pictureUrl } from "@/lib/picture";
 import { hiddenHrefs, isHidden } from "@/lib/menu";
 import { accounts, auth, chosenApps, currentSession, modules, team, workspace } from "@/lib/platform";
+import { hourClock } from "@/lib/time";
 import "./platform.css";
 import "@/components/command-palette.css";
 import "./team.css";
@@ -59,55 +61,57 @@ export default async function PlatformLayout({ children }: { children: ReactNode
         <script dangerouslySetInnerHTML={{ __html: PANE_SCRIPT }} />
       </head>
       <body>
-        <a className="skip" href="#main">
-          Skip to content
-        </a>
-        <div className="shell">
-          <header className="side">
-            <span className="side__brand">
-              {logo ? <img className="logo" src={pictureUrl(logo)} alt="" width={20} height={20} /> : (
-                <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
-                  <rect width="6" height="6" fill="currentColor" />
-                  <rect x="8" y="8" width="6" height="6" fill="currentColor" />
-                  <rect x="8.5" y=".5" width="5" height="5" fill="none" stroke="currentColor" />
-                </svg>
-              )}
-              <span className="side__label">{name}</span>
-            </span>
-            {session && <Commands canEdit={canEdit} hidden={hidden} />}
-            {session && <SplitButton />}
-            <nav aria-label="Apps">
-              <Nav items={items} />
-              {favourites.length > 0 && (
-                <>
-                  <h2 className="side__h" id="favourites-h">
-                    Favourites
-                  </h2>
-                  <Nav items={favourites} labelledBy="favourites-h" />
-                </>
-              )}
-              {(canEdit || hidden.length > 0) && <Nav items={[...(canEdit ? [{ label: "Trash", href: "/trash" }] : []), ...(hidden.length ? [{ label: "More apps", href: "/settings/menu" }] : [])]} />}
-            </nav>
-            <span className="side__who">
-              {session ? (
-                <Link href="/settings" title="Your account and settings">
-                  <Avatar {...session.user} />
-                  <span className="side__label">{session.user.name}</span>
-                </Link>
-              ) : (
-                <a href="/sign-in">Sign in</a>
-              )}
-            </span>
-          </header>
-          <main id="main" tabIndex={-1}>
-            {children}
-          </main>
-          {session && <Split />}
-        </div>
-        {session && <Live />}
-        {session && <UndoToast />}
-        {session && team().calls.offered && <CallToast />}
-        {session && <SendLeftovers user={session.user.id} />}
+        <ClockProvider clock={await hourClock()}>
+          <a className="skip" href="#main">
+            Skip to content
+          </a>
+          <div className="shell">
+            <header className="side">
+              <span className="side__brand">
+                {logo ? <img className="logo" src={pictureUrl(logo)} alt="" width={20} height={20} /> : (
+                  <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+                    <rect width="6" height="6" fill="currentColor" />
+                    <rect x="8" y="8" width="6" height="6" fill="currentColor" />
+                    <rect x="8.5" y=".5" width="5" height="5" fill="none" stroke="currentColor" />
+                  </svg>
+                )}
+                <span className="side__label">{name}</span>
+              </span>
+              {session && <Commands canEdit={canEdit} hidden={hidden} />}
+              {session && <SplitButton />}
+              <nav aria-label="Apps">
+                <Nav items={items} />
+                {favourites.length > 0 && (
+                  <>
+                    <h2 className="side__h" id="favourites-h">
+                      Favourites
+                    </h2>
+                    <Nav items={favourites} labelledBy="favourites-h" />
+                  </>
+                )}
+                {(canEdit || hidden.length > 0) && <Nav items={[...(canEdit ? [{ label: "Trash", href: "/trash" }] : []), ...(hidden.length ? [{ label: "More apps", href: "/settings/menu" }] : [])]} />}
+              </nav>
+              <span className="side__who">
+                {session ? (
+                  <Link href="/settings" title="Your account and settings">
+                    <Avatar {...session.user} />
+                    <span className="side__label">{session.user.name}</span>
+                  </Link>
+                ) : (
+                  <a href="/sign-in">Sign in</a>
+                )}
+              </span>
+            </header>
+            <main id="main" tabIndex={-1}>
+              {children}
+            </main>
+            {session && <Split />}
+          </div>
+          {session && <Live />}
+          {session && <UndoToast />}
+          {session && team().calls.offered && <CallToast />}
+          {session && <SendLeftovers user={session.user.id} />}
+        </ClockProvider>
       </body>
     </html>
   );

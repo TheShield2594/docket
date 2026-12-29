@@ -1,4 +1,5 @@
 /** Wall-clock time in a time zone. Days are `YYYY-MM-DD` and times `YYYY-MM-DDTHH:MM` strings. */
+import type { Clock } from "@platform/auth";
 
 export const DAY = 86_400_000;
 
@@ -40,6 +41,15 @@ export const dayOf = (d: Date, tz: string): string => new Date(wallClock(d.getTi
 
 /** For `<input type="datetime-local">`. */
 export const localInput = (d: Date, tz: string): string => new Date(wallClock(d.getTime(), tz)).toISOString().slice(0, 16);
+
+/** A time such as `13:30` the way someone wants to read it: 1:30 PM on a 12-hour clock. */
+export function sayTime(hhmm: string, clock: Clock): string {
+  if (clock === "24") return hhmm;
+  const [h, m] = hhmm.split(":") as [string, string];
+  return `${Number(h) % 12 || 12}:${m} ${Number(h) % 24 < 12 ? "AM" : "PM"}`;
+}
+/** What a clock in `tz` shows at `d`, to read. */
+export const timeOnly = (d: Date, tz: string, clock: Clock): string => sayTime(localInput(d, tz).slice(11), clock);
 
 /** The moment a wall-clock time such as `2026-12-23T09:30` happens in `tz`. */
 export function fromLocal(value: string, tz: string): Date {
