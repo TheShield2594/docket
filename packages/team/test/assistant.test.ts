@@ -449,6 +449,21 @@ describe.skipIf(!h)("the assistant", () => {
     expect(results(heard.at(-1)!)[0]!.text).toContain("Children: 0");
   });
 
+  it("leaves an earlier answer out once a subtask it was told of is private", async () => {
+    const list = await team.tasks.create(james, { title: "Trip" });
+    const child = await team.tasks.create(maria, { title: "Surprise dinner", parentId: list.id });
+    script = [() => ({ text: "There's a surprise dinner." })];
+    const id = await team.assistant.ask(james, "", "UTC", { about: { kind: "task", id: list.id, action: "summarize" } });
+    await team.assistant.answer(james, id);
+    expect(JSON.stringify(heard)).toContain("Surprise dinner");
+    await team.tasks.setPrivate(maria, child.id, true);
+    heard = [];
+    script = [() => ({ text: "Nothing more." })];
+    await team.assistant.answer(james, await team.assistant.ask(james, "What else?", "UTC", { follows: id }));
+    expect(heard.length).toBeGreaterThan(0);
+    expect(JSON.stringify(heard)).not.toMatch(/surprise dinner/i);
+  });
+
   it("remembers what an answer was only shown, or got from an earlier one, even if it failed", async () => {
     const note = await team.notes.create(maria, { title: "DUNLIN", text: "DUNLIN text" });
     // It only saw the title, in a list, and doesn't cite it.

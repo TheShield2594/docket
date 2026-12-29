@@ -12,6 +12,7 @@ import { addDays, brief, dayLabel, dayOf, fromLocal, fullDate, timeOnly } from "
 import { orNotFound, requireSession } from "@/lib/guard";
 import { isShown } from "@/lib/menu";
 import { auth, chosenApps, inbox, team } from "@/lib/platform";
+import { thisDevice } from "@/lib/push-device";
 import { timeZone } from "@/lib/time";
 import { isMyEvent, isOver, stillWaiting } from "@/lib/today";
 import { Grid } from "../calendar/grid";
@@ -65,6 +66,7 @@ export default async function TodayPage() {
     team().day.get(session, today),
     team().tasks.list(session, { assignee: "me" }),
   ]);
+  const [here, notices] = await Promise.all([thisDevice(), team().notices.settings(session)]);
   const planned = [...plan.day, ...plan.evening];
   const details = new Map((await team().tasks.some(session, [...planned, ...plan.left].flatMap((p) => (p.kind === "task" ? [p.id] : [])))).map((t) => [t.id, t]));
 
@@ -113,7 +115,7 @@ export default async function TodayPage() {
           {plan.reviewed ? "Your look back" : "Look back on the day"}
         </Link>
       </header>
-      {team().notices.offered.push && <PhoneHint />}
+      {team().notices.offered.push && <PhoneHint on={!!here && notices.devices.some((d) => d.id === here)} />}
       <Next meetings={upcoming} tz={tz} now={now} calls={team().calls.offered} />
       <div className="today__cols">
         <div className="today__main">

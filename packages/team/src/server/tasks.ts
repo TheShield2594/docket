@@ -1,6 +1,6 @@
 import type { Session } from "@platform/auth";
 import { newId } from "@platform/core";
-import { and, asc, count, desc, eq, exists, gte, ilike, inArray, isNotNull, isNull, lt, lte, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, exists, gte, ilike, inArray, isNotNull, isNull, lt, lte, ne, or, sql } from "drizzle-orm";
 import { isFinished, LIMITS, TASK_STATUS_LABEL, TASK_STATUSES, type EntityRef, type TaskStatus } from "../model";
 import { FOCUS_DEFAULT, FOCUS_MOST, focusEnd, focusSpent } from "../focus";
 import { sendAtError } from "../mail-schedule";
@@ -46,6 +46,8 @@ export interface TaskInput {
 
 /** Finished tasks are left out unless asked for, by `finished` or by their status. */
 export interface TaskQuery extends Partial<Omit<TaskView, "layout" | "group">> {
+  /** Leaves out private ones, the person's own too. */
+  onlyOpen?: boolean | undefined;
   /** `YYYY-MM-DD` where the person is. Needed for `due`. */
   today?: string | undefined;
 }
@@ -438,7 +440,7 @@ export function createTasks(core: Core, comments: Comments) {
     await core.log(tx, s, about, "created");
     if (input.from) await core.linkSource(tx, s, about, input.from);
     // Only those just added, and that nobody has put anywhere yet.
-    const added = (input.uploads ?? []).filter((f) => body.includes(f)).slice(0, 100);
+    const added = (input.uploads ?? []).filter((f) => body.includes(f));
     if (added.length)
       await tx
         .update(files)
@@ -457,6 +459,7 @@ export function createTasks(core: Core, comments: Comments) {
         .where(
           and(
             visibleTasks(s),
+            query.onlyOpen ? eq(tasks.isPrivate, false) : undefined,
             query.assignee === "none" ? isNull(tasks.assigneeId) : query.assignee ? eq(tasks.assigneeId, query.assignee === "me" ? s.user.id : query.assignee) : undefined,
             query.projectId === "none" ? isNull(tasks.projectId) : query.projectId ? eq(tasks.projectId, query.projectId) : undefined,
             query.status ? eq(tasks.status, query.status) : query.finished ? undefined : isNull(tasks.finishedAt),
@@ -595,9 +598,10 @@ export function createTasks(core: Core, comments: Comments) {
         if (!row) throw notFound();
         if (row.createdBy !== s.user.id) throw new TeamError("invalid", "Only the person who made a task can change who sees it.");
         const all = [row];
+        // Someone else's private subtasks are theirs to open, and aren't mentioned.
         if (isPrivate || inside)
           for (let level = [id]; level.length; ) {
-            const next = await tx.select().from(tasks).where(and(eq(tasks.workspaceId, s.workspaceId), inArray(tasks.parentTaskId, level))).orderBy(asc(tasks.id)).for("update");
+            const next = await tx.select().from(tasks).where(and(visibleTasks(s), inArray(tasks.parentTaskId, level))).orderBy(asc(tasks.id)).for("update");
             all.push(...next);
             level = next.map((t) => t.id);
           }
@@ -611,6 +615,11 @@ export function createTasks(core: Core, comments: Comments) {
         const ids = all.filter((t) => t.isPrivate !== isPrivate).map((t) => t.id);
         if (!ids.length) return;
         await tx.update(tasks).set({ isPrivate }).where(inArray(tasks.id, ids));
+        if (isPrivate) {
+          // They couldn't see what theirs is part of any more, so it stands by itself.
+          const theirs = await tx.update(tasks).set({ parentTaskId: null }).where(and(eq(tasks.workspaceId, s.workspaceId), inArray(tasks.parentTaskId, ids), ne(tasks.createdBy, s.user.id))).returning();
+          for (const t of theirs) await core.emit(tx, s, "tasks", t.id, taskAudience(t));
+        }
         for (const x of ids) await core.log(tx, s, { kind: "task", id: x }, "isPrivate", { to: isPrivate ? "yes" : null });
         // Files added in it go along, unless someone has since put them in a place of their own.
         if ((await tx.update(files).set({ ownerId: isPrivate ? s.user.id : null }).where(inArray(files.taskId, ids)).returning({ id: files.id })).length) await core.emit(tx, s, "files");
@@ -883,12 +892,13 @@ export function createTasks(core: Core, comments: Comments) {
       await core.emit(db, s, "tasks");
     },
 
-    async projects(session: Session | null): Promise<(ProjectRow & { open: number })[]> {
+    /** `onlyOpen` leaves private tasks out of the counts. */
+    async projects(session: Session | null, onlyOpen = false): Promise<(ProjectRow & { open: number })[]> {
       const s = core.allow(session, "viewer");
       const rows = await db
         .select({ p: projects, open: count(tasks.id) })
         .from(projects)
-        .leftJoin(tasks, and(eq(tasks.projectId, projects.id), isNull(tasks.finishedAt), visibleTasks(s)))
+        .leftJoin(tasks, and(eq(tasks.projectId, projects.id), isNull(tasks.finishedAt), visibleTasks(s), onlyOpen ? eq(tasks.isPrivate, false) : undefined))
         .where(and(eq(projects.workspaceId, s.workspaceId), isNull(projects.archivedAt)))
         .groupBy(projects.id)
         .orderBy(asc(projects.name));

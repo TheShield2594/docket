@@ -215,7 +215,7 @@ export async function useTool({ core, team, s, settings, tz, keep, saw, typed, s
       return JSON.stringify({ ...show(ref), text: said.length > MOST ? `${said.slice(0, MOST)}\n[The rest was left out: it's too long.]` : said });
     }
     case "my_tasks":
-      return JSON.stringify((await team.tasks.list(s, { assignee: "me" })).filter((t) => !hidden({ kind: "task", isPrivate: t.isPrivate }, settings)).slice(0, 100).map((t) => ({ kind: "task", id: t.id, title: t.title, status: t.status, priority: PRIORITIES[t.priority], due: t.dueOn, private: t.isPrivate, link: link("task", t.id, t.title) })));
+      return JSON.stringify((await team.tasks.list(s, { assignee: "me", onlyOpen: settings.excludePrivate })).slice(0, 100).map((t) => ({ kind: "task", id: t.id, title: t.title, status: t.status, priority: PRIORITIES[t.priority], due: t.dueOn, private: t.isPrivate, link: link("task", t.id, t.title) })));
     case "events": {
       const from = new Date(`${day(input.from, "from")}T00:00:00Z`);
       const to = new Date(`${day(input.to, "to")}T23:59:59Z`);
@@ -232,7 +232,7 @@ export async function useTool({ core, team, s, settings, tz, keep, saw, typed, s
       return JSON.stringify({ minutes, free_starts_local: free.slice(0, 40).map((d) => localInput(d, tz)), more: free.length > 40, ...(unsure.length ? { note: `Private events of these people weren't counted, as they don't share when they're busy: ${unsure.join(", ")}.` } : {}) });
     }
     case "list_projects":
-      return JSON.stringify((await team.tasks.projects(s)).slice(0, LISTED).map((p) => ({ id: p.id, name: p.name, open_tasks: p.open })));
+      return JSON.stringify((await team.tasks.projects(s, settings.excludePrivate)).slice(0, LISTED).map((p) => ({ id: p.id, name: p.name, open_tasks: p.open })));
     case "list_chats":
       return JSON.stringify((await team.chat.channels(s)).filter((c) => !hidden({ kind: "channel", isPrivate: c.type !== "public" }, settings)).slice(0, LISTED).map((c) => ({ kind: "channel", id: c.id, name: c.label, type: c.type, unread: c.unread, link: link("channel", c.id, c.type === "dm" ? c.label : `#${c.name}`) })));
     case "list_contacts": {

@@ -201,7 +201,7 @@ export function buildPaletteGroups(query: string, results: readonly EntityHit[],
   }
 
   // Something typed is more likely a prompt's name. Until then they come after the commands.
-  const asks = promptItems(q, prompts);
+  const asks = isHidden("/assistant", hidden) ? [] : promptItems(q, prompts);
   if (q && asks.length) groups.push({ label: "Prompts", items: asks });
 
   const createMatches = CREATE.filter((command) => !isHidden(command.href, hidden) && commandMatches(q, command)).map((command) => commandItem(command, q, "c"));

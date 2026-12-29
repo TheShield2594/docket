@@ -12,7 +12,7 @@ import { createECDH, createHash, createHmac, hkdfSync, timingSafeEqual } from "n
 import type { Session } from "@platform/auth";
 import { newId } from "@platform/core";
 import { MailError, writeNotice, type PlatformMail } from "@platform/mail";
-import { and, asc, desc, eq, inArray, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, lte, ne, notExists, or, sql } from "drizzle-orm";
 import type { EntityRef } from "../model";
 import { ASKED_FOR, clock, digestDay, dueToday, FIRST_KINDS, GENERIC, kindOf, NOTICE_KIND_LABEL, NOTICE_KINDS, quietEnds, quietStarts, reachesInbox, sentence, waiting, type NoticeKind } from "../notices";
 import { validZone } from "../time";
@@ -246,32 +246,45 @@ export function createNotices(core: Core, deps?: NoticeDeps) {
     return results.filter((r) => r === "sent").length;
   }
 
-  /** Tells one person what's due today, once. It's an offer, so what's overdue isn't held against them. */
+  /** Until when someone can be told what's due today, or null if it isn't the time. */
+  function dueTime(seen: NoticeSettingsRow, at: Date): { day: string; until: Date } | null {
+    if (seen.dueHour === null || quietEnds(seen, at)) return null;
+    const { day, minute } = clock(at, seen.tz);
+    const since = minute - seen.dueHour * 60;
+    if (since < 0 || since >= DUE_LATE) return null;
+    return { day, until: new Date(Math.min(at.getTime() + (DUE_LATE - since) * MINUTE, quietStarts(seen, at)?.getTime() ?? Infinity)) };
+  }
+  /** Tells one person what's due today, once in each browser. It's an offer, so what's overdue isn't held against them. */
   async function dueFor(seen: NoticeSettingsRow): Promise<number> {
     const at = now();
-    const { day, minute } = clock(at, seen.tz);
-    const since = minute - seen.dueHour! * 60;
-    if (since < 0 || since >= DUE_LATE || (seen.dueDay && seen.dueDay >= day) || quietEnds(seen, at)) return 0;
-    const s = sessionOf(seen);
-    const devices = s ? await db.select().from(pushDevices).where(devicesOf(seen)) : [];
-    if (!s || !devices.length) return 0;
-    // Claimed first, so two workers don't both say it. Held to what was chosen, which may have changed since.
-    const unclaimed = seen.dueDay ? eq(noticeSettings.dueDay, seen.dueDay) : isNull(noticeSettings.dueDay);
-    const claimed = await db.update(noticeSettings).set({ dueDay: day }).where(and(settingsOf(seen), eq(noticeSettings.dueHour, seen.dueHour!), unclaimed)).returning();
-    if (!claimed.length) return 0;
-    const [rows, muted] = await Promise.all([
-      db.select({ id: tasks.id, title: tasks.title }).from(tasks).where(and(visibleTasks(s), isNull(tasks.finishedAt), eq(tasks.dueOn, day), sql`coalesce(${tasks.assigneeId}, ${tasks.createdBy}) = ${s.user.id}`)).orderBy(desc(tasks.priority), sql`${tasks.dueTime} ASC NULLS LAST`, asc(tasks.number)).limit(200),
-      db.select().from(mutes).where(and(mutesOf(seen), eq(mutes.kind, "task"))),
-    ]);
-    const due = rows.filter((t) => !muted.some((m) => m.entityId === t.id));
+    const time = dueTime(seen, at);
+    const s = time && sessionOf(seen);
+    if (!time || !s) return 0;
+    const { day } = time;
+    const untold = or(isNull(pushDevices.dueDay), lt(pushDevices.dueDay, day));
+    if (!(await db.select({ id: pushDevices.id }).from(pushDevices).where(and(devicesOf(seen), untold)).limit(1)).length) return 0;
+    const muted = db.select({ x: sql`1` }).from(mutes).where(and(mutesOf(seen), eq(mutes.kind, "task"), eq(mutes.entityId, tasks.id)));
+    const due = await db
+      .select({ title: tasks.title })
+      .from(tasks)
+      .where(and(visibleTasks(s), isNull(tasks.finishedAt), eq(tasks.dueOn, day), sql`coalesce(${tasks.assigneeId}, ${tasks.createdBy}) = ${s.user.id}`, notExists(muted)))
+      .orderBy(desc(tasks.priority), sql`${tasks.dueTime} ASC NULLS LAST`, asc(tasks.number))
+      .limit(200);
     if (!due.length) return 0;
-    const ttl = Math.min((DUE_LATE - since) * MINUTE, (quietStarts(seen, at)?.getTime() ?? Infinity) - at.getTime());
-    const results = await Promise.all(devices.map((d) => sendTo(d, { body: dueToday(due.map((t) => t.title), seen.details), url: "/today", tag: "due-today" }, Math.floor(ttl / 1000))));
-    const gone = devices.filter((_, i) => results[i] === "gone").map((d) => d.id);
-    if (gone.length) await db.delete(pushDevices).where(inArray(pushDevices.id, gone));
-    // If nobody could be reached, it's tried again in a while.
-    if (!results.includes("sent") && results.includes("later")) await db.update(noticeSettings).set({ dueDay: seen.dueDay }).where(and(settingsOf(seen), eq(noticeSettings.dueDay, day)));
-    return results.filter((r) => r === "sent").length;
+    // Claimed first, so two workers don't both say it. With what they've chosen by now, which may not be what was read before.
+    const { devices, fresh, until } = await db.transaction(async (tx) => {
+      const [fresh] = await tx.select().from(noticeSettings).where(settingsOf(seen)).for("share");
+      const still = fresh && dueTime(fresh, at);
+      if (!still || still.day !== day) return { devices: [], fresh: seen, until: at };
+      return { devices: await tx.update(pushDevices).set({ dueDay: day }).where(and(devicesOf(seen), untold)).returning(), fresh, until: still.until };
+    });
+    const say = { body: dueToday(due.map((t) => t.title), fresh.details), url: "/today", tag: "due-today" };
+    const results = await Promise.all(devices.map((d) => sendTo(d, say, Math.floor((until.getTime() - at.getTime()) / 1000))));
+    const those = (r: string) => devices.filter((_, i) => results[i] === r).map((d) => d.id);
+    if (those("gone").length) await db.delete(pushDevices).where(inArray(pushDevices.id, those("gone")));
+    // Those that couldn't be reached are tried again in a while.
+    if (those("later").length) await db.update(pushDevices).set({ dueDay: null }).where(and(inArray(pushDevices.id, those("later")), eq(pushDevices.dueDay, day)));
+    return those("sent").length;
   }
 
   // ---- The digest

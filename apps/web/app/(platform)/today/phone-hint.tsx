@@ -6,16 +6,23 @@ import { isApplePhone, needsInstall } from "@/lib/install";
 import { thisDeviceIs } from "@/lib/this-device";
 
 const KEY = "phone-hint";
+const dismissed = (): boolean => {
+  try {
+    return localStorage.getItem(KEY) === "off";
+  } catch {
+    return false;
+  }
+};
 
 /** On an iPhone or iPad without notifications, says how to get them, until it's closed. */
-export function PhoneHint() {
+export function PhoneHint({ on }: { /** They're on in this browser, as far as the server knows. */ on: boolean }) {
   const [say, setSay] = useState<"install" | "turn-on">();
   useEffect(() => {
     const d = thisDeviceIs();
-    if (!isApplePhone(d) || localStorage.getItem(KEY) === "off") return;
+    if (on || !isApplePhone(d) || dismissed()) return setSay(undefined);
     if (needsInstall(d)) setSay("install");
-    else if ("Notification" in window && Notification.permission === "default") setSay("turn-on");
-  }, []);
+    else if ("Notification" in window && Notification.permission !== "denied") setSay("turn-on");
+  }, [on]);
   if (!say) return null;
   return (
     <p className="flash phone-hint">
@@ -26,8 +33,12 @@ export function PhoneHint() {
         type="button"
         className="quiet"
         onClick={() => {
-          localStorage.setItem(KEY, "off");
           setSay(undefined);
+          try {
+            localStorage.setItem(KEY, "off");
+          } catch {
+            // Without room to keep it, it comes back next time.
+          }
         }}
       >
         No thanks

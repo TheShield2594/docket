@@ -192,19 +192,22 @@ export function createAssistant(core: Core, team: Services, deps: { model?: ((co
   const keptFrom = () => new TeamError("invalid", "An admin keeps that from the assistant.");
 
   /** What's open, as the person can see it now. */
-  async function openText(s: Session, r: AssistantSettingsRow, about: { kind: string; id: string }): Promise<{ ref: EntityRef; text: string }> {
+  async function openText(s: Session, r: AssistantSettingsRow, about: { kind: string; id: string }): Promise<{ ref: EntityRef; text: string; with: { kind: string; id: string }[] }> {
     const ref = await core.mustSee(s, about);
     if (hidden(ref, r)) throw keptFrom();
     // A note as it's written, so passages of it can be given back exactly.
     let text = about.kind === "note" ? `${ref.title}\n\n${(await team.notes.get(s, about.id)).note.text}` : ((await core.read(s, about))?.text ?? ref.title);
+    /** What else it says something of. */
+    const also: { kind: string; id: string }[] = [];
     if (about.kind === "task") {
       const { task, subtasks: all } = await team.tasks.get(s, about.id);
       const subtasks = all.filter((t) => !hidden({ kind: "task", isPrivate: t.isPrivate }, r));
       // With its links, so rewriting it can keep them.
       if (task.body) text = text.replace(outsideText(task.body), () => task.body);
+      also.push(...subtasks.map((t) => ({ kind: "task", id: t.id })));
       if (subtasks.length) text += `\n\nIt has these subtasks:\n${subtasks.map((t) => `- ${t.title}`).join("\n")}`;
     }
-    return { ref, text: text.length > MOST ? `${text.slice(0, MOST)}\n[The rest was left out: it's too long.]` : text };
+    return { ref, text: text.length > MOST ? `${text.slice(0, MOST)}\n[The rest was left out: it's too long.]` : text, with: also };
   }
 
   /** What was said before, less any answer that used something that's now out of reach. */
@@ -451,6 +454,8 @@ export function createAssistant(core: Core, team: Services, deps: { model?: ((co
         const { about } = run;
         const open = about && (await openText(s, started, about));
         if (about) saw(about, true);
+        // An answer that knew of them can't be sent on once one is out of reach.
+        for (const x of open?.with ?? []) saw(x, false);
         const action = about && isAssistAction(about.action) ? about.action : null;
         const turnsBefore = await earlierTurns(s, started, earlier);
         // What it knew before can be cited again.

@@ -15,7 +15,7 @@ import { GITHUB } from "./comments";
 import { TeamError, type Core, type Tx } from "./core";
 import { activity, comments, github, links, pulls, tasks, type PullRow } from "./db/schema";
 import type { SecretBox } from "./mail/secret";
-import { addNextOccurrence, moveReminders, taskAudience } from "./tasks";
+import { addNextOccurrence, moveReminders, taskAudience, visibleTasks } from "./tasks";
 
 const API = "https://api.github.com";
 const MINUTE = 60_000;
@@ -124,6 +124,13 @@ export function createGitHub(core: Core, o: { secrets: SecretBox; fetch?: typeof
   /** Links that make a pull request a task's own: in its description, or added by hand. */
   const own = (workspaceId: string) => and(eq(links.workspaceId, workspaceId), eq(links.fromKind, "task"), eq(links.toKind, "pull"));
 
+  /** A task that has to be there for this person, held so that it can't go or change hands meanwhile. Returns who may hear of it. */
+  async function hold(tx: Tx, s: Session, id: string): Promise<string[] | undefined> {
+    const [t] = await tx.select().from(tasks).where(and(eq(tasks.id, id), visibleTasks(s))).for("share");
+    if (!t) throw new TeamError("not_found", "That doesn't exist, or you can't see it.");
+    return taskAudience(t);
+  }
+
   /** Marks tasks done whose last open pull request was just merged. */
   async function complete(tx: Tx, workspaceId: string, id: string, now: Date): Promise<void> {
     const about = await tx.select({ id: links.fromId }).from(links).where(and(own(workspaceId), eq(links.toId, id)));
@@ -213,18 +220,20 @@ export function createGitHub(core: Core, o: { secrets: SecretBox; fetch?: typeof
       const id = readPull(address);
       if (!id) throw new TeamError("invalid", "Paste a pull request's address, like https://github.com/owner/repo/pull/12.");
       await db.transaction(async (tx) => {
-        await core.mustSee(s, { kind: "task", id: taskId }, tx);
+        const audience = await hold(tx, s, taskId);
         await record(tx, s, [id]);
         await tx.insert(links).values({ workspaceId: s.workspaceId, fromKind: "task", fromId: taskId, toKind: "pull", toId: id, source: "attached" }).onConflictDoNothing();
-        await core.emit(tx, s, "tasks", taskId, (await core.closedTo(tx, s, { kind: "task", id: taskId }))?.audience);
+        await core.emit(tx, s, "tasks", taskId, audience);
       });
     },
 
     async detach(session: Session | null, taskId: string, id: string): Promise<void> {
       const s = core.allow(session, "editor");
-      await core.mustSee(s, { kind: "task", id: taskId });
-      await db.delete(links).where(and(own(s.workspaceId), eq(links.fromId, taskId), eq(links.toId, id), eq(links.source, "attached")));
-      await core.emit(db, s, "tasks", taskId, (await core.closedTo(db, s, { kind: "task", id: taskId }))?.audience);
+      await db.transaction(async (tx) => {
+        const audience = await hold(tx, s, taskId);
+        await tx.delete(links).where(and(own(s.workspaceId), eq(links.fromId, taskId), eq(links.toId, id), eq(links.source, "attached")));
+        await core.emit(tx, s, "tasks", taskId, audience);
+      });
     },
 
     /** Looks at the pull requests that are due. Returns how many. */

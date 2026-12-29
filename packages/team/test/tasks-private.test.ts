@@ -102,6 +102,30 @@ describe.skipIf(!h)("private tasks", () => {
     expect(await seen()).toBe(3);
   });
 
+  it("aren't opened, mentioned or lost by whoever has the task around them", async () => {
+    const list = await team.tasks.create(james, { title: "Trip" });
+    const hers = await team.tasks.create(maria, { title: "Surprise dinner", parentId: list.id, isPrivate: true });
+    const { file } = await team.files.upload(maria, { name: "menu.txt", bytes: new TextEncoder().encode("menu"), taskId: hers.id });
+    const james_sees = async () => (await team.resolve(james, [{ kind: "task", id: hers.id }, { kind: "file", id: file.id }])).size;
+    await team.tasks.setPrivate(james, list.id, false, true);
+    expect(await james_sees()).toBe(0);
+    await team.tasks.setPrivate(james, list.id, true);
+    expect((await team.tasks.get(maria, hers.id)).task).toMatchObject({ isPrivate: true, parentTaskId: null });
+    await team.tasks.setPrivate(james, list.id, false, true);
+    expect(await james_sees()).toBe(0);
+    await team.tasks.setPrivate(maria, hers.id, false);
+    expect(await james_sees()).toBe(2);
+  });
+
+  it("can be left out of lists and counts for their owner too", async () => {
+    const p = await team.tasks.createProject(james, "Counted");
+    await team.tasks.create(james, { title: "Hidden", projectId: p.id, assigneeId: james.user.id, isPrivate: true });
+    await team.tasks.create(james, { title: "Shown", projectId: p.id, assigneeId: james.user.id });
+    expect(titles(await team.tasks.list(james, { projectId: p.id, onlyOpen: true }))).toEqual(["Shown"]);
+    const open = async (only?: boolean) => (await team.tasks.projects(james, only)).find((x) => x.id === p.id)!.open;
+    expect([await open(), await open(true)]).toEqual([2, 1]);
+  });
+
   it("stay private when they repeat", async () => {
     const t = await team.tasks.create(james, { title: "Therapy", dueOn: day, repeatRule: "weekly", isPrivate: true });
     await team.tasks.update(james, t.id, { status: "done" }, { today: day });

@@ -146,11 +146,27 @@ describe.skipIf(!h)("notifications outside the app", () => {
     expect((await Promise.all([team.notices.pushDue(), team.notices.pushDue()])).reduce((a, b) => a + b)).toBe(1);
     expect(await team.notices.pushDue()).toBe(0);
     expect(own.read(pushed.at(-1)!.body)).toEqual({ body: "2 things are due today: Pay the rent, and 1 more", url: "/today", tag: "due-today" });
-    // Nothing's due, and a server that was off all morning doesn't bring it up in the evening.
+    // Only the browser that missed it hears again, by what's chosen by now.
+    const spare = browser("spare");
+    await team.notices.addDevice(lena, spare.input);
     morning(6, 9);
+    await due("Sixth", { dueOn: "2031-01-06" });
+    const muted = await due("Not this", { dueOn: "2031-01-06", priority: 3 });
+    await team.notices.mute(lena, { kind: "task", id: muted.id }, true);
+    answers.set("spare", "away");
+    expect(await team.notices.pushDue()).toBe(1);
+    expect(own.read(pushed.at(-1)!.body).body).toBe("Due today: Sixth");
+    answers.clear();
+    await team.notices.save(lena, { ...off, details: false, dueHour: 9 });
+    expect(await team.notices.pushDue()).toBe(1);
+    expect([pushed.at(-1)!.to, spare.read(pushed.at(-1)!.body).body]).toEqual(["spare", "Something of yours is due today."]);
     expect(await team.notices.pushDue()).toBe(0);
-    await due("Tomorrow's", { dueOn: "2031-01-07" });
-    morning(7, 20);
+    await h.pool.query("delete from team_push_devices where label = 'spare'");
+    // Nothing's due, and a server that was off all morning doesn't bring it up in the evening.
+    morning(8, 9);
+    expect(await team.notices.pushDue()).toBe(0);
+    await due("Tomorrow's", { dueOn: "2031-01-09" });
+    morning(9, 20);
     expect(await team.notices.pushDue()).toBe(0);
     await expect(team.notices.save(lena, { ...off, dueHour: 24 })).rejects.toMatchObject({ code: "invalid" });
 

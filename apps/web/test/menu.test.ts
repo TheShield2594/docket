@@ -33,6 +33,10 @@ describe("the apps in someone's menu", () => {
     expect(hrefs("milk", ["/tasks"])).toEqual([]);
     expect(isHidden("/tasks/github", hidden)).toBe(true);
     expect(isHidden("/tasks/abc", hidden)).toBe(false);
+    // Pull requests are chosen apart from tasks.
+    expect([isHidden("/tasks/github", ["/tasks"]), isHidden("/tasks/new", ["/tasks"])]).toEqual([false, true]);
+    const prompts = [{ id: "p1", name: "Sum up", shared: false }];
+    expect(flattenGroups(buildPaletteGroups("", [], true, prompts, hidden)).map((i) => i.href)).not.toContain("/assistant?prompt=p1");
     expect(isHidden("/notes?new=1", ["/notes"])).toBe(true);
   });
 });

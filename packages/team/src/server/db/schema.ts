@@ -1566,7 +1566,6 @@ export const noticeSettings = pgTable(
     /** The hour someone is told what's due today, there. Null for not at all. */
     dueHour: integer("due_hour"),
     /** The last day that's been dealt with. */
-    dueDay: date("due_day", { mode: "string" }),
   },
   (t) => [primaryKey({ columns: [t.workspaceId, t.userId] }), check("team_notice_settings_quiet", sql`(${t.quietFrom} IS NULL) = (${t.quietTo} IS NULL)`)],
 );
@@ -1596,6 +1595,8 @@ export const pushDevices = pgTable(
     p256dh: text("p256dh").notNull(),
     auth: text("auth").notNull(),
     label: text("label").notNull(),
+    /** The last day it was told what's due, so it's told once, and tried again by itself if it couldn't be reached. */
+    dueDay: date("due_day", { mode: "string" }),
     createdAt: created(),
   },
   (t) => [uniqueIndex("team_push_devices_endpoint_key").on(t.endpoint), index("team_push_devices_user_idx").on(t.workspaceId, t.userId)],

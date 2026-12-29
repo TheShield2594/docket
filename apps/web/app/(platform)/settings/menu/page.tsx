@@ -1,11 +1,12 @@
 import { BASIC_APPS } from "@platform/auth";
 import type { Metadata } from "next";
-import { ActionButton, ActionForm } from "@/components/forms";
+import { ActionForm } from "@/components/forms";
 import { SettingsFrame } from "@/components/settings-frame";
 import { requireSession } from "@/lib/guard";
 import { APPS, isShown } from "@/lib/menu";
 import { accounts, team } from "@/lib/platform";
-import { setApps, showApps } from "../actions";
+import { setApps } from "../actions";
+import { Preset } from "./preset";
 
 export const metadata: Metadata = { title: "Apps in your menu" };
 
@@ -22,10 +23,10 @@ export default async function MenuPage() {
       {a && (
         <>
           <div className="inline">
-            <ActionButton action={showApps.bind(null, [...BASIC_APPS])}>Just the basics</ActionButton>
-            <ActionButton action={showApps.bind(null, null)}>Everything</ActionButton>
+            <Preset form="menu-apps" apps={[...BASIC_APPS]}>Just the basics</Preset>
+            <Preset form="menu-apps" apps={null}>Everything</Preset>
           </div>
-          <ActionForm action={setApps} className="fields block" key={apps?.join() ?? "all"}>
+          <ActionForm id="menu-apps" action={setApps} className="fields block" key={apps?.join() ?? "all"}>
             <fieldset>
               <legend>Show</legend>
               {APPS.map(({ id, name, what }) => (

@@ -41,5 +41,7 @@ export const hiddenHrefs = (chosen: readonly string[] | undefined): string[] => 
 /** Whether a link goes to an app that's hidden. */
 export function isHidden(href: string, hidden: readonly string[]): boolean {
   const path = href.split(/[?#]/)[0]!;
-  return hidden.some((h) => path === h || path.startsWith(`${h}/`));
+  // A part of an app, such as its pull requests, is chosen by itself.
+  const [app] = APPS.filter((a) => path === a.href || path.startsWith(`${a.href}/`)).sort((a, b) => b.href.length - a.href.length);
+  return !!app && hidden.includes(app.href);
 }

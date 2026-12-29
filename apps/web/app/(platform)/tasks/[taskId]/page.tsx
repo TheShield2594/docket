@@ -37,8 +37,9 @@ export default async function TaskPage({ params }: Props) {
   const { taskId: id } = await params;
   const [{ task, history, linked, subtasks, parent, reminders, later, focus }, sections, labels, focusing, projects, tz, pulls] = await Promise.all([orNotFound(team().tasks.get(session, id)), team().tasks.sections(session), team().tasks.labels(session), team().tasks.focusing(session), team().tasks.projects(session), timeZone(), orNotFound(team().github.ofTask(session, id))]);
   const onPlan = await team().day.has(session, { kind: "task", id }, dayOf(new Date(), tz));
+  const members = auth().listWorkspaceMembers(session.workspaceId);
   // Nobody else can have a private one.
-  const members = auth().listWorkspaceMembers(session.workspaceId).filter((m) => !task.isPrivate || m.user.id === session.user.id);
+  const assignable = members.filter((m) => !task.isPrivate || m.user.id === session.user.id);
   const role = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role;
   const canEdit = role !== "viewer";
   const update = updateTask.bind(null, id);
@@ -142,7 +143,7 @@ export default async function TaskPage({ params }: Props) {
               <label>
                 Assigned to
                 <select name="assignee" defaultValue={task.assigneeId ?? ""}>
-                  <PeopleOptions members={members} />
+                  <PeopleOptions members={assignable} />
                 </select>
               </label>
               <label>

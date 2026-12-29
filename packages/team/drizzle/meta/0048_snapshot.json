@@ -1,5 +1,5 @@
 {
-  "id": "fe96b179-d3f0-4ae1-9bb3-f867f4996a9d",
+  "id": "5bc85fc6-bc34-4dba-93ff-4d74457d3b03",
   "prevId": "2b55885b-023d-4c8c-8a48-97d9b7447778",
   "version": "7",
   "dialect": "postgresql",
@@ -7998,12 +7998,6 @@
           "type": "integer",
           "primaryKey": false,
           "notNull": false
-        },
-        "due_day": {
-          "name": "due_day",
-          "type": "date",
-          "primaryKey": false,
-          "notNull": false
         }
       },
       "indexes": {},
@@ -8442,6 +8436,12 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
+        },
+        "due_day": {
+          "name": "due_day",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": false
         },
         "created_at": {
           "name": "created_at",

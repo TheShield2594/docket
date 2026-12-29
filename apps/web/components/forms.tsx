@@ -17,10 +17,12 @@ type Action = (data: FormData) => Promise<Result>;
 /** What a field says when its form has just been emptied. */
 const untouched = (el: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement): string => (el instanceof HTMLSelectElement ? (([...el.options].find((o) => o.defaultSelected) ?? el.options[0])?.value ?? "") : el.defaultValue);
 
-/** Puts back what was sent, unless something new has been typed since. */
-function restore(form: HTMLFormElement, data: FormData) {
+/** Puts back what was sent, unless something new has been typed or chosen since. `touched` has the names of boxes that were. */
+function restore(form: HTMLFormElement, data: FormData, touched: ReadonlySet<string>) {
   for (const el of form.elements) {
-    if (el instanceof HTMLInputElement && (el.type === "checkbox" || el.type === "radio")) el.checked = data.getAll(el.name).includes(el.value);
+    if (el instanceof HTMLInputElement && (el.type === "checkbox" || el.type === "radio")) {
+      if (!touched.has(el.name)) el.checked = data.getAll(el.name).includes(el.value);
+    }
     else if ((el instanceof HTMLInputElement || el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement) && el.type !== "hidden" && el.name && data.has(el.name) && el.value === untouched(el)) el.value = String(data.get(el.name));
   }
   form.dispatchEvent(new CustomEvent("restore", { detail: data }));
@@ -49,11 +51,16 @@ export function ActionForm({ action, auto = false, reset = false, onDone, childr
         if (pending && !auto && !reset) return;
         const form = e.currentTarget;
         const data = new FormData(form, (e.nativeEvent as SubmitEvent).submitter);
-        if (reset) form.reset();
+        const touched = new Set<string>();
+        const note = (c: Event) => void touched.add((c.target as HTMLInputElement).name);
+        if (reset) {
+          form.reset();
+          form.addEventListener("input", note);
+        }
         start(async () => {
-          const result = await reach(() => action(data));
+          const result = await reach(() => action(data)).finally(() => form.removeEventListener("input", note));
           setError(result?.error);
-          if (result?.error) return void (reset && restore(form, data));
+          if (result?.error) return void (reset && restore(form, data, touched));
           onDone?.();
         });
       }}
