@@ -269,4 +269,12 @@ describe.skipIf(!h)("prefilled links to a form", () => {
     expect(await forms.prefillLink(editor, form.id, { day: "2026-12-13" }, now)).toMatchObject({ ok: true });
     await expect(forms.prefillLink(editor, form.id, { ref: "x".repeat(6000) })).rejects.toThrow(/too long for a link/);
   });
+
+  it("refuse a locked answer that breaks its own rule, when the link is made and when it's sent", async () => {
+    const form = await publish([{ id: "a", type: "number", label: "A", required: true, prefill: { locked: true }, validations: [{ expr: "a > 0", message: "Positive only." }] }]);
+    expect(await forms.prefillLink(editor, form.id, { a: "-1" })).toEqual({ ok: false, refused: ["a"] });
+    expect(await forms.prefillLink(editor, form.id, { a: "1" })).toMatchObject({ ok: true });
+    expect(await svc.submit(form, { answers: { a: -1 }, signed: await signed(form, { a: "-1" }), today })).toMatchObject({ ok: false, reason: "invalid", errors: [{ fieldId: "a", code: "required" }] });
+    expect(await svc.submit(form, { answers: {}, signed: await signed(form, { a: "1" }), today })).toMatchObject({ ok: true });
+  });
 });
