@@ -46,6 +46,14 @@ async function signOut() {
   redirect("/sign-in");
 }
 
+function LegalLinks() {
+  return (
+    <p className="note">
+      <a href="/privacy">Privacy policy</a> · <a href="/terms">Terms of use</a>
+    </p>
+  );
+}
+
 export default async function SignIn() {
   const a = auth();
   if (!("hasPeople" in a))
@@ -60,6 +68,7 @@ export default async function SignIn() {
             </button>
           ))}
         </form>
+        <LegalLinks />
       </>
     );
   const session = await currentSession();
@@ -71,6 +80,7 @@ export default async function SignIn() {
         <form action={signOut}>
           <button>Sign out</button>
         </form>
+        <LegalLinks />
       </>
     );
   return (
@@ -88,6 +98,7 @@ export default async function SignIn() {
         </label>
         <button className="button--primary">Sign in</button>
       </ActionForm>
+      <LegalLinks />
     </>
   );
 }
