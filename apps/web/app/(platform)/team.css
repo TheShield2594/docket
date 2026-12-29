@@ -858,3 +858,57 @@ html[data-pane] .side > :not(dialog), html[data-pane] .skip { display: none; }
 .search-help > div { display: grid; grid-template-columns: 170px 1fr; gap: 12px; }
 .search-help dd { margin: 0; color: var(--muted); }
 .forward { margin: 0 0 20px; padding: 10px 14px; border-left: 2px solid var(--line); background: var(--surface); }
+
+/* Discussions: what each is about, answers under it, and ones that are settled. */
+.talk__acts { display: flex; flex-wrap: wrap; gap: 0 14px; margin-top: 4px !important; font-size: 13px; color: var(--muted); }
+.talk__acts:has(form) { display: grid; justify-items: start; }
+.talk .talk__under { margin: 8px 0 4px; padding-left: 14px; border-left: 1px solid var(--line); }
+.talk .talk__under li { padding: 6px 0; border-top: 0; }
+.talk__write { display: grid; gap: 8px; width: 100%; margin-top: 6px; }
+.talk__about { display: block; width: 100%; margin: 0 0 8px; padding: 4px 0 4px 10px; min-height: 0; border: 0; border-left: 2px solid var(--muted); border-radius: 0; background: none; color: var(--muted); font-size: 14px; font-weight: 400; text-align: left; }
+button.talk__about:hover { color: var(--text); border-left-color: var(--text); }
+.talk__about.is-gone { border-left-style: dashed; }
+.talk__about.is-gone q { text-decoration: line-through; }
+.talk__anchor:not([hidden]) { display: grid; justify-items: start; gap: 2px; padding-left: 10px; border-left: 2px solid var(--text); font-size: 14px; color: var(--muted); }
+.talk q { overflow-wrap: anywhere; quotes: "“" "”"; }
+.talk__done > summary { cursor: pointer; font-size: 14px; color: var(--muted); overflow-wrap: anywhere; }
+.talk__done[open] > summary { margin-bottom: 8px; }
+.editor__about { border-bottom: 2px solid var(--muted); background: var(--raise); }
+
+/* Toggles and tables. */
+.toggle > summary { cursor: pointer; font-weight: 500; }
+.toggle > div { padding: 8px 0 0 18px; }
+.toggle > div > * { margin: 0 0 12px; }
+.toggle > div > :last-child { margin-bottom: 0; }
+.rich__table { overflow-x: auto; }
+.rich__table table { border-collapse: collapse; }
+.rich__table :is(th, td) { padding: 6px 12px; border: 1px solid var(--hair); text-align: left; vertical-align: top; min-width: 60px; }
+.rich__table th { background: var(--surface); font-weight: 500; }
+.editor__fold { min-height: 0; width: 20px; padding: 0; border: 0; background: none; color: var(--muted); font-size: 13px; line-height: 1; }
+.editor__fold:hover { color: var(--text); }
+.cm-editor .cm-foldPlaceholder { background: var(--raise); border: 1px solid var(--line); border-radius: 2px; color: var(--muted); padding: 0 6px; }
+
+/* A note's icon and cover. */
+.cover { display: block; width: 100%; height: 140px; margin: 0 0 12px; border-radius: 2px; object-fit: cover; }
+.cover--stone { background: linear-gradient(100deg, #3a3b3a, #575855); }
+.cover--moss { background: linear-gradient(100deg, #26382b, #4d6a4a); }
+.cover--sea { background: linear-gradient(100deg, #1d3540, #3f6b78); }
+.cover--dusk { background: linear-gradient(100deg, #2f2b44, #66587f); }
+.cover--clay { background: linear-gradient(100deg, #48291f, #8a5644); }
+.cover--straw { background: linear-gradient(100deg, #473d20, #8a7842); }
+.note-title { display: flex; align-items: baseline; gap: 10px; }
+.note-title > :last-child { flex: 1; min-width: 0; }
+.note-title__icon { font-size: 28px; line-height: 1.2; }
+.look { display: inline-block; }
+.look__panel { position: absolute; left: 0; top: 100%; z-index: 5; display: grid; gap: 10px; width: min(330px, 86vw); padding: 14px; background: var(--raise); border: 1px solid var(--line); border-radius: 2px; }
+.look__panel h2 { margin: 0; font-size: 14px; }
+.look__icons { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; }
+.look__icons button { min-height: 38px; padding: 0; font-size: 20px; border-color: transparent; background: none; }
+.look__icons button:is(:hover, [aria-pressed="true"]) { border-color: var(--text); }
+.look__tones { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
+.look__tones button { min-height: 32px; padding: 0; }
+.look__tones button[aria-pressed="true"] { border-color: var(--text); }
+
+/* A database in a note, for whoever may change its rows. */
+.embed .grid.is-open tbody td { padding: 0; }
+.embed .board li > select { margin-top: 6px; min-height: 32px; padding: 2px 6px; font-size: 13px; }

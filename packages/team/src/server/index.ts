@@ -51,7 +51,7 @@ export interface TeamDeps {
 
 export function createTeam({ db, auth, mail, calendars, calls: callServer, model, billing, fetch, notices, entities = [] }: TeamDeps) {
   const core = createCore({ db, auth });
-  const comments = createComments(core);
+  const { service: discussions, ...comments } = createComments(core);
   const { service: mailService, invitations } = createMail(core, mail, comments);
   const chat = createChat(core);
   const calls = createCalls(core, chat, callServer);
@@ -60,6 +60,8 @@ export function createTeam({ db, auth, mail, calendars, calls: callServer, model
   const notes = createNotes(core, comments);
   const canvases = createCanvases(core, comments);
   const team = {
+    /** Changing, deleting and settling what people said, on anything. */
+    comments: discussions,
     tasks: createTasks(core, comments),
     notes,
     canvases,

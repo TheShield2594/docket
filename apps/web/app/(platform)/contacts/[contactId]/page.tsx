@@ -92,7 +92,7 @@ export default async function ContactPage({ params, searchParams }: Props) {
           )}
           <AroundRecords around={around} about={{ kind: "contact", id }} databases={databases} canEdit={canEdit} />
           <AroundMail around={around} tz={tz} shown={shown} href={`/contacts/${id}`} none={c.email ? "No mail with this address in the mailboxes you can see." : "Add an email address to see mail with them here."} />
-          <Discussion items={history} tz={tz} members={members} comment={commentOnContact.bind(null, id)} />
+          <Discussion items={history} tz={tz} me={session.user.id} canEdit={canEdit} members={members} comment={commentOnContact.bind(null, id)} />
         </div>
         <aside className="record__side" aria-label="Details">
           <ActionForm action={updateContact.bind(null, id)} auto className="fields block" key={version}>

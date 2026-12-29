@@ -56,7 +56,7 @@ async function body(session: Session, n: InboxItem, tz: string): Promise<ReactNo
   switch (n.about.kind) {
     case "task": {
       const { task: t, history } = await team().tasks.get(session, id);
-      const said = history.flatMap((h) => (h.type === "comment" ? [h] : [])).slice(-MOST_MESSAGES);
+      const said = history.flatMap((h) => (h.type === "comment" && !h.row.deletedAt ? [h] : [])).slice(-MOST_MESSAGES);
       return (
         <>
           <dl className="facts">
@@ -119,7 +119,7 @@ async function body(session: Session, n: InboxItem, tz: string): Promise<ReactNo
     }
     case "note": {
       const { note, history } = await team().notes.get(session, id);
-      const said = history.flatMap((h) => (h.type === "comment" ? [h] : [])).slice(-MOST_MESSAGES);
+      const said = history.flatMap((h) => (h.type === "comment" && !h.row.deletedAt ? [h] : [])).slice(-MOST_MESSAGES);
       return (
         <>
           <Rich text={start(note.text)} base={3} />

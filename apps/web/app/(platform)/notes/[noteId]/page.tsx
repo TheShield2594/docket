@@ -1,4 +1,5 @@
 import { kindLabel, TRASH_DAYS } from "@platform/team/model";
+import { readCover } from "@platform/team/note-look";
 import type { Metadata } from "next";
 import Link from "@/components/link";
 import { Approved } from "@/components/approved";
@@ -15,6 +16,7 @@ import { timeZone } from "@/lib/time";
 import { markSeen } from "../../inbox/actions";
 import { commentOnNote, createNote, deleteNote, duplicateNote, renameNote, setPrivate, setTemplate } from "../actions";
 import { NoteEditor } from "./editor";
+import { Look } from "./look";
 import { MoveNote } from "./move";
 
 type Props = { params: Promise<{ noteId: string }> };
@@ -26,10 +28,14 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 export default async function NotePage({ params }: Props) {
   const session = await requireSession();
   const { noteId: id } = await params;
-  const [{ note, canChange, canRemove, linked, history, backlinks, path, children, along }, start, versions, seen, tz] = await Promise.all([orNotFound(team().notes.get(session, id)), orNotFound(team().notes.pull(session, id, 0)), team().notes.versions(session, id, 5), orNotFound(team().shares.seenBy(session, { kind: "note", id })), timeZone()]);
+  const [{ note, canChange, canRemove, linked, history, backlinks, path, children, along }, start, versions, seen, tz, gone] = await Promise.all([orNotFound(team().notes.get(session, id)), orNotFound(team().notes.pull(session, id, 0)), team().notes.versions(session, id, 5), orNotFound(team().shares.seenBy(session, { kind: "note", id })), timeZone(), orNotFound(team().notes.detached(session, id))]);
   const role = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role;
   const canEdit = role !== "viewer" && canChange;
   const own = note.createdBy === session.user.id;
+  const cover = readCover(note.cover);
+  // Whoever can't see the picture sees the note without one.
+  const picture = cover?.type === "file" && (await team().resolve(session, [{ kind: "file", id: cover.id }])).size > 0;
+  const anchors = history.flatMap((h) => (h.type === "comment" && h.row.anchor ? [{ id: h.row.id, anchor: h.row.anchor, open: !h.row.resolvedAt }] : []));
   const approvals = await team().assistant.approvals(session, "note", [id]);
   return (
     <div className="page">
@@ -42,12 +48,18 @@ export default async function NotePage({ params }: Props) {
           <span key={p.id}>
             /{" "}
             <Link href={`/notes/${p.id}`} data-hotkey={i === path.length - 1 ? "u" : undefined}>
+              {p.icon && `${p.icon} `}
               {p.title}
             </Link>{" "}
           </span>
         ))}
         {note.isTemplate && <span className="kind">template</span>} <SeenByBadge seen={seen} />
       </p>
+      {cover?.type === "tone" && <div className={`cover cover--${cover.tone}`} />}
+      {cover?.type === "file" && picture && <img src={`/api/files/${cover.id}?view`} alt="" className="cover" />}
+      {canEdit && <Look id={id} icon={note.icon} cover={note.cover} />}
+      <div className="note-title">
+        {note.icon && <span className="note-title__icon">{note.icon}</span>}
       {canEdit ? (
         <ActionForm action={renameNote.bind(null, id)} auto className="retitle" key={note.title}>
           <h1 className="sr-only">{note.title}</h1>
@@ -56,11 +68,12 @@ export default async function NotePage({ params }: Props) {
       ) : (
         <h1>{note.title}</h1>
       )}
+      </div>
       <div className="record">
         <div className="record__main">
           <Approved list={approvals.get(id)} tz={tz} />
-          <NoteEditor key={id} id={id} start={{ seq: start.seq, update: start.update && Buffer.from(start.update).toString("base64") }} user={{ id: session.user.id, name: session.user.name }} canEdit={canEdit} isPrivate={note.isPrivate} initialText={note.text} />
-          <Discussion items={history} tz={tz} members={auth().listWorkspaceMembers(session.workspaceId)} comment={commentOnNote.bind(null, id)} attach={canEdit ? { note: id } : undefined} />
+          <NoteEditor key={id} id={id} start={{ seq: start.seq, update: start.update && Buffer.from(start.update).toString("base64") }} user={{ id: session.user.id, name: session.user.name }} canEdit={canEdit} isPrivate={note.isPrivate} initialText={note.text} anchors={anchors} />
+          <Discussion items={history} tz={tz} me={session.user.id} canEdit={canEdit} members={auth().listWorkspaceMembers(session.workspaceId)} comment={commentOnNote.bind(null, id)} attach={canEdit ? { note: id } : undefined} about={{ gone }} />
         </div>
         <aside className="record__side" aria-label="Details">
           <Favourite session={session} about={{ kind: "note", id }} />
@@ -72,7 +85,10 @@ export default async function NotePage({ params }: Props) {
                   {children.map((c) => (
                     <li key={c.id}>
                       <Link href={`/notes/${c.id}`}>
-                        <span>{c.title}</span>
+                        <span>
+                          {c.icon && `${c.icon} `}
+                          {c.title}
+                        </span>
                         {c.isPrivate && <span className="linked__detail">private</span>}
                       </Link>
                     </li>
@@ -97,7 +113,10 @@ export default async function NotePage({ params }: Props) {
                   <li key={b.href}>
                     <Link href={b.href}>
                       <span className="kind">{kindLabel(b.kind)}</span>
-                      <span>{b.title}</span>
+                      <span>
+                        {b.icon && `${b.icon} `}
+                        {b.title}
+                      </span>
                     </Link>
                     {b.excerpt && <p className="linked__excerpt">{b.excerpt}</p>}
                   </li>

@@ -90,7 +90,7 @@ export async function removeTaskView(id: string) {
   redirect("/tasks");
 }
 export async function commentOnTask(id: string, data: FormData) {
-  return attempt((s) => team().tasks.comment(s, id, text(data, "body")));
+  return attempt((s) => team().tasks.comment(s, id, text(data, "body"), text(data, "parent") || undefined));
 }
 export async function deleteTask(id: string) {
   const result = await attempt((s) => team().tasks.remove(s, id));

@@ -29,6 +29,8 @@ export interface EntityRef {
   join?: string | undefined;
   /** Set when not everyone in the workspace can see it. */
   isPrivate?: boolean | undefined;
+  /** The emoji someone gave a note. */
+  icon?: string | undefined;
 }
 
 export const TASK_STATUSES = ["backlog", "todo", "doing", "done", "cancelled"] as const;

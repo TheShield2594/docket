@@ -39,7 +39,10 @@ export default async function NotesPage({ searchParams }: { searchParams: Promis
             <div data-row className="row">
               <Link href={`/notes/${n.id}`} className="row__main">
                 <span className="row__line">
-                  <strong>{n.title}</strong>
+                  <strong>
+                    {n.icon && `${n.icon} `}
+                    {n.title}
+                  </strong>
                 </span>
                 <span className="row__sub">{plainText(n.start) || "Empty"}</span>
               </Link>

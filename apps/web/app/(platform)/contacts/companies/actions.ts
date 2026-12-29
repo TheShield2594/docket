@@ -22,7 +22,7 @@ export async function updateCompany(id: string, data: FormData) {
   return attempt((s) => team().companies.update(s, id, fields(data)));
 }
 export async function commentOnCompany(id: string, data: FormData) {
-  return attempt((s) => team().companies.comment(s, id, text(data, "body")));
+  return attempt((s) => team().companies.comment(s, id, text(data, "body"), text(data, "parent") || undefined));
 }
 export async function deleteCompany(id: string) {
   const result = await attempt((s) => team().companies.remove(s, id));

@@ -41,7 +41,7 @@ export default async function RowPage({ params }: Props) {
       <div className="record">
         <div className="record__main">
           <Facts databaseId={id} rowId={rowId} name={row.name} fields={database.fields} data={row.data} refs={refs} people={members.map((m) => ({ id: m.user.id, name: m.user.name }))} canEdit={canEdit} />
-          <Discussion items={history} tz={tz} members={members} comment={commentOnRow.bind(null, id, rowId)} attach={canEdit ? "shared" : undefined} />
+          <Discussion items={history} tz={tz} me={session.user.id} canEdit={canEdit} members={members} comment={commentOnRow.bind(null, id, rowId)} attach={canEdit ? "shared" : undefined} />
         </div>
         <aside className="record__side" aria-label="Details">
           <Linked items={linked} />

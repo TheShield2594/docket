@@ -10,6 +10,7 @@ import { sql, type SQL } from "drizzle-orm";
 import { bigint, bigserial, boolean, check, customType, date, foreignKey, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, type AnyPgColumn } from "drizzle-orm/pg-core";
 import type { PullChecks, PullState } from "../../model";
 import type { CallState } from "../../call-rules";
+import type { NoteAnchor } from "../../note-anchor";
 import type { BookingMode, BookingQuestion, SpecialHours, WeekHours } from "../../booking";
 import { DEFAULT_REMINDER, type CalendarColour, type EventTemplate } from "../../calendar";
 import { CONTACT_STAGES, TASK_STATUSES } from "../../model";
@@ -136,8 +137,25 @@ export const taskViews = pgTable(
 /** Discussion on a record (a task, a note or a contact). */
 export const comments = pgTable(
   "team_comments",
-  { id: text("id").primaryKey(), workspaceId: workspace(), kind: text("kind").notNull(), entityId: text("entity_id").notNull(), authorId: text("author_id").notNull(), body: text("body").notNull(), createdAt: created() },
-  (t) => [index("team_comments_entity_idx").on(t.kind, t.entityId, t.createdAt)],
+  {
+    id: text("id").primaryKey(),
+    workspaceId: workspace(),
+    kind: text("kind").notNull(),
+    entityId: text("entity_id").notNull(),
+    /** The comment this answers. That one never answers another. */
+    parentId: text("parent_id").references((): AnyPgColumn => comments.id, { onDelete: "cascade" }),
+    authorId: text("author_id").notNull(),
+    body: text("body").notNull(),
+    /** The part of a note it's about. Kept here, so the note's own text says nothing of it. */
+    anchor: jsonb("anchor").$type<NoteAnchor>(),
+    createdAt: created(),
+    editedAt: at("edited_at"),
+    /** Its text is gone, but it keeps its place for as long as it has answers. */
+    deletedAt: at("deleted_at"),
+    resolvedAt: at("resolved_at"),
+    resolvedBy: text("resolved_by"),
+  },
+  (t) => [index("team_comments_entity_idx").on(t.kind, t.entityId, t.createdAt), index("team_comments_parent_idx").on(t.parentId)],
 );
 
 /** What changed on a record, and who changed it. */
@@ -166,6 +184,10 @@ export const notes = pgTable(
     /** "note" or "canvas": both are documents people edit together, kept the same way. */
     type: text("type").notNull().default("note"),
     title: text("title").notNull(),
+    /** An emoji shown before its title. */
+    icon: text("icon"),
+    /** What's across the top of its page: `tone:<name>`, or `file:<id>` for a picture. */
+    cover: text("cover"),
     /** The document as text, kept in step with the updates, for reading and search. */
     text: text("text").notNull().default(""),
     /** Private notes are visible only to `createdBy`. */

@@ -27,7 +27,7 @@ export default async function PlatformLayout({ children }: { children: ReactNode
     // Until an admin turns it on, only they see it's there.
     if (assistant.enabled || role === "admin") items = modules.nav();
     items = items.map((i) => ({ ...i, count: counts[i.href] ?? 0 }));
-    favourites = kept.map((f) => ({ label: f.title, href: f.href }));
+    favourites = kept.map((f) => ({ label: f.icon ? `${f.icon} ${f.title}` : f.title, href: f.href }));
   }
   return (
     <html lang="en" suppressHydrationWarning>
