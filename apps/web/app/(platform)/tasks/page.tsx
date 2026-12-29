@@ -8,7 +8,8 @@ import { PeopleOptions, TaskMark } from "@/components/record";
 import { dayLabel, dayOf } from "@/lib/dates";
 import { dueTime } from "./due";
 import { orNotFound, requireSession } from "@/lib/guard";
-import { auth, team } from "@/lib/platform";
+import { isShown } from "@/lib/menu";
+import { auth, chosenApps, team } from "@/lib/platform";
 import { timeZone } from "@/lib/time";
 import { addProject, addSection, addTask, archiveProject, moveSection, moveTask, removeLabel, removeSection, renameLabel, renameSection } from "./actions";
 import { Board } from "./board";
@@ -57,6 +58,7 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
           <span className={isFinished(t.status) ? "row__line is-done" : "row__line"}>{t.title}</span>
         </Link>
         {t.priority > 0 && view.group !== "priority" && <span className={t.priority === 3 ? "kind is-urgent" : "kind"}>{PRIORITIES[t.priority]}</span>}
+        {t.isPrivate && <span className="kind">only you</span>}
         {t.repeatRule && <span className="kind" title={formatRepeatRule(t.repeatRule)}>↻ {formatRepeatRule(t.repeatRule)}</span>}
         {t.subtaskTotal > 0 && <span className="kind" title="Subtasks">☑ {t.subtaskDone}/{t.subtaskTotal}</span>}
         {t.labels.map((l) => (
@@ -220,7 +222,7 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
               Archive this project
             </ActionButton>
           )}
-          {role === "admin" && (
+          {role === "admin" && isShown(chosenApps(session), "pulls") && (
             <p className="under">
               <Link href="/tasks/github">GitHub</Link>
             </p>
@@ -239,6 +241,9 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
                 </select>
                 <input name="due" type="date" aria-label="Due" />
                 <input name="time" type="time" aria-label="Due time" />
+                <label className="check" title="Nobody else will see it, admins included">
+                  <input type="checkbox" name="private" /> Only me
+                </label>
                 <button>Add</button>
               </ActionForm>
               <p className="under hint">
@@ -251,7 +256,7 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
               group={view.group}
               columns={groups.map(({ key, label }) => ({ key, label }))}
               canEdit={canEdit}
-              cards={groups.flatMap((g) => g.items.map((t) => ({ id: t.id, ref: t.ref, title: t.title, at: g.key, status: t.status, done: isFinished(t.status), priority: t.priority, dueOn: t.dueOn, late: isLate(t, today), assigneeName: t.assigneeName, projectName: t.projectName, dueTime: dueTime(t, tz), labels: t.labels.map((l) => l.name), repeatRule: t.repeatRule, subtaskTotal: t.subtaskTotal, subtaskDone: t.subtaskDone })))}
+              cards={groups.flatMap((g) => g.items.map((t) => ({ id: t.id, ref: t.ref, title: t.title, isPrivate: t.isPrivate, at: g.key, status: t.status, done: isFinished(t.status), priority: t.priority, dueOn: t.dueOn, late: isLate(t, today), assigneeName: t.assigneeName, projectName: t.projectName, dueTime: dueTime(t, tz), labels: t.labels.map((l) => l.name), repeatRule: t.repeatRule, subtaskTotal: t.subtaskTotal, subtaskDone: t.subtaskDone })))}
             />
           ) : tasks.length === 0 && !(project && view.group === "section" && sections.length > 0) ? (
             <div className="empty">

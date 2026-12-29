@@ -215,6 +215,9 @@ export function Capture() {
   return (
     <form className="quick" onSubmit={add} aria-label="Add to today">
       <input name="title" required maxLength={200} autoComplete="off" placeholder="Add to today… “Call Sam !1 #office” or “Report friday”" aria-label="Task to add to today" />
+      <label className="check" title="Nobody else will see it, admins included">
+        <input type="checkbox" name="private" /> Only me
+      </label>
       <button disabled={pending}>Add</button>
       {error && (
         <span className="form-error" role="alert">

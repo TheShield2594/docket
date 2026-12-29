@@ -423,12 +423,12 @@ const look = syntaxHighlighting(
 );
 /** The words for each kind of thing this edits. */
 const WORDS = {
-  note: { app: "notes", label: "Note", write: "Write. Markdown works, @ links people and things, / opens headings, lists and blocks, /task makes a task and /database shows one.", read: "You can read this note", empty: "This note is empty.", alone: "Everyone in the workspace can see tasks, but only you can see this note. Make this line a task anyway?" },
-  row: { app: "rows", label: "Text of the row", write: "Write something about this row. Markdown works, @ links people and things, and / opens headings, lists and blocks.", read: "You can read this", empty: "Nothing written yet.", alone: "Everyone in the workspace can see tasks, but not everyone can see this row. Make this line a task anyway?" },
+  note: { app: "notes", label: "Note", write: "Write. Markdown works, @ links people and things, / opens headings, lists and blocks, /task makes a task and /database shows one.", read: "You can read this note", empty: "This note is empty." },
+  row: { app: "rows", label: "Text of the row", write: "Write something about this row. Markdown works, @ links people and things, and / opens headings, lists and blocks.", read: "You can read this", empty: "Nothing written yet." },
 } as const;
 
 /** Text that people edit together: a note, or what's written in a row of a database. */
-export function NoteEditor({ kind = "note", id, start, user, canEdit, isPrivate, initialText = "", anchors = [] }: { kind?: keyof typeof WORDS; anchors?: Anchored[]; id: string; isPrivate: boolean; start: { seq: number; update: string | null }; user: { id: string; name: string }; canEdit: boolean; initialText?: string }) {
+export function NoteEditor({ kind = "note", id, start, user, canEdit, initialText = "", anchors = [] }: { kind?: keyof typeof WORDS; anchors?: Anchored[]; id: string; start: { seq: number; update: string | null }; user: { id: string; name: string }; canEdit: boolean; initialText?: string }) {
   const words = WORDS[kind];
   const host = useRef<HTMLDivElement>(null);
   const readBody = useRef<HTMLDivElement>(null);
@@ -532,7 +532,6 @@ export function NoteEditor({ kind = "note", id, start, user, canEdit, isPrivate,
     const title = m[3]!.trim();
     if (!title || title.includes("](task:")) return setError(title ? "That line is already a task." : "Put the cursor on a line with some text first.");
     if (making.current.has(line)) return;
-    if (isPrivate && !window.confirm(words.alone)) return;
     making.current.add(line);
     const result = await taskFromLine({ kind, id }, title.replace(/@\[([^\]]+)\]\([^)]*\)/g, "$1"), /x/i.test(m[2] ?? "")).catch(() => ({ error: "Couldn't reach the server. Try again once you're back online." }) as { error?: string; token?: string });
     making.current.delete(line);

@@ -2,9 +2,11 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { removeDevice } from "../actions";
+import { isApplePhone, needsInstall } from "@/lib/install";
+import { thisDeviceIs } from "@/lib/this-device";
+import { removeDevice, tryDevice } from "../actions";
 
-type State = "checking" | "off" | "on" | "blocked" | "cannot";
+type State = "checking" | "off" | "on" | "blocked" | "cannot" | "install";
 const WORKER = "/push-worker.js";
 
 const current = async () => (await navigator.serviceWorker.getRegistration("/"))?.pushManager.getSubscription();
@@ -15,8 +17,13 @@ export function ThisBrowser({ publicKey, device }: { publicKey: string; /** What
   const [state, setState] = useState<State>("checking");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  const [tried, setTried] = useState(false);
+  const [apple, setApple] = useState(false);
 
   useEffect(() => {
+    // An iPhone only offers them to apps on its Home Screen.
+    if (needsInstall(thisDeviceIs())) return setState("install");
+    setApple(isApplePhone(thisDeviceIs()));
     if (!("serviceWorker" in navigator && "PushManager" in window && "Notification" in window)) return setState("cannot");
     if (Notification.permission === "denied") return setState("blocked");
     void current()
@@ -43,9 +50,18 @@ export function ThisBrowser({ publicKey, device }: { publicKey: string; /** What
     if (result.error) throw new Error(result.error);
     await (await current())?.unsubscribe();
   }
+  async function tryIt() {
+    const result = await tryDevice(device!);
+    if (result.error) {
+      router.refresh();
+      throw new Error(result.error);
+    }
+    setTried(true);
+  }
   const run = (what: () => Promise<void>) => async () => {
     setBusy(true);
     setError(undefined);
+    setTried(false);
     try {
       await what();
     } catch (e) {
@@ -64,7 +80,8 @@ export function ThisBrowser({ publicKey, device }: { publicKey: string; /** What
               on: "On in this browser.",
               off: "Off in this browser.",
               blocked: "Blocked in this browser. Allow notifications for this site in its settings, then open this page again.",
-              cannot: "This browser can't show notifications from here.",
+              cannot: apple ? "This device can't show them yet. They need iOS 16.4 or later." : "This browser can't show notifications from here.",
+              install: "On an iPhone or iPad, Docket has to be on your Home Screen first:",
             }[state]
           }
         </span>
@@ -74,11 +91,26 @@ export function ThisBrowser({ publicKey, device }: { publicKey: string; /** What
           </button>
         )}
         {state === "on" && (
-          <button type="button" disabled={busy} onClick={run(turnOff)}>
-            Turn off
-          </button>
+          <>
+            <button type="button" disabled={busy} onClick={run(tryIt)}>
+              Send a test
+            </button>
+            <button type="button" disabled={busy} onClick={run(turnOff)}>
+              Turn off
+            </button>
+          </>
         )}
       </p>
+      {tried && <p role="status">Sent. It should show within a few seconds. If it doesn&apos;t, check that notifications are allowed for {apple ? "Docket in this device's settings, and that no Focus is on" : "this browser in this device's settings"}.</p>}
+      {state === "install" && (
+        <ol className="steps">
+          <li>Open this page in Safari, if it isn&apos;t already.</li>
+          <li>Tap Share, the square with an arrow pointing up. It may be behind the ⋯ button.</li>
+          <li>Choose Add to Home Screen, then Add.</li>
+          <li>Open Docket from your Home Screen. You may have to sign in again there.</li>
+          <li>Come back to this page, under your name, then Notifications, and turn them on.</li>
+        </ol>
+      )}
       {error && (
         <p className="form-error" role="alert">
           {error}

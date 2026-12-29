@@ -16,10 +16,11 @@ import { around, freeName, previewKind, readText, type FileSort, type PreviewKin
 import { CANVAS_LIMITS } from "../canvas";
 import { isImage, LIMITS, TRASH_DAYS, type EntityRef } from "../model";
 import { like, required, TeamError, type Core, type Tx } from "./core";
-import { canvasImages, channelMembers, channels, databases, favourites, fileLeftovers, fileOpens, files, fileTexts, fileVersions, folders, notes, tableRows, type FileRow, type FileVersionRow, type FolderRow } from "./db/schema";
+import { canvasImages, channelMembers, channels, databases, favourites, fileLeftovers, fileOpens, files, fileTexts, fileVersions, folders, notes, tableRows, tasks, type FileRow, type FileVersionRow, type FolderRow } from "./db/schema";
 import type { createMail } from "./mail/index";
 import { leaveImages } from "./notes";
 import { officeText, readOffice, type OfficePart } from "./office";
+import { visibleTasks } from "./tasks";
 import { closedOnes, openTo, peopleIn } from "./team-calendars";
 import type { Trashed } from "./trash";
 import type { ZipEntry } from "./zip";
@@ -76,6 +77,8 @@ export interface Upload {
   noteId?: string | undefined;
   /** The row of a database it's added in, instead: in a private one it's its owner's, and otherwise everyone's. */
   rowId?: string | undefined;
+  /** The task it's added in, instead: the same people can see it. */
+  taskId?: string | undefined;
 }
 
 export interface FilesDeps {
@@ -250,12 +253,12 @@ export function createFiles(core: Core, { storage, billing, mail }: FilesDeps) {
     return tx.insert(fileOpens).values({ workspaceId: s.workspaceId, userId: s.user.id, fileId, openedAt }).onConflictDoUpdate({ target: [fileOpens.userId, fileOpens.fileId], set: { openedAt } });
   };
 
-  async function place(tx: Tx, s: Session, to: Pick<Upload, "folderId" | "home" | "noteId" | "rowId">): Promise<Pick<FileRow, "folderId" | "ownerId" | "channelId" | "noteId" | "teamCalendarId">> {
+  async function place(tx: Tx, s: Session, to: Pick<Upload, "folderId" | "home" | "noteId" | "rowId" | "taskId">): Promise<Pick<FileRow, "folderId" | "ownerId" | "channelId" | "noteId" | "taskId" | "teamCalendarId">> {
     if (to.noteId) {
       // Held, so it can't be made private at the same moment and leave this file behind.
       const [n] = await tx.select().from(notes).where(and(eq(notes.id, to.noteId), eq(notes.workspaceId, s.workspaceId), isNull(notes.deletedAt), or(eq(notes.isPrivate, false), eq(notes.createdBy, s.user.id)))).for("share");
       if (!n) throw new TeamError("not_found", "That note doesn't exist, or you can't see it.");
-      return { folderId: null, ownerId: n.isPrivate ? n.createdBy : null, channelId: null, noteId: n.isPrivate ? null : n.id, teamCalendarId: null };
+      return { folderId: null, ownerId: n.isPrivate ? n.createdBy : null, channelId: null, noteId: n.isPrivate ? null : n.id, taskId: null, teamCalendarId: null };
     }
     if (to.rowId) {
       // Held for the same reason. Whoever it's only shared with can't add to it.
@@ -266,18 +269,24 @@ export function createFiles(core: Core, { storage, billing, mail }: FilesDeps) {
         .where(and(eq(tableRows.id, to.rowId), eq(databases.workspaceId, s.workspaceId), isNull(tableRows.deletedAt), isNull(databases.deletedAt), or(eq(databases.isPrivate, false), eq(databases.createdBy, s.user.id))))
         .for("share", { of: databases });
       if (!r) throw new TeamError("not_found", "That row doesn't exist, or you can't change it.");
-      return { folderId: null, ownerId: r.isPrivate ? r.createdBy : null, channelId: null, noteId: null, teamCalendarId: null };
+      return { folderId: null, ownerId: r.isPrivate ? r.createdBy : null, channelId: null, noteId: null, taskId: null, teamCalendarId: null };
     }
-    if (to.folderId) return { folderId: to.folderId, ownerId: (await mustSeeFolder(tx, s, to.folderId, "share")).ownerId, channelId: null, noteId: null, teamCalendarId: null };
-    if (!to.home || to.home === "shared") return { folderId: null, ownerId: null, channelId: null, noteId: null, teamCalendarId: null };
-    if (to.home === "private") return { folderId: null, ownerId: s.user.id, channelId: null, noteId: null, teamCalendarId: null };
+    if (to.taskId) {
+      // Held for the same reason.
+      const [t] = await tx.select().from(tasks).where(and(eq(tasks.id, to.taskId), visibleTasks(s))).for("share");
+      if (!t) throw new TeamError("not_found", "That task doesn't exist, or you can't see it.");
+      return { folderId: null, ownerId: t.isPrivate ? t.createdBy : null, channelId: null, noteId: null, taskId: t.id, teamCalendarId: null };
+    }
+    if (to.folderId) return { folderId: to.folderId, ownerId: (await mustSeeFolder(tx, s, to.folderId, "share")).ownerId, channelId: null, noteId: null, taskId: null, teamCalendarId: null };
+    if (!to.home || to.home === "shared") return { folderId: null, ownerId: null, channelId: null, noteId: null, taskId: null, teamCalendarId: null };
+    if (to.home === "private") return { folderId: null, ownerId: s.user.id, channelId: null, noteId: null, taskId: null, teamCalendarId: null };
     const [c] = await tx
       .select()
       .from(channels)
       .where(and(eq(channels.id, to.home), eq(channels.workspaceId, s.workspaceId), or(eq(channels.type, "public"), exists(db.select({ x: sql`1` }).from(channelMembers).where(and(eq(channelMembers.channelId, channels.id), eq(channelMembers.userId, s.user.id)))))));
     if (!c) throw new TeamError("not_found", "That conversation doesn't exist, or you're not in it.");
     // Everyone can read a public channel, so its files are everyone's too.
-    return { folderId: null, ownerId: null, channelId: c.type === "public" ? null : c.id, noteId: null, teamCalendarId: null };
+    return { folderId: null, ownerId: null, channelId: c.type === "public" ? null : c.id, noteId: null, taskId: null, teamCalendarId: null };
   }
 
   async function addVersion(s: Session, id: string, bytes: Uint8Array): Promise<{ overLimit: boolean }> {

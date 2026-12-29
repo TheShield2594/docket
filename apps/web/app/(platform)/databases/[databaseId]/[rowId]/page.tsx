@@ -49,7 +49,7 @@ export default async function RowPage({ params }: Props) {
         <div className="record__main">
             <Facts databaseId={id} rowId={rowId} name={row.name} fields={database.fields} data={row.data} refs={refs} people={members.map((m) => ({ id: m.user.id, name: m.user.name }))} canEdit={canEdit} />
           {/* Whoever can only read sees nothing where nothing is written. */}
-          {(canEdit || text.trim()) && <NoteEditor kind="row" key={rowId} id={rowId} start={{ seq: start.seq, update: start.update && Buffer.from(start.update).toString("base64") }} user={{ id: session.user.id, name: session.user.name }} canEdit={canEdit} isPrivate={database.isPrivate} initialText={text} />}
+          {(canEdit || text.trim()) && <NoteEditor kind="row" key={rowId} id={rowId} start={{ seq: start.seq, update: start.update && Buffer.from(start.update).toString("base64") }} user={{ id: session.user.id, name: session.user.name }} canEdit={canEdit} initialText={text} />}
           <Discussion items={history} tz={tz} me={session.user.id} canEdit={role !== "viewer"} members={members} comment={commentOnRow.bind(null, id, rowId)} attach={canEdit ? { row: rowId } : undefined} />
         </div>
         <aside className="record__side" aria-label="Details">

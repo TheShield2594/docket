@@ -101,7 +101,7 @@ export default async function ThreadPage({ params, searchParams }: Props) {
                 <ActionButton action={markUnread.bind(null, id)}>Mark unread</ActionButton>
               </>
             )}
-            <ActionButton action={makeTaskFrom.bind(null, `thread:${id}`, !mailbox.shared)} {...(mailbox.shared ? {} : { confirm: "Make a task from this mail? Everyone in the workspace will see the task, with the newest message's text in it." })}>
+            <ActionButton action={makeTaskFrom.bind(null, `thread:${id}`)} title={mailbox.shared ? undefined : "Only you will see it, until you open it to everyone"}>
               Make a task
             </ActionButton>
           </div>

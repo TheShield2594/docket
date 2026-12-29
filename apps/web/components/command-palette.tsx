@@ -1,6 +1,7 @@
 "use client";
 
 import { buildPaletteGroups, flattenGroups, searchUrl, type EntityHit, type PaletteItem, type SavedPrompt } from "@/lib/command-palette";
+import { isHidden } from "@/lib/menu";
 import {
   CREATE_KEYS,
   CREATE_LABELS,
@@ -36,7 +37,7 @@ const KEY_ROWS: readonly [string, string][] = [
 ];
 
 /** Search across the workspace, jump to apps, start things, and run shortcuts. */
-export function Commands({ canEdit }: { canEdit: boolean }) {
+export function Commands({ canEdit, hidden }: { canEdit: boolean; hidden: string[] }) {
   const router = useRouter();
   const path = usePathname();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -124,8 +125,8 @@ export function Commands({ canEdit }: { canEdit: boolean }) {
   }, [q]);
 
   const groups = useMemo(
-    () => buildPaletteGroups(q, found.query === q.trim() ? found.rows : [], canEdit, prompts),
-    [q, found, canEdit, prompts],
+    () => buildPaletteGroups(q, found.query === q.trim() ? found.rows : [], canEdit, prompts, hidden),
+    [q, found, canEdit, prompts, hidden],
   );
   const items = useMemo(() => flattenGroups(groups), [groups]);
   const at = items.length === 0 ? -1 : Math.min(Math.max(active, 0), items.length - 1);
@@ -201,7 +202,7 @@ export function Commands({ canEdit }: { canEdit: boolean }) {
         e.preventDefault();
         setPendingShortcutPrefix(null);
         clearTimeout(timer);
-        router.push(result.href);
+        if (!isHidden(result.href, hidden)) router.push(result.href);
         return;
       }
 
@@ -248,7 +249,7 @@ export function Commands({ canEdit }: { canEdit: boolean }) {
       clearTimeout(timer);
       setPendingShortcutPrefix(null);
     };
-  }, [keysOn, router, show]);
+  }, [hidden, keysOn, router, show]);
 
   const slug = (label: string) => label.toLowerCase().replace(/[^a-z0-9]+/g, "-");
   const move = (direction: 1 | -1) => {
@@ -364,7 +365,7 @@ export function Commands({ canEdit }: { canEdit: boolean }) {
             ))}
           </dl>
           <dl>
-            {Object.entries(GO_KEYS).map(([key, href]) => (
+            {Object.entries(GO_KEYS).filter(([, href]) => !isHidden(href, hidden)).map(([key, href]) => (
               <div key={`go-${key}`}>
                 <dt>
                   <kbd>g {key}</kbd>
@@ -372,7 +373,7 @@ export function Commands({ canEdit }: { canEdit: boolean }) {
                 <dd>{GO_KEYS[key] ? GO_LABELS[key] ?? href : href}</dd>
               </div>
             ))}
-            {Object.entries(CREATE_KEYS).map(([key, href]) => (
+            {Object.entries(CREATE_KEYS).filter(([, href]) => !isHidden(href, hidden)).map(([key, href]) => (
               <div key={`create-${key}`}>
                 <dt>
                   <kbd>c {key}</kbd>

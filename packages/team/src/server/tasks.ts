@@ -1,6 +1,6 @@
 import type { Session } from "@platform/auth";
 import { newId } from "@platform/core";
-import { and, asc, count, desc, eq, exists, gte, ilike, inArray, isNotNull, isNull, lt, lte, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, exists, gte, ilike, inArray, isNotNull, isNull, lt, lte, ne, or, sql } from "drizzle-orm";
 import { isFinished, LIMITS, TASK_STATUS_LABEL, TASK_STATUSES, type EntityRef, type TaskStatus } from "../model";
 import { FOCUS_DEFAULT, FOCUS_MOST, focusEnd, focusSpent } from "../focus";
 import { sendAtError } from "../mail-schedule";
@@ -11,7 +11,7 @@ import { validZone } from "../time";
 import { outsideText } from "../text/index";
 import { like, optional, required, TeamError, type Core, type Pointer, type Tx } from "./core";
 import type { Comments } from "./comments";
-import { labelledTasks, notifications, projects, taskFocus, taskLabels, taskReminders, tasks, taskSections, taskViews, type ProjectRow, type TaskFocusRow, type TaskLabelRow, type TaskReminderRow, type TaskRow, type TaskSectionRow, type TaskViewRow } from "./db/schema";
+import { files, labelledTasks, notifications, projects, taskFocus, taskLabels, taskReminders, tasks, taskSections, taskViews, type ProjectRow, type TaskFocusRow, type TaskLabelRow, type TaskReminderRow, type TaskRow, type TaskSectionRow, type TaskViewRow } from "./db/schema";
 
 export interface TaskInput {
   title: string;
@@ -36,12 +36,18 @@ export interface TaskInput {
   repeatRule?: string | null | undefined;
   /** What the task was made from, such as a mail thread. */
   from?: Pointer | undefined;
+  /** Only for whoever makes it. Left out, it's as private as what it's part of or made from. */
+  isPrivate?: boolean | undefined;
+  /** Files of theirs added while writing it, which are then seen by whoever sees the task. */
+  uploads?: string[] | undefined;
   /** `YYYY-MM-DD` local date used when completing a recurring task. */
   today?: string | undefined;
 }
 
 /** Finished tasks are left out unless asked for, by `finished` or by their status. */
 export interface TaskQuery extends Partial<Omit<TaskView, "layout" | "group">> {
+  /** Leaves out private ones, the person's own too. */
+  onlyOpen?: boolean | undefined;
   /** `YYYY-MM-DD` where the person is. Needed for `due`. */
   today?: string | undefined;
 }
@@ -96,6 +102,10 @@ const newReminder = (t: TaskRow, before: number, now: Date) => {
   const remindAt = t.finishedAt ? null : reminderAt(t, before);
   return { id: newId("rmd"), workspaceId: t.workspaceId, taskId: t.id, before, remindAt, givenAt: remindAt && remindAt <= now ? now : null };
 };
+/** Who may hear of a task, or undefined for everyone. */
+export const taskAudience = (t: Pick<TaskRow, "isPrivate" | "createdBy">): string[] | undefined => (t.isPrivate ? [t.createdBy] : undefined);
+/** The tasks this person may see: everyone's, and their own private ones. Admins see no more than that. */
+export const visibleTasks = (s: Session) => and(eq(tasks.workspaceId, s.workspaceId), or(eq(tasks.isPrivate, false), eq(tasks.createdBy, s.user.id)));
 /** After everything else in the order people made. */
 const last = (workspaceId: string) => sql<number>`(select coalesce(max(t.position), 0) + ${ORDER_STEP}::float8 from ${tasks} t where t.workspace_id = ${workspaceId})`;
 
@@ -139,7 +149,8 @@ export async function addNextOccurrence(
       dueTz: completed.dueTz,
       repeatRule: rule,
       repeatAnchor: anchor,
-      createdBy: o.createdBy ?? s.user.id,
+      createdBy: completed.isPrivate ? completed.createdBy : (o.createdBy ?? s.user.id),
+      isPrivate: completed.isPrivate,
       createdAt: now,
       updatedAt: now,
     })
@@ -152,26 +163,34 @@ export async function addNextOccurrence(
   await core.log(tx, s, about, "repeated", { from: completed.dueOn, to: nextDue });
   await core.log(tx, s, nextAbout, "created");
   await core.recordText(tx, s, nextAbout, completed.body, nextAbout, true);
-  await core.emit(tx, s, "tasks", nextId);
+  await core.emit(tx, s, "tasks", nextId, taskAudience(next!));
   return next!;
 }
 
 export function createTasks(core: Core, comments: Comments) {
   const { db } = core;
-  const notFound = () => new TeamError("not_found", "That task doesn't exist, or it's in another workspace.");
-  const mine = (s: Session, id: string) => and(eq(tasks.id, id), eq(tasks.workspaceId, s.workspaceId));
-  const ref = (t: TaskRow): EntityRef => ({ kind: "task", id: t.id, title: t.title, detail: `${taskRef(t)} · ${TASK_STATUS_LABEL[t.status]}`, href: `/tasks/${t.id}`, done: isFinished(t.status), status: t.status });
+  const notFound = () => new TeamError("not_found", "That task doesn't exist, or you can't see it.");
+  const mine = (s: Session, id: string) => and(eq(tasks.id, id), visibleTasks(s));
+  const notTheirs = () => new TeamError("invalid", "Only you can see this task, so it can't be someone else's to do. Open it to everyone first.");
+  /** `isPrivate` tells it from the task it's about: a private one is nobody else's. */
+  const checkHolder = (s: Session, isPrivate: boolean, assigneeId: string | null) => {
+    if (isPrivate && assigneeId && assigneeId !== s.user.id) throw notTheirs();
+  };
+  const ref = (t: TaskRow): EntityRef => ({ kind: "task", id: t.id, title: t.title, detail: `${taskRef(t)} · ${TASK_STATUS_LABEL[t.status]}${t.isPrivate ? " · Only you" : ""}`, isPrivate: t.isPrivate, href: `/tasks/${t.id}`, done: isFinished(t.status), status: t.status });
 
   core.register({
     kind: "task",
-    resolve: async (tx, s, ids) => (await tx.select().from(tasks).where(and(eq(tasks.workspaceId, s.workspaceId), inArray(tasks.id, ids)))).map(ref),
+    resolve: async (tx, s, ids) => (await tx.select().from(tasks).where(and(visibleTasks(s), inArray(tasks.id, ids)))).map(ref),
     async search(s, q, limit) {
       const number = /^(?:t-?)?(\d{1,9})$/i.exec(q)?.[1];
       const match = or(ilike(tasks.title, like(q)), ilike(tasks.body, like(q)), number ? eq(tasks.number, Number(number)) : undefined);
-      const rows = await db.select().from(tasks).where(and(eq(tasks.workspaceId, s.workspaceId), match)).orderBy(sql`${tasks.finishedAt} IS NOT NULL`, desc(tasks.updatedAt)).limit(limit);
+      const rows = await db.select().from(tasks).where(and(visibleTasks(s), match)).orderBy(sql`${tasks.finishedAt} IS NOT NULL`, desc(tasks.updatedAt)).limit(limit);
       return rows.map(ref);
     },
-    owner: async () => null,
+    async owner(tx, s, id) {
+      const [t] = await tx.select().from(tasks).where(mine(s, id));
+      return t?.isPrivate ? t.createdBy : null;
+    },
     async read(tx, s, id) {
       const [t] = await tx.select().from(tasks).where(mine(s, id));
       if (!t) return null;
@@ -228,7 +247,7 @@ export function createTasks(core: Core, comments: Comments) {
     const rows = await db
       .select({ parentTaskId: tasks.parentTaskId, status: tasks.status })
       .from(tasks)
-      .where(and(eq(tasks.workspaceId, s.workspaceId), inArray(tasks.parentTaskId, wanted)));
+      .where(and(visibleTasks(s), inArray(tasks.parentTaskId, wanted)));
     const counts = new Map<string, { total: number; done: number }>();
     for (const r of rows) {
       if (!r.parentTaskId) continue;
@@ -255,9 +274,10 @@ export function createTasks(core: Core, comments: Comments) {
     return rule;
   }
 
-  /** Checks a new parent in this workspace, with no cycles and the depth limit kept. */
-  async function checkParent(tx: Tx, s: Session, taskId: string | null, parentId: string | null | undefined): Promise<string | null> {
+  /** Checks a new parent in this workspace, with no cycles and the depth limit kept. Held, so it can't be made private meanwhile. */
+  async function checkParent(tx: Tx, s: Session, taskId: string | null, parentId: string | null | undefined): Promise<{ id: string; isPrivate: boolean } | null> {
     if (!parentId) return null;
+    let isPrivate = false;
     if (taskId && parentId === taskId) throw new TeamError("invalid", "A task can't be its own parent.");
     let depth = 0;
     const seen = new Set<string>();
@@ -265,8 +285,9 @@ export function createTasks(core: Core, comments: Comments) {
       if (seen.has(at)) throw new TeamError("invalid", "That parent is part of a loop.");
       seen.add(at);
       if (taskId && at === taskId) throw new TeamError("invalid", "A task can't go inside itself or one of its subtasks.");
-      const [p] = await tx.select({ parentTaskId: tasks.parentTaskId }).from(tasks).where(mine(s, at)).for("share");
+      const [p] = await tx.select({ parentTaskId: tasks.parentTaskId, isPrivate: tasks.isPrivate }).from(tasks).where(at === parentId ? mine(s, at) : and(eq(tasks.id, at), eq(tasks.workspaceId, s.workspaceId))).for("share");
       if (!p) throw new TeamError("invalid", "That parent task doesn't exist.");
+      if (at === parentId) isPrivate = p.isPrivate;
       depth++;
       if (depth > TASK_DEPTH) throw new TeamError("invalid", `Subtasks can be ${TASK_DEPTH} levels deep at most.`);
       at = p.parentTaskId;
@@ -283,7 +304,7 @@ export function createTasks(core: Core, comments: Comments) {
       }
     }
     if (depth + height > TASK_DEPTH) throw new TeamError("invalid", `Subtasks can be ${TASK_DEPTH} levels deep at most.`);
-    return parentId;
+    return { id: parentId, isPrivate };
   }
 
   const day = (today: string, days: number) => new Date(Date.parse(`${today}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
@@ -312,7 +333,7 @@ export function createTasks(core: Core, comments: Comments) {
   }
 
   /** Changes only the fields given. */
-  async function change(tx: Tx, s: Session, id: string, patch: Partial<Omit<TaskInput, "from" | "reminders">>, localToday?: string): Promise<TaskRow> {
+  async function change(tx: Tx, s: Session, id: string, patch: Partial<Omit<TaskInput, "from" | "reminders" | "isPrivate" | "uploads">>, localToday?: string): Promise<TaskRow> {
     const [row] = await tx.select().from(tasks).where(mine(s, id)).for("update");
     if (!row) throw notFound();
     const about = { kind: "task", id };
@@ -321,9 +342,16 @@ export function createTasks(core: Core, comments: Comments) {
     if (patch.body !== undefined) set.body = optional(patch.body, "The description", LIMITS.body);
     if (patch.status !== undefined) set.status = checkStatus(patch.status);
     if (patch.priority !== undefined) set.priority = checkPriority(patch.priority);
-    if (patch.assigneeId !== undefined) set.assigneeId = core.mustBeMember(s, patch.assigneeId || null);
+    if (patch.assigneeId !== undefined) {
+      set.assigneeId = core.mustBeMember(s, patch.assigneeId || null);
+      checkHolder(s, row.isPrivate, set.assigneeId);
+    }
     if (patch.projectId !== undefined || patch.sectionId !== undefined) Object.assign(set, await checkPlace(tx, s, patch, row));
-    if (patch.parentId !== undefined) set.parentTaskId = (patch.parentId || null) === row.parentTaskId ? row.parentTaskId : await checkParent(tx, s, id, patch.parentId);
+    if (patch.parentId !== undefined && (patch.parentId || null) !== row.parentTaskId) {
+      const parent = await checkParent(tx, s, id, patch.parentId);
+      if (parent?.isPrivate && !row.isPrivate) throw new TeamError("invalid", "Everyone can see this task, but only you can see the one it would go inside. Make this one private first.");
+      set.parentTaskId = parent?.id ?? null;
+    }
     if (patch.dueOn !== undefined) {
       set.dueOn = checkDate(patch.dueOn);
       if ((set.dueOn ?? null) !== row.dueOn) set.repeatAnchor = set.dueOn ?? null;
@@ -353,7 +381,7 @@ export function createTasks(core: Core, comments: Comments) {
     }
     if (changed.includes("body")) await core.recordText(tx, s, about, set.body!);
     if (changed.includes("assigneeId") && set.assigneeId) await core.notify(tx, s, set.assigneeId, "assigned", about, updated!.title);
-    await core.emit(tx, s, "tasks", id);
+    await core.emit(tx, s, "tasks", id, taskAudience(updated!));
 
     // Finishing an open recurring task puts the next occurrence in the list.
     const rule = updated!.repeatRule;
@@ -376,7 +404,11 @@ export function createTasks(core: Core, comments: Comments) {
     const reminders = [...new Set(input.reminders ?? [])].map(checkBefore);
     if (reminders.length > REMINDERS_MOST) throw tooManyReminders();
     const now = new Date();
-    const parentTaskId = await checkParent(tx, s, null, input.parentId);
+    const parent = await checkParent(tx, s, null, input.parentId);
+    if (parent?.isPrivate && input.isPrivate === false) throw new TeamError("invalid", "It's part of a task only you can see, so it's private too.");
+    // What's made from something not everyone can see starts out private, as it says something about it.
+    const isPrivate = input.isPrivate ?? (parent?.isPrivate || (!!input.from && (await core.mustSee(s, input.from, tx)).isPrivate === true));
+    checkHolder(s, isPrivate, assigneeId);
     const [row] = await tx
       .insert(tasks)
       .values({
@@ -390,7 +422,8 @@ export function createTasks(core: Core, comments: Comments) {
         assigneeId,
         ...(await checkPlace(tx, s, input, { projectId: null, sectionId: null })),
         position: last(s.workspaceId),
-        parentTaskId,
+        parentTaskId: parent?.id ?? null,
+        isPrivate,
         dueOn,
         dueTime,
         dueTz: dueOn ? validZone(input.tz) : null,
@@ -406,9 +439,16 @@ export function createTasks(core: Core, comments: Comments) {
     if (reminders.length) await tx.insert(taskReminders).values(reminders.map((b) => newReminder(row!, b, now)));
     await core.log(tx, s, about, "created");
     if (input.from) await core.linkSource(tx, s, about, input.from);
+    // Only those just added, and that nobody has put anywhere yet.
+    const added = (input.uploads ?? []).filter((f) => body.includes(f));
+    if (added.length)
+      await tx
+        .update(files)
+        .set({ taskId: row!.id, ...(isPrivate ? {} : { ownerId: null }) })
+        .where(and(inArray(files.id, added), eq(files.workspaceId, s.workspaceId), eq(files.ownerId, s.user.id), eq(files.createdBy, s.user.id), isNull(files.folderId), isNull(files.taskId)));
     await core.recordText(tx, s, about, body);
     if (assigneeId) await core.notify(tx, s, assigneeId, "assigned", about, title);
-    await core.emit(tx, s, "tasks", row!.id);
+    await core.emit(tx, s, "tasks", row!.id, taskAudience(row!));
     return row!;
   }
 
@@ -418,7 +458,8 @@ export function createTasks(core: Core, comments: Comments) {
       const rows = await select()
         .where(
           and(
-            eq(tasks.workspaceId, s.workspaceId),
+            visibleTasks(s),
+            query.onlyOpen ? eq(tasks.isPrivate, false) : undefined,
             query.assignee === "none" ? isNull(tasks.assigneeId) : query.assignee ? eq(tasks.assigneeId, query.assignee === "me" ? s.user.id : query.assignee) : undefined,
             query.projectId === "none" ? isNull(tasks.projectId) : query.projectId ? eq(tasks.projectId, query.projectId) : undefined,
             query.status ? eq(tasks.status, query.status) : query.finished ? undefined : isNull(tasks.finishedAt),
@@ -436,13 +477,13 @@ export function createTasks(core: Core, comments: Comments) {
     /** Every one, by number. */
     async everything(session: Session | null): Promise<TaskListItem[]> {
       const s = core.allow(session, "viewer");
-      return listItems(s, await select().where(eq(tasks.workspaceId, s.workspaceId)).orderBy(asc(tasks.number)));
+      return listItems(s, await select().where(visibleTasks(s)).orderBy(asc(tasks.number)));
     },
 
     /** Unfinished tasks due in `[from, to)`, for the calendar. */
     async due(session: Session | null, from: string, to: string): Promise<TaskListItem[]> {
       const s = core.allow(session, "viewer");
-      const rows = await select().where(and(eq(tasks.workspaceId, s.workspaceId), isNull(tasks.finishedAt), gte(tasks.dueOn, from), lt(tasks.dueOn, to))).orderBy(asc(tasks.dueOn), desc(tasks.priority)).limit(500);
+      const rows = await select().where(and(visibleTasks(s), isNull(tasks.finishedAt), gte(tasks.dueOn, from), lt(tasks.dueOn, to))).orderBy(asc(tasks.dueOn), desc(tasks.priority)).limit(500);
       return listItems(s, rows);
     },
 
@@ -450,13 +491,13 @@ export function createTasks(core: Core, comments: Comments) {
     async some(session: Session | null, ids: string[]): Promise<TaskListItem[]> {
       const s = core.allow(session, "viewer");
       if (!ids.length) return [];
-      return listItems(s, await select().where(and(eq(tasks.workspaceId, s.workspaceId), inArray(tasks.id, ids))));
+      return listItems(s, await select().where(and(visibleTasks(s), inArray(tasks.id, ids))));
     },
 
     /** A person's unfinished tasks due by `today`. One that's nobody's is on the list of whoever made it. */
     async dueFor(session: Session | null, today: string): Promise<TaskListItem[]> {
       const s = core.allow(session, "viewer");
-      const rows = await select().where(and(eq(tasks.workspaceId, s.workspaceId), isNull(tasks.finishedAt), lte(tasks.dueOn, today), sql`coalesce(${tasks.assigneeId}, ${tasks.createdBy}) = ${s.user.id}`)).orderBy(...order("due")).limit(500);
+      const rows = await select().where(and(visibleTasks(s), isNull(tasks.finishedAt), lte(tasks.dueOn, today), sql`coalesce(${tasks.assigneeId}, ${tasks.createdBy}) = ${s.user.id}`)).orderBy(...order("due")).limit(500);
       return listItems(s, rows);
     },
 
@@ -468,7 +509,7 @@ export function createTasks(core: Core, comments: Comments) {
       const [history, linked, childRows, parentRows, reminders, focus] = await Promise.all([
         comments.history(s, about),
         core.linked(s, about),
-        select().where(and(eq(tasks.workspaceId, s.workspaceId), eq(tasks.parentTaskId, id))).orderBy(sql`${tasks.finishedAt} DESC NULLS FIRST`, asc(tasks.number)).limit(200),
+        select().where(and(visibleTasks(s), eq(tasks.parentTaskId, id))).orderBy(sql`${tasks.finishedAt} DESC NULLS FIRST`, asc(tasks.number)).limit(200),
         row.t.parentTaskId ? select().where(mine(s, row.t.parentTaskId)).limit(1) : Promise.resolve([]),
         db.select().from(taskReminders).where(and(eq(taskReminders.taskId, id), or(isNull(taskReminders.userId), eq(taskReminders.userId, s.user.id)))).orderBy(asc(taskReminders.before)),
         db.select().from(taskFocus).where(and(eq(taskFocus.taskId, id), eq(taskFocus.userId, s.user.id))).orderBy(desc(taskFocus.startedAt)).limit(200),
@@ -506,13 +547,11 @@ export function createTasks(core: Core, comments: Comments) {
 
     /**
      * Makes a task from something, such as a mail or a message, with its words in it and
-     * a link both ways. Everyone can see tasks, so `openly` says the person knows that
-     * goes for what's copied out of something private too.
+     * a link both ways. From something not everyone can see, it's a private one.
      */
-    async createFrom(session: Session | null, from: Pointer, openly = false): Promise<TaskRow> {
+    async createFrom(session: Session | null, from: Pointer): Promise<TaskRow> {
       const s = core.allow(session, "editor");
       const source = await core.mustSee(s, from);
-      if (source.isPrivate && !openly) throw new TeamError("invalid", "Everyone in the workspace can see tasks, but not everyone can see this.");
       const quote = (await core.read(s, from))?.quote;
       // Without its mentions: copying what someone wrote shouldn't notify people again.
       const words = quote && outsideText(quote.text).slice(0, 1500).trim();
@@ -521,7 +560,7 @@ export function createTasks(core: Core, comments: Comments) {
     },
 
     /** Changes only the fields given. */
-    async update(session: Session | null, id: string, patch: Partial<Omit<TaskInput, "from" | "reminders">>, o: { today?: string | undefined } | string = {}): Promise<TaskRow> {
+    async update(session: Session | null, id: string, patch: Partial<Omit<TaskInput, "from" | "reminders" | "isPrivate" | "uploads">>, o: { today?: string | undefined } | string = {}): Promise<TaskRow> {
       const s = core.allow(session, "editor");
       const localToday = (typeof o === "string" ? o : o.today) ?? patch.today;
       return db.transaction((tx) => change(tx, s, id, patch, localToday));
@@ -531,7 +570,7 @@ export function createTasks(core: Core, comments: Comments) {
       const s = core.allow(session, "viewer");
       const [row] = await db.select().from(tasks).where(mine(s, id));
       if (!row) throw notFound();
-      return comments.add(s, { kind: "task", id }, body, [row.assigneeId, row.createdBy], "tasks", undefined, { parentId });
+      return comments.add(s, { kind: "task", id }, body, [row.assigneeId, row.createdBy], "tasks", taskAudience(row), { parentId });
     },
 
     /** Deletes a task and its discussion. Whoever made it can, and admins. */
@@ -544,7 +583,49 @@ export function createTasks(core: Core, comments: Comments) {
         await comments.removeAll(tx, { kind: "task", id });
         await core.forget(tx, "task", [id]);
         await tx.delete(tasks).where(eq(tasks.id, id));
-        await core.emit(tx, s, "tasks", id);
+        await core.emit(tx, s, "tasks", id, taskAudience(row));
+      });
+    },
+
+    /**
+     * Makes a task private, so only the person who made it sees it, or opens it to everyone. Only they can.
+     * Making it private takes everything inside it along, with the files added there. Opening it does only with `inside`.
+     */
+    async setPrivate(session: Session | null, id: string, isPrivate: boolean, inside = isPrivate): Promise<void> {
+      const s = core.allow(session, "editor");
+      await db.transaction(async (tx) => {
+        const [row] = await tx.select().from(tasks).where(mine(s, id)).for("update");
+        if (!row) throw notFound();
+        if (row.createdBy !== s.user.id) throw new TeamError("invalid", "Only the person who made a task can change who sees it.");
+        const all = [row];
+        // Someone else's private subtasks are theirs to open, and aren't mentioned.
+        if (isPrivate || inside)
+          for (let level = [id]; level.length; ) {
+            const next = await tx.select().from(tasks).where(and(visibleTasks(s), inArray(tasks.parentTaskId, level))).orderBy(asc(tasks.id)).for("update");
+            all.push(...next);
+            level = next.map((t) => t.id);
+          }
+        if (isPrivate) {
+          if (row.assigneeId && row.assigneeId !== s.user.id) throw new TeamError("invalid", `${core.nameOf(s, row.assigneeId)} has this task, and couldn't see it any more. Take it off them first.`);
+          if (all.some((t) => t.createdBy !== s.user.id || (t.assigneeId && t.assigneeId !== s.user.id))) throw new TeamError("invalid", "Someone else made or has one of its subtasks, and couldn't see it any more. Take those out first.");
+        } else if (row.parentTaskId) {
+          const [parent] = await tx.select({ isPrivate: tasks.isPrivate }).from(tasks).where(eq(tasks.id, row.parentTaskId)).for("share");
+          if (parent?.isPrivate) throw new TeamError("invalid", "It's part of a task only you can see. Open that one first.");
+        }
+        const ids = all.filter((t) => t.isPrivate !== isPrivate).map((t) => t.id);
+        if (!ids.length) return;
+        await tx.update(tasks).set({ isPrivate }).where(inArray(tasks.id, ids));
+        if (isPrivate) {
+          // They couldn't see what theirs is part of any more, so it stands by itself.
+          const theirs = await tx.update(tasks).set({ parentTaskId: null }).where(and(eq(tasks.workspaceId, s.workspaceId), inArray(tasks.parentTaskId, ids), ne(tasks.createdBy, s.user.id))).returning();
+          for (const t of theirs) await core.emit(tx, s, "tasks", t.id, taskAudience(t));
+        }
+        for (const x of ids) await core.log(tx, s, { kind: "task", id: x }, "isPrivate", { to: isPrivate ? "yes" : null });
+        // Files added in it go along, unless someone has since put them in a place of their own.
+        if ((await tx.update(files).set({ ownerId: isPrivate ? s.user.id : null }).where(inArray(files.taskId, ids)).returning({ id: files.id })).length) await core.emit(tx, s, "files");
+        // Everyone hears of it, as it comes or goes for them.
+        for (const x of ids) await core.emit(tx, s, "tasks", x);
+        await core.tellFavourites(tx, s, "task", ids);
       });
     },
 
@@ -560,7 +641,7 @@ export function createTasks(core: Core, comments: Comments) {
         // Both or neither. What's so already is left out: it may be something that couldn't be chosen now, such as someone who left.
         const rest = Object.fromEntries(Object.entries(patch ?? {}).filter(([k, v]) => v !== undefined && (v || null) !== (row[k as keyof TaskRow] || null)));
         if (Object.keys(rest).length) await change(tx, s, id, rest, o.today);
-        await core.emit(tx, s, "tasks", id);
+        await core.emit(tx, s, "tasks", id, taskAudience(row));
       });
     },
 
@@ -622,7 +703,7 @@ export function createTasks(core: Core, comments: Comments) {
         .select({ id: taskLabels.id, name: taskLabels.name, open: count(tasks.id) })
         .from(taskLabels)
         .leftJoin(labelledTasks, eq(labelledTasks.labelId, taskLabels.id))
-        .leftJoin(tasks, and(eq(tasks.id, labelledTasks.taskId), isNull(tasks.finishedAt)))
+        .leftJoin(tasks, and(eq(tasks.id, labelledTasks.taskId), isNull(tasks.finishedAt), visibleTasks(s)))
         .where(eq(taskLabels.workspaceId, s.workspaceId))
         .groupBy(taskLabels.id)
         .orderBy(sql`lower(${taskLabels.name})`);
@@ -641,7 +722,7 @@ export function createTasks(core: Core, comments: Comments) {
         const added = await tx.insert(labelledTasks).values({ taskId: id, labelId: label.id }).onConflictDoNothing().returning();
         if (added.length) {
           await core.log(tx, s, { kind: "task", id }, "label", { to: label.name });
-          await core.emit(tx, s, "tasks", id);
+          await core.emit(tx, s, "tasks", id, taskAudience(t));
         }
         return { id: label.id, name: label.name };
       });
@@ -655,7 +736,7 @@ export function createTasks(core: Core, comments: Comments) {
         if (!gone) return;
         const [label] = await tx.select().from(taskLabels).where(eq(taskLabels.id, labelId));
         await core.log(tx, s, { kind: "task", id }, "label", { from: label!.name });
-        await core.emit(tx, s, "tasks", id);
+        await core.emit(tx, s, "tasks", id, taskAudience(t));
       });
     },
     async renameLabel(session: Session | null, id: string, name: string): Promise<void> {
@@ -695,14 +776,16 @@ export function createTasks(core: Core, comments: Comments) {
           await moveReminders(tx, t);
         }
         const [row] = await tx.insert(taskReminders).values(newReminder(t, before, new Date())).returning();
-        await core.emit(tx, s, "tasks", id);
+        await core.emit(tx, s, "tasks", id, taskAudience(t));
         return row!;
       });
     },
     async removeReminder(session: Session | null, id: string, reminderId: string): Promise<void> {
       const s = core.allow(session, "editor");
-      await db.delete(taskReminders).where(and(eq(taskReminders.id, reminderId), eq(taskReminders.taskId, id), eq(taskReminders.workspaceId, s.workspaceId), isNull(taskReminders.userId)));
-      await core.emit(db, s, "tasks", id);
+      const [t] = await db.select().from(tasks).where(mine(s, id));
+      if (!t) throw notFound();
+      await db.delete(taskReminders).where(and(eq(taskReminders.id, reminderId), eq(taskReminders.taskId, id), isNull(taskReminders.userId)));
+      await core.emit(db, s, "tasks", id, taskAudience(t));
     },
     /** Reminds this person again at a time of their choosing, and puts away what's in their inbox now. Null takes that back. */
     async remindLater(session: Session | null, id: string, at: Date | null): Promise<void> {
@@ -738,7 +821,7 @@ export function createTasks(core: Core, comments: Comments) {
           if (r.userId) await tx.delete(taskReminders).where(eq(taskReminders.id, r.id));
           else await tx.update(taskReminders).set({ givenAt: now }).where(eq(taskReminders.id, r.id));
           if (await core.notify(tx, { workspaceId: r.workspaceId }, r.userId ?? t.assigneeId ?? t.createdBy, "taskdue", { kind: "task", id: t.id }, t.dueOn ? `Due ${t.dueOn}${t.dueTime ? ` at ${t.dueTime} (${t.dueTz})` : ""}` : "")) told++;
-          await core.emit(tx, r, "tasks", t.id);
+          await core.emit(tx, r, "tasks", t.id, taskAudience(t));
         }
         return told;
       });
@@ -769,7 +852,7 @@ export function createTasks(core: Core, comments: Comments) {
     /** What this person is working on, or null. */
     async focusing(session: Session | null, now = new Date()): Promise<{ focus: TaskFocusRow; title: string } | null> {
       const s = core.allow(session, "viewer");
-      const [r] = await db.select({ focus: taskFocus, title: tasks.title }).from(taskFocus).innerJoin(tasks, eq(tasks.id, taskFocus.taskId)).where(openFocus(s));
+      const [r] = await db.select({ focus: taskFocus, title: tasks.title }).from(taskFocus).innerJoin(tasks, and(eq(tasks.id, taskFocus.taskId), visibleTasks(s))).where(openFocus(s));
       return r && !focusEnd(r.focus, now) ? r : null;
     },
 
@@ -809,12 +892,13 @@ export function createTasks(core: Core, comments: Comments) {
       await core.emit(db, s, "tasks");
     },
 
-    async projects(session: Session | null): Promise<(ProjectRow & { open: number })[]> {
+    /** `onlyOpen` leaves private tasks out of the counts. */
+    async projects(session: Session | null, onlyOpen = false): Promise<(ProjectRow & { open: number })[]> {
       const s = core.allow(session, "viewer");
       const rows = await db
         .select({ p: projects, open: count(tasks.id) })
         .from(projects)
-        .leftJoin(tasks, and(eq(tasks.projectId, projects.id), isNull(tasks.finishedAt)))
+        .leftJoin(tasks, and(eq(tasks.projectId, projects.id), isNull(tasks.finishedAt), visibleTasks(s), onlyOpen ? eq(tasks.isPrivate, false) : undefined))
         .where(and(eq(projects.workspaceId, s.workspaceId), isNull(projects.archivedAt)))
         .groupBy(projects.id)
         .orderBy(asc(projects.name));

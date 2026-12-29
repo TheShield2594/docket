@@ -182,11 +182,10 @@ describe.skipIf(!h)("private databases", () => {
     await bus.close();
   });
 
-  it("ask before anything in them becomes a task, which everyone can see", async () => {
+  it("make private tasks of what's in them", async () => {
     const shut = await dbs.create(maria, "Costs", true);
     const item = await dbs.addRow(maria, shut.id, { name: "Steel" });
-    await expect(team.tasks.createFrom(maria, { kind: "row", id: item.id })).rejects.toThrow("not everyone can see this");
-    expect((await team.tasks.createFrom(maria, { kind: "row", id: item.id }, true)).title).toBe("Steel");
+    expect(await team.tasks.createFrom(maria, { kind: "row", id: item.id })).toMatchObject({ title: "Steel", isPrivate: true });
   });
 
   it("keep favourites and mentions to those who can see them", async () => {

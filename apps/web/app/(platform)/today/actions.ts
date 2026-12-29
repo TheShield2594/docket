@@ -53,7 +53,7 @@ export async function capture(data: FormData): Promise<{ error?: string; said?: 
   let said = "";
   const result = await attempt(async (s) => {
     const quick = await readQuickTask(s, text(data, "title"));
-    const task = await team().tasks.create(s, { title: quick.title, dueOn: quick.dueOn, priority: quick.priority, projectId: quick.projectId, repeatRule: quick.repeatRule, assigneeId: s.user.id });
+    const task = await team().tasks.create(s, { title: quick.title, dueOn: quick.dueOn, priority: quick.priority, projectId: quick.projectId, repeatRule: quick.repeatRule, assigneeId: s.user.id, isPrivate: data.get("private") === "on" });
     const on = meantFor(quick.dueOn, quick.today);
     if (on) await team().day.plan(s, [{ kind: "task", id: task.id }], on);
     else said = `Added “${quick.title}”, due ${dayLabel(quick.dueOn!)}. It isn't on today's plan.`;

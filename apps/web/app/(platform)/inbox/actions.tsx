@@ -119,9 +119,13 @@ export async function saveNotices(data: FormData) {
       quietTo,
       digest: data.get("digest") === "on",
       digestHour: Number(text(data, "hour")),
+      dueHour: text(data, "due") === "" ? null : Number(text(data, "due")),
       tz,
     }),
   );
+}
+export async function tryDevice(id: string) {
+  return attempt((s) => team().notices.tryDevice(s, id));
 }
 export async function removeDevice(id: string) {
   return attempt((s) => team().notices.removeDevice(s, id));

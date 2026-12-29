@@ -61,13 +61,14 @@ describe.skipIf(!h)("tasks from elsewhere, and saved views", () => {
     expect(kinds((await team.tasks.get(maria, t.id)).linked)).toEqual(["thread Boiler"]);
   });
 
-  it("doesn't put something private in a task without being told to", async () => {
+  it("makes a private task of something private, until it's opened", async () => {
     const dm = await team.chat.openDm(maria, [lena.user.id]);
     const m = await team.chat.post(maria, dm.id, "Between us");
     const from = { kind: "message", id: m.id };
-    await expect(team.tasks.createFrom(maria, from)).rejects.toMatchObject({ code: "invalid" });
-    await expect(team.tasks.createFrom(james, from, true)).rejects.toMatchObject({ code: "not_found" });
-    const t = await team.tasks.createFrom(maria, from, true);
+    await expect(team.tasks.createFrom(james, from)).rejects.toMatchObject({ code: "not_found" });
+    const t = await team.tasks.createFrom(maria, from);
+    await expect(team.tasks.get(lena, t.id)).rejects.toMatchObject({ code: "not_found" });
+    await team.tasks.setPrivate(maria, t.id, false);
     // The task is open to all, but the way back is only for people in the conversation.
     expect((await team.tasks.get(james, t.id)).linked).toEqual([]);
     expect((await team.tasks.get(lena, t.id)).linked).toHaveLength(1);

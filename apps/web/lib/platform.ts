@@ -78,6 +78,8 @@ export async function heldSession(): Promise<Session | null> {
   return accounts()?.heldUp(jar.get(SESSION_COOKIE)?.value) ?? null;
 }
 /** What the workspace is called, and looks like. */
+/** The apps someone chose for their menu, or undefined for all of them. */
+export const chosenApps = (session: Session): string[] | undefined => accounts()?.prefs(session).apps;
 export const workspace = (): Workspace => accounts()?.workspace() ?? {};
 
 let formService: FormService | undefined;

@@ -14,8 +14,8 @@ export default async function NewTask({ searchParams }: { searchParams: Promise<
   const session = await requireSession();
   const p = await searchParams;
   const [kind, id] = (p.from ?? "").split(":");
-  const [projects, sources] = await Promise.all([team().tasks.projects(session), kind && id ? team().resolve(session, [{ kind, id }]) : null]);
-  const source = sources && [...sources.values()][0];
+  const [projects, sources] = await Promise.all([team().tasks.projects(session), team().resolve(session, [...(kind && id ? [{ kind, id }] : []), ...(p.parent ? [{ kind: "task", id: p.parent }] : [])])]);
+  const source = kind && id ? sources.get(`${kind}:${id}`) : undefined;
   return (
     <div className="page page--narrow">
       <h1>New task</h1>
@@ -34,7 +34,7 @@ export default async function NewTask({ searchParams }: { searchParams: Promise<
         <p className="under hint">
           Quick add works here too: <code>today</code>, <code>tomorrow</code>, <code>next fri</code>, <code>Jan 15</code>, <code>in 3 days</code>, <code>!1</code>–<code>!3</code>, <code>#Project</code>, <code>every weekday</code>.
         </p>
-        <MentionInput name="body" label="Description" showLabel rows={6} attach="shared" placeholder="Optional. Markdown works, and @ links things." />
+        <MentionInput name="body" label="Description" showLabel rows={6} attach="staged" placeholder="Optional. Markdown works, and @ links things." />
         <div className="fields__row">
           <label>
             Assigned to
@@ -94,6 +94,10 @@ export default async function NewTask({ searchParams }: { searchParams: Promise<
             </select>
           </label>
         </div>
+        <label className="check">
+          <input type="checkbox" name="private" defaultChecked={[...sources.values()].some((x) => x.isPrivate)} /> Only I can see it
+        </label>
+        <p className="note">Nobody else will, admins included. You can open it to everyone later.</p>
         <button className="button--primary">Create task</button>
       </ActionForm>
     </div>

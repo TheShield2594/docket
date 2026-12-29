@@ -92,7 +92,7 @@ export function Message({ m, approvals, tz, canEdit, isAdmin, open, at, threadHr
           </div>
         </details>
         {canEdit && (
-          <ActionButton action={makeTaskFrom.bind(null, `message:${m.id}`, !open)} className="linky" {...(open ? {} : { confirm: "Make a task from this message? Everyone in the workspace will see the task, with this message's text in it." })}>
+          <ActionButton action={makeTaskFrom.bind(null, `message:${m.id}`)} className="linky" title={open ? undefined : "Only you will see it, until you open it to everyone"}>
             Make a task
           </ActionButton>
         )}

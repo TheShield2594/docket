@@ -790,6 +790,12 @@ html[data-pane] .side > :not(dialog), html[data-pane] .skip { display: none; }
 .row--prompt { flex-wrap: wrap; }
 .row--prompt .edit[open] { flex-basis: 100%; }
 .connect + section { margin-top: 32px; }
+.menu-app { align-items: start; padding: 4px 0; }
+.menu-app input { margin-top: 4px; }
+.inline + .fields.block { margin-top: 20px; }
+.menu-app .note { display: block; margin: 0; }
+.steps { margin: 0 0 16px; padding-left: 24px; display: grid; gap: 6px; }
+.phone-hint { display: flex; align-items: center; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; }
 .check-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px 16px; }
 
 /* Databases shown in notes */

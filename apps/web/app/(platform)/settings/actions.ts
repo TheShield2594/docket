@@ -10,6 +10,7 @@ import { sendInvitation, sendProof } from "@/lib/account-mail";
 import { attempt, text, type Result } from "@/lib/actions";
 import { validZone } from "@/lib/dates";
 import { messageOf, requireSession } from "@/lib/guard";
+import { chosenApps } from "@/lib/menu";
 import { pictureKey } from "@/lib/picture";
 import { currentSession, heldSession, mustHaveAccounts, platformMail, spamGuard, storage } from "@/lib/platform";
 import { forgetDevice } from "@/lib/push-device";
@@ -85,6 +86,14 @@ export async function setTimeZone(data: FormData): Promise<Result> {
   const tz = text(data, "tz");
   if (tz && validZone(tz) !== tz) return { error: "Choose one of the time zones." };
   return attempt(async (s) => mustHaveAccounts().setPrefs(s, { tz: tz || undefined }));
+}
+
+export async function setApps(data: FormData): Promise<Result> {
+  return showApps(data.getAll("app").map(String));
+}
+/** Null for all of them. */
+export async function showApps(ids: string[] | null): Promise<Result> {
+  return attempt(async (s) => mustHaveAccounts().setPrefs(s, { apps: ids ? chosenApps(ids) : undefined }));
 }
 
 /** The square's side and its dark parts as an SVG path, so that nothing is sent to anyone to draw it. */

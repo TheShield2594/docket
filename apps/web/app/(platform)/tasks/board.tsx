@@ -12,6 +12,7 @@ export interface Card {
   id: string;
   ref: string;
   title: string;
+  isPrivate: boolean;
   /** The column it's in. */
   at: string;
   status: TaskStatus;
@@ -90,6 +91,7 @@ export function Board({ cards, columns, group, canEdit }: { cards: Card[]; colum
                           {l}
                         </span>
                       ))}
+                      {c.isPrivate && <span>only you</span>}
                       {c.projectName && group !== "project" && <span>{c.projectName}</span>}
                       {group !== "assignee" && <span>{c.assigneeName ?? "Nobody"}</span>}
                     </p>
