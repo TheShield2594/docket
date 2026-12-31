@@ -14,14 +14,8 @@ case "$1" in
     shift
     script people "$@"
     ;;
-  clean-up)
-    # Every hour, until it's told to stop.
-    trap 'exit 0' TERM INT
-    while true; do
-      node --import tsx scripts/cleanup.ts || echo "Clean-up failed. Trying again in an hour." >&2
-      sleep 3600 &
-      wait $!
-    done
-    ;;
+  # Once, now. The worker does it every hour.
+  clean-up) script cleanup ;;
+  storage-to-s3) script storage-to-s3 ;;
   *) exec "$@" ;;
 esac

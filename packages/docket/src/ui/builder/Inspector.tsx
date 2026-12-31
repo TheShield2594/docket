@@ -2,10 +2,12 @@
 
 import { useEffect, useId, useState } from "react";
 import { AUTOCOMPLETE_TOKENS, FIELD_TYPES, canPrefill, type Field, type FieldType, type Option, type Prefill, type ValidationRule } from "../../schema/fields";
-import type { FormDefinition } from "../../schema/form";
+import type { FormDefinition, Section } from "../../schema/form";
 import type { Issue } from "../../schema/structure";
 import { BoolProp, ListProp, NumberProp, Problems, SelectProp, TextProp } from "./controls";
 import type { Selection } from "./Outline";
+import { missingFrom } from "./blocks";
+import type { BuilderProps, SavedBlock } from "./Builder";
 import * as ops from "./ops";
 
 /** Problems keyed by owner ID, then by the property they're about ("" for the owner itself). */
@@ -21,6 +23,9 @@ export interface InspectorProps {
   /** Applies an edit that creates something, then selects it. */
   create(edit: (d: ops.Def) => { def: ops.Def; id: string }, kind: "page" | "section" | "field"): void;
   select(s: Selection): void;
+  blocks?: (NonNullable<BuilderProps["blocks"]> & { insert(block: SavedBlock, at: { pageId: string; afterId?: string }): void }) | undefined;
+  /** There's only the one section, and it stays that way. */
+  oneSection?: boolean | undefined;
 }
 
 const LOGIC_HINT = (
@@ -90,6 +95,72 @@ function AddField({ label, onAdd, allowGroup = true }: { label: string; onAdd(ty
   );
 }
 
+type Blocks = NonNullable<InspectorProps["blocks"]>;
+
+/** Finds a kept section and puts a copy of it here. */
+function InsertBlock({ blocks, label, at }: { blocks: Blocks; label: string; at: { pageId: string; afterId?: string } }) {
+  const id = useId();
+  const [q, setQ] = useState("");
+  if (!blocks.list.length) return null;
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  const found = blocks.list.filter((b) => words.every((w) => `${b.name} ${b.description}`.toLowerCase().includes(w)));
+  return (
+    <details className="bd-blocks">
+      <summary>{label}</summary>
+      <label htmlFor={id} className="bd-label">
+        Find a block
+      </label>
+      <input id={id} type="search" className="bd-input" value={q} onChange={(e) => setQ(e.target.value)} />
+      <p className="bd-visually-hidden" role="status">
+        {q ? `${found.length} found` : ""}
+      </p>
+      {found.length ? (
+        <ul className="bd-blocks__list">
+          {found.map((b) => (
+            <li key={b.id}>
+              <button type="button" className="bd-button" onClick={() => blocks.insert(b, at)}>
+                {b.name}
+              </button>
+              {b.description && <p className="bd-hint">{b.description}</p>}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="bd-hint">No block has those words in it.</p>
+      )}
+    </details>
+  );
+}
+
+function SaveAsBlock({ blocks, section }: { blocks: Blocks; section: Section }) {
+  const [name, setName] = useState(section.title ?? "");
+  const [description, setDescription] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [said, setSaid] = useState<{ ok: boolean; text: string }>();
+  const missing = missingFrom(section);
+  const save = async () => {
+    setBusy(true);
+    const out = await blocks.save({ name, description, section }).catch(() => ({ ok: false as const, message: "Couldn't reach the server. Check your connection and try again." }));
+    setSaid(out.ok ? { ok: true, text: `Kept as “${name.trim()}”. Any form can use it now.` } : { ok: false, text: out.message });
+    setBusy(false);
+  };
+  return (
+    <details className="bd-blocks">
+      <summary>Save this section as a block</summary>
+      <p className="bd-hint">Keeps a copy to put in other forms. Later changes here don&apos;t change the block, nor the other way round.</p>
+      <TextProp label="Block's name" value={name} onChange={setName} />
+      <TextProp label="What it's for" value={description} onChange={setDescription} />
+      {missing.length > 0 && <p className="bd-warn">Its logic uses questions that aren&apos;t in it: {missing.join(", ")}. A form it&apos;s put in needs them too.</p>}
+      <button type="button" className="bd-button" disabled={busy || !name.trim()} onClick={() => void save()}>
+        Save as a block
+      </button>
+      <p role="status" className={said?.ok ? "bd-ok" : "bd-problem"}>
+        {said?.text}
+      </p>
+    </details>
+  );
+}
+
 function FormInspector(props: InspectorProps) {
   const { def, apply, create } = props;
   return (
@@ -105,11 +176,11 @@ function FormInspector(props: InspectorProps) {
         issues={at(props, "form", "description")}
         onChange={(v) => apply((d) => ops.updateForm(d, { description: v }), "form.description")}
       />
-      <Actions>
+      {!props.oneSection && <Actions>
         <button type="button" className="bd-button" onClick={() => create((d) => ops.addPage(d), "page")}>
           Add a page
         </button>
-      </Actions>
+      </Actions>}
     </div>
   );
 }
@@ -131,7 +202,8 @@ function PageInspector(props: InspectorProps & { id: string }) {
         issues={at(props, id, "visibleIf")}
         onChange={(v) => apply((d) => ops.updatePage(d, id, { visibleIf: v }), `${id}.visibleIf`)}
       />
-      <Actions>
+      {props.blocks && <InsertBlock blocks={props.blocks} label="Insert a block" at={{ pageId: id }} />}
+      {!props.oneSection && <Actions>
         <button type="button" className="bd-button" disabled={index === 0} onClick={() => apply((d) => ops.movePage(d, id, -1))}>
           Move up
         </button>
@@ -155,7 +227,7 @@ function PageInspector(props: InspectorProps & { id: string }) {
         >
           Remove page
         </button>
-      </Actions>
+      </Actions>}
     </div>
   );
 }
@@ -170,6 +242,8 @@ function SectionInspector(props: InspectorProps & { id: string }) {
       <Heading kicker="Section" title={section.title || "Section"} />
       <Problems id="section-problems" issues={at(props, id)} />
       <AddField label="Add a question to this section" onAdd={(type) => create((d) => ops.addField(d, id, type), "field")} />
+      {props.blocks && <InsertBlock blocks={props.blocks} label="Insert a block below" at={{ pageId: page.id, afterId: id }} />}
+      {props.blocks && <SaveAsBlock key={id} blocks={props.blocks} section={section} />}
       <TextProp label="Section heading" value={section.title} issues={at(props, id, "title")} onChange={(v) => apply((d) => ops.updateSection(d, id, { title: v }), `${id}.title`)} />
       <TextProp
         label="Section description"
@@ -186,7 +260,7 @@ function SectionInspector(props: InspectorProps & { id: string }) {
         issues={at(props, id, "visibleIf")}
         onChange={(v) => apply((d) => ops.updateSection(d, id, { visibleIf: v }), `${id}.visibleIf`)}
       />
-      <Actions>
+      {!props.oneSection && <Actions>
         <button type="button" className="bd-button" disabled={index === 0} onClick={() => apply((d) => ops.moveSection(d, id, -1))}>
           Move up
         </button>
@@ -204,7 +278,7 @@ function SectionInspector(props: InspectorProps & { id: string }) {
         >
           Remove section
         </button>
-      </Actions>
+      </Actions>}
     </div>
   );
 }
@@ -514,7 +588,8 @@ function TypeProps({
       return (
         <fieldset className="bd-fieldset">
           <legend className="bd-legend">Phone</legend>
-          {text("defaultCountry", "Country (two letters)", { hint: "e.g. US or GB" })}
+          {text("defaultCountry", "Country (two letters)", { hint: "e.g. US or GB. For numbers typed without a country code. Exports also have them in the standard form, such as +447700900123." })}
+          {bool("strict", "Only accept numbers that work", { hint: "Checked when the form is sent. Otherwise a number that doesn't look right is kept as it was typed." })}
           {autocomplete}
         </fieldset>
       );

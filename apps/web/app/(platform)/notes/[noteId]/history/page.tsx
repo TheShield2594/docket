@@ -21,7 +21,7 @@ export default async function HistoryPage({ params, searchParams }: Props) {
   const member = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role !== "viewer";
   const points: Point[] = [
     ...versions.map((v) => ({ id: v.id, when: fullDate(v.savedAt, tz, clock), who: v.savedByName })).reverse(),
-    { id: null, when: fullDate(note.updatedAt, tz, clock), who: auth().listWorkspaceMembers(session.workspaceId).find((m) => m.user.id === note.updatedBy)?.user.name ?? "Former member" },
+    { id: null, when: fullDate(note.updatedAt, tz, clock), who: (note.updatedBy && auth().nameOf(session.workspaceId, note.updatedBy)) || "Former member" },
   ];
   return (
     <div className="page">

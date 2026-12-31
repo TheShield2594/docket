@@ -5,9 +5,10 @@
  * `recordUsage` says so; the module still saves what it was given and tells
  * the workspace owner. Nothing is hidden behind a limit.
  *
- * STAND-IN: `createMemoryBilling` keeps usage in memory and defaults to
- * "active, no limits". Limits can be set to try the over-limit path.
+ * `createBilling` keeps usage in the database. `createMemoryBilling` is for
+ * tests. Neither has any limits unless they're given.
  */
+export { createBilling, limitsFromEnv, type BillingOptions } from "./database";
 
 export interface Entitlement {
   active: boolean;
@@ -27,11 +28,21 @@ export interface Billing {
   recordUsage(workspaceId: string, moduleId: string, metric: string, amount?: number): Promise<UsageResult>;
   /** Takes back usage that's no longer there, such as deleted files. Never goes below zero. */
   releaseUsage(workspaceId: string, moduleId: string, metric: string, amount: number): Promise<UsageResult>;
+  /** Puts usage right, from what's really there. */
+  setUsage(workspaceId: string, moduleId: string, metric: string, amount: number): Promise<UsageResult>;
 }
 
 export interface MemoryBillingOptions {
   /** `"<moduleId>.<metric>"` → limit, applied to every workspace. Default: none. */
   limits?: Record<string, number>;
+}
+
+export const checkAmount = (amount: number): void => {
+  if (!Number.isFinite(amount) || amount < 0) throw new Error("Usage amount must be a non-negative number.");
+};
+export function entitlementOf(limits: Record<string, number>, moduleId: string): Entitlement {
+  const prefix = `${moduleId}.`;
+  return { active: true, limits: Object.fromEntries(Object.entries(limits).filter(([key]) => key.startsWith(prefix)).map(([key, limit]) => [key.slice(prefix.length), limit])) };
 }
 
 export function createMemoryBilling(options: MemoryBillingOptions = {}): Billing {
@@ -45,27 +56,24 @@ export function createMemoryBilling(options: MemoryBillingOptions = {}): Billing
     const limit = limits[`${moduleId}.${metric}`];
     return { used, overLimit: limit !== undefined && used > limit };
   }
-  const check = (amount: number) => {
-    if (!Number.isFinite(amount) || amount < 0) throw new Error("Usage amount must be a non-negative number.");
-  };
 
   return {
-    async getEntitlement(_workspaceId, moduleId) {
-      const prefix = `${moduleId}.`;
-      const own = Object.entries(limits)
-        .filter(([key]) => key.startsWith(prefix))
-        .map(([key, limit]) => [key.slice(prefix.length), limit] as const);
-      return { active: true, limits: Object.fromEntries(own) };
-    },
+    getEntitlement: async (_workspaceId, moduleId) => entitlementOf(limits, moduleId),
 
     async recordUsage(workspaceId, moduleId, metric, amount = 1) {
-      check(amount);
+      checkAmount(amount);
       return change(workspaceId, moduleId, metric, amount);
     },
 
     async releaseUsage(workspaceId, moduleId, metric, amount) {
-      check(amount);
+      checkAmount(amount);
       return change(workspaceId, moduleId, metric, -amount);
+    },
+
+    async setUsage(workspaceId, moduleId, metric, amount) {
+      checkAmount(amount);
+      usage.delete(`${workspaceId}/${moduleId}.${metric}`);
+      return change(workspaceId, moduleId, metric, amount);
     },
   };
 }

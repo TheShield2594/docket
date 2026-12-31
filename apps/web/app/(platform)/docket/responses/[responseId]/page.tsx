@@ -1,4 +1,4 @@
-import { evaluateForm } from "@platform/docket/engine";
+import { evaluateForm, peopleOf } from "@platform/docket/engine";
 import { preparePublished, type ResponseDetail } from "@platform/docket/server";
 import { AnswerList, todayIn } from "@platform/docket/ui/renderer";
 import type { Metadata } from "next";
@@ -6,8 +6,9 @@ import Link from "next/link";
 import { Flash } from "@/app/(platform)/flash";
 import { orNotFound, requireSession } from "@/lib/guard";
 import { Linked } from "@/components/record";
-import { auth, inbox, team } from "@/lib/platform";
+import { auth, docketMail, inbox, team } from "@/lib/platform";
 import { addNote, assign, assignToMe, close, decide, editNote, removeResponse, reopen, setStatus, undoDecision } from "../actions";
+import { Invite } from "./invite";
 import { hourClock } from "@/lib/time";
 import { dateTime, humanise, standing } from "../labels";
 import "@platform/docket/ui/renderer.css";
@@ -23,14 +24,24 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   return { title: `${d.reference} · ${d.form.title}` };
 }
 
+const PROGRESS = { waiting: "Not yet asked", invited: "Has a link", started: "Has started", submitted: "Sent" } as const;
+
 const bytes = (n: number) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${Math.round(n / 1024)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
 
 /** One line of the activity log, in words. */
-function describe(a: ResponseDetail["activity"][number], names: (id: string | null) => string, question: (id: string) => string): string {
+function describe(a: ResponseDetail["activity"][number], names: (id: string | null) => string, question: (id: string) => string, person: (role: string) => string): string {
   const d = a.detail as Record<string, string | null | undefined>;
   switch (a.type) {
     case "submitted":
       return "Submitted";
+    case "part_submitted":
+      return "Sent their part";
+    case "part_invited":
+      return `Made a link for ${person(d.role ?? "")}`;
+    case "respondent_edited": {
+      const { fieldIds, revision } = a.detail as { fieldIds: string[]; revision: number };
+      return `Changed ${fieldIds.map(question).join(", ")} (revision ${revision})`;
+    }
     case "status_changed":
       return `Moved from ${humanise(d.from ?? "")} to ${humanise(d.to ?? "")}`;
     case "outcome_recorded":
@@ -77,9 +88,11 @@ export default async function ResponsePage({ params, searchParams }: Props) {
     const field = prepared.index.fields.get(fid)?.field;
     return (field && "label" in field && field.label && state.render(field.label).trim()) || fid;
   };
-  const names = (uid: string | null) => d.members.find((m) => m.user.id === uid)?.user.name ?? "a former member";
+  const person = (role: string) => peopleOf(d.form.definition).find((p) => p.id === role)?.label ?? role;
+  const names = (uid: string | null) => (uid && auth().nameOf(session.workspaceId, uid)) || "a former member";
   const s = standing({ status: r.status!, firstStage: wf.statuses[0] ?? null, outcome: r.outcome, closed: r.closedAt !== null });
   const closed = r.closedAt !== null;
+  const edited = d.activity.filter((a) => a.type === "respondent_edited").at(-1);
   const stages = wf.statuses.includes(r.status!) ? wf.statuses : [r.status!, ...wf.statuses];
   const keepDays = d.form.definition.settings.retention.deleteAfterDays;
 
@@ -98,6 +111,11 @@ export default async function ResponsePage({ params, searchParams }: Props) {
         </span>
         <span>Submitted {dateTime(r.submittedAt!, tz, clock)}</span>
         <span>Version {r.formVersion} of the form</span>
+        {edited && (
+          <span>
+            Revision {r.revision} · edited by the respondent on {dateTime(edited.at, tz, clock)} · <Link href={`/docket/responses/${id}/revisions`}>What changed</Link>
+          </span>
+        )}
         {r.overLimit && <span className="ib-tag">arrived over the plan limit</span>}
       </div>
       <Flash notice={notice} error={error} />
@@ -175,8 +193,8 @@ export default async function ResponsePage({ params, searchParams }: Props) {
                 <li key={a.id}>
                   <time dateTime={a.at.toISOString()}>{dateTime(a.at, tz, clock)}</time>
                   <span>
-                    {a.actorType === "user" ? <strong>{a.actorName}</strong> : a.actorType === "respondent" ? <strong>Respondent</strong> : <strong>System</strong>}{" "}
-                    {describe(a, names, question)}
+                    {a.actorType === "user" ? <strong>{a.actorName}</strong> : a.actorType === "respondent" ? <strong>{d.people.find((p) => p.id === a.actorId)?.label ?? "Respondent"}</strong> : <strong>System</strong>}{" "}
+                    {describe(a, names, question, person)}
                   </span>
                 </li>
               ))}
@@ -194,6 +212,25 @@ export default async function ResponsePage({ params, searchParams }: Props) {
               )}
             </Linked>
           </div>
+          {d.people.length > 0 && (
+            <section className="panel" aria-labelledby="people-h">
+              <h2 id="people-h">Who fills it in</h2>
+              <ol className="rd-people">
+                {d.people.map((p) => (
+                  <li key={p.id}>
+                    <strong>{p.label}</strong> <span className="ib-tag">{PROGRESS[p.state]}</span>
+                    <br />
+                    <span className="note">
+                      {p.since ? dateTime(new Date(p.since), tz, clock) : "Once the one before has sent theirs"}
+                      {p.email && ` · ${p.email}`}
+                      {p.expiresAt && ` · link ${p.expiresAt < new Date() ? "ran out" : "works until"} ${dateTime(p.expiresAt, tz, clock)}`}
+                    </span>
+                  </li>
+                ))}
+              </ol>
+              {canEdit && !closed && !r.outcome && !r.redactedFields.length && d.people.some((p) => p.next) && <Invite id={id} label={d.people.find((p) => p.next)!.label} canEmail={docketMail() !== null} />}
+            </section>
+          )}
           <section className="panel" aria-labelledby="stage-h">
             <h2 id="stage-h">Stage</h2>
             {canEdit && !closed && !r.outcome ? (
@@ -201,7 +238,7 @@ export default async function ResponsePage({ params, searchParams }: Props) {
                 <label htmlFor="status" className="sr-only">
                   Stage
                 </label>
-                <select id="status" name="status" defaultValue={r.status!}>
+                <select key={r.status} id="status" name="status" defaultValue={r.status!}>
                   {stages.map((st) => (
                     <option key={st} value={st}>
                       {humanise(st)}
@@ -259,14 +296,14 @@ export default async function ResponsePage({ params, searchParams }: Props) {
                   <label htmlFor="assignee" className="sr-only">
                     Assigned to
                   </label>
-                  <select id="assignee" name="assignee" defaultValue={r.assigneeId ?? ""}>
+                  <select key={r.assigneeId} id="assignee" name="assignee" defaultValue={r.assigneeId ?? ""}>
                     <option value="">Nobody</option>
                     {d.members.map((m) => (
                       <option key={m.user.id} value={m.user.id}>
                         {m.user.name}
                       </option>
                     ))}
-                    {r.assigneeId && !d.members.some((m) => m.user.id === r.assigneeId) && <option value={r.assigneeId}>A former member</option>}
+                    {r.assigneeId && !d.members.some((m) => m.user.id === r.assigneeId) && <option value={r.assigneeId}>{names(r.assigneeId)}</option>}
                   </select>
                   <button type="submit">Assign</button>
                 </form>

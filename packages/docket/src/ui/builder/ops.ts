@@ -392,10 +392,11 @@ export function setTimezone(def: Def, timezone: string | undefined): Def {
   return next;
 }
 
-export function updateTheme(def: Def, patch: { colors?: Partial<Def["theme"]["colors"]>; font?: string; radius?: Def["theme"]["radius"] }): Def {
+export function updateTheme(def: Def, patch: { colors?: Partial<Def["theme"]["colors"]>; font?: string; radius?: Def["theme"]["radius"]; logo?: Def["theme"]["logo"] }): Def {
   const next = clone(def);
   const { colors, ...rest } = patch;
   next.theme = { ...next.theme, ...rest, colors: { ...next.theme.colors, ...colors } };
+  if (!next.theme.logo) delete next.theme.logo;
   return next;
 }
 
@@ -410,3 +411,53 @@ function applyPatch<T extends Page | Section>(target: T, patch: Patch): T {
 }
 
 export type { LeafField };
+
+export type Person = Def["settings"]["participants"][number];
+
+const withPeople = (def: Def, participants: Person[]): Def => ({ ...def, settings: { ...def.settings, participants } });
+const personId = (people: readonly Person[]): string => {
+  for (let n = people.length + 1; ; n++) if (!people.some((p) => p.id === `person_${n}`)) return `person_${n}`;
+};
+const newPerson = (people: readonly Person[], sections: string[] = []): Person => {
+  const id = personId(people);
+  return { id, label: `Person ${id.slice(7)}`, sections, seesEarlier: false };
+};
+
+/** Splits the form between two people, the second with the last section, or puts it back to one. */
+export function setSeveral(def: Def, on: boolean): Def {
+  if (!on) return withPeople(def, []);
+  const all = def.pages.flatMap((p) => p.sections.map((s) => s.id));
+  const first = newPerson([], all.length > 1 ? all.slice(0, -1) : all);
+  return withPeople(def, [first, newPerson([first], all.length > 1 ? all.slice(-1) : [])]);
+}
+export const addPerson = (def: Def): Def => withPeople(def, [...def.settings.participants, newPerson(def.settings.participants)]);
+export const updatePerson = (def: Def, i: number, patch: Partial<Person>): Def =>
+  withPeople(def, def.settings.participants.map((p, at) => (at === i ? (Object.fromEntries(Object.entries({ ...p, ...patch }).filter(([, v]) => v !== undefined)) as Person) : p)));
+export function movePerson(def: Def, i: number, delta: -1 | 1): Def {
+  const people = [...def.settings.participants];
+  if (!people[i + delta]) return def;
+  move(people, i, i + delta);
+  return withPeople(def, people);
+}
+/** What they filled in goes to whoever is before them, or after the first. */
+export function removePerson(def: Def, i: number): Def {
+  const people = def.settings.participants;
+  if (people.length <= 2) throw new BuilderError("With one person left, turn this off instead.");
+  const heir = people[i ? i - 1 : 1]!;
+  return withPeople(def, people.flatMap((p, at) => (at === i ? [] : [p === heir ? { ...p, sections: [...p.sections, ...people[i]!.sections] } : p])));
+}
+export const giveSection = (def: Def, sectionId: string, id: string): Def =>
+  withPeople(def, def.settings.participants.map((p) => ({ ...p, sections: p.id === id ? [...p.sections.filter((s) => s !== sectionId), sectionId] : p.sections.filter((s) => s !== sectionId) })));
+
+/** After any edit: forgets sections that have gone, and gives a new one to whoever fills in the one before it. */
+export function tidyPeople(def: Def): Def {
+  const people = def.settings.participants;
+  if (!people?.length) return def;
+  const all = def.pages.flatMap((p) => p.sections.map((s) => s.id));
+  let next = people.some((p) => p.sections.some((s) => !all.includes(s))) ? withPeople(def, people.map((p) => ({ ...p, sections: p.sections.filter((s) => all.includes(s)) }))) : def;
+  all.forEach((id, i) => {
+    const filler = (s: string | undefined) => next.settings.participants.find((p) => p.sections.includes(s!));
+    if (!filler(id)) next = giveSection(next, id, (filler(all[i - 1]) ?? next.settings.participants[0]!).id);
+  });
+  return next;
+}

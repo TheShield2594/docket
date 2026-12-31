@@ -1,9 +1,12 @@
 "use server";
 
+import type { Session } from "@platform/auth";
+import type { ManyResult } from "@platform/docket/server";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { messageOf, requireSession } from "@/lib/guard";
-import { inbox } from "@/lib/platform";
+import { isAddress } from "@platform/mail";
+import { docketMail, inbox } from "@/lib/platform";
 
 const text = (data: FormData, key: string) => String(data.get(key) ?? "");
 const page = (id: string) => `/docket/responses/${id}`;
@@ -90,47 +93,48 @@ export async function redact(id: string, data: FormData) {
 export interface BulkResult {
   notice?: string;
   error?: string;
+  /** Those it couldn't be done to, and why. */
+  failed?: { id: string; reference: string; message: string }[];
 }
 
 function count(n: number, noun: string): string {
   return `${n} ${noun}${n === 1 ? "" : "s"}`;
 }
 
-/** Closes the chosen responses in the inbox list without leaving it. */
-export async function closeSelected(ids: string[]): Promise<BulkResult> {
+/** Does one thing to the chosen responses without leaving the list. Those it can't be done to are named. */
+async function bulk(run: (session: Session) => Promise<ManyResult>, done: (n: string) => string): Promise<BulkResult> {
   const session = await requireSession();
   try {
-    const { changed, skipped } = await inbox().closeMany(session, ids);
+    const { changed, failed } = await run(session);
     revalidatePath("/docket/responses");
-    if (!changed.length) return { notice: "Nothing to close there." };
-    return { notice: skipped.length ? `Closed ${count(changed.length, "response")}. ${count(skipped.length, "response")} already closed.` : `Closed ${count(changed.length, "response")}.` };
+    return { ...(changed.length ? { notice: done(count(changed.length, "response")) } : {}), failed };
   } catch (e) {
     return { error: messageOf(e) };
   }
 }
 
-/** Reopens the chosen responses in the inbox list without leaving it. */
-export async function reopenSelected(ids: string[]): Promise<BulkResult> {
-  const session = await requireSession();
-  try {
-    const { changed, skipped } = await inbox().reopenMany(session, ids);
-    revalidatePath("/docket/responses");
-    if (!changed.length) return { notice: "Nothing to reopen there." };
-    return { notice: skipped.length ? `Reopened ${count(changed.length, "response")}. ${count(skipped.length, "response")} were already open.` : `Reopened ${count(changed.length, "response")}.` };
-  } catch (e) {
-    return { error: messageOf(e) };
-  }
-}
+export const closeSelected = async (ids: string[]) => bulk((s) => inbox().closeMany(s, ids), (n) => `Closed ${n}.`);
+export const reopenSelected = async (ids: string[]) => bulk((s) => inbox().reopenMany(s, ids), (n) => `Reopened ${n}.`);
+/** To a member, or to nobody with "". */
+export const assignSelected = async (ids: string[], userId: string) => bulk((s) => inbox().assignMany(s, ids, userId || null), (n) => (userId ? `Assigned ${n}.` : `Unassigned ${n}.`));
+export const assignSelectedToMe = async (ids: string[]) => bulk((s) => inbox().assignMany(s, ids, s.user.id), (n) => `Assigned ${n} to you.`);
+export const moveSelected = async (ids: string[], status: string) => bulk((s) => inbox().moveMany(s, ids, status), (n) => `Moved ${n}.`);
 
-/** Assigns the chosen responses to the signed-in person from the inbox list. */
-export async function assignSelectedToMe(ids: string[]): Promise<BulkResult> {
+export type Invited = { ok: true; url: string; /** The address it was emailed to. */ sent?: string; warning?: string } | { ok: false; message: string };
+
+/** Makes a new link for whoever's turn it is to fill in their part, and emails it if there's an address. */
+export async function invite(id: string, email: string): Promise<Invited> {
   const session = await requireSession();
+  const to = String(email).trim();
+  const mail = docketMail();
+  if (to && (!mail || !isAddress(to))) return { ok: false, message: mail ? "Enter an email address like name@example.com." : "This platform doesn't send mail. Copy the link instead." };
   try {
-    const { changed } = await inbox().assignMany(session, ids, session.user.id);
-    revalidatePath("/docket/responses");
-    if (!changed.length) return { notice: "Those are already assigned to you." };
-    return { notice: `Assigned ${count(changed.length, "response")} to you.` };
+    const { link, slug, definition } = await inbox().invite(session, id, to || null);
+    revalidatePath(page(id));
+    const url = `${(process.env.APP_URL ?? "").replace(/\/+$/, "")}/f/${slug}/part/${link.token}`;
+    if (!to) return { ok: true, url };
+    return (await mail!.sendPartLink({ definition }, slug, { ...link, to })) ? { ok: true, url, sent: to } : { ok: true, url, warning: "The link was made, but it couldn't be emailed. Copy it instead." };
   } catch (e) {
-    return { error: messageOf(e) };
+    return { ok: false, message: messageOf(e) };
   }
 }

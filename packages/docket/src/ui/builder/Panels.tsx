@@ -3,11 +3,14 @@
 import { useEffect, useMemo, useState } from "react";
 import { checkAnswers } from "../../engine/check";
 import { evaluateForm, type LogicProblem, type PreparedForm } from "../../engine/evaluate";
+import { FONTS_CSS, FORM_FONTS, formFont, SYSTEM_FONT } from "../../schema/fonts";
 import type { FormDefinition, Theme } from "../../schema/form";
+import type { BuilderProps } from "./Builder";
 import type { Issue } from "../../schema/structure";
 import { BoolProp, ListProp, NumberProp, SelectProp, TextProp } from "./controls";
 import { themeContrast } from "./contrast";
 import type { IssueIndex } from "./Inspector";
+import { People } from "./People";
 import * as ops from "./ops";
 
 type Apply = (edit: (d: ops.Def) => ops.Def, key?: string) => string | null;
@@ -36,16 +39,25 @@ export function SettingsPanel({ def, issues, apply, canEmail = false }: { def: F
       <fieldset className="bd-fieldset">
         <legend className="bd-legend">Layout</legend>
         <SelectProp
-          label="Progress on multi-page forms"
+          label="Questions are shown"
+          value={s.display.mode}
+          options={[
+            { value: "auto", label: "Together, a page at a time" },
+            { value: "one_at_a_time", label: "One at a time" },
+          ]}
+          onChange={(v) => apply((d) => ops.updateSettings(d, "display", { mode: v ?? "auto" }))}
+        />
+        <SelectProp
+          label={s.display.mode === "auto" ? "Progress on multi-page forms" : "Progress"}
           value={s.display.progress}
           options={[
-            { value: "steps", label: "Step 2 of 4" },
-            { value: "bar", label: "Step 2 of 4, with a bar" },
+            { value: "steps", label: s.display.mode === "auto" ? "Step 2 of 4" : "Question 2 of 4" },
+            { value: "bar", label: s.display.mode === "auto" ? "Step 2 of 4, with a bar" : "Question 2 of 4, with a bar" },
             { value: "none", label: "Don't show" },
           ]}
           onChange={(v) => apply((d) => ops.updateSettings(d, "display", { progress: v ?? "steps" }))}
         />
-        <p className="bd-hint">One page scrolls; several pages show as steps with Back and Continue.</p>
+        <p className="bd-hint">{s.display.mode === "auto" ? "One page scrolls; several pages show as steps with Back and Continue." : "Enter goes on to the next question. Text goes with the question after it, and repeating groups show a row at a time."}</p>
         <TextProp
           label="Time zone"
           hint="For today() in logic and dates people see, e.g. America/Chicago or Europe/London. UTC if empty."
@@ -136,6 +148,22 @@ export function SettingsPanel({ def, issues, apply, canEmail = false }: { def: F
           issues={settingIssues(issues, "docket")}
           onChange={(v) => apply((d) => ops.updateSettings(d, "docket", { statuses: v ?? [] }), "settings.statuses")}
         />
+        {s.docket.statuses.map((stage) => (
+          <NumberProp
+            key={stage}
+            label={`Days at “${stage}” before it's late`}
+            step={1}
+            value={s.docket.targetDays?.[stage]}
+            onChange={(v) =>
+              apply((d) => {
+                const { [stage]: _was, ...rest } = d.settings.docket.targetDays ?? {};
+                const next = v ? { ...rest, [stage]: Math.round(v) } : rest;
+                return ops.updateSettings(d, "docket", { targetDays: Object.keys(next).length ? next : undefined });
+              }, `settings.target.${stage}`)
+            }
+          />
+        ))}
+        <p className="bd-hint">Leave these empty for no target. Late ones are pointed out in Responses.</p>
         <ListProp label="Decisions" value={s.docket.outcomes} onChange={(v) => apply((d) => ops.updateSettings(d, "docket", { outcomes: v ?? [] }), "settings.outcomes")} />
         <ListProp
           label="Decisions that need a reason"
@@ -144,8 +172,40 @@ export function SettingsPanel({ def, issues, apply, canEmail = false }: { def: F
         />
       </fieldset>
 
+      <People def={def} issues={settingIssues(issues, "participants")} apply={apply} />
+
+      <fieldset className="bd-fieldset">
+        <legend className="bd-legend">Changing answers</legend>
+        <BoolProp
+          label="Let people change what they sent, with a private link"
+          hint="They're given the link when they send the form. You can see what they changed. It stops once there's a decision, or the response or the form is closed."
+          disabled={s.participants.length > 0}
+          value={s.respondentEdit.enabled && !s.participants.length}
+          onChange={(v) => apply((d) => ops.updateSettings(d, "respondentEdit", { enabled: v }))}
+        />
+        {s.respondentEdit.enabled && !s.participants.length && (
+          <SelectProp
+            label="Until the response reaches"
+            value={s.respondentEdit.untilStatus}
+            issues={settingIssues(issues, "respondentEdit")}
+            options={[
+              { value: "", label: "A decision" },
+              ...s.docket.statuses.slice(1).map((id) => ({ value: id, label: id })),
+              ...(s.respondentEdit.untilStatus && !s.docket.statuses.slice(1).includes(s.respondentEdit.untilStatus) ? [{ value: s.respondentEdit.untilStatus, label: `${s.respondentEdit.untilStatus} (not a later stage)` }] : []),
+            ]}
+            onChange={(v) => apply((d) => ops.updateSettings(d, "respondentEdit", { untilStatus: v || undefined }))}
+          />
+        )}
+      </fieldset>
+
       <fieldset className="bd-fieldset">
         <legend className="bd-legend">Keeping data</legend>
+        <BoolProp
+          label="Count how far people get"
+          hint="How many open the form, reach each page and send it, and where they stop. Only numbers: no answers, and nothing about anyone. See them under Insights."
+          value={s.analytics.enabled}
+          onChange={(v) => apply((d) => ops.updateSettings(d, "analytics", { enabled: v }))}
+        />
         <NumberProp
           label="Delete responses after (days)"
           hint="Counted from submission. Leave empty to keep responses until someone deletes them."
@@ -206,7 +266,100 @@ const COLOR_LABELS: Record<keyof Theme["colors"], string> = {
 };
 
 /** Colours and corners for the respondent page, with a contrast check against WCAG 2.2 AA. */
-export function ThemePanel({ def, apply }: { def: FormDefinition; apply: Apply }) {
+type Logos = NonNullable<BuilderProps["logos"]>;
+
+/** Choosing the logo, and saying what it shows. */
+function LogoProp({ def, apply, issues, logos }: { def: FormDefinition; apply: Apply; issues: IssueIndex; logos: Logos }) {
+  const { logo } = def.theme;
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  async function choose(file: File) {
+    setBusy(true);
+    setError(undefined);
+    try {
+      const { fileId, width, height } = await logos.add(file);
+      apply((d) => ops.updateTheme(d, { logo: { alt: "", ...d.theme.logo, fileId, width, height } }));
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <fieldset className="bd-fieldset">
+      <legend className="bd-legend">Logo</legend>
+      {logo && <img className="bd-logo" src={logos.url(logo.fileId)} alt="The logo now" width={logo.width} height={logo.height} />}
+      <label className="bd-prop">
+        <span className="bd-prop__label">{logo ? "Change the logo" : "Add a logo"}</span>
+        <input
+          type="file"
+          accept="image/png,image/jpeg,image/webp,image/svg+xml"
+          disabled={busy}
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            e.target.value = "";
+            if (file) void choose(file);
+          }}
+        />
+      </label>
+      <p className="bd-hint">PNG, JPEG, WebP or SVG, up to 512 KB. In an SVG, turn text into shapes first, or it may look different.</p>
+      <p className={error ? "bd-problem" : "bd-hint"} role="status">
+        {busy ? "Adding…" : error}
+      </p>
+      {logo && (
+        <>
+          {!logo.decorative && (
+            <TextProp
+              label="What the logo says"
+              hint="Read out to people who can't see it, such as “Acme Housing”."
+              value={logo.alt}
+              issues={issues.get("form")?.get("theme")}
+              onChange={(alt) => apply((d) => ops.updateTheme(d, { logo: { ...d.theme.logo!, alt: alt ?? "" } }), "theme.logo.alt")}
+            />
+          )}
+          <BoolProp
+            label="It's only decorative"
+            hint="Nothing is read out for it. Right if the form's title already says whose it is."
+            value={!!logo.decorative}
+            onChange={(v) =>
+              apply((d) => {
+                const { decorative: _was, ...rest } = d.theme.logo!;
+                return ops.updateTheme(d, { logo: v ? { ...rest, alt: "", decorative: true } : rest });
+              })
+            }
+          />
+          <button type="button" className="bd-button" onClick={() => apply((d) => ops.updateTheme(d, { logo: undefined }))}>
+            Remove the logo
+          </button>
+        </>
+      )}
+    </fieldset>
+  );
+}
+
+function FontProp({ def, apply }: { def: FormDefinition; apply: Apply }) {
+  const fonts = [{ id: "system", name: "The reader's own", family: SYSTEM_FONT }, ...FORM_FONTS];
+  return (
+    <fieldset className="bd-fieldset">
+      <legend className="bd-legend">Font</legend>
+      <link rel="stylesheet" href={FONTS_CSS} precedence="default" />
+      {fonts.map((f) => (
+        <label key={f.id} className="bd-font">
+          <input type="radio" name="bd-font" checked={(formFont(def.theme.font)?.id ?? "system") === f.id} onChange={() => apply((d) => ops.updateTheme(d, { font: f.id }))} />
+          <span>
+            <span className="bd-font__name">{f.name}</span>
+            <span className="bd-font__sample" style={{ fontFamily: f.family }}>
+              What is your full name? 0123456789
+            </span>
+          </span>
+        </label>
+      ))}
+      <p className="bd-hint">Fonts are kept here and never loaded from other sites.</p>
+    </fieldset>
+  );
+}
+
+export function ThemePanel({ def, apply, issues, logos }: { def: FormDefinition; apply: Apply; issues: IssueIndex; logos?: Logos | undefined }) {
   const colors = def.theme.colors;
   const checks = themeContrast(colors);
   const failing = checks.filter((c) => !c.ok);
@@ -233,7 +386,8 @@ export function ThemePanel({ def, apply }: { def: FormDefinition; apply: Apply }
         ]}
         onChange={(v) => apply((d) => ops.updateTheme(d, { radius: v ?? "md" }))}
       />
-      <p className="bd-hint">Text uses the reader's own system font. Fonts are never loaded from other sites.</p>
+      <FontProp def={def} apply={apply} />
+      {logos && <LogoProp def={def} apply={apply} issues={issues} logos={logos} />}
 
       <section className="bd-contrast" aria-labelledby="bd-contrast-h">
         <h3 id="bd-contrast-h" className="bd-legend">
@@ -252,7 +406,7 @@ export function ThemePanel({ def, apply }: { def: FormDefinition; apply: Apply }
             </li>
           ))}
         </ul>
-        <button type="button" className="bd-button" onClick={() => apply((d) => ops.updateTheme(d, { colors: { ...DEFAULT_COLORS }, radius: "md" }))}>
+        <button type="button" className="bd-button" onClick={() => apply((d) => ops.updateTheme(d, { colors: { ...DEFAULT_COLORS }, radius: "md", font: "system" }))}>
           Reset to the default theme
         </button>
       </section>

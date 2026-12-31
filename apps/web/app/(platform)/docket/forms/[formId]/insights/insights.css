@@ -1,0 +1,9 @@
+.in-filter { display: flex; flex-wrap: wrap; align-items: end; gap: 12px 16px; margin: 0 0 24px; }
+.in-filter label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+.in-table { width: 100%; max-width: 860px; margin: 0 0 16px; }
+.in-table caption { text-align: left; margin: 0 0 8px; }
+.in-table tbody th { font-weight: 400; font-size: 15px; color: var(--text); overflow-wrap: anywhere; }
+.in-table .in-n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.in-bar { width: 40%; }
+.in-bar span { display: block; height: 12px; background: var(--muted); min-width: 1px; }
+@media (max-width: 720px) { .in-bar { display: none; } .in-table .in-n { white-space: normal; } }

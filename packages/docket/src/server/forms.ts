@@ -12,17 +12,21 @@ import type { Database } from "@platform/db";
 import { and, asc, desc, eq, sql } from "drizzle-orm";
 import { diffForPublish, type PublishDiff } from "../schema/diff";
 import { CURRENT_SCHEMA_VERSION, formDefinitionSchema, type FormDefinition } from "../schema/form";
-import { indexForm, type Issue } from "../schema/structure";
+import { indexForm, PHONE_KEY_TAKEN, type Issue } from "../schema/structure";
 import type { PreparedForm } from "../engine/evaluate";
 import { linkable, paramOf, prefillAnswers, SIGNED_PARAM } from "../engine/prefill";
 import { todayIn } from "../logic/dates";
 import { isLocked } from "../schema/fields";
 import { validateFormDefinition } from "../validate";
-import { forms, formVersions, prefillKeys, responses, type FormRow } from "./db/schema";
+import { forms, formVersions, logos, prefillKeys, responses, retentionLog, type FormRow } from "./db/schema";
 import { MAX_SIGNED, newKey, signAnswers } from "./prefill";
+
+type Tx = Parameters<Parameters<Database["transaction"]>[0]>[0];
 
 export type FormErrorCode =
   | "not_found"
+  | "invalid"
+  | "conflict"
   | "invalid_slug"
   | "slug_taken"
   | "invalid_definition"
@@ -148,20 +152,31 @@ export function createFormService({ db, auth }: FormServiceDeps) {
     return { errors, warnings: result.warnings };
   }
 
+  /** IDs that can't be new in this version, though a version that has them already goes on working. */
+  function reservedAnew(warnings: readonly Issue[], published: readonly FormDefinition[], draft: FormDefinition): Issue[] {
+    const had = new Set(published.flatMap((def) => [...indexForm(def).fields.keys()]));
+    const taken = warnings.filter((w) => w.code === PHONE_KEY_TAKEN);
+    const at = new Map([...indexForm(draft).fields.values()].map((e) => [[...e.path, "id"].join("."), e.field.id]));
+    return taken.filter((w) => !had.has(at.get(w.path.join("."))!)).map((w) => ({ ...w, severity: "error" as const }));
+  }
+
   /** Postgres stores JSONB with its keys sorted; put them back in the schema's order for people to read. */
   const readable = <T extends { draft: FormDefinition }>(row: T): T => ({ ...row, draft: formDefinitionSchema.parse(row.draft) });
 
-  async function insertForm(session: Session, definition: FormDefinition, slug: string | undefined): Promise<FormRow> {
+  /** Whether the workspace has this logo, which then stays until the transaction is over. */
+  async function hasLogo(tx: Tx, workspaceId: string, id: string): Promise<boolean> {
+    return (await tx.select({ id: logos.id }).from(logos).where(and(eq(logos.id, id), eq(logos.workspaceId, workspaceId))).for("share")).length > 0;
+  }
+
+  async function insertForm(session: Session, definition: FormDefinition, slug: string | undefined, on: Database | Tx = db): Promise<FormRow> {
     if (slug !== undefined && !SLUG_PATTERN.test(slug)) throw new FormError("invalid_slug", "Links use 3–64 lowercase letters, digits and hyphens.");
     const wanted = slug ?? slugify(definition.title);
     // Explicit slugs must be free; generated ones get a short suffix until they are.
     for (let attempt = 0; attempt < 5; attempt++) {
       const candidate = attempt === 0 ? wanted : `${wanted.slice(0, 57)}-${randomBytes(3).toString("hex")}`;
       try {
-        const [row] = await db
-          .insert(forms)
-          .values({ id: newId("frm"), workspaceId: session.workspaceId, slug: candidate, draft: definition, createdBy: session.user.id })
-          .returning();
+        // A transaction of its own, as a taken link would end the one around it.
+        const [row] = await on.transaction((tx) => tx.insert(forms).values({ id: newId("frm"), workspaceId: session.workspaceId, slug: candidate, draft: definition, createdBy: session.user.id }).returning());
         return row!;
       } catch (e) {
         if (!isUniqueViolation(e)) throw e;
@@ -214,9 +229,19 @@ export function createFormService({ db, auth }: FormServiceDeps) {
       } catch {
         throw new FormError("invalid_json", "That isn't valid JSON. Export a form from Docket and import the file as it is.");
       }
+      // Blocks can come with a form. They're not part of it: see blocks.ts.
+      if (raw && typeof raw === "object" && "blocks" in raw) {
+        const { blocks: _blocks, ...form } = raw as Record<string, unknown>;
+        raw = form;
+      }
       const shape = formDefinitionSchema.safeParse(raw);
       if (!shape.success) throw new FormError("invalid_definition", "That file isn't a Docket form definition.", shapeIssues(raw));
-      const row = await insertForm(s, shape.data, slug);
+      const row = await db.transaction(async (tx) => {
+        const { logo, ...theme } = shape.data.theme;
+        // Another workspace's logo stays there.
+        const known = logo && (await hasLogo(tx, s.workspaceId, logo.fileId));
+        return insertForm(s, known ? shape.data : { ...shape.data, theme }, slug, tx);
+      });
       return { ...row, ...check(row.draft) };
     },
 
@@ -230,17 +255,21 @@ export function createFormService({ db, auth }: FormServiceDeps) {
       const shape = formDefinitionSchema.safeParse(input);
       if (!shape.success) throw new FormError("invalid_definition", "The draft isn't in the right shape, so it wasn't saved.", shapeIssues(input));
       const now = new Date();
-      const [row] = await db
-        .update(forms)
-        .set({ draft: shape.data, draftUpdatedAt: now, updatedAt: now })
-        .where(
-          and(
-            eq(forms.id, formId),
-            eq(forms.workspaceId, s.workspaceId),
-            sql`date_trunc('milliseconds', ${forms.draftUpdatedAt}) = ${new Date(expectedDraftUpdatedAt).toISOString()}::timestamptz`,
-          ),
-        )
-        .returning();
+      const [row] = await db.transaction(async (tx) => {
+        const { logo } = shape.data.theme;
+        if (logo && !(await hasLogo(tx, s.workspaceId, logo.fileId))) throw new FormError("invalid_definition", "The form's logo isn't here any more. Choose it again under Theme, or remove it.");
+        return tx
+          .update(forms)
+          .set({ draft: shape.data, draftUpdatedAt: now, updatedAt: now })
+          .where(
+            and(
+              eq(forms.id, formId),
+              eq(forms.workspaceId, s.workspaceId),
+              sql`date_trunc('milliseconds', ${forms.draftUpdatedAt}) = ${new Date(expectedDraftUpdatedAt).toISOString()}::timestamptz`,
+            ),
+          )
+          .returning();
+      });
       if (!row) {
         await load(s, formId); // not_found if it isn't there at all
         throw new FormError("stale", "Someone else changed this form since you opened it. Reload to see their changes.");
@@ -253,7 +282,9 @@ export function createFormService({ db, auth }: FormServiceDeps) {
       const s = allow(session, "editor");
       const row = await load(s, formId);
       const checked = check(row.draft);
-      const diff = diffForPublish(await publishedDefinitions(formId), row.draft);
+      const published = await publishedDefinitions(formId);
+      const diff = diffForPublish(published, row.draft);
+      checked.errors.push(...reservedAnew(checked.warnings, published, row.draft));
       return {
         ...checked,
         diff,
@@ -284,10 +315,10 @@ export function createFormService({ db, auth }: FormServiceDeps) {
         if (!validated.ok) throw new FormError("cannot_publish", "Fix the problems in the form before publishing.", validated.errors);
         if (!hasQuestions(validated.definition)) throw new FormError("cannot_publish", "Add at least one question before publishing.");
         const history = await tx.select({ definition: formVersions.definition }).from(formVersions).where(eq(formVersions.formId, formId)).orderBy(asc(formVersions.version));
-        const diff = diffForPublish(
-          history.map((h) => h.definition),
-          validated.definition,
-        );
+        const published = history.map((v) => v.definition);
+        const reserved = reservedAnew(validated.warnings, published, validated.definition);
+        if (reserved.length) throw new FormError("cannot_publish", "Fix the problems in the form before publishing.", reserved);
+        const diff = diffForPublish(published, validated.definition);
         if (diff.blocked) throw new FormError("cannot_publish", "Some changes would mix two kinds of answer under one field ID. Review the blocked changes.");
         const version = (row.publishedVersion ?? 0) + 1;
         await tx.insert(formVersions).values({ formId, version, definition: validated.definition, publishedBy: s.user.id });
@@ -395,6 +426,12 @@ export function createFormService({ db, auth }: FormServiceDeps) {
       const ids = new Set<string>();
       for (const r of rows) for (const id of indexForm(r.definition).fields.keys()) ids.add(id);
       return [...ids].sort();
+    },
+
+    /** How many responses the form's time limit has deleted, by day, the latest first. */
+    async expired(session: Session | null, formId: string, most = 30): Promise<{ day: string; count: number }[]> {
+      await load(allow(session, "viewer"), formId);
+      return db.select({ day: retentionLog.day, count: retentionLog.count }).from(retentionLog).where(eq(retentionLog.formId, formId)).orderBy(desc(retentionLog.day)).limit(most);
     },
 
     async exportJson(session: Session | null, formId: string, version?: number): Promise<{ filename: string; json: string }> {

@@ -160,6 +160,16 @@ export function createFiles(core: Core, { storage, billing, mail }: FilesDeps) {
     }
   }
 
+  /** Says how much is really stored, as counting along the way can go wrong. */
+  async function recount(): Promise<void> {
+    const { rows } = await db.execute<{ id: string; bytes: number }>(sql`
+      SELECT id, sum(size)::float8 AS bytes FROM (
+        SELECT f.workspace_id AS id, v.size FROM ${fileVersions} v JOIN ${files} f ON f.id = v.file_id
+        UNION ALL SELECT n.workspace_id, i.size FROM ${canvasImages} i JOIN ${notes} n ON n.id = i.canvas_id
+        UNION ALL SELECT workspace_id, size FROM ${fileLeftovers}) AS kept GROUP BY 1`);
+    for (const w of rows) await billing.setUsage(w.id, "files", "storage_bytes", w.bytes);
+  }
+
   /** Stores the content, then runs `save`. If that fails, the content goes again. */
   async function store<T>(s: Session, bytes: Uint8Array, name: string, save: (v: Pick<FileVersionRow, "storageKey" | "mimeType" | "size">) => Promise<T>): Promise<{ saved: T; overLimit: boolean }> {
     if (!bytes.byteLength) throw new TeamError("invalid", `"${name}" is empty.`);
@@ -848,6 +858,7 @@ export function createFiles(core: Core, { storage, billing, mail }: FilesDeps) {
 
     /** For the worker: finishes deletions that storage didn't manage at the time. */
     tidy: () => tidy(),
+    recount,
 
     /** Bytes the workspace's files take up, every version included. */
     async used(session: Session | null): Promise<number> {

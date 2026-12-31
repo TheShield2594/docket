@@ -60,6 +60,8 @@ export type AnswerErrorCode =
 export interface CheckOptions {
   /** Only check fields on these pages, e.g. the page the respondent is leaving. Omit to check everything (on submit). */
   pageIds?: readonly string[];
+  /** Only check these sections, e.g. those one of several people fills in. */
+  sectionIds?: readonly string[] | undefined;
 }
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -73,12 +75,14 @@ export function checkAnswers(form: PreparedForm, state: FormState, answers: unkn
   const { index } = form;
   const raw = isPlainObject(answers) ? answers : {};
   const pages = options.pageIds ? new Set(options.pageIds) : null;
+  const sections = options.sectionIds ? new Set(options.sectionIds) : null;
   const errors: AnswerError[] = [];
 
   for (const id of index.order) {
     const entry = index.fields.get(id)!;
     if (entry.group) continue;
     if (pages && !pages.has(entry.page.id)) continue;
+    if (sections && !sections.has(entry.section.id)) continue;
     const s = state.fields[id]!;
     if (!s.visible) continue;
     const pageId = entry.page.id;

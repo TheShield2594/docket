@@ -1,6 +1,6 @@
 import "server-only";
 import { AccountError, authFromEnv, SESSION_COOKIE, type PeopleAuth, type Session, type Workspace } from "@platform/auth";
-import { createMemoryBilling } from "@platform/billing";
+import { createBilling, limitsFromEnv, type Billing } from "@platform/billing";
 import { ModuleRegistry } from "@platform/core";
 import { connect, type DbHandle } from "@platform/db";
 import { docketModule } from "@platform/docket/module";
@@ -9,7 +9,17 @@ import {
   createInboxService,
   createOutbox,
   createResponseService,
+  createSharedLimits,
   createUploadService,
+  createBlocks,
+  createLogos,
+  createStats,
+  createWebhooks,
+  type Blocks,
+  type Logos,
+  type Stats,
+  targetRulesFromEnv,
+  type Webhooks,
   answerColumns,
   InboxError,
   spam,
@@ -22,10 +32,11 @@ import {
 } from "@platform/docket/server";
 import { createModel } from "@platform/llm";
 import { mailFromEnv, type PlatformMail } from "@platform/mail";
-import { createLocalStorage, type Storage } from "@platform/storage";
+import { storageFromEnv, type Storage } from "@platform/storage";
 import { teamModules } from "@platform/team/modules";
 import { callServerFromEnv, createLiveBus, createMailTransport, createSecretBox, createTeam, oauthFromEnv, pushFromEnv, type LiveBus, type Team } from "@platform/team/server";
 import { cookies, headers } from "next/headers";
+import { clientIp } from "./client-ip";
 
 /**
  * The platform's services for this process. Each is a stand-in (see
@@ -65,7 +76,8 @@ export function mustHaveAccounts(): PeopleAuth {
   return a;
 }
 
-export const billing = createMemoryBilling();
+let billingInstance: Billing | undefined;
+export const billing = (): Billing => (billingInstance ??= createBilling({ db: db(), limits: unlessWrong("Plan limits are", () => limitsFromEnv(process.env)) ?? {} }));
 
 /** The signed-in person, or null. */
 export async function currentSession(): Promise<Session | null> {
@@ -90,19 +102,19 @@ export function formsService(): FormService {
 
 let storageInstance: Storage | undefined;
 export function storage(): Storage {
-  storageInstance ??= createLocalStorage({ root: process.env.STORAGE_DIR ?? "./.data/files", secret: required("STORAGE_SECRET"), urlBase: "/api/files" });
+  storageInstance ??= storageFromEnv(process.env);
   return storageInstance;
 }
 
 let uploadService: UploadService | undefined;
 export function uploads(): UploadService {
-  uploadService ??= createUploadService({ db: db(), storage: storage() });
+  uploadService ??= createUploadService({ db: db(), storage: storage(), billing: billing(), outbox: docketMail() ?? undefined });
   return uploadService;
 }
 
 let responseService: ResponseService | undefined;
 export function responses(): ResponseService {
-  responseService ??= createResponseService({ db: db(), billing, outbox: docketMail() ?? undefined });
+  responseService ??= createResponseService({ db: db(), billing: billing(), outbox: docketMail() ?? undefined });
   return responseService;
 }
 
@@ -130,9 +142,10 @@ export function docketMail(): Outbox | null {
         db: db(),
         auth: auth(),
         mail,
+        storage: storage(),
         baseUrl: required("APP_URL"),
         secret: required("MAIL_SECRET"),
-        allowReceipt: (address) => spamGuard.receipts.hit(spam.visitorKey(spamGuard.secret(), "receipt", address), 5).allowed,
+        allowReceipt: async (address) => (await spamGuard.receipts.hit(spam.visitorKey(spamGuard.secret(), "receipt", address), 5)).allowed,
       });
   }
   return docketMailInstance;
@@ -144,13 +157,37 @@ export function inbox(): InboxService {
   return inboxService;
 }
 
+let blocksInstance: Blocks | undefined;
+export function blocks(): Blocks {
+  blocksInstance ??= createBlocks({ db: db(), auth: auth() });
+  return blocksInstance;
+}
+
+let logosInstance: Logos | undefined;
+export function logos(): Logos {
+  logosInstance ??= createLogos({ db: db(), auth: auth(), storage: storage() });
+  return logosInstance;
+}
+
+let statsInstance: Stats | undefined;
+export function stats(): Stats {
+  statsInstance ??= createStats({ db: db(), auth: auth() });
+  return statsInstance;
+}
+
+let webhooksInstance: Webhooks | undefined;
+export function webhooks(): Webhooks {
+  webhooksInstance ??= createWebhooks({ db: db(), auth: auth(), secrets: createSecretBox(required("MAIL_SECRET")), rules: targetRulesFromEnv(process.env) });
+  return webhooksInstance;
+}
+
 let teamInstance: Team | undefined;
 /** Mail, tasks, notes, files, chat, calendar, contacts and the inbox. */
 export function team(): Team {
   teamInstance ??= createTeam({
     db: db(),
     auth: auth(),
-    billing,
+    billing: billing(),
     mail: { storage: storage(), secrets: createSecretBox(required("MAIL_SECRET")), transport: createMailTransport(), oauth: oauthFromEnv(process.env) },
     calendars: oauthFromEnv(process.env, "calendar"),
     calls: callServerFromEnv(process.env),
@@ -199,35 +236,41 @@ export function team(): Team {
   return teamInstance;
 }
 
-/** Spam protection state for this process: secret, rate limits, used challenges. */
+/** Kept in the database, so that they hold however many servers there are, and after a restart. */
+const limits = createSharedLimits({ db });
+
+/** Spam protection: the secret, rate limits and used challenges. */
 export const spamGuard = {
   secret: () => required("SPAM_SECRET"),
-  submissions: spam.createRateLimiter(),
-  saves: spam.createRateLimiter(),
-  uploads: spam.createRateLimiter(),
-  challenges: spam.createRateLimiter(),
+  submissions: limits.limiter("submissions"),
+  saves: limits.limiter("saves"),
+  /** Changes to responses that were sent. */
+  edits: limits.limiter("edits"),
+  uploads: limits.limiter("uploads"),
+  /** Counting how far people get. */
+  visits: limits.limiter("visits"),
+  challenges: limits.limiter("challenges"),
   /** Resume links emailed, by visitor and by address, and receipts by address. */
-  links: spam.createRateLimiter(),
-  receipts: spam.createRateLimiter(),
+  links: limits.limiter("links"),
+  receipts: limits.limiter("receipts"),
   /** Booking pages: looking, and booking, by visitor and by address. */
-  bookings: spam.createRateLimiter(),
+  bookings: limits.limiter("bookings"),
   /** What guests of a channel say, by guest. */
-  guests: spam.createRateLimiter(),
+  guests: limits.limiter("guests"),
   /** Signing in, by visitor, and by visitor and address. */
-  signIns: spam.createRateLimiter(),
+  signIns: limits.limiter("signIns"),
   /** Giving a code, or a password again once signed in, by person. */
-  proofs: spam.createRateLimiter(),
+  proofs: limits.limiter("proofs"),
   /** Asking for a new password, by visitor and by address. */
-  forgotten: spam.createRateLimiter(),
-  replay: spam.createReplayGuard(),
+  forgotten: limits.limiter("forgotten"),
+  replay: limits.guard,
 };
 
 /**
  * The visitor's address, used only to make a rate-limit key (an HMAC, see
- * spam.visitorKey) and never stored. Behind a reverse proxy, the first
- * X-Forwarded-For entry is the visitor; run behind one that sets it.
+ * spam.visitorKey) and never stored.
  */
 export async function visitorIp(): Promise<string> {
   const h = await headers();
-  return h.get("x-forwarded-for")?.split(",")[0]?.trim() || h.get("x-real-ip") || "unknown";
+  return clientIp(h.get("x-forwarded-for"), process.env.TRUSTED_PROXIES);
 }

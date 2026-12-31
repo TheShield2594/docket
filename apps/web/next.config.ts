@@ -43,6 +43,11 @@ const config: NextConfig = {
       { source: "/((?!embed/).*)", headers: [{ key: "X-Frame-Options", value: "SAMEORIGIN" }] },
       { source: "/embed/:path*", headers: [{ key: "Content-Security-Policy", value: embeddedCsp }] },
       { source: "/f/:path*", headers: [{ key: "Content-Security-Policy", value: respondentCsp }, { key: "X-Frame-Options", value: "DENY" }] },
+      // A logo is a picture and nothing else, whatever is in the file.
+      { source: "/f/:slug/logo/:id", headers: [{ key: "Content-Security-Policy", value: "default-src 'none'; sandbox" }] },
+      // Each font's name changes with what's in it. The list of them keeps its name.
+      { source: "/fonts/:file.woff2", headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }] },
+      { source: "/fonts/fonts.css", headers: [{ key: "Cache-Control", value: "public, max-age=3600" }] },
       // Booking pages are for people outside too, and load as little.
       { source: "/book/:path*", headers: [{ key: "Content-Security-Policy", value: respondentCsp }, { key: "X-Frame-Options", value: "DENY" }] },
       // Guests' pages show one channel, and their links let someone in.
@@ -57,14 +62,14 @@ const config: NextConfig = {
       },
       // The one place a camera, microphone or screen can be used. Nothing may frame it.
       { source: "/call/:path*", headers: [{ key: "Permissions-Policy", value: "camera=(self), microphone=(self), display-capture=(self), geolocation=(), interest-cohort=(), browsing-topics=()" }, { key: "X-Frame-Options", value: "DENY" }] },
-      // Resume links carry a private token: never cache the page or let search engines keep it.
-      {
-        source: "/f/:slug/resume/:token",
+      // Links to finish, change or add to a response carry a private token: never cache the page or let search engines keep it.
+      ...["resume", "edit", "part"].map((what) => ({
+        source: `/f/:slug/${what}/:token`,
         headers: [
           { key: "Cache-Control", value: "private, no-store" },
           { key: "X-Robots-Tag", value: "noindex, nofollow" },
         ],
-      },
+      })),
     ];
   },
 };

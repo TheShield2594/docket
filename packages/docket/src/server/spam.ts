@@ -73,20 +73,23 @@ export function checkStamp(
 // ---------------------------------------------------------------- rate limit
 
 export interface RateLimiter {
-  /** Counts one attempt for `key` and says whether it's allowed. */
-  hit(key: string, limit: number): { allowed: boolean; retryAfterSeconds: number };
+  /** Counts one attempt for `key` and says whether it's allowed. One that isn't doesn't count. */
+  hit(key: string, limit: number): Promise<RateLimit>;
+}
+export interface RateLimit {
+  allowed: boolean;
+  retryAfterSeconds: number;
 }
 
 /**
- * Sliding one-hour window, kept in memory. Enough for a single self-hosted
- * server; several servers would each count separately (a shared store can
- * replace this behind the same interface).
+ * Sliding one-hour window, kept in this process's memory: gone when it restarts, and not
+ * shared. `createSharedLimits` in ./limits keeps the same in the database, for every server.
  */
 export function createRateLimiter({ windowMs = 3_600_000, now = Date.now }: { windowMs?: number; now?: () => number } = {}): RateLimiter {
   const hits = new Map<string, number[]>();
   let lastSweep = now();
   return {
-    hit(key, limit) {
+    async hit(key, limit) {
       const t = now();
       if (t - lastSweep > windowMs) {
         for (const [k, times] of hits) if (times.every((x) => t - x >= windowMs)) hits.delete(k);
@@ -135,11 +138,15 @@ export function createChallenge(secret: string, { maxNumber = 50_000, ttlMs = 30
 }
 
 /** Remembers solved challenges until they expire, so each can be used once. */
-export function createReplayGuard(now: () => number = Date.now) {
+export interface ReplayGuard {
+  /** False if the challenge was already used. */
+  claim(challenge: string, expiresAt: number): Promise<boolean>;
+}
+/** In this process's memory. */
+export function createReplayGuard(now: () => number = Date.now): ReplayGuard {
   const used = new Map<string, number>();
   return {
-    /** False if the challenge was already used. */
-    claim(challenge: string, expiresAt: number): boolean {
+    async claim(challenge, expiresAt) {
       const t = now();
       for (const [c, exp] of used) if (exp < t) used.delete(c);
       if (used.has(challenge)) return false;
@@ -148,10 +155,9 @@ export function createReplayGuard(now: () => number = Date.now) {
     },
   };
 }
-export type ReplayGuard = ReturnType<typeof createReplayGuard>;
 
 /** Checks a solved challenge: signed by us, not expired, correct, and not used before. */
-export function verifySolution(secret: string, solution: unknown, guard: ReplayGuard, now: number = Date.now()): boolean {
+export async function verifySolution(secret: string, solution: unknown, guard: ReplayGuard, now: number = Date.now()): Promise<boolean> {
   if (!solution || typeof solution !== "object") return false;
   const s = solution as Partial<Solution>;
   if (typeof s.challenge !== "string" || typeof s.salt !== "string" || typeof s.signature !== "string" || !Number.isSafeInteger(s.number)) return false;
@@ -186,7 +192,7 @@ export interface ScreenInput {
 }
 
 /** Runs a form's spam checks on one submission, cheapest first. */
-export function screenSubmission(input: ScreenInput): ScreenResult {
+export async function screenSubmission(input: ScreenInput): Promise<ScreenResult> {
   const now = input.now ?? Date.now();
   if (input.settings.honeypot && honeypotTripped(input.honeypot)) return { ok: false, spam: true, reason: "honeypot" };
 
@@ -196,7 +202,7 @@ export function screenSubmission(input: ScreenInput): ScreenResult {
     return { ok: false, spam: false, message: "This page has been open too long or didn't load properly. Reload it and submit again." };
   }
 
-  const limit = input.limiter.hit(visitorKey(input.secret, input.formId, input.ip), input.settings.rateLimitPerHour);
+  const limit = await input.limiter.hit(visitorKey(input.secret, input.formId, input.ip), input.settings.rateLimitPerHour);
   if (!limit.allowed) {
     const minutes = Math.max(1, Math.ceil(limit.retryAfterSeconds / 60));
     return {
@@ -207,7 +213,7 @@ export function screenSubmission(input: ScreenInput): ScreenResult {
     };
   }
 
-  if (input.settings.captcha === "altcha" && !verifySolution(input.secret, input.proof, input.guard, now)) {
+  if (input.settings.captcha === "altcha" && !(await verifySolution(input.secret, input.proof, input.guard, now))) {
     return { ok: false, spam: false, message: "We couldn't check this came from a browser. Reload the page and submit again." };
   }
   return { ok: true };

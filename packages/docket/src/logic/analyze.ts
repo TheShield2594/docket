@@ -2,7 +2,7 @@ import type { Field, GroupField } from "../schema/fields";
 import { isChoiceField } from "../schema/fields";
 import type { FormDefinition } from "../schema/form";
 import { checkPattern } from "../schema/safe-pattern";
-import { indexForm, looksLikeDate, type FormIndex, type Issue, type IssuePath } from "../schema/structure";
+import { fillerOf, indexForm, looksLikeDate, type FormIndex, type Issue, type IssuePath } from "../schema/structure";
 import { arityText } from "./evaluator";
 import { getFunction } from "./functions";
 import { compile, ExpressionSyntaxError, type Node } from "./parser";
@@ -333,6 +333,7 @@ export function analyzeForm(def: FormDefinition, index: FormIndex = indexForm(de
         span: issue.span && { start: issue.span.start + site.offset, end: issue.span.end + site.offset },
       });
     }
+    issues.push(...fromLater(def, index, site, check.dependencies));
     if (site.role !== "other") {
       for (const owner of site.owners) {
         const deps = dependencies.get(owner);
@@ -363,6 +364,25 @@ export function analyzeForm(def: FormDefinition, index: FormIndex = indexForm(de
     });
   }
   return { issues: issues.map(lenient), order, dependencies };
+}
+
+/**
+ * With several people, what one is asked can't turn on what a later one says: their part
+ * is sent, and stays as it is, before the later one has begun.
+ */
+function fromLater(def: FormDefinition, index: FormIndex, { path, offset, source }: ExpressionSite, reads: Set<string>): Issue[] {
+  const people = def.settings.participants ?? [];
+  if (!people.length || path[0] !== "pages") return [];
+  const page = def.pages[path[1] as number]!;
+  const sections = path[2] === "sections" ? [page.sections[path[3] as number]!] : page.sections;
+  const first = Math.min(...sections.map((s) => fillerOf(def, s.id)).filter((i) => i >= 0));
+  return [...reads].flatMap((id) => {
+    const { field, section } = index.fields.get(id)!;
+    const who = fillerOf(def, section.id);
+    // Links fill hidden fields in at the very start.
+    if (who <= first || field.type === "hidden") return [];
+    return [{ path, code: "from_later_person", message: `${people[first]!.label} fills this in before ${people[who]!.label} has answered "${id}", so it can't use that answer.`, span: { start: offset, end: offset + source.length } }];
+  });
 }
 
 function templateTexts(def: FormDefinition): { text: string; path: IssuePath }[] {

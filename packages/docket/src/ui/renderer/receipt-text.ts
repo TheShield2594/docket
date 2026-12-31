@@ -114,5 +114,32 @@ export function markRedacted(items: ReceiptItem[], ids: readonly string[]): Rece
   });
 }
 
+export interface ChangedAnswer {
+  id: string;
+  label: string;
+  before: string;
+  after: string;
+}
+/** What differs between two sets of answers, side by side, as people read them. Rows of a group are matched by who they are, not where. */
+export function changedAnswers(prepared: PreparedForm, before: FormState, after: FormState): ChangedAnswer[] {
+  const all = (state: FormState) => {
+    const out = new Map<string, { id: string; label: string; text: string }>();
+    const add = (items: ReceiptItem[], at: string, of: string) => {
+      for (const i of items) {
+        if ("text" in i) out.set(`${at}${i.id}`, { id: i.id, label: of ? `${of}: ${i.label}` : i.label, text: i.drawing ? `${i.text} (drawn)` : i.text });
+        else for (const r of i.rows) add(r.items, `${at}${i.id}/${r.id}/`, r.name);
+      }
+    };
+    add([...receiptSections(prepared, state).flatMap((s) => s.items), ...teamItems(prepared, state)], "", "");
+    return out;
+  };
+  const [was, is] = [all(before), all(after)];
+  return [...new Set([...is.keys(), ...was.keys()])].flatMap((key) => {
+    const [a, b] = [was.get(key), is.get(key)];
+    const [from, to] = [a?.text ?? NOT_ANSWERED, b?.text ?? NOT_ANSWERED];
+    return from === to ? [] : [{ id: (b ?? a)!.id, label: (b ?? a)!.label, before: from, after: to }];
+  });
+}
+
 /** What a group with no rows says. */
 export const NO_ROWS = NOT_ANSWERED;

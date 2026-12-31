@@ -37,10 +37,23 @@ function isTimeZone(tz: string): boolean {
 
 const hexColor = z.string().regex(/^#[0-9A-Fa-f]{6}$/, "Use a six-digit hex colour, e.g. #2F5D50.");
 
+/** One of several people who fill in a response, one after another. */
+export const personSchema = z.strictObject({
+  id: idSchema,
+  /** What they're called, on the form and in the inbox, e.g. "Employer". */
+  label: z.string().trim().min(1).max(100),
+  /** The sections they fill in. Each section with anything in it belongs to exactly one person. */
+  sections: z.array(idSchema).max(1000).default([]),
+  /** They can read all that was answered before them. Otherwise only what their own questions use is sent to them. */
+  seesEarlier: z.boolean().default(false),
+  /** The stage a response moves on to once they've sent their part. */
+  moveTo: idSchema.optional(),
+});
+
 export const settingsSchema = z.strictObject({
   display: z
     .strictObject({
-      /** "auto": scroll for one page, steps for several. "one_at_a_time" is reserved for phase 3. */
+      /** "auto": scroll for one page, steps for several. "one_at_a_time": a question to a screen. Only how it looks: the same questions, checks and answers. */
       mode: z.enum(["auto", "one_at_a_time"]).default("auto"),
       progress: z.enum(["steps", "bar", "none"]).default("steps"),
     })
@@ -95,10 +108,18 @@ export const settingsSchema = z.strictObject({
       captcha: z.enum(["none", "altcha"]).default("none"),
     })
     .prefault({}),
+  /** Who fills in what, in order. Empty when one person fills in everything. */
+  participants: z.array(personSchema).max(10).default([]),
   /** Showing the form inside a page of another site. */
   embed: z
     .strictObject({
       enabled: z.boolean().default(false),
+    })
+    .prefault({}),
+  /** Counting how far people get. Counts only, with nothing about anyone in them. */
+  analytics: z
+    .strictObject({
+      enabled: z.boolean().default(true),
     })
     .prefault({}),
   branding: z
@@ -113,6 +134,8 @@ export const settingsSchema = z.strictObject({
       outcomes: z.array(idSchema).min(1).max(20).default([...DEFAULT_OUTCOMES]),
       /** Outcomes that can't be recorded without a reason. */
       reasonRequiredFor: z.array(idSchema).max(20).default(["rejected"]),
+      /** How many days a response should wait at a stage, by stage. Ones past it are pointed out in the inbox. */
+      targetDays: z.record(idSchema, z.int().min(1).max(365)).optional(),
       defaultAssignee: z.string().max(200).nullable().default(null),
     })
     .prefault({}),
@@ -135,7 +158,13 @@ export const themeSchema = z.strictObject({
   logo: z
     .strictObject({
       fileId: z.string().min(1).max(200),
+      /** What it says, for people who can't see it. */
       alt: z.string().max(200),
+      /** It adds nothing to the form's title, so it can go without `alt`. */
+      decorative: z.literal(true).optional(),
+      /** Its size, so that the page doesn't jump as it loads. */
+      width: z.int().min(1).max(10_000).optional(),
+      height: z.int().min(1).max(10_000).optional(),
     })
     .optional(),
 });
@@ -152,6 +181,7 @@ export const formDefinitionSchema = z.strictObject({
 export type Section = z.infer<typeof sectionSchema>;
 export type Page = z.infer<typeof pageSchema>;
 export type FormSettings = z.infer<typeof settingsSchema>;
+export type Person = z.infer<typeof personSchema>;
 export type DocketSettings = FormSettings["docket"];
 export type Theme = z.infer<typeof themeSchema>;
 /** A parsed form definition, with defaults applied. */

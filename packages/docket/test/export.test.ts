@@ -122,10 +122,10 @@ describe.skipIf(!h)("exporting responses", () => {
     expect(csv.contentType).toBe("text/csv; charset=utf-8");
     expect(csv.count).toBe(2);
     const lines = csv.body.replace(/^﻿/, "").trimEnd().split("\r\n");
-    expect(lines[0]).toBe("reference,response_id,submitted_at,form_version,status,outcome,outcome_reason,closed_at,assignee,over_limit,redacted_fields,name,note");
+    expect(lines[0]).toBe("reference,response_id,submitted_at,form_version,revision,status,outcome,outcome_reason,closed_at,assignee,over_limit,redacted_fields,participants,name,note");
     expect(lines[1]).toContain(`${a.reference},${a.id},`);
-    expect(lines[1]!.endsWith(",new,,,,,false,,Ada,'=1+1")).toBe(true);
-    expect(lines[2]!.endsWith(',new,approved,,,Lena Park,false,,"Bo, Jr.",')).toBe(true);
+    expect(lines[1]!.endsWith(",new,,,,,false,,,Ada,'=1+1")).toBe(true);
+    expect(lines[2]!.endsWith(',new,approved,,,Lena Park,false,,,"Bo, Jr.",')).toBe(true);
 
     const json = await inbox.exportResponses(editor, formId, "json", { group: "decided" });
     const parsed = JSON.parse(json.body);

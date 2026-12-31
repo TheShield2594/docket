@@ -14,6 +14,7 @@ import { pictureUrl } from "@/lib/picture";
 import { hiddenHrefs, isHidden } from "@/lib/menu";
 import { accounts, auth, chosenApps, currentSession, modules, team, workspace } from "@/lib/platform";
 import { hourClock } from "@/lib/time";
+import { grotesk } from "../typeface";
 import "./platform.css";
 import "@/components/command-palette.css";
 import "./team.css";
@@ -56,7 +57,7 @@ export default async function PlatformLayout({ children }: { children: ReactNode
   }
   const { name = "Docket", logo } = workspace();
   return (
-    <html lang="en" data-theme={await theme()} suppressHydrationWarning>
+    <html lang="en" className={grotesk.variable} data-theme={await theme()} suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: PANE_SCRIPT }} />
       </head>

@@ -7,3 +7,4 @@ export * from "./workflow";
 export { checkPattern, MAX_PATTERN_LENGTH } from "./safe-pattern";
 export type { PatternCheck } from "./safe-pattern";
 export * from "./diff";
+export * from "./fonts";

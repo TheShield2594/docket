@@ -1,5 +1,5 @@
-/* Owner screens. Graphite plate palette from the approved mockups; system fonts until the
-   platform self-hosts its typefaces (never loaded from Google). */
+/* Owner screens. Graphite plate palette from the approved mockups, and the platform's own
+   typeface from app/typeface. */
 /* .board--drawn too, so that they're worked out again where the page is light but the canvas is dark:
    the build turns light-dark() into variables that are settled wherever they're declared. */
 :root { color-scheme: dark; }
@@ -15,7 +15,7 @@
   --hint: light-dark(#6a6d69, #8d918c);
   --bad: light-dark(#a0302a, #f3a59e);
   --bad-line: light-dark(#c4483e, #e5766c);
-  --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font: var(--grotesk), system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }
 /* Only dark unless someone has chosen otherwise. Whatever has to stay dark sets color-scheme: dark for itself. */
@@ -55,6 +55,8 @@ button.danger { border-color: var(--bad-line); color: var(--bad); }
 .flash { border-left: 3px solid var(--accent); padding: 10px 14px; background: var(--surface); }
 .flash--error { border-left-color: var(--bad-line); }
 .panel { border: 1px solid var(--hair); padding: 20px 24px; margin: 0 0 24px; }
+/* Room to press each one, where they're nothing but links. */
+.panel ul:not([class]) li + li { margin-top: 6px; }
 .panel h2 { font-size: 17px; margin: 0 0 12px; }
 .panel h3 { font-size: 14px; margin: 16px 0 6px; color: var(--muted); font-weight: 500; }
 .changes { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
@@ -79,3 +81,6 @@ main:has(> .wide) { max-width: 1680px; }
 .pl-made { margin-top: 16px; }
 .changes-details summary { cursor: pointer; color: var(--muted); }
 .scroll { overflow-x: auto; }
+
+fieldset.plain { border: 0; margin: 0; padding: 0; display: grid; gap: 6px; }
+fieldset.plain legend { padding: 0; margin: 0 0 6px; }

@@ -10,7 +10,7 @@ export const metadata: Metadata = { title: "Your booking" };
 
 /** Null for a link that was never one. Guessing at them is held back like everything else here. */
 async function load(token: string): Promise<PublicBooking | null> {
-  if (!spamGuard.bookings.hit(spam.visitorKey(spamGuard.secret(), "book open", await visitorIp()), 100).allowed) return null;
+  if (!(await spamGuard.bookings.hit(spam.visitorKey(spamGuard.secret(), "book open", await visitorIp()), 100)).allowed) return null;
   return team()
     .bookings.guestBooking(token)
     .catch((e: unknown) => {

@@ -53,17 +53,17 @@ describe("timing stamps", () => {
 });
 
 describe("rate limiter", () => {
-  it("allows up to the limit per hour, then says when to retry", () => {
+  it("allows up to the limit per hour, then says when to retry", async () => {
     let t = 0;
     const rl = createRateLimiter({ now: () => t });
-    expect([1, 2, 3].map(() => rl.hit("v", 2).allowed)).toEqual([true, true, false]);
-    expect(rl.hit("other", 2).allowed).toBe(true);
+    expect((await Promise.all([1, 2, 3].map(() => rl.hit("v", 2)))).map((x) => x.allowed)).toEqual([true, true, false]);
+    expect((await rl.hit("other", 2)).allowed).toBe(true);
     t = 1_800_000;
-    expect(rl.hit("v", 2)).toEqual({ allowed: false, retryAfterSeconds: 1800 });
+    expect(await rl.hit("v", 2)).toEqual({ allowed: false, retryAfterSeconds: 1800 });
     t = 3_600_001;
-    expect(rl.hit("v", 2).allowed).toBe(true);
+    expect((await rl.hit("v", 2)).allowed).toBe(true);
     t = 3 * 3_600_000; // old keys are swept
-    expect(rl.hit("v", 2).allowed).toBe(true);
+    expect((await rl.hit("v", 2)).allowed).toBe(true);
   });
 });
 
@@ -74,8 +74,8 @@ describe("proof of work", () => {
     const solution = await solveChallenge(ch);
     expect(solution).not.toBe(null);
     const guard = createReplayGuard(() => now);
-    expect(verifySolution(secret, solution, guard, now)).toBe(true);
-    expect(verifySolution(secret, solution, guard, now)).toBe(false); // replay
+    expect(await verifySolution(secret, solution, guard, now)).toBe(true);
+    expect(await verifySolution(secret, solution, guard, now)).toBe(false); // replay
   });
 
   it("rejects tampering, wrong answers, expiry and junk", async () => {
@@ -83,12 +83,12 @@ describe("proof of work", () => {
     const ch = createChallenge(secret, { maxNumber: 500, now, ttlMs: 1000 });
     const good = (await solveChallenge(ch))!;
     const guard = createReplayGuard(() => now);
-    expect(verifySolution(secret, { ...good, number: good.number + 1 }, guard, now)).toBe(false);
-    expect(verifySolution(secret, { ...good, signature: (good.signature[0] === "x" ? "y" : "x") + good.signature.slice(1) }, guard, now)).toBe(false);
-    expect(verifySolution("z".repeat(32), good, guard, now)).toBe(false);
-    expect(verifySolution(secret, good, guard, now + 2000)).toBe(false);
-    expect(verifySolution(secret, { ...good, salt: "nodot" }, guard, now)).toBe(false);
-    for (const junk of [null, "x", {}, { ...good, number: "1" }]) expect(verifySolution(secret, junk, guard, now)).toBe(false);
+    expect(await verifySolution(secret, { ...good, number: good.number + 1 }, guard, now)).toBe(false);
+    expect(await verifySolution(secret, { ...good, signature: (good.signature[0] === "x" ? "y" : "x") + good.signature.slice(1) }, guard, now)).toBe(false);
+    expect(await verifySolution("z".repeat(32), good, guard, now)).toBe(false);
+    expect(await verifySolution(secret, good, guard, now + 2000)).toBe(false);
+    expect(await verifySolution(secret, { ...good, salt: "nodot" }, guard, now)).toBe(false);
+    for (const junk of [null, "x", {}, { ...good, number: "1" }]) expect(await verifySolution(secret, junk, guard, now)).toBe(false);
   });
 
   it("can be cancelled, and gives up past maxNumber", async () => {
@@ -99,12 +99,12 @@ describe("proof of work", () => {
     expect(await solveChallenge({ ...ch, challenge: "0".repeat(64), maxNumber: 600 })).toBe(null);
   });
 
-  it("guards forget expired challenges", () => {
+  it("guards forget expired challenges", async () => {
     let t = 0;
     const guard = createReplayGuard(() => t);
-    expect(guard.claim("a", 10)).toBe(true);
+    expect(await guard.claim("a", 10)).toBe(true);
     t = 11;
-    expect(guard.claim("a", 20)).toBe(true);
+    expect(await guard.claim("a", 20)).toBe(true);
   });
 });
 
@@ -125,28 +125,28 @@ describe("screenSubmission", () => {
       ...over,
     });
 
-  it("lets people through", () => {
-    expect(base()).toEqual({ ok: true });
+  it("lets people through", async () => {
+    expect(await base()).toEqual({ ok: true });
   });
 
-  it("quietly drops bots: honeypot and instant submissions", () => {
-    expect(base({ honeypot: "buy now" })).toEqual({ ok: false, spam: true, reason: "honeypot" });
-    expect(base({ honeypot: "buy now", settings: { honeypot: false, rateLimitPerHour: 2, captcha: "none" } })).toEqual({ ok: true });
-    expect(base({ stamp: issueStamp(secret, "frm_a", now - 100) })).toEqual({ ok: false, spam: true, reason: "too_fast" });
+  it("quietly drops bots: honeypot and instant submissions", async () => {
+    expect(await base({ honeypot: "buy now" })).toEqual({ ok: false, spam: true, reason: "honeypot" });
+    expect(await base({ honeypot: "buy now", settings: { honeypot: false, rateLimitPerHour: 2, captcha: "none" } })).toEqual({ ok: true });
+    expect(await base({ stamp: issueStamp(secret, "frm_a", now - 100) })).toEqual({ ok: false, spam: true, reason: "too_fast" });
   });
 
-  it("tells people what to do when it might be them", () => {
-    expect(base({ stamp: "x.y" })).toMatchObject({ ok: false, spam: false, message: expect.stringContaining("Reload") });
+  it("tells people what to do when it might be them", async () => {
+    expect(await base({ stamp: "x.y" })).toMatchObject({ ok: false, spam: false, message: expect.stringContaining("Reload") });
     const limiter = createRateLimiter({ now: () => now });
-    base({ limiter });
-    base({ limiter });
-    expect(base({ limiter })).toMatchObject({ ok: false, spam: false, retryAfterSeconds: 3600, message: expect.stringContaining("60 minutes") });
+    await base({ limiter });
+    await base({ limiter });
+    expect(await base({ limiter })).toMatchObject({ ok: false, spam: false, retryAfterSeconds: 3600, message: expect.stringContaining("60 minutes") });
   });
 
   it("checks the proof of work when the form asks for it", async () => {
     const settings = { honeypot: true, rateLimitPerHour: 5, captcha: "altcha" as const };
-    expect(base({ settings })).toMatchObject({ ok: false, spam: false });
+    expect(await base({ settings })).toMatchObject({ ok: false, spam: false });
     const proof = await solveChallenge(createChallenge(secret, { maxNumber: 300, now }));
-    expect(base({ settings, proof })).toEqual({ ok: true });
+    expect(await base({ settings, proof })).toEqual({ ok: true });
   });
 });

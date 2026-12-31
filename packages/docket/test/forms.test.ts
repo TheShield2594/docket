@@ -1,5 +1,6 @@
 import { createDevAuth, devMembers, type Member, type Session } from "@platform/auth";
 import { newId } from "@platform/core";
+import { eq } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 import { CURRENT_SCHEMA_VERSION } from "../src/schema";
 import { createFormService, findPublishedForm, FormError, preparePublished, slugify, starterDefinition, tables, type FormErrorCode } from "../src/server";
@@ -43,6 +44,18 @@ describe("slugs and starters", () => {
 describe.skipIf(!h)("form service", () => {
   const svc = createFormService({ db: h?.db, auth });
   afterAll(() => h?.drop());
+
+  it("won't publish a new question named like a phone number's standard form", async () => {
+    const f = await svc.create(editor, { title: "Phones", slug: "phone-names" });
+    await svc.saveDraft(editor, f.id, formInput([{ id: "tel", type: "phone", label: "T" }, { id: "tel_e164", type: "text", label: "Mine" }]), f.draftUpdatedAt.toISOString());
+    const preview = await svc.previewPublish(editor, f.id);
+    expect(preview).toMatchObject({ canPublish: false, errors: [{ code: "reserved_phone_key" }] });
+    expect(await code(svc.publish(editor, f.id, preview))).toBe("cannot_publish");
+    // One that was published before the name was reserved can go on.
+    await h.db.insert(tables.formVersions).values({ formId: f.id, version: 1, definition: (await svc.get(editor, f.id)).draft, publishedBy: "usr_a" });
+    await h.db.update(tables.forms).set({ publishedVersion: 1 }).where(eq(tables.forms.id, f.id));
+    expect(await svc.publish(editor, f.id, await svc.previewPublish(editor, f.id))).toEqual({ version: 2 });
+  });
 
   it("creates forms with a free link, scoped to the workspace", async () => {
     const a = await svc.create(editor, { title: "Household benefits" });

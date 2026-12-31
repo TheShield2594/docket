@@ -329,7 +329,7 @@ describe("FormRenderer: save and finish later", () => {
     await user.type(screen.getByLabelText("Name (optional)"), "Ada");
     await user.click(screen.getByRole("button", { name: "Continue" }));
     await user.click(screen.getByRole("button", { name: "Save and finish later" }));
-    expect(onSave.mock.calls[0]![0]).toEqual({ answers: { n: "Ada" }, lastPageId: "b", token: null, signed: null, prefilled: [], stamp: "1.sig", honeypot: "" });
+    expect(onSave.mock.calls[0]![0]).toEqual({ lastFieldId: null, answers: { n: "Ada" }, lastPageId: "b", token: null, signed: null, prefilled: [], stamp: "1.sig", honeypot: "" });
 
     const panel = await screen.findByRole("status");
     expect(within(panel).getByRole("heading", { name: "Your answers are saved" })).toBeTruthy();

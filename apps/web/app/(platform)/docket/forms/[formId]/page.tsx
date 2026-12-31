@@ -7,7 +7,7 @@ import { Flash } from "@/app/(platform)/flash";
 import { orNotFound, requireSession } from "@/lib/guard";
 import { findPublishedForm } from "@platform/docket/server";
 import { embedCode } from "@/lib/embed-code";
-import { auth, db, docketMail, formsService } from "@/lib/platform";
+import { auth, blocks, db, docketMail, formsService, webhooks } from "@/lib/platform";
 import { changeSlug, deleteForm, publishForm, setClosed, setWatchers } from "../../actions";
 import { BuilderHost } from "./builder-host";
 import { CopyText } from "./copy-text";
@@ -48,13 +48,16 @@ export default async function FormPage({ params, searchParams }: Props) {
   const canEdit = role !== "viewer";
   const preview = canEdit ? await svc.previewPublish(session, formId) : null;
   const publishedIds = canEdit ? await svc.publishedFieldIds(session, formId) : [];
+  const saved = canEdit ? (await blocks().list(session)).map(({ id, name, description, section }) => ({ id, name, description, section })) : [];
   const watchers = canEdit ? await docketMail()?.watchers(session, formId) : undefined;
+  const hooks = canEdit ? await webhooks().list(session, formId) : undefined;
   const live = canEdit && form.publishedVersion ? (await findPublishedForm(db(), form.slug))?.definition : undefined;
   const embeddable = !!live?.settings.embed?.enabled;
   const questions = live ? linkable(live).map(linkQuestion) : [];
   const asked = await headers();
   // As people type it, if whoever runs the server said. Only ever shown to the person asking.
   const base = process.env.APP_URL ?? `${asked.get("x-forwarded-proto") ?? "http"}://${asked.get("host")}`;
+  const expired = await svc.expired(session, formId);
   const versions = Array.from({ length: form.publishedVersion ?? 0 }, (_, i) => i + 1).reverse();
 
   return (
@@ -72,6 +75,7 @@ export default async function FormPage({ params, searchParams }: Props) {
         ) : (
           <span className="tag">/f/{form.slug}</span>
         )}
+        {form.publishedVersion ? <Link href={`/docket/forms/${formId}/insights`}>Insights</Link> : null}
       </div>
       <Flash notice={notice} error={error} />
 
@@ -195,6 +199,17 @@ export default async function FormPage({ params, searchParams }: Props) {
             </section>
           )}
 
+          {hooks && (
+            <section className="panel" aria-labelledby="hooks-h">
+              <h2 id="hooks-h">Webhooks</h2>
+              {hooks.some((h) => h.disabledAt) && <p role="alert">One was turned off because nothing got through.</p>}
+              <p className="note">{hooks.length ? `${hooks.filter((h) => h.enabled).length} of ${hooks.length} turned on.` : "Tell another system when something happens to a response."}</p>
+              <p>
+                <Link href={`/docket/forms/${formId}/webhooks`}>{hooks.length ? "Webhooks and what was sent" : "Add a webhook"}</Link>
+              </p>
+            </section>
+          )}
+
           <section className="panel" aria-labelledby="export-h">
             <h2 id="export-h">Export</h2>
             {canEdit && form.publishedVersion ? (
@@ -216,7 +231,7 @@ export default async function FormPage({ params, searchParams }: Props) {
             ) : null}
             <ul>
               <li>
-                <a href={`/api/docket/forms/${formId}/export`}>Draft (JSON)</a>
+                <a href={`/api/docket/forms/${formId}/export`}>Draft (JSON)</a>, or <a href={`/api/docket/forms/${formId}/export?blocks`}>with the workspace&apos;s blocks</a>
               </li>
               {versions.map((v) => (
                 <li key={v}>
@@ -225,6 +240,20 @@ export default async function FormPage({ params, searchParams }: Props) {
               ))}
             </ul>
           </section>
+
+          {expired.length > 0 && (
+            <section className="panel" aria-labelledby="expired-h">
+              <h2 id="expired-h">Deleted by age</h2>
+              <p className="note">Responses past the time limit in the form&apos;s settings. Only how many is kept.</p>
+              <ul>
+                {expired.map((e) => (
+                  <li key={e.day}>
+                    <time dateTime={e.day}>{e.day}</time>: {e.count}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
 
           {role === "admin" && (
             <section className="panel" aria-labelledby="delete-h">
@@ -250,7 +279,7 @@ export default async function FormPage({ params, searchParams }: Props) {
           <h2 id="builder-h" className="builder-h">
             Draft
           </h2>
-          <BuilderHost formId={formId} initial={form.draft} draftUpdatedAt={form.draftUpdatedAt.toISOString()} publishedIds={publishedIds} canEmail={docketMail() !== null} />
+          <BuilderHost formId={formId} initial={form.draft} draftUpdatedAt={form.draftUpdatedAt.toISOString()} publishedIds={publishedIds} canEmail={docketMail() !== null} blocks={saved} />
         </section>
       ) : (
         <p className="note">You can see this form&apos;s settings and exports. Editing needs the editor role.</p>

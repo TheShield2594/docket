@@ -32,9 +32,8 @@ To run it on your own server, see [docs/docker.md](docs/docker.md).
     Microsoft, calendar invitations, and encryption of saved passwords
   - `src/text`: formatting and mentions, parsed to data and never to HTML
 - `packages/llm`: `@platform/llm`, talks to the assistant's AI provider. Nothing else does
-- `packages/platform-*`: **stand-ins** for shared platform services (`core`, `auth`,
-  `billing`, `storage`, `db`, `mail`). Each is an interface plus a small development
-  version; the real platform replaces their insides without Docket changing.
+- `packages/platform-*`: shared platform services (`core`, `auth`, `billing`, `storage`, `db`, `mail`), each behind an
+  interface, so that how one works can change without Docket changing.
 - `apps/web`: the Next.js host. A welcome page at `/` for people who aren't signed in, what's on today at `/today`, team apps at `/inbox`, `/mail`, `/tasks` and so on,
   forms and their responses under `/docket`, respondent forms under `/f/<slug>`, signing in at `/sign-in`:
   as a seeded person in development, or with a password, and a code if they've turned that on, for people added under `/settings/people` or with `scripts/people.ts`. `scripts/worker.ts` is the worker for mail,
@@ -70,8 +69,18 @@ The database tests connect to the server in `TEST_DATABASE_URL` (default
 per test file and drop it afterwards; the user needs permission to create
 databases. Without a reachable server they're skipped with a note.
 
-GitHub runs the type check, all tests and a production build on every pull request
-(`.github/workflows/checks.yml`). There, a missing database is a failure.
+GitHub runs the type check, all tests, and a production build in a browser on every pull request
+(`.github/workflows/checks.yml`). There, a missing database is a failure, and files are also tested in a bucket,
+on MinIO (`TEST_S3_ENDPOINT` in `.env.example`).
+
+The checks in a browser (`apps/web/e2e`) fill in, build and work on forms as people do, and check each page for
+accessibility and that filling in a form contacts nobody else. They make a database of their own too:
+
+```bash
+pnpm --filter web build && pnpm --filter web e2e
+```
+
+They need Chromium, once: `pnpm --filter web exec playwright install chromium`.
 
 When updating a running installation, stop the old web app and worker before migrating.
 Old versions don't know about newer rules, such as events only their owner may see.
@@ -104,7 +113,7 @@ Set `MAIL_SECRET` before connecting a mailbox, and keep it: saved mail passwords
 can't be read without it, and neither can the assistant's API key, people's ChatGPT sign-ins or the GitHub token. To let people connect Google and Microsoft mailboxes by
 signing in there, see [docs/mail-sign-in.md](docs/mail-sign-in.md). Settings and limits for each
 mail provider are in [docs/mail-providers.md](docs/mail-providers.md). For receipts and other mail
-about forms, see [docs/platform-mail.md](docs/platform-mail.md). For notifications while
+about forms, see [docs/platform-mail.md](docs/platform-mail.md). What is counted about visits to a form is in [docs/insights.md](docs/insights.md). For who can do what, see [docs/roles.md](docs/roles.md), and for where files are kept, [docs/storage.md](docs/storage.md). For forms that several people fill in, see [docs/several-people.md](docs/several-people.md). To tell other systems about responses, see [docs/webhooks.md](docs/webhooks.md). For notifications while
 the app is closed, see [docs/notifications.md](docs/notifications.md). To hold calls, see [docs/calls.md](docs/calls.md). How the team apps work, and what they don't do yet, is in
 [docs/design/03-team-apps.md](docs/design/03-team-apps.md).
 

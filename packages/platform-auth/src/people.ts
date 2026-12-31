@@ -165,6 +165,15 @@ export function readWorkspace(file: string): Workspace {
     throw e;
   }
 }
+/** The names of people who've left, by ID, so that what they did still says who it was. Nothing else of them is kept there. */
+function readFormer(file: string): Record<string, string> {
+  try {
+    return JSON.parse(readFileSync(besides(file, "former.json"), "utf8")) as Record<string, string>;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return {};
+    throw e;
+  }
+}
 function replaceFile(file: string, text: string) {
   const next = `${file}.${randomBytes(4).toString("hex")}`;
   writeFileSync(next, text, { mode: 0o600 });
@@ -198,10 +207,13 @@ export function updatePeople<T>(file: string, change: (people: Person[], note: N
     const people = readPeople(file);
     const admins = () => people.some((p) => p.role === "admin" && !p.invited);
     const had = admins();
+    const before = people.map((p) => [p.id, p.name] as const);
     const notes: LogEntry[] = [];
     const result = change(people, (by, did) => void notes.push({ at: new Date().toISOString(), by, did }));
     // Someone has to be able to change the settings only admins can.
     if (had && !admins()) throw new AccountError("That's the only admin. Make someone else one first.");
+    const gone = before.filter(([id]) => !people.some((p) => p.id === id));
+    if (gone.length) replaceFile(besides(file, "former.json"), `${JSON.stringify({ ...readFormer(file), ...Object.fromEntries(gone) }, null, 2)}\n`);
     writePeople(file, people);
     log(file, notes);
     return { result, people };
@@ -532,6 +544,11 @@ export function createPeopleAuth({ secret, file, now = Date.now }: { /** At leas
     },
 
     listWorkspaceMembers: (workspaceId) => (workspaceId === WORKSPACE_ID ? all().map(member) : []),
+    nameOf(workspaceId, userId) {
+      if (workspaceId !== WORKSPACE_ID) return null;
+      const former = readFormer(file);
+      return all().find((p) => p.id === userId)?.name ?? (Object.hasOwn(former, userId) ? former[userId]! : null);
+    },
 
     security(session) {
       const { codes } = find(all(), session.user.id);

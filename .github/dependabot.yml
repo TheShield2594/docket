@@ -1,0 +1,19 @@
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule: { interval: weekly }
+    # One pull request for all the small ones. Bigger steps come on their own, to be read.
+    groups:
+      small:
+        update-types: [minor, patch]
+    ignore:
+      # The version decides which browser the checks in apps/web/e2e run in.
+      - dependency-name: "@playwright/test"
+        update-types: ["version-update:semver-major"]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+  - package-ecosystem: docker
+    directory: /
+    schedule: { interval: weekly }

@@ -1,0 +1,1 @@
+ALTER TABLE "docket_responses" ADD COLUMN "last_field_id" text;

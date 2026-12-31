@@ -13,7 +13,7 @@ import {
 import { pendingShortcutPrefix, shortcutsEnabled } from "@/lib/shortcuts";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
-import { assignSelectedToMe, closeSelected, reopenSelected } from "./actions";
+import { assignSelected, assignSelectedToMe, closeSelected, moveSelected, reopenSelected, type BulkResult } from "./actions";
 import { standing } from "./labels";
 
 export interface TriageRow {
@@ -30,6 +30,28 @@ export interface TriageRow {
   overLimit: boolean;
   submittedAt: string;
   submittedLabel: string;
+  waiting: { text: string; over: string | null } | null;
+}
+
+type SortBy = "submitted" | "waiting" | "respondent";
+interface Sort {
+  by: SortBy;
+  dir: "asc" | "desc";
+  href: Record<SortBy, string>;
+}
+
+/** A column heading that sorts by its column. */
+function SortHeader({ by, sort, children }: { by: SortBy; sort: Sort; children: string }) {
+  const router = useRouter();
+  const on = sort.by === by;
+  return (
+    <th scope="col" aria-sort={on ? (sort.dir === "asc" ? "ascending" : "descending") : undefined}>
+      <button type="button" className="ib-sort" onClick={() => router.push(sort.href[by])}>
+        {children}
+        <span aria-hidden="true">{on ? (sort.dir === "asc" ? "▲" : "▼") : "↕"}</span>
+      </button>
+    </th>
+  );
 }
 
 const INBOX_KEYS: readonly [string, string][] = [
@@ -47,8 +69,14 @@ export function TriageTable({
   showForm,
   canEdit,
   currentUserId,
+  members,
+  stages,
+  sort,
 }: {
   rows: TriageRow[];
+  members: { id: string; name: string }[];
+  stages: { id: string; label: string }[];
+  sort: Sort;
   showForm: boolean;
   canEdit: boolean;
   currentUserId: string;
@@ -60,6 +88,7 @@ export function TriageTable({
   const [selected, setSelected] = useState<string[]>([]);
   const [message, setMessage] = useState<string>();
   const [error, setError] = useState<string>();
+  const [failed, setFailed] = useState<NonNullable<BulkResult["failed"]>>([]);
   const [pending, start] = useTransition();
 
   useEffect(() => {
@@ -82,43 +111,40 @@ export function TriageTable({
   const targetsRef = useRef(targetRows);
   targetsRef.current = targetRows;
 
+  /** Does something to these responses. Those it couldn't be done to are listed, and stay selected. */
+  const run = useCallback(
+    (ids: string[], action: (ids: string[]) => Promise<BulkResult>) => {
+      if (!canEdit || !ids.length) return;
+      setMessage(undefined);
+      setError(undefined);
+      setFailed([]);
+      start(async () => {
+        try {
+          const result = await action(ids);
+          setError(result.error);
+          setMessage(result.notice);
+          setFailed(result.failed ?? []);
+          const left = new Set((result.failed ?? []).map((f) => f.id));
+          if (!result.error) setSelected((previous) => previous.filter((id) => !ids.includes(id) || left.has(id)));
+        } catch {
+          setError("Couldn't reach the server. Check your connection and try again.");
+        }
+      });
+    },
+    [canEdit, start],
+  );
+
   const runClose = useCallback(() => {
     const intent = closeRef.current;
-    if (!intent || !canEdit) return;
-    setMessage(undefined);
-    setError(undefined);
-    start(async () => {
-      try {
-        const result = intent.action === "close" ? await closeSelected(intent.ids) : await reopenSelected(intent.ids);
-        if (result.error) setError(result.error);
-        if (result.notice) setMessage(result.notice);
-        if (!result.error) setSelected((previous) => previous.filter((id) => !intent.ids.includes(id)));
-      } catch {
-        setError("Couldn't reach the server. Check your connection and try again.");
-      }
-    });
-  }, [canEdit, start]);
+    if (intent) run(intent.ids, intent.action === "close" ? closeSelected : reopenSelected);
+  }, [run]);
 
   const runAssign = useCallback(() => {
     if (!canEdit) return;
     const ids = assignableIds(targetsRef.current, currentUserId);
-    if (!ids.length) {
-      setMessage("Those are already assigned to you.");
-      return;
-    }
-    setMessage(undefined);
-    setError(undefined);
-    start(async () => {
-      try {
-        const result = await assignSelectedToMe(ids);
-        if (result.error) setError(result.error);
-        if (result.notice) setMessage(result.notice);
-        if (!result.error) setSelected((previous) => previous.filter((id) => !ids.includes(id)));
-      } catch {
-        setError("Couldn't reach the server. Check your connection and try again.");
-      }
-    });
-  }, [canEdit, currentUserId, start]);
+    if (ids.length) run(ids, assignSelectedToMe);
+    else setMessage("Those are already assigned to you.");
+  }, [canEdit, currentUserId, run]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -205,6 +231,8 @@ export function TriageTable({
                 Assign {assignIds.length} to me
               </button>
             )}
+            <BulkSelect label="Assign to" options={[...members, { id: "", name: "Nobody" }]} disabled={pending} onChoose={(id) => run(selected, (ids) => assignSelected(ids, id))} />
+            <BulkSelect label="Move to" options={stages.map((x) => ({ id: x.id, name: x.label }))} disabled={pending} onChoose={(id) => run(selected, (ids) => moveSelected(ids, id))} />
             <button type="button" className="quiet" disabled={pending} onClick={() => setSelected([])}>
               Clear
             </button>
@@ -222,19 +250,35 @@ export function TriageTable({
         </p>
       )}
 
+      {failed.length > 0 && (
+        <div className="flash flash--error" role="alert">
+          <p>
+            {failed.length === 1 ? "1 response wasn't changed:" : `${failed.length} responses weren't changed:`}
+          </p>
+          <ul>
+            {failed.map((f) => (
+              <li key={f.id}>
+                <strong>{f.reference}</strong> {f.message}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       <table className="ib-table">
         <caption className="sr-only">
-          {rows.length} {rows.length === 1 ? "response" : "responses"}, newest first
+          {rows.length} {rows.length === 1 ? "response" : "responses"}
         </caption>
         <thead>
           <tr>
             {canEdit && <th scope="col" className="ib-select"><span className="sr-only">Select</span></th>}
             <th scope="col">Where it stands</th>
-            <th scope="col">Respondent</th>
+            <SortHeader by="respondent" sort={sort}>Respondent</SortHeader>
             <th scope="col">Reference</th>
             {showForm && <th scope="col">Form</th>}
             <th scope="col">Assigned to</th>
-            <th scope="col">Submitted</th>
+            <SortHeader by="waiting" sort={sort}>Waiting</SortHeader>
+            <SortHeader by="submitted" sort={sort}>Submitted</SortHeader>
           </tr>
         </thead>
         <tbody>
@@ -279,6 +323,24 @@ export function TriageTable({
                 <td className="tag">{r.reference}</td>
                 {showForm && <td className="ib-form">{r.formTitle}</td>}
                 <td className={r.assigneeName ? undefined : "ib-none"}>{r.assigneeName ?? "Nobody"}</td>
+                <td className="ib-waiting">
+                  {r.waiting ? (
+                    <>
+                      <span className="ib-small">Waiting </span>
+                      {r.waiting.text}
+                      {r.waiting.over && (
+                        <span className="ib-over">
+                          <span aria-hidden="true">⚑</span> {r.waiting.over}
+                        </span>
+                      )}
+                    </>
+                  ) : (
+                    <span className="ib-none">
+                      <span aria-hidden="true">–</span>
+                      <span className="sr-only">Not waiting</span>
+                    </span>
+                  )}
+                </td>
                 <td>
                   <time dateTime={r.submittedAt}>{r.submittedLabel}</time>
                 </td>
@@ -306,5 +368,34 @@ export function TriageTable({
         </form>
       </dialog>
     </>
+  );
+}
+
+/** Does something to the selected responses with what's chosen, then goes back to asking. A button confirms it, as arrow keys choose as they go. */
+function BulkSelect({ label, options, disabled, onChoose }: { label: string; options: { id: string; name: string }[]; disabled: boolean; onChoose: (id: string) => void }) {
+  const [chosen, setChosen] = useState<string>();
+  return (
+    <span className="ib-bulk">
+      <select aria-label={label} value={chosen === undefined ? "?" : `=${chosen}`} disabled={disabled} onChange={(e) => setChosen(e.target.value === "?" ? undefined : e.target.value.slice(1))}>
+        <option value="?">{label}…</option>
+        {options.map((o) => (
+          <option key={o.id} value={`=${o.id}`}>
+            {o.name}
+          </option>
+        ))}
+      </select>
+      {chosen !== undefined && (
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => {
+            onChoose(chosen);
+            setChosen(undefined);
+          }}
+        >
+          {label.split(" ")[0]}
+        </button>
+      )}
+    </span>
   );
 }

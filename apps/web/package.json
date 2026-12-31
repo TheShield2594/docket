@@ -10,8 +10,10 @@
     "db:migrate": "tsx --env-file-if-exists=.env.local scripts/migrate.ts",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
+    "e2e": "playwright test --trace off",
     "db:seed": "tsx --env-file-if-exists=.env.local scripts/seed-dev.ts",
     "db:cleanup": "tsx --env-file-if-exists=.env.local scripts/cleanup.ts",
+    "storage:to-s3": "tsx --env-file-if-exists=.env.local scripts/storage-to-s3.ts",
     "people": "tsx --env-file-if-exists=.env.local scripts/people.ts",
     "push-keys": "tsx scripts/push-keys.ts",
     "worker": "tsx --env-file-if-exists=.env.local scripts/worker.ts"
@@ -40,6 +42,7 @@
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "server-only": "^0.0.1",
+    "sharp": "^0.35.6",
     "tsx": "^4.21.0",
     "unicode-emoji-json": "0.9.0",
     "uqr": "^0.1.3",
@@ -48,9 +51,12 @@
     "yjs": "^13.6.33"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
+    "@playwright/test": "1.63.0",
     "@types/node": "^22.20.8",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.2.3",
+    "aws4fetch": "1.0.20",
     "typescript": "^5.9.3",
     "vitest": "^4.1.12"
   }

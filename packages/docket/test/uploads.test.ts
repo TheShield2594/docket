@@ -1,13 +1,12 @@
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { createDevAuth, devMembers } from "@platform/auth";
-import { createLocalStorage } from "@platform/storage";
+import { createMemoryBilling } from "@platform/billing";
+import type { Storage } from "@platform/storage";
 import { eq } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { cleanFileName, createFormService, createUploadService, sniffType, tables, UploadError, type UploadErrorCode } from "../src/server";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { cleanFileName, createFormService, createUploadService, recountStorage, sniffType, tables, type Outbox, UploadError, type UploadErrorCode } from "../src/server";
 import { formInput } from "./helpers";
 import { testDb, type TestDb } from "./pg";
+import { testStorage } from "./storage";
 
 const h = (await testDb()) as TestDb;
 
@@ -38,15 +37,17 @@ describe("file helpers", () => {
 });
 
 describe.skipIf(!h)("uploads", () => {
-  let dir: string;
+  let storage: Storage;
+  let drop: () => Promise<void>;
+  const billing = createMemoryBilling();
+  const counted = async () => (await billing.recordUsage("wsp_dev", "docket", "storage_bytes", 0)).used;
   let svc: ReturnType<typeof createUploadService>;
   const auth = createDevAuth({ secret: "s".repeat(32), members: devMembers, env: "test" });
   const editor = auth.sessionFromCookie(auth.signIn("usr_dev_james"))!;
 
   beforeAll(async () => {
-    dir = await mkdtemp(join(tmpdir(), "uploads-"));
-    const storage = createLocalStorage({ root: dir, secret: "t".repeat(32), urlBase: "/files" });
-    svc = createUploadService({ db: h.db, storage });
+    ({ storage, drop } = await testStorage());
+    svc = createUploadService({ db: h.db, storage, billing });
     const forms = createFormService({ db: h.db, auth });
     const f = await forms.create(editor, { title: "Proof", slug: "proof-form" });
     await forms.saveDraft(
@@ -68,7 +69,7 @@ describe.skipIf(!h)("uploads", () => {
   });
   afterAll(async () => {
     await h?.drop();
-    if (dir) await rm(dir, { recursive: true, force: true });
+    await drop?.();
   });
 
   const up = (over: Partial<Parameters<typeof svc.upload>[0]>) =>
@@ -118,8 +119,32 @@ describe.skipIf(!h)("uploads", () => {
 
   it("removes unattached uploads after a day", async () => {
     const before = (await h.db.select().from(tables.files)).length;
+    const [one] = await h.db.select().from(tables.files);
+    expect(await counted()).toBe((await h.db.select().from(tables.files)).reduce((n, f) => n + f.size, 0));
+    expect(await storage.getObject(one!.storageKey)).not.toBeNull();
     expect(await svc.removeUnattached(24 * 3_600_000)).toBe(0);
     expect(await svc.removeUnattached(0, new Date(Date.now() + 1000))).toBe(before);
     expect(await h.db.select().from(tables.files)).toEqual([]);
+    expect(await counted()).toBe(0);
+    expect(await storage.getObject(one!.storageKey)).toBeNull();
+  });
+
+  it("keeps files over a plan's limit, or when usage can't be reported, and puts the count right", async () => {
+    const told: string[] = [];
+    const outbox = { overLimit: async (workspaceId: string, metric: string) => void told.push(`${workspaceId} ${metric}`) } as unknown as Outbox;
+    const input = { slug: "proof-form", fieldId: "proof", name: "a.pdf", type: "application/pdf", bytes: PDF };
+    await createUploadService({ db: h.db, storage, billing: createMemoryBilling({ limits: { "docket.storage_bytes": 1 } }), outbox }).upload(input);
+    expect(told).toEqual(["wsp_dev storage"]);
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+    const away = { ...billing, recordUsage: () => Promise.reject(new Error("Billing is away.")) };
+    await createUploadService({ db: h.db, storage, billing: away }).upload(input);
+    expect(quiet).toHaveBeenCalledOnce();
+    quiet.mockRestore();
+    expect(await counted()).toBe(0);
+    await recountStorage(h.db, billing);
+    expect(await counted()).toBe(2 * PDF.length);
+    await h.db.delete(tables.files);
+    await recountStorage(h.db, billing);
+    expect(await counted()).toBe(0);
   });
 });

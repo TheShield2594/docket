@@ -2,7 +2,7 @@ import { AccessDenied } from "@platform/auth";
 import { InboxError } from "@platform/docket/server";
 import { currentSession, inbox } from "@/lib/platform";
 
-/** Downloads a form's responses: `?format=csv|json`, plus the inbox's `group`, `assignee` and `q` filters. */
+/** Downloads a form's responses: `?format=csv|json`, plus the inbox's `group`, `assignee`, `q` and `late` filters. */
 export async function GET(request: Request, { params }: { params: Promise<{ formId: string }> }) {
   const { formId } = await params;
   const search = new URL(request.url).searchParams;
@@ -13,6 +13,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ form
       group: search.get("group") || "all",
       assignee: search.get("assignee") || undefined,
       q: search.get("q") || undefined,
+      late: search.get("late") === "1",
     });
     return new Response(out.body, {
       headers: {
