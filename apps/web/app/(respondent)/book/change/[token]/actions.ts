@@ -15,7 +15,7 @@ const BUSY = "That's a lot of changes in a short time. Try again in an hour.";
 
 export type ChangeResult = { ok: true } | { ok: false; message: string; /** The time went: others have to be fetched. */ taken?: boolean };
 
-const hit = async (what: string, most: number) => spamGuard.bookings.hit(spam.visitorKey(spamGuard.secret(), what, await visitorIp()), most).allowed;
+const hit = async (what: string, most: number) => (await spamGuard.bookings.hit(spam.visitorKey(spamGuard.secret(), what, await visitorIp()), most)).allowed;
 
 export async function changeTimes(token: string, o: { from: string; days: number }): Promise<Times> {
   if (!(await hit("book look", LOOKS_PER_VISITOR))) return { error: "That's a lot of looking in a short time. Try again in an hour." };
@@ -28,7 +28,7 @@ export async function changeTimes(token: string, o: { from: string; days: number
 }
 
 async function change(token: string, run: () => Promise<void>): Promise<ChangeResult> {
-  if (!(await hit("book change", CHANGES_PER_VISITOR)) || !spamGuard.bookings.hit(spam.visitorKey(spamGuard.secret(), "book changed", String(token)), CHANGES_PER_BOOKING).allowed) return { ok: false, message: BUSY };
+  if (!(await hit("book change", CHANGES_PER_VISITOR)) || !(await spamGuard.bookings.hit(spam.visitorKey(spamGuard.secret(), "book changed", String(token)), CHANGES_PER_BOOKING)).allowed) return { ok: false, message: BUSY };
   try {
     await run();
   } catch (e) {

@@ -23,6 +23,7 @@ import type { FileRef, Participant, ResponseData, Row } from "../schema/response
 import { files, responseActivity, responses, resumeTokens } from "./db/schema";
 import { findPublishedForm, preparePublished } from "./forms";
 import type { Outbox } from "./outbox";
+import { withStandardPhones } from "./phone";
 import { signedAnswers } from "./prefill";
 
 export type PublishedForm = NonNullable<Awaited<ReturnType<typeof findPublishedForm>>>;
@@ -138,12 +139,16 @@ export function createResponseService({ db, billing, outbox, now = () => new Dat
       const result = processSubmission(prepared, withLocked(prepared, input.answers, locked), { today: input.today });
       if (!result.ok) return { ok: false, reason: "invalid", errors: result.errors };
 
+      const phones = withStandardPhones(prepared, result.data);
+      if (phones.errors.length) return { ok: false, reason: "invalid", errors: phones.errors };
+
+      const receipt = (await outbox?.wantsReceipt(form, phones.data)) ?? false;
       const status = form.definition.settings.docket.statuses[0]!;
       const saved = await db.transaction(async (tx) => {
         const partial = await partialFor(tx, form.id, input.resumeToken, at);
         const id = partial?.id ?? newId("rsp");
-        const settled = await settleFiles(tx, form, prepared, result.data, id, true);
-        if (settled.errors.length) return { id: null, errors: settled.errors, emailed: false };
+        const settled = await settleFiles(tx, form, prepared, phones.data, id, true);
+        if (settled.errors.length) return { id: null, errors: settled.errors };
 
         const participant: Participant = { id: newId("prt"), role: "respondent", userId: null, email: null, fieldScope: null };
         const values = {
@@ -174,8 +179,8 @@ export function createResponseService({ db, billing, outbox, now = () => new Dat
           detail: { formVersion: form.version, status },
         });
         // Only noted down here. It's sent later, so a mail server that fails can't lose the response.
-        const emailed = (await outbox?.submitted(tx, form, id, settled.data)) ?? false;
-        return { id, errors: [], emailed };
+        await outbox?.submitted(tx, form, id, receipt);
+        return { id, errors: [] };
       });
       if (!saved.id) return { ok: false, reason: "invalid", errors: saved.errors };
 
@@ -186,7 +191,7 @@ export function createResponseService({ db, billing, outbox, now = () => new Dat
         await db.insert(responseActivity).values({ id: newId("act"), responseId: saved.id, actorType: "system", type: "over_limit", detail: { used: usage.used } });
         await outbox?.overLimit(form.workspaceId);
       }
-      return { ok: true, id: saved.id, reference: responseReference(saved.id), state: result.state, overLimit: usage.overLimit, emailed: saved.emailed };
+      return { ok: true, id: saved.id, reference: responseReference(saved.id), state: result.state, overLimit: usage.overLimit, emailed: receipt };
     },
 
     /**

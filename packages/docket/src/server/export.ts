@@ -6,7 +6,7 @@
  */
 import type { Field, GroupField } from "../schema/fields";
 import type { FormDefinition } from "../schema/form";
-import { otherTextKey } from "../schema/ids";
+import { e164Key, otherTextKey } from "../schema/ids";
 import { ADDRESS_PARTS, readAddress, type FileRef, type ResponseData, type Row, type Signature } from "../schema/response";
 import { indexForm } from "../schema/structure";
 
@@ -62,6 +62,8 @@ export function answerColumns(versionsNewestFirst: FormDefinition[], data: Respo
     }
   }
 
+  // An older form may have a question of its own by that name.
+  const taken = new Set(versionsNewestFirst.flatMap((def) => [...indexForm(def).fields.keys()]));
   const rowsIn = (d: ResponseData, groupId: string) => (Array.isArray(d[groupId]) ? (d[groupId] as Row[]) : []);
   const headers: string[] = [];
   const getters: ((d: ResponseData) => string)[] = [];
@@ -73,6 +75,7 @@ export function answerColumns(versionsNewestFirst: FormDefinition[], data: Respo
   const addField = (header: string, f: Field, holder: (d: ResponseData) => Record<string, unknown> | undefined) => {
     if (f.type === "address") for (const p of ADDRESS_PARTS) add(`${header}.${p}`, (d) => readAddress(holder(d)?.[f.id])?.[p] ?? "");
     else add(header, (d) => cellText(holder(d)?.[f.id]));
+    if (f.type === "phone" && !taken.has(e164Key(f.id))) add(e164Key(header), (d) => cellText(holder(d)?.[e164Key(f.id)]));
   };
   for (const t of top) {
     if (t.kind === "field") {

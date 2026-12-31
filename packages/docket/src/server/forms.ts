@@ -12,7 +12,7 @@ import type { Database } from "@platform/db";
 import { and, asc, desc, eq, sql } from "drizzle-orm";
 import { diffForPublish, type PublishDiff } from "../schema/diff";
 import { CURRENT_SCHEMA_VERSION, formDefinitionSchema, type FormDefinition } from "../schema/form";
-import { indexForm, type Issue } from "../schema/structure";
+import { indexForm, PHONE_KEY_TAKEN, type Issue } from "../schema/structure";
 import type { PreparedForm } from "../engine/evaluate";
 import { linkable, paramOf, prefillAnswers, SIGNED_PARAM } from "../engine/prefill";
 import { todayIn } from "../logic/dates";
@@ -148,6 +148,14 @@ export function createFormService({ db, auth }: FormServiceDeps) {
     return { errors, warnings: result.warnings };
   }
 
+  /** IDs that can't be new in this version, though a version that has them already goes on working. */
+  function reservedAnew(warnings: readonly Issue[], published: readonly FormDefinition[], draft: FormDefinition): Issue[] {
+    const had = new Set(published.flatMap((def) => [...indexForm(def).fields.keys()]));
+    const taken = warnings.filter((w) => w.code === PHONE_KEY_TAKEN);
+    const at = new Map([...indexForm(draft).fields.values()].map((e) => [[...e.path, "id"].join("."), e.field.id]));
+    return taken.filter((w) => !had.has(at.get(w.path.join("."))!)).map((w) => ({ ...w, severity: "error" as const }));
+  }
+
   /** Postgres stores JSONB with its keys sorted; put them back in the schema's order for people to read. */
   const readable = <T extends { draft: FormDefinition }>(row: T): T => ({ ...row, draft: formDefinitionSchema.parse(row.draft) });
 
@@ -253,7 +261,9 @@ export function createFormService({ db, auth }: FormServiceDeps) {
       const s = allow(session, "editor");
       const row = await load(s, formId);
       const checked = check(row.draft);
-      const diff = diffForPublish(await publishedDefinitions(formId), row.draft);
+      const published = await publishedDefinitions(formId);
+      const diff = diffForPublish(published, row.draft);
+      checked.errors.push(...reservedAnew(checked.warnings, published, row.draft));
       return {
         ...checked,
         diff,
@@ -284,10 +294,10 @@ export function createFormService({ db, auth }: FormServiceDeps) {
         if (!validated.ok) throw new FormError("cannot_publish", "Fix the problems in the form before publishing.", validated.errors);
         if (!hasQuestions(validated.definition)) throw new FormError("cannot_publish", "Add at least one question before publishing.");
         const history = await tx.select({ definition: formVersions.definition }).from(formVersions).where(eq(formVersions.formId, formId)).orderBy(asc(formVersions.version));
-        const diff = diffForPublish(
-          history.map((h) => h.definition),
-          validated.definition,
-        );
+        const published = history.map((v) => v.definition);
+        const reserved = reservedAnew(validated.warnings, published, validated.definition);
+        if (reserved.length) throw new FormError("cannot_publish", "Fix the problems in the form before publishing.", reserved);
+        const diff = diffForPublish(published, validated.definition);
         if (diff.blocked) throw new FormError("cannot_publish", "Some changes would mix two kinds of answer under one field ID. Review the blocked changes.");
         const version = (row.publishedVersion ?? 0) + 1;
         await tx.insert(formVersions).values({ formId, version, definition: validated.definition, publishedBy: s.user.id });

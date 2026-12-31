@@ -81,6 +81,7 @@ describe.skipIf(!h)("database", () => {
       "docket_migrations",
       "docket_outbox",
       "docket_prefill_keys",
+      "docket_rate_limits",
       "docket_response_activity",
       "docket_response_notes",
       "docket_response_revisions",

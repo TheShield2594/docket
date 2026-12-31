@@ -9,6 +9,7 @@ import {
   createInboxService,
   createOutbox,
   createResponseService,
+  createSharedLimits,
   createUploadService,
   answerColumns,
   InboxError,
@@ -26,6 +27,7 @@ import { createLocalStorage, type Storage } from "@platform/storage";
 import { teamModules } from "@platform/team/modules";
 import { callServerFromEnv, createLiveBus, createMailTransport, createSecretBox, createTeam, oauthFromEnv, pushFromEnv, type LiveBus, type Team } from "@platform/team/server";
 import { cookies, headers } from "next/headers";
+import { clientIp } from "./client-ip";
 
 /**
  * The platform's services for this process. Each is a stand-in (see
@@ -132,7 +134,7 @@ export function docketMail(): Outbox | null {
         mail,
         baseUrl: required("APP_URL"),
         secret: required("MAIL_SECRET"),
-        allowReceipt: (address) => spamGuard.receipts.hit(spam.visitorKey(spamGuard.secret(), "receipt", address), 5).allowed,
+        allowReceipt: async (address) => (await spamGuard.receipts.hit(spam.visitorKey(spamGuard.secret(), "receipt", address), 5)).allowed,
       });
   }
   return docketMailInstance;
@@ -199,35 +201,37 @@ export function team(): Team {
   return teamInstance;
 }
 
-/** Spam protection state for this process: secret, rate limits, used challenges. */
+/** Kept in the database, so that they hold however many servers there are, and after a restart. */
+const limits = createSharedLimits({ db });
+
+/** Spam protection: the secret, rate limits and used challenges. */
 export const spamGuard = {
   secret: () => required("SPAM_SECRET"),
-  submissions: spam.createRateLimiter(),
-  saves: spam.createRateLimiter(),
-  uploads: spam.createRateLimiter(),
-  challenges: spam.createRateLimiter(),
+  submissions: limits.limiter("submissions"),
+  saves: limits.limiter("saves"),
+  uploads: limits.limiter("uploads"),
+  challenges: limits.limiter("challenges"),
   /** Resume links emailed, by visitor and by address, and receipts by address. */
-  links: spam.createRateLimiter(),
-  receipts: spam.createRateLimiter(),
+  links: limits.limiter("links"),
+  receipts: limits.limiter("receipts"),
   /** Booking pages: looking, and booking, by visitor and by address. */
-  bookings: spam.createRateLimiter(),
+  bookings: limits.limiter("bookings"),
   /** What guests of a channel say, by guest. */
-  guests: spam.createRateLimiter(),
+  guests: limits.limiter("guests"),
   /** Signing in, by visitor, and by visitor and address. */
-  signIns: spam.createRateLimiter(),
+  signIns: limits.limiter("signIns"),
   /** Giving a code, or a password again once signed in, by person. */
-  proofs: spam.createRateLimiter(),
+  proofs: limits.limiter("proofs"),
   /** Asking for a new password, by visitor and by address. */
-  forgotten: spam.createRateLimiter(),
-  replay: spam.createReplayGuard(),
+  forgotten: limits.limiter("forgotten"),
+  replay: limits.guard,
 };
 
 /**
  * The visitor's address, used only to make a rate-limit key (an HMAC, see
- * spam.visitorKey) and never stored. Behind a reverse proxy, the first
- * X-Forwarded-For entry is the visitor; run behind one that sets it.
+ * spam.visitorKey) and never stored.
  */
 export async function visitorIp(): Promise<string> {
   const h = await headers();
-  return h.get("x-forwarded-for")?.split(",")[0]?.trim() || h.get("x-real-ip") || "unknown";
+  return clientIp(h.get("x-forwarded-for"), process.env.TRUSTED_PROXIES);
 }

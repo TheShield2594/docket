@@ -15,6 +15,7 @@ import {
   boolean,
   check,
   date,
+  doublePrecision,
   foreignKey,
   index,
   integer,
@@ -308,6 +309,23 @@ export const retentionLog = pgTable(
     count: integer("count").notNull(),
   },
   (t) => [primaryKey({ columns: [t.formId, t.day] })],
+);
+
+/**
+ * Rate limits and used spam challenges. A visitor is only ever an HMAC of their address, which
+ * can't be turned back into it. Rows are deleted once they've expired.
+ */
+export const rateLimits = pgTable(
+  "docket_rate_limits",
+  {
+    key: text("key").primaryKey(),
+    /** When it was used, in milliseconds since 1970, the oldest first. Only as many as the limit. */
+    hits: doublePrecision("hits").array().notNull(),
+    /** Whether the last try was within the limit. */
+    allowed: boolean("allowed").notNull(),
+    expiresAt: at("expires_at").notNull(),
+  },
+  (t) => [index("docket_rate_limits_expiry_idx").on(t.expiresAt)],
 );
 
 /** When work that runs by itself last did, so that an admin can see it still does. */

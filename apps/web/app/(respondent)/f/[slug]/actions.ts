@@ -20,7 +20,7 @@ export async function submitResponse(slug: string, submission: RendererSubmissio
   if (!form || form.closed) return { ok: false, message: UNAVAILABLE };
   const { definition } = form;
 
-  const screened = spam.screenSubmission({
+  const screened = await spam.screenSubmission({
     secret: spamGuard.secret(),
     formId: form.id,
     settings: definition.settings.spam,
@@ -61,7 +61,7 @@ export async function saveProgress(slug: string, request: SaveRequest): Promise<
   if (!form || form.closed) return { ok: false, message: UNAVAILABLE };
 
   // The same checks as submitting, except the proof of work, which is for the final send.
-  const screened = spam.screenSubmission({
+  const screened = await spam.screenSubmission({
     secret: spamGuard.secret(),
     formId: form.id,
     settings: { ...form.definition.settings.spam, captcha: "none" },
@@ -104,8 +104,8 @@ export async function emailResumeLink(slug: string, request: EmailLinkRequest): 
   // Only for answers really saved here, so this can't be used to send people anything else.
   const saved = await responses().resume(form, String(request.token ?? ""));
   if (!saved) return { ok: false, message: "That link no longer works. Save your answers again first." };
-  const visitor = spamGuard.links.hit(spam.visitorKey(secret, `link ${form.id}`, await visitorIp()), LINKS_PER_VISITOR);
-  if (!visitor.allowed || !spamGuard.links.hit(spam.visitorKey(secret, "link address", to.toLowerCase()), LINKS_PER_ADDRESS).allowed) return { ok: false, message: "That's a lot of emails in a short time. Copy the link instead, or try again in an hour." };
+  const visitor = await spamGuard.links.hit(spam.visitorKey(secret, `link ${form.id}`, await visitorIp()), LINKS_PER_VISITOR);
+  if (!visitor.allowed || !(await spamGuard.links.hit(spam.visitorKey(secret, "link address", to.toLowerCase()), LINKS_PER_ADDRESS)).allowed) return { ok: false, message: "That's a lot of emails in a short time. Copy the link instead, or try again in an hour." };
 
   const sent = await mail.sendResumeLink(form, slug, { token: request.token, expiresAt: saved.expiresAt, to });
   return sent ? { ok: true } : { ok: false, message: "The link couldn't be emailed just now. Copy it instead, or try again." };

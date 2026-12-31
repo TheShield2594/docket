@@ -3,7 +3,7 @@ import type { Field, GroupField } from "./fields";
 import { canPrefill, hasOptions, isLocked } from "./fields";
 import type { FormDefinition, Page, Section } from "./form";
 import { RESERVED_DOCKET_IDS } from "./form";
-import { isIsoDate, otherTextKey } from "./ids";
+import { e164Key, isIsoDate, otherTextKey } from "./ids";
 
 export type IssuePath = (string | number)[];
 
@@ -17,6 +17,9 @@ export interface Issue {
   /** For problems inside an expression or template: the character range it's about. */
   span?: { start: number; end: number };
 }
+
+/** A question has the name kept for a phone number's standard form. A new one can't be published. */
+export const PHONE_KEY_TAKEN = "reserved_phone_key";
 
 export interface FieldEntry {
   field: Field;
@@ -110,6 +113,12 @@ export function checkStructure(def: FormDefinition): Issue[] {
       if (clash) {
         issues.push({ path: [...clash, "id"], code: "reserved_other_key", message: `"${key}" is reserved for the "Other" answer of "${field.id}".` });
       }
+    }
+    // The same goes for the copy of a phone number that the server works out.
+    if (field.type === "phone" && fieldIds.has(e164Key(field.id))) {
+      // Only a warning: a form published before the name was reserved has to go on working.
+      const key = e164Key(field.id);
+      issues.push({ path: [...fieldIds.get(key)!, "id"], code: PHONE_KEY_TAKEN, severity: "warning", message: `"${key}" is reserved for the standard form of the phone number in "${field.id}". Give this question another ID.` });
     }
   }
 

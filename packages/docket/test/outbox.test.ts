@@ -86,7 +86,7 @@ describe.skipIf(!h)("outbox", () => {
     expect(out.emailed).toBe(true);
     expect(sent).toEqual([]);
     // Neither the address nor an answer is copied to the outbox.
-    expect(JSON.stringify(await rows())).not.toMatch(/ada@|Rex|Red/i);
+    expect(JSON.stringify(await rows()).replace(/_[0-9A-Z]{20,}/g, "")).not.toMatch(/ada@|Rex|Red/i);
     expect(await outbox.deliver()).toBe(1);
     expect(await outbox.deliver()).toBe(0);
     expect(sent).toHaveLength(1);
@@ -219,7 +219,8 @@ describe.skipIf(!h)("outbox", () => {
     await outbox.deliver();
     expect(sent).toMatchObject([{ to: "maria@example.test", subject: "New response: Test form" }]);
     expect(sent[0]!.text).toContain(`https://forms.example.org/docket/responses/${(out as { id: string }).id}`);
-    expect(sent[0]!.text).not.toMatch(/ada|Red/i);
+    // Without the links, whose random letters can spell anything.
+    expect(sent[0]!.text.replace(/https?:\S+/g, "")).not.toMatch(/ada|Red/i);
 
     await service().submit(form, { answers, today });
     const token = new URL(sent[0]!.unsubscribeUrl!).searchParams.get("t")!;

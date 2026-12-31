@@ -36,7 +36,7 @@ export interface OutboxOptions {
   /** Signs the links that turn mail off. At least 32 characters. */
   secret: string;
   /** Whether one more receipt may go to this address now. So a form can't be used to fill someone's inbox. */
-  allowReceipt?: ((address: string) => boolean) | undefined;
+  allowReceipt?: ((address: string) => Promise<boolean>) | undefined;
   now?: () => Date;
 }
 
@@ -84,7 +84,7 @@ export function writeReceipt(form: Pick<PublishedForm, "id" | "version" | "defin
   };
 }
 
-export function createOutbox({ db, auth, mail, baseUrl, secret, allowReceipt = () => true, now = () => new Date() }: OutboxOptions) {
+export function createOutbox({ db, auth, mail, baseUrl, secret, allowReceipt = async () => true, now = () => new Date() }: OutboxOptions) {
   if (secret.length < 32) throw new Error("The mail secret must be at least 32 characters.");
   const base = baseUrl.replace(/\/+$/, "");
 
@@ -188,16 +188,19 @@ export function createOutbox({ db, auth, mail, baseUrl, secret, allowReceipt = (
   }
 
   return {
-    /** Queues what a new response calls for, as part of saving it. True if the respondent will be sent a copy. */
-    async submitted(tx: Tx, form: PublishedForm, responseId: string, data: ResponseData): Promise<boolean> {
+    /** Whether the respondent is to be sent a copy. Asked before saving begins, as it may count towards a limit of its own. */
+    async wantsReceipt(form: PublishedForm, data: ResponseData): Promise<boolean> {
+      const field = form.definition.settings.receipt.email?.fieldId;
+      const to = field && data[field];
+      return typeof to === "string" && isAddress(to) && (await allowReceipt(to.toLowerCase()));
+    },
+
+    /** Queues what a new response calls for, as part of saving it. */
+    async submitted(tx: Tx, form: PublishedForm, responseId: string, receipt: boolean): Promise<void> {
       const about = { workspaceId: form.workspaceId, formId: form.id, responseId };
       const watching = await tx.select().from(formWatchers).where(and(eq(formWatchers.formId, form.id), eq(formWatchers.mode, "each")));
       await queue(tx, watching.map((w) => ({ ...about, kind: "new_response" as const, userId: w.userId, dedupeKey: `new:${responseId}:${w.userId}` })));
-      const field = form.definition.settings.receipt.email?.fieldId;
-      const to = field && data[field];
-      if (typeof to !== "string" || !isAddress(to) || !allowReceipt(to.toLowerCase())) return false;
-      await queue(tx, [{ ...about, kind: "receipt", dedupeKey: `receipt:${responseId}` }]);
-      return true;
+      if (receipt) await queue(tx, [{ ...about, kind: "receipt", dedupeKey: `receipt:${responseId}` }]);
     },
 
     /** Tells the workspace's admins it's over its limit, once a day at most. */

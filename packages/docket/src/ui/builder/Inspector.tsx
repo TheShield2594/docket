@@ -514,7 +514,8 @@ function TypeProps({
       return (
         <fieldset className="bd-fieldset">
           <legend className="bd-legend">Phone</legend>
-          {text("defaultCountry", "Country (two letters)", { hint: "e.g. US or GB" })}
+          {text("defaultCountry", "Country (two letters)", { hint: "e.g. US or GB. For numbers typed without a country code. Exports also have them in the standard form, such as +447700900123." })}
+          {bool("strict", "Only accept numbers that work", { hint: "Checked when the form is sent. Otherwise a number that doesn't look right is kept as it was typed." })}
           {autocomplete}
         </fieldset>
       );

@@ -14,7 +14,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ slu
   if (!form || form.closed) return json({ error: "This form isn't taking responses." }, 404);
 
   const key = spam.visitorKey(spamGuard.secret(), form.id, await visitorIp());
-  const limit = spamGuard.uploads.hit(key, 60);
+  const limit = await spamGuard.uploads.hit(key, 60);
   if (!limit.allowed) {
     return json({ error: "Too many uploads from this connection. Wait a while and try again." }, 429, { "Retry-After": String(limit.retryAfterSeconds) });
   }

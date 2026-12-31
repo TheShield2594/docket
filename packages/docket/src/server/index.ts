@@ -13,6 +13,7 @@ export * from "./outbox";
 export * from "./inbox";
 export * from "./cleanup";
 export * as spam from "./spam";
+export * from "./limits";
 export { HONEYPOT_NAME } from "./spam";
 export * from "./export";
 export { fromResponseRecord, toResponseRecord } from "./records";

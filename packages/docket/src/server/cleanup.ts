@@ -7,6 +7,7 @@ import type { Storage } from "@platform/storage";
 import { eq, sql } from "drizzle-orm";
 import { jobRuns, type JobRunRow } from "./db/schema";
 import { applyRetention } from "./inbox";
+import { forgetLimits } from "./limits";
 import { removeAbandoned } from "./responses";
 import { createUploadService } from "./uploads";
 
@@ -46,6 +47,7 @@ export async function runCleanup({ db, storage, now = () => new Date() }: { db: 
       counts.unfinished = r.responses;
     });
     await step(async () => void (counts.expired = await applyRetention(db, now())));
+    await step(async () => void (await forgetLimits(db, now())));
     // Last, so that the uploads of what has just gone go too.
     await step(async () => void (counts.uploads = await createUploadService({ db, storage }).removeUnattached(undefined, now())));
 

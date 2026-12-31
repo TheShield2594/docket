@@ -102,7 +102,7 @@ the ID.
 | `long_text` | `minLength`, `maxLength`, `rows` | string |
 | `number` | `min`, `max`, `step`, `integer`, `prefix`, `suffix` | number |
 | `email` | `maxLength` | string (trimmed, lowercased domain) |
-| `phone` | `defaultCountry` (ISO 3166 alpha-2) | string, as entered; normalised E.164 alongside if parseable **[DECIDE-5]** |
+| `phone` | `defaultCountry` (ISO 3166 alpha-2) | string, as entered; normalised E.164 alongside as `<id>_e164` if it's a possible number, added by the server **[DECIDE-5]** |
 | `date` | `min`, `max` (literal `YYYY-MM-DD` or an expression such as `today()`) | `"YYYY-MM-DD"` string, no time zone |
 | `single_choice` | `options`, `allowOther` | option `value` (string) |
 | `multi_choice` | `options`, `allowOther`, `minSelected`, `maxSelected` | string[] of option values |

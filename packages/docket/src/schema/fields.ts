@@ -126,6 +126,8 @@ export const phoneFieldSchema = z.strictObject({
   placeholder: z.string().max(200).optional(),
   autocomplete: autocompleteSchema.optional(),
   defaultCountry: z.string().regex(/^[A-Z]{2}$/, "Use a two-letter country code, e.g. US.").optional(),
+  /** Refuse what isn't a real number. Otherwise it's kept as typed. */
+  strict: z.boolean().optional(),
 });
 
 export const dateFieldSchema = z.strictObject({

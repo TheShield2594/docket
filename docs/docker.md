@@ -85,10 +85,19 @@ changing it. LiveKit, for calls, isn't included.
 Take `COMPOSE_PROFILES` out of `.env`, and send requests to `127.0.0.1:3000`. The proxy has to:
 
 - use HTTPS: browsers don't keep the sign-in cookie without it, except on `localhost`
-- set `X-Forwarded-For` to the visitor's own address, replacing what they sent. Limits on guessing
-  passwords and on spam go by it
+- put the address it was asked from in `X-Forwarded-For`, on its own or after what's there. In nginx that's
+  `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`. Limits on guessing passwords and on spam go
+  by the last one, as anyone can send others before it
+- be the only way in: whoever can reach port 3000 themselves can say they're anyone
 - keep the `Host` header, and not hold back responses from `/api/live` and `/guest/`, which stay open.
   In nginx that's `proxy_set_header Host $host;` and `proxy_buffering off;`
+
+With more than one proxy, such as Cloudflare and then nginx, set `TRUSTED_PROXIES` in `.env` to how many there
+are. The visitor is then that many from the end. Set too low, everyone counts as one visitor; too high, and people
+can get round the limits.
+
+The limits are kept in the database, so they hold for several copies of `web` together, and after a restart.
+Only a code made from the address and `SPAM_SECRET` is kept, for an hour, and it can't be turned back.
 
 ## Back up
 
