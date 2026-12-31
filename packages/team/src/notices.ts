@@ -1,7 +1,7 @@
 /** Notifications in words, and when someone wants them outside the app. Shared by server and browser. */
 import { addDays, fromLocal } from "./time";
 
-export const NOTIFICATION_TYPES = ["mention", "assigned", "comment", "reply", "dm", "mail", "invited", "answered", "booked", "reminder", "remindme", "taskdue", "followup", "call"] as const;
+export const NOTIFICATION_TYPES = ["mention", "assigned", "comment", "reply", "dm", "mail", "invited", "answered", "booked", "reminder", "remindme", "taskdue", "followup", "call", "reaction"] as const;
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
 
 /** What people choose between, and which notifications each covers. */
@@ -13,6 +13,7 @@ export const NOTICE_KINDS = {
   events: ["invited", "answered", "booked", "reminder", "remindme", "taskdue", "followup"],
   calls: ["call"],
   mail: ["mail"],
+  reactions: ["reaction"],
 } as const satisfies Record<string, readonly NotificationType[]>;
 export type NoticeKind = keyof typeof NOTICE_KINDS;
 export const NOTICE_KIND_LABEL: Record<NoticeKind, string> = {
@@ -23,8 +24,9 @@ export const NOTICE_KIND_LABEL: Record<NoticeKind, string> = {
   events: "Reminders, invitations, answers and bookings",
   calls: "Calls that start",
   mail: "New mail",
+  reactions: "Reactions to your messages",
 };
-/** Chosen to start with, once someone turns anything on. Mail can be a lot. */
+/** Chosen to start with, once someone turns anything on. Mail and reactions can be a lot. */
 export const FIRST_KINDS: NoticeKind[] = ["mentions", "assigned", "replies", "direct", "events", "calls"];
 export const kindOf = (type: NotificationType): NoticeKind => (Object.keys(NOTICE_KINDS) as NoticeKind[]).find((k) => (NOTICE_KINDS[k] as readonly string[]).includes(type))!;
 
@@ -44,6 +46,7 @@ export const NOTICE_TYPE_LABEL: Record<NotificationType, string> = {
   taskdue: "Task reminders",
   followup: "People and companies to get in touch with",
   call: "Calls in your conversations",
+  reaction: "Reactions to your messages",
 };
 
 /** Where a notification comes from: the kinds of thing each part of the app has. */
@@ -97,6 +100,7 @@ export const HAPPENED: Record<NotificationType, string> = {
   taskdue: "A reminder about",
   followup: "Time to follow up with",
   call: "is in a call you can join:",
+  reaction: "reacted to",
 };
 /** The same without saying who or what. This is what goes through other companies' servers. */
 export const GENERIC: Record<NotificationType, string> = {
@@ -114,6 +118,7 @@ export const GENERIC: Record<NotificationType, string> = {
   taskdue: "There's a reminder about one of your tasks.",
   followup: "It's time to follow up with someone.",
   call: "Someone started a call.",
+  reaction: "Someone reacted to your message.",
 };
 export const sentence = (n: { type: NotificationType; actorName: string | null; title: string }): string => `${n.actorName ? `${n.actorName} ` : ""}${HAPPENED[n.type]}${n.type === "dm" ? "" : ` ${n.title}`}`;
 export const waiting = (n: number): string => (n === 1 ? "1 thing is waiting for you" : `${n} things are waiting for you`);

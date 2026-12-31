@@ -17,6 +17,12 @@ export interface Mention {
 
 const MENTION = /@\[([^\]\n]{1,200})\]\(([a-z]{2,16}):([A-Za-z0-9_]{1,64})\)/;
 
+/** The kind of a mention of several people at once: everyone in a channel, or those of them who are active. */
+export const GROUP = "group";
+export type Group = "channel" | "here";
+export const groupToken = (g: Group): string => mentionToken({ label: g, kind: GROUP, id: g });
+export const findGroups = (text: string): Group[] => findMentions(text).flatMap((m) => (m.kind === GROUP && (m.id === "channel" || m.id === "here") ? [m.id] : []));
+
 export function mentionToken(m: Mention): string {
   const label = m.label.replace(/[[\]\n]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 200) || "Untitled";
   return `@[${label}](${m.kind}:${m.id})`;
@@ -66,7 +72,7 @@ export function shorten(text: string, max: number): string {
 }
 
 /** The text with people named instead of mentioned, for repeating what someone said without calling anyone again. */
-export const unmention = (text: string): string => text.replace(new RegExp(MENTION, "g"), (all, label: string, kind: string) => (kind === "user" ? label : all));
+export const unmention = (text: string): string => text.replace(new RegExp(MENTION, "g"), (all, label: string, kind: string) => (kind === "user" ? label : kind === GROUP ? `@${label}` : all));
 
 /** The text as one plain line, for previews and notifications. */
 export function plainText(text: string, max = 160): string {
@@ -94,7 +100,7 @@ export function plainText(text: string, max = 160): string {
     });
   const flat = lines
     .join("\n")
-    .replace(new RegExp(MENTION, "g"), (_, label: string, kind: string) => (kind === "user" ? `@${label}` : label))
+    .replace(new RegExp(MENTION, "g"), (_, label: string, kind: string) => (kind === "user" || kind === GROUP ? `@${label}` : label))
     .replace(/^\s*(?:#{1,6}|>|[-*]|\d+\.)\s+(?:\[[ xX]\]\s+)?/gm, "")
     .replace(/[*`]+/g, "")
     .replace(/\s+/g, " ")
@@ -108,7 +114,7 @@ export const outsideText = (text: string): string => unembed(text).replace(new R
 /** The text for a guest, who mustn't learn what things here are called: people by name, anything else only by what it is. */
 export const guestText = (text: string): string =>
   unembed(text)
-    .replace(new RegExp(MENTION, "g"), (_, label: string, kind: string) => (kind === "user" ? `@${label}` : `(${kindLabel(kind)} only members can see)`))
+    .replace(new RegExp(MENTION, "g"), (_, label: string, kind: string) => (kind === "user" || kind === GROUP ? `@${label}` : `(${kindLabel(kind)} only members can see)`))
     .trim();
 
 export type Inline =

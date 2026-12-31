@@ -1,5 +1,5 @@
 import { hourClock } from "@/lib/time";
-import { REACTIONS } from "@platform/team/model";
+import { findMentions } from "@platform/team/text";
 import type { MessageView } from "@platform/team/server";
 import { Avatar } from "@/components/avatar";
 import Link from "@/components/link";
@@ -11,10 +11,15 @@ import { Rich } from "@/components/rich";
 import { brief, fullDate } from "@/lib/dates";
 import { makeTaskFrom } from "../tasks/actions";
 import { dropReminder, editMessage, pinMessage, react, remindOfMessage, removeMessage, saveMessage } from "./actions";
-import { CopyLink } from "./client";
+import { CopyLink, MarkUnread } from "./client";
 import { When } from "./later";
+import { React } from "./react";
 
-export async function Message({ m, approvals, tz, canEdit, isAdmin, open, at, threadHref }: { m: MessageView; approvals: ReadonlyMap<string, Approval[]>; tz: string; canEdit: boolean; isAdmin: boolean; /** In a channel everyone can read. */ open: boolean; /** The message a link goes to. */ at?: string | undefined; threadHref?: string }) {
+/** Pictures among the files that messages link to, by file ID. */
+export type Pictures = ReadonlyMap<string, { id: string; name: string; version: number }>;
+
+
+export async function Message({ m, approvals, pictures, tz, canEdit, isAdmin, open, at, threadHref, counts = false }: { m: MessageView; approvals: ReadonlyMap<string, Approval[]>; pictures: Pictures; tz: string; canEdit: boolean; isAdmin: boolean; /** In a channel everyone can read. */ open: boolean; /** The message a link goes to. */ at?: string | undefined; threadHref?: string; /** Whether it can be unread for this person: not in a channel they're not in, or a thread they don't follow. */ counts?: boolean }) {
   const clock = await hourClock();
   if (m.deletedAt)
     return (
@@ -22,6 +27,7 @@ export async function Message({ m, approvals, tz, canEdit, isAdmin, open, at, th
         <p className="note">This message was deleted.</p>
       </div>
     );
+  const shown = findMentions(m.body).flatMap((x) => (x.kind === "file" ? (pictures.get(x.id) ?? []) : []));
   const marks = [m.editedAt && "edited", m.pinnedBy && `pinned by ${m.pinnedBy}`, m.saved && "saved", m.remindAt && `reminder ${brief(m.remindAt, tz, clock)}`].filter(Boolean);
   return (
     <div className={m.id === at ? "msg is-here" : "msg"} id={m.id} data-message={m.id}>
@@ -34,15 +40,27 @@ export async function Message({ m, approvals, tz, canEdit, isAdmin, open, at, th
         {marks.length > 0 && <span className="note"> {marks.join(", ")}</span>}
       </p>
       <Rich text={m.body} base={3} plainLinks={!!m.guestName} />
+      {shown.length > 0 && (
+        <div className="msg__pics">
+          {shown.map((p) => (
+            <Link key={p.id} href={`/files/${p.id}`}>
+              {/* The browser shows the file itself: nothing is resized or cached on the way. */}
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={`/api/files/${p.id}?version=${p.version}&view`} alt={p.name} loading="lazy" decoding="async" />
+            </Link>
+          ))}
+        </div>
+      )}
       <Approved list={approvals.get(m.id)} tz={tz} />
       {m.reactions.length > 0 && (
-        <p className="reacts">
+        <div className="reacts">
           {m.reactions.map((r) => (
             <ActionButton key={r.emoji} action={react.bind(null, m.id, r.emoji)} aria-pressed={r.mine} title={r.names.join(", ")} aria-label={`${r.emoji} ${r.count}, from ${r.names.join(", ")}`} className="react">
               {r.emoji} {r.count}
             </ActionButton>
           ))}
-        </p>
+          <React id={m.id} className="react react--add" />
+        </div>
       )}
       {m.tasks.length > 0 && (
         <ul className="msg__tasks" aria-label="Tasks from this message">
@@ -56,21 +74,14 @@ export async function Message({ m, approvals, tz, canEdit, isAdmin, open, at, th
         </ul>
       )}
       <div className="msg__tools">
+        <div className="msg__quick">
+          <React id={m.id} quick className="tool" />
+        </div>
         {threadHref && (
           <Link href={threadHref} scroll={false}>
             Reply
           </Link>
         )}
-        <details name="message-menu">
-          <summary>React</summary>
-          <p className="reacts">
-            {REACTIONS.map((e) => (
-              <ActionButton key={e} action={react.bind(null, m.id, e)} aria-label={`React with ${e}`} className="react">
-                {e}
-              </ActionButton>
-            ))}
-          </p>
-        </details>
         <details name="message-menu">
           <summary>More</summary>
           <div className="msg__more">
@@ -81,6 +92,7 @@ export async function Message({ m, approvals, tz, canEdit, isAdmin, open, at, th
             <ActionButton action={pinMessage.bind(null, m.id, !m.pinnedBy)} className="linky">
               {m.pinnedBy ? "Unpin" : "Pin for everyone here"}
             </ActionButton>
+            {counts && !m.mine && <MarkUnread id={m.id} />}
             <Link href={`/chat/forward?m=${m.id}`}>Forward</Link>
             {m.remindAt ? (
               <ActionButton action={dropReminder.bind(null, m.id)} className="linky">

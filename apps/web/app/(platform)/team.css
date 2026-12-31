@@ -369,7 +369,17 @@ main:has(> .chat) { max-width: none; padding: 0; }
 .pop { position: relative; flex: none; }
 .pop__body { position: absolute; right: 0; top: 100%; z-index: 10; width: 260px; max-height: 60vh; overflow-y: auto; padding: 16px; background: var(--raise); border: 1px solid var(--line); }
 .pop__body ul { list-style: none; margin: 0 0 12px; padding: 0; }
+.stream__box { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; }
 .stream { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 24px; outline-offset: -2px; }
+.stream__new { position: absolute; left: 50%; bottom: 12px; translate: -50% 0; min-height: 34px; padding: 0 14px; background: var(--text); border-color: var(--text); color: var(--bg); font-size: 14px; font-weight: 500; }
+.newline { display: flex; align-items: center; gap: 12px; margin: 12px 0 4px; font-size: 12px; font-weight: 600; color: var(--accent); }
+.newline::before { content: ""; flex: 1; border-top: 1px solid currentColor; }
+.here { display: inline-flex; align-items: center; gap: 6px; flex: none; font-size: 14px; color: var(--muted); }
+.here__dot { width: 8px; height: 8px; border-radius: 50%; background: light-dark(#2c7a4b, #6cc592); }
+.pop__body .here { margin-left: 6px; }
+.stream__new:hover { background: light-dark(#000, #fff); }
+.chat [data-over] { outline: 2px dashed var(--text); outline-offset: -6px; }
+.chat__switch { display: none; }
 .stream__more { text-align: center; margin: 8px 0; font-size: 14px; }
 .day { display: flex; align-items: center; gap: 12px; margin: 20px 0 8px; font-family: var(--mono); font-size: 12px; font-weight: 400; color: var(--muted); }
 .day::after { content: ""; flex: 1; border-top: 1px solid var(--hair); }
@@ -384,6 +394,17 @@ main:has(> .chat) { max-width: none; padding: 0; }
   .msg__tools:not(:has(details[open])) { position: absolute; top: 4px; right: 8px; padding: 2px 8px; background: var(--raise); opacity: 0; }
   .msg:hover .msg__tools, .msg:focus-within .msg__tools { opacity: 1; }
 }
+.msg__quick { display: inline-flex; align-items: center; gap: 2px; align-self: center; }
+.tool { display: inline-flex; align-items: center; justify-content: center; min-height: 26px; min-width: 28px; padding: 0 4px; border-color: transparent; background: none; color: inherit; font-size: 15px; line-height: 1; }
+.tool:hover { background: var(--picked); border-color: transparent; color: var(--text); }
+/* On a touch screen the favourites are the first row behind the button, not beside every message. */
+@media (hover: none) { .tool--quick { display: none; } .tool { min-width: 36px; min-height: 32px; } }
+/* A thread is narrow. With them, the tools would cover who wrote the message. */
+.chat__thread .tool--quick { display: none; }
+.msg__pics { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0; }
+.msg__pics a { display: block; border: 1px solid var(--hair); background: var(--sunk); }
+.msg__pics a:hover { border-color: var(--text); }
+.msg__pics img { display: block; max-width: min(100%, 420px); max-height: 300px; min-width: 40px; min-height: 40px; object-fit: contain; }
 .msg__tools summary { cursor: pointer; text-decoration: underline; list-style: none; }
 .msg__tools summary::-webkit-details-marker { display: none; }
 .msg__tools details[open] { flex-basis: 100%; order: 1; }
@@ -393,11 +414,25 @@ main:has(> .chat) { max-width: none; padding: 0; }
 .when input { min-height: 32px; font-size: 14px; }
 .reacts { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0; }
 .react { min-height: 26px; padding: 0 8px; font-size: 13px; border-color: var(--hair); }
+.react--add { color: var(--muted); padding: 0 6px; display: inline-flex; align-items: center; }
 .react[aria-pressed="true"] { border-color: var(--text); background: var(--raise); }
+.emoji { position: fixed; inset: auto; margin: 0; width: min(336px, calc(100vw - 8px)); height: min(360px, calc(100dvh - 8px)); padding: 0; background: var(--pop); color: var(--text); border: 1px solid var(--line); border-radius: 2px; font-size: 14px; }
+.emoji__in { display: flex; flex-direction: column; height: 100%; }
+.emoji__in > input { margin: 8px; min-height: 36px; font-size: 16px; }
+.emoji__list { flex: 1; min-height: 0; overflow-y: auto; padding: 0 8px 8px; }
+.emoji__list section { content-visibility: auto; contain-intrinsic-size: auto 600px; }
+.emoji__list section:first-child { contain-intrinsic-size: auto 70px; }
+.emoji__list h3 { margin: 8px 4px 4px; font-size: 12px; font-weight: 500; color: var(--muted); }
+.emoji__list > p { margin: 8px 4px; }
+.emoji__row { display: grid; grid-template-columns: repeat(auto-fill, minmax(36px, 1fr)); }
+.emoji__row button { min-height: 36px; padding: 0; border-color: transparent; background: none; font-size: 21px; line-height: 1; }
+.emoji__row button:is(:hover, :focus-visible) { background: var(--picked); }
 .replies { margin: 2px 0 8px 12px; padding-left: 16px; border-left: 1px solid var(--line); font-size: 14px; }
 .replies--open { margin-left: 0; padding-left: 0; border: 0; }
 .send { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; padding: 12px 24px 20px; }
 .send .mention { flex: 1; min-width: 0; }
+.send { position: relative; padding-top: 20px; }
+.send__typing { position: absolute; top: 0; left: 24px; right: 24px; margin: 0; font-size: 12px; line-height: 16px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .send .form-error { flex-basis: 100%; margin: 0; }
 .send .pop__body { top: auto; bottom: 100%; margin-bottom: 4px; display: grid; gap: 8px; justify-items: start; }
 .send .pop > summary { padding: 0 4px; min-height: 40px; }
@@ -639,8 +674,13 @@ textarea.formula { width: 100%; font-family: var(--mono); font-size: 14px; }
   .shell:has(.chat) { display: flex; flex-direction: column; height: 100dvh; min-height: 0; }
   .shell:has(.chat) main { flex: 1; min-height: 0; }
   .side { flex: none; }
-  .chat > .aside { max-height: 132px; padding: 10px 16px; border-right: 0; border-bottom: 1px solid var(--hair); }
+  .chat__switch { display: flex; align-items: center; min-height: 44px; padding: 0 16px; border-width: 0 0 1px; border-color: var(--hair); border-radius: 0; background: none; font-size: 14px; color: var(--muted); }
+  .chat > .aside { display: none; padding: 10px 16px; border-right: 0; }
+  .chat > .aside.is-open { display: block; }
+  .chat:has(> .aside.is-open) > :is(.chat__main, .chat__thread) { display: none; }
+  .chat > .aside li a { min-height: 44px; }
   .stream, .chat__head, .send { padding-left: 16px; padding-right: 16px; }
+  .send__typing { left: 16px; right: 16px; }
 }
 @media (max-width: 640px) {
   .row { flex-wrap: wrap; gap: 2px 12px; }

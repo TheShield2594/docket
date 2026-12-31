@@ -39,7 +39,8 @@ export function createLiveBus({ pool }: Pick<DbHandle, "pool">): LiveBus {
     for (const [fn, s] of listeners) {
       if (s.workspaceId === e.w && (!e.to || e.to.includes(s.user.id))) fn({ topic: e.topic, id: e.id, data: e.data });
     }
-    if (e.topic === "chat") for (const [fn, where] of watchers) if (where === `${e.w} ${e.id}`) fn();
+    // What comes with data, such as someone typing, leaves the page as it was.
+    if (e.topic === "chat" && e.data === undefined) for (const [fn, where] of watchers) if (where === `${e.w} ${e.id}`) fn();
   }
 
   function listen() {

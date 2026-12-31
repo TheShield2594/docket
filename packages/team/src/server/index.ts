@@ -12,6 +12,7 @@ import { createMessageTools } from "./message-tools";
 import { createComments } from "./comments";
 import { createCompanies } from "./companies";
 import { createContacts } from "./contacts";
+import { createPresence } from "./presence";
 import { createCore, type EntityProvider } from "./core";
 import { createCrm } from "./crm";
 import { createDatabases } from "./databases";
@@ -74,9 +75,10 @@ export function createTeam({ db, auth, mail, calendars, calls: callServer, model
     canvases,
     trash: createTrash({ notes, canvases, databases, files }),
     favourites: createFavourites(core),
+    presence: createPresence(core),
     chat: {
       ...chat.service,
-      ...createMessageTools(core, chat),
+      ...createMessageTools(core, chat, files),
       async leave(session: Session | null, channelId: string): Promise<void> {
         await chat.service.leave(session, channelId);
         await calls.left(channelId);

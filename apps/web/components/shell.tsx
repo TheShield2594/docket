@@ -150,7 +150,13 @@ export function Commands() {
   const [active, setActive] = useState(0);
   const [keysOn, setKeysOn] = useState(true);
 
-  useEffect(() => setKeysOn(localStorage.getItem("shortcuts") !== "off"), []);
+  useEffect(() => {
+    try {
+      setKeysOn(localStorage.getItem("shortcuts") !== "off");
+    } catch {
+      // Not allowed in this window. Then they're on.
+    }
+  }, []);
   useEffect(() => {
     dialog.current?.close();
     help.current?.close();

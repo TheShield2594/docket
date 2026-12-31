@@ -54,6 +54,7 @@ export function ActionForm({ action, auto = false, reset = false, onDone, childr
         const touched = new Set<string>();
         const note = (c: Event) => void touched.add((c.target as HTMLInputElement).name);
         if (reset) {
+          form.dispatchEvent(new CustomEvent("sending", { detail: data }));
           form.reset();
           form.addEventListener("input", note);
         }
@@ -61,6 +62,7 @@ export function ActionForm({ action, auto = false, reset = false, onDone, childr
           const result = await reach(() => action(data)).finally(() => form.removeEventListener("input", note));
           setError(result?.error);
           if (result?.error) return void (reset && restore(form, data, touched));
+          if (reset) form.dispatchEvent(new CustomEvent("sent", { detail: data }));
           onDone?.();
         });
       }}

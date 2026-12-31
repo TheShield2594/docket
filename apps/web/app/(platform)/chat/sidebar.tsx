@@ -5,6 +5,8 @@ import Link from "@/components/link";
 import { ActionForm } from "@/components/forms";
 import { team } from "@/lib/platform";
 import { createChannel } from "./actions";
+import { Drawer } from "./drawer";
+import { Here } from "./here";
 
 export async function ChatSidebar({ channels, current, members, session, canCreate }: { channels: ChannelView[]; /** A channel's ID, or a page's address. */ current?: string; members: Member[]; session: Session; canCreate: boolean }) {
   const rooms = channels.filter((c) => c.type !== "dm");
@@ -13,7 +15,7 @@ export async function ChatSidebar({ channels, current, members, session, canCrea
   // People first, with the conversation if there is one; then group conversations.
   const direct = others.map((m) => ({ id: m.user.id, name: m.user.name, user: m.user, c: dms.find((c) => c.memberIds.length === 2 && c.memberIds.includes(m.user.id)) }));
   const groups = dms.filter((c) => c.memberIds.length > 2);
-  const waiting = await team().chat.scheduled(session);
+  const [waiting, active] = await Promise.all([team().chat.scheduled(session), team().presence.online(session)]);
   const stuck = waiting.filter((x) => x.problem).length;
   const call = (c: ChannelView) =>
     c.calling && (
@@ -27,6 +29,7 @@ export async function ChatSidebar({ channels, current, members, session, canCrea
       <Link href={`/chat/${c.id}`} aria-current={c.id === current ? "page" : undefined} className={c.unread && c.id !== current ? "is-unread" : undefined}>
         {who && <Avatar {...who} size={20} />}
         {label}
+        {who && <Here id={who.id} active={active.includes(who.id)} />}
         {c.type === "private" && <span className="count">private</span>}
         {call(c)}
         {c.unread > 0 && c.id !== current && (
@@ -39,7 +42,7 @@ export async function ChatSidebar({ channels, current, members, session, canCrea
     </li>
   );
   return (
-    <aside className="aside" aria-label="Conversations">
+    <Drawer unread={channels.reduce((n, c) => n + (c.id === current ? 0 : c.unread), 0)}>
       <form action="/chat/search" className="aside__find" role="search">
         <input type="search" name="q" aria-label="Search messages" placeholder="Search messages" autoComplete="off" />
       </form>
@@ -111,6 +114,7 @@ export async function ChatSidebar({ channels, current, members, session, canCrea
               <Link href={`/chat/with/${d.id}`} className="is-quiet">
                 <Avatar {...d.user} size={20} />
                 {d.name}
+                <Here id={d.id} active={active.includes(d.id)} />
               </Link>
             </li>
           ),
@@ -123,6 +127,6 @@ export async function ChatSidebar({ channels, current, members, session, canCrea
           Add people
         </Link>
       )}
-    </aside>
+    </Drawer>
   );
 }

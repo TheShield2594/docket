@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { ActionForm } from "@/components/forms";
 import Link from "@/components/link";
 import { MentionInput } from "@/components/mention-input";
+import { findMentions } from "@platform/team/text";
 import { Rich } from "@/components/rich";
 import { orNotFound, requireSession } from "@/lib/guard";
 import { auth, team } from "@/lib/platform";
@@ -16,6 +17,8 @@ export default async function Forward({ searchParams }: { searchParams: Promise<
   const { m: id } = await searchParams;
   const [m, channels] = await Promise.all([typeof id === "string" ? orNotFound(team().chat.forwardable(session, id)) : null, team().chat.channels(session)]);
   if (!m) notFound();
+  const files = m.isPrivate && findMentions(m.body).some((x) => x.kind === "file");
+  const canAdd = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role !== "viewer";
   const groups = channels.filter((c) => c.type === "dm" && c.memberIds.length > 2);
   return (
     <ChatFrame session={session} current="/chat/forward" title="Forward a message">
@@ -61,9 +64,10 @@ export default async function Forward({ searchParams }: { searchParams: Promise<
         <MentionInput name="note" label="Add something (optional)" showLabel rows={2} />
         {m.isPrivate && (
           <label className="check">
-            <input type="checkbox" name="confirmed" /> This was said in private. Show it to the people there
+            <input type="checkbox" name="confirmed" /> This was said in private. Show it{files && canAdd && ", and copies of its files,"} to the people there
           </label>
         )}
+        {files && !canAdd && <p className="note">Files in it stay in the private conversation: people who aren&apos;t in it will see their names, but can&apos;t open them.</p>}
         <button className="button--primary">Forward</button>
       </ActionForm>
     </ChatFrame>

@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, it } from "vitest";
-import { mentionToken } from "../src/text";
+import { createLiveBus } from "../src/server/live";
+import { groupToken, mentionToken } from "../src/text";
 import { setup, type Setup } from "./helpers";
 
 const h = (await setup()) as Setup;
@@ -180,5 +181,212 @@ describe.skipIf(!h)("what people do with messages", () => {
     expect(await about(maria)).toBe(1);
     const closed = await chat.createChannel(maria, { name: "threads-closed", isPrivate: true });
     await expect(chat.follow(lena, (await chat.post(maria, closed.id, "x")).id, true)).rejects.toMatchObject(missing);
+  });
+
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+  const fileIn = (body: string) => /\]\(file:(\w+)\)/.exec(body)![1]!;
+
+  it("forwards the files of a private conversation as copies the people there can open", async () => {
+    const dm = await chat.openDm(maria, [james.user.id]);
+    const to = await chat.createChannel(maria, { name: "with-files" });
+    const closed = await chat.createChannel(maria, { name: "with-files-closed", isPrivate: true });
+    const { file } = await team.files.upload(maria, { name: "plan.png", bytes: png, home: dm.id });
+    const { file: own } = await team.files.upload(maria, { name: "own.png", bytes: png, home: "private" });
+    const at = (f: typeof file) => mentionToken({ kind: "file", id: f.id, label: f.name });
+    const m = await chat.post(maria, dm.id, `see ${at(file)} and ${at(own)}`);
+    await expect(chat.forward(james, m.id, { channelId: to.id })).rejects.toThrow("in private");
+    const sent = await chat.forward(james, m.id, { channelId: to.id, confirmed: true });
+    const copy = fileIn(sent.body);
+    expect(copy).not.toBe(file.id);
+    expect((await team.files.get(lena, copy)).file).toMatchObject({ name: "plan.png", mimeType: "image/png", createdBy: james.user.id });
+    await expect(team.files.get(lena, file.id)).rejects.toMatchObject(missing);
+    // One that's only its owner's stays that way.
+    expect(sent.body).toContain(own.id);
+    await expect(team.files.get(james, own.id)).rejects.toMatchObject(missing);
+    // In another private place, the copy is for the people there.
+    const there = fileIn((await chat.forward(maria, m.id, { channelId: closed.id, confirmed: true })).body);
+    expect((await team.files.get(maria, there)).file.channelId).toBe(closed.id);
+    await expect(team.files.get(james, there)).rejects.toMatchObject(missing);
+    // Back to where it was said, there's nothing to copy.
+    expect(fileIn((await chat.forward(maria, m.id, { channelId: dm.id })).body)).toBe(file.id);
+  });
+
+  it("copies nothing when a message can't be forwarded, or by someone who can't add files", async () => {
+    const dm = await chat.openDm(maria, [lena.user.id]);
+    const to = await chat.createChannel(maria, { name: "no-files" });
+    const secret = await chat.createChannel(maria, { name: "no-files-closed", isPrivate: true });
+    const { file } = await team.files.upload(maria, { name: "keep.png", bytes: png, home: dm.id });
+    const m = await chat.post(maria, dm.id, mentionToken({ kind: "file", id: file.id, label: file.name }));
+    const n = async () => Number((await h.pool.query("select count(*) from team_files where name = 'keep.png'")).rows[0].count);
+    await expect(chat.forward(maria, m.id, { channelId: to.id, confirmed: true, note: "x".repeat(20_000) })).rejects.toThrow("too long");
+    await expect(chat.forward(lena, m.id, { channelId: secret.id, confirmed: true })).rejects.toMatchObject(missing);
+    expect(await n()).toBe(1);
+    expect(fileIn((await chat.forward(lena, m.id, { channelId: to.id, confirmed: true })).body)).toBe(file.id);
+    expect(await n()).toBe(1);
+    // Copies that turn out not to be needed go again.
+    const copies = await team.files.copyFrom(maria, [file.id], dm.id, to.id);
+    expect(await n()).toBe(2);
+    await team.files.takeBack(maria, [...copies.values()]);
+    expect(await n()).toBe(1);
+  });
+
+  it("shows pictures in place only to those who may see them", async () => {
+    const dm = await chat.openDm(maria, [james.user.id]);
+    const { file } = await team.files.upload(maria, { name: "a.png", bytes: png, home: dm.id });
+    const { file: words } = await team.files.upload(maria, { name: "b.png", bytes: new TextEncoder().encode("not a picture"), home: dm.id });
+    const ids = [file.id, words.id, "fle_nothing"];
+    expect([...(await team.files.pictures(james, ids)).values()]).toEqual([{ id: file.id, name: "a.png", version: 1 }]);
+    for (const s of [lena, other]) expect((await team.files.pictures(s, ids)).size).toBe(0);
+  });
+
+  it("takes any one emoji as a reaction, and nothing else", async () => {
+    const c = await chat.createChannel(maria, { name: "faces" });
+    const m = await chat.post(maria, c.id, "well?");
+    const all = ["🦄", "👩‍💻", "🏴‍☠️", "🇫🇷", "1️⃣", "👍🏽"];
+    for (const e of all) await chat.react(james, m.id, e);
+    for (const e of ["", "x", "1", "🦄🦄", "🦄 ", "<b>"]) await expect(chat.react(james, m.id, e)).rejects.toMatchObject({ code: "invalid" });
+    expect((await chat.messages(maria, c.id)).messages[0]!.reactions.map((r) => r.emoji).sort()).toEqual([...all].sort());
+    for (let i = 0; i < 24; i++) await chat.react(james, m.id, String.fromCodePoint(0x1f400 + i));
+    await expect(chat.react(maria, m.id, "🚀")).rejects.toThrow("30 different");
+    await chat.react(maria, m.id, "🦄");
+  });
+
+  it("counts replies as unread for those who hear about the thread, until the channel is read", async () => {
+    const c = await chat.createChannel(maria, { name: "counting", memberIds: [james.user.id, lena.user.id] });
+    const unread = async (s: typeof maria, id = c.id) => (await chat.channels(s)).find((x) => x.id === id)!.unread;
+    const read = async (s: typeof maria, id = c.id) => chat.markRead(s, id, (await chat.messages(s, id)).latest!);
+    const root = await chat.post(maria, c.id, "who's in?");
+    for (const s of [james, lena]) await read(s);
+    const reply = await chat.post(james, c.id, "me", root.id);
+    expect([await unread(maria), await unread(lena), await unread(james)]).toEqual([1, 0, 0]);
+    expect((await chat.messages(maria, c.id)).latest).toBe(reply.id);
+    for (const s of [maria, lena]) await read(s);
+    expect(await unread(maria)).toBe(0);
+    await chat.follow(lena, root.id, true);
+    await chat.follow(maria, root.id, false);
+    await chat.post(james, c.id, "still me", root.id);
+    expect([await unread(maria), await unread(lena)]).toEqual([0, 1]);
+    await chat.post(lena, c.id, "me too", root.id);
+    expect(await unread(james)).toBe(1);
+    const dm = await chat.openDm(maria, [lena.user.id]);
+    const first = await chat.post(maria, dm.id, "hi");
+    await read(lena, dm.id);
+    await chat.post(maria, dm.id, "are you there?", first.id);
+    expect(await unread(lena, dm.id)).toBe(1);
+  });
+
+  it("marks a message unread again, for that person only", async () => {
+    const c = await chat.createChannel(maria, { name: "again", memberIds: [james.user.id, lena.user.id] });
+    const unread = async (s: typeof maria) => (await chat.channels(s)).find((x) => x.id === c.id)!.unread;
+    const first = await chat.post(maria, c.id, "one");
+    const own = await chat.post(james, c.id, "mine");
+    const last = await chat.post(maria, c.id, "two");
+    for (const s of [james, lena]) await chat.markRead(s, c.id, last.id);
+    await chat.markUnread(james, last.id);
+    expect(await unread(james)).toBe(1);
+    await chat.markUnread(james, first.id);
+    expect(await unread(james)).toBe(2);
+    expect(await unread(lena)).toBe(0);
+    expect((await chat.channels(james)).find((x) => x.id === c.id)!.readAt!.getTime()).toBeLessThan(first.createdAt.getTime());
+    await expect(chat.markUnread(james, own.id)).rejects.toMatchObject({ code: "invalid" });
+    await chat.leave(lena, c.id);
+    await expect(chat.markUnread(lena, last.id)).rejects.toMatchObject({ code: "invalid" });
+    const secret = await chat.createChannel(maria, { name: "again-secret", isPrivate: true });
+    await expect(chat.markUnread(james, (await chat.post(maria, secret.id, "x")).id)).rejects.toMatchObject(missing);
+  });
+
+  it("calls everyone in a channel, or those who are active", async () => {
+    const c = await chat.createChannel(maria, { name: "all-hands", isPrivate: true, memberIds: [james.user.id] });
+    const about = async (s: typeof maria, id: string) => (await inboxOf(s, "mention")).filter((n) => n.entityId === id).length;
+    const all = await chat.post(maria, c.id, `${groupToken("channel")} hello`);
+    expect([await about(james, all.id), await about(lena, all.id), await about(maria, all.id)]).toEqual([1, 0, 0]);
+    expect((await inboxOf(james, "mention")).find((n) => n.entityId === all.id)!.excerpt).toBe("@channel hello");
+    // Mentioned by name as well, someone hears of it once.
+    const both = await chat.post(maria, c.id, `${groupToken("channel")} ${mentionToken({ kind: "user", id: james.user.id, label: "James" })}`);
+    expect(await about(james, both.id)).toBe(1);
+
+    await chat.addMembers(maria, c.id, [lena.user.id]);
+    await team.presence.here(lena);
+    await team.presence.here(james, new Date(Date.now() - 5 * 60_000));
+    expect(await team.presence.online(maria)).toEqual([lena.user.id]);
+    expect(await team.presence.online(other)).toEqual([]);
+    const here = await chat.post(maria, c.id, `${groupToken("here")} lunch`);
+    expect([await about(james, here.id), await about(lena, here.id)]).toEqual([0, 1]);
+
+    // Not in a thread, and not again when it's passed on.
+    const reply = await chat.post(maria, c.id, `${groupToken("channel")} psst`, all.id);
+    expect(await about(james, reply.id)).toBe(0);
+    const open = await chat.createChannel(maria, { name: "all-open", memberIds: [james.user.id] });
+    const passed = await chat.forward(maria, all.id, { channelId: open.id, confirmed: true });
+    expect(passed.body).toContain("@channel hello");
+    expect(await about(james, passed.id)).toBe(0);
+  });
+
+  it("tells whoever wrote a message about reactions to it", async () => {
+    const c = await chat.createChannel(maria, { name: "claps", memberIds: [james.user.id, lena.user.id] });
+    const m = await chat.post(maria, c.id, "we did it");
+    const told = async () => (await inboxOf(maria, "reaction")).filter((n) => n.entityId === m.id).map((n) => [n.actorId, n.excerpt]);
+    await chat.react(maria, m.id, "👍");
+    expect(await told()).toEqual([]);
+    await chat.react(james, m.id, "🎉");
+    await chat.react(lena, m.id, "❤️");
+    expect(await told()).toEqual([[lena.user.id, "❤️ we did it"]]);
+    await chat.react(lena, m.id, "❤️");
+    expect(await told()).toEqual([[james.user.id, "🎉 we did it"]]);
+    await chat.react(james, m.id, "🎉");
+    expect(await told()).toEqual([]);
+  });
+
+  it("says who is typing to the others there, and to nobody else", async () => {
+    const bus = createLiveBus(h);
+    const got: string[] = [];
+    let guests = 0;
+    let changes = 0;
+    const dm = await chat.openDm(maria, [james.user.id]);
+    const stop = [...(await Promise.all(Object.entries({ maria, james, lena, other }).map(([name, s]) => bus.subscribe(s, (e) => e.data && got.push(`${name} ${e.id} ${(JSON.parse(e.data) as { typing: string }).typing}`))))), await bus.watchChannel(maria.workspaceId, dm.id, () => guests++), await bus.subscribe(james, (e) => void (e.data === undefined && e.id === dm.id && changes++))];
+    await chat.typing(maria, dm.id);
+    await expect(chat.typing(lena, dm.id)).rejects.toMatchObject(missing);
+    await chat.post(maria, dm.id, "there");
+    // Events come in order, so by then the typing has been heard of too.
+    await expect.poll(() => changes, { timeout: 3000 }).toBe(1);
+    expect(guests).toBe(1);
+    expect(got).toEqual([`james ${dm.id} ${maria.user.id}`]);
+    stop.forEach((x) => x());
+    await bus.close();
+  });
+
+  it("says which replies aren't shown in place, who spoke last, and when someone last reacted", async () => {
+    const dm = await chat.openDm(maria, [lena.user.id]);
+    const root = await chat.post(maria, dm.id, "root");
+    const replies = [];
+    for (const x of ["one", "two", "three"]) replies.push(await chat.post(lena, dm.id, x, root.id));
+    const seen = async (s: typeof maria) => {
+      const p = await chat.messages(s, dm.id);
+      return { ...p, m: p.messages.find((x) => x.id === root.id)! };
+    };
+    const hers = await seen(maria);
+    expect(hers.m.replies.map((r) => r.body)).toEqual(["one", "two"]);
+    expect(hers.m.laterReplies).toEqual([{ id: replies[2]!.id, mine: false, deletedAt: null, createdAt: replies[2]!.createdAt }]);
+    // The last thing said was a reply, though the last message was someone else's.
+    expect([hers.latestMine, (await seen(lena)).latestMine]).toEqual([false, true]);
+    expect(hers.m.reactedAt).toBeNull();
+    await chat.react(lena, root.id, "👍");
+    const first = (await seen(maria)).m.reactedAt!;
+    await chat.react(lena, root.id, "👍");
+    await new Promise((r) => setTimeout(r, 5));
+    await chat.react(lena, root.id, "👍");
+    expect((await seen(maria)).m.reactedAt!.getTime()).toBeGreaterThan(first.getTime());
+  });
+
+  it("removes copies again also when their place can't be seen any more, but nobody else's", async () => {
+    const from = await chat.createChannel(maria, { name: "copy-from", isPrivate: true });
+    const to = await chat.createChannel(maria, { name: "copy-to", isPrivate: true, memberIds: [james.user.id] });
+    const { file } = await team.files.upload(maria, { name: "a.txt", bytes: new TextEncoder().encode("hi"), home: from.id });
+    const ids = [...(await team.files.copyFrom(maria, [file.id], from.id, to.id)).values()];
+    await chat.leave(maria, to.id);
+    await team.files.takeBack(james, ids);
+    expect((await team.files.get(james, ids[0]!)).file.name).toBe("a.txt");
+    await team.files.takeBack(maria, ids);
+    await expect(team.files.get(james, ids[0]!)).rejects.toMatchObject({ code: "not_found" });
   });
 });

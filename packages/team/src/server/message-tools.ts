@@ -9,10 +9,11 @@ import { and, asc, count, desc, eq, gte, ilike, inArray, isNotNull, isNull, lt, 
 import { isEmptySearch, parseChatSearch } from "../chat-search";
 import { sendAtError } from "../mail-schedule";
 import { LIMITS } from "../model";
-import { mentionToken, unembed, unmention } from "../text/index";
+import { findMentions, mentionToken, unembed, unmention } from "../text/index";
 import { dayOf, fromLocal, validZone } from "../time";
 import type { Chat, MessageView } from "./chat";
-import { like, required, says, TeamError, type Core } from "./core";
+import { like, required, says, TeamError, type Core, type Tx } from "./core";
+import type { createFiles } from "./files";
 import { channels, messagePins, messageReminders, messages, savedMessages, scheduledMessages, type ChannelRow, type MessageRow, type ScheduledMessageRow } from "./db/schema";
 
 export const FOUND = 50;
@@ -30,7 +31,7 @@ export interface ScheduledView extends ScheduledMessageRow {
   replyTo: string | null;
 }
 
-export function createMessageTools(core: Core, chat: Chat) {
+export function createMessageTools(core: Core, chat: Chat, files: Pick<ReturnType<typeof createFiles>, "copyFrom" | "takeBack">) {
   const { db } = core;
   const { visible, findMessages, views, mustFind } = chat;
 
@@ -152,20 +153,43 @@ export function createMessageTools(core: Core, chat: Chat) {
       const rows = await findMessages(db).where(and(eq(messages.id, messageId), visible(s), isNull(messages.deletedAt)));
       return (await found(s, rows))[0] ?? null;
     },
-    /** Repeats a message somewhere else, with a link back for those who can open it. `confirmed` is needed for what was said in private. */
+    /**
+     * Repeats a message somewhere else, with a link back for those who can open it. `confirmed` is needed for what was said in
+     * private. Files of that private conversation are copied, as the people there couldn't open them, if this person may add files.
+     */
     async forward(session: Session | null, messageId: string, input: { channelId: string; note?: string; confirmed?: boolean }): Promise<MessageRow> {
       const s = core.allow(session, "viewer");
-      return db.transaction(async (tx) => {
+      const away = (c: ChannelRow) => c.type !== "public" && c.id !== input.channelId;
+      const write = async (tx: Tx, copies: ReadonlyMap<string, string>) => {
         const { m, c } = await mustFind(tx, s, messageId);
         const isPrivate = c.type !== "public";
-        if (isPrivate && c.id !== input.channelId && !input.confirmed) throw new TeamError("invalid", "This was said in private. Confirm that you want to show it to the people there.");
+        if (away(c) && !input.confirmed) throw new TeamError("invalid", "This was said in private. Confirm that you want to show it to the people there.");
         const by = m.guestName ? `${m.guestName} (guest)` : core.nameOf(s, m.authorId)!;
         // A private conversation isn't named to people outside it.
         const head = `${input.note?.trim() ? `${input.note.trim()}\n\n` : ""}Forwarded from ${by}${isPrivate ? "" : ` in ${chat.label(s, c)}`}: ${mentionToken({ label: "original message", kind: "message", id: m.id })}\n\n`;
-        const quote = unmention(unembed(m.body)).split(/\r?\n/).map((l) => `> ${l}`).join("\n");
+        const said = unmention(unembed(m.body)).replace(/\]\(file:([A-Za-z0-9_]+)\)/g, (all, id: string) => (copies.has(id) ? `](file:${copies.get(id)})` : all));
+        const quote = said.split(/\r?\n/).map((l) => `> ${l}`).join("\n");
         if (head.length + quote.length > LIMITS.body) throw new TeamError("invalid", "Together that's too long to send. Share a link to the message instead.");
-        return chat.postIn(tx, s, input.channelId, head + quote);
+        return { m, c, text: head + quote };
+      };
+      // Everything that could be wrong is found before anything is copied.
+      const { m, c } = await db.transaction(async (tx) => {
+        await chat.mustSee(tx, s, input.channelId);
+        return write(tx, new Map());
       });
+      const attached = away(c) && core.canStill(s.workspaceId, s.user.id, "editor") ? findMentions(m.body).filter((x) => x.kind === "file").map((x) => x.id) : [];
+      const copies = attached.length ? await files.copyFrom(s, attached, c.id, input.channelId) : new Map<string, string>();
+      try {
+        return await db.transaction(async (tx) => {
+          const now = await write(tx, copies);
+          // It may have other files in it by now, or say something else than what was agreed to.
+          if (attached.length && now.m.body !== m.body) throw new TeamError("conflict", "This message was changed just now. Look at it again before you forward it.");
+          return chat.postIn(tx, s, input.channelId, now.text);
+        });
+      } catch (e) {
+        if (copies.size) await files.takeBack(s, [...copies.values()]);
+        throw e;
+      }
     },
 
     /** Writes a message now for the worker to send at `sendAt`. */
