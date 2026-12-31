@@ -7,9 +7,10 @@
  * - Submitted responses past their form's retention period (Settings → Data).
  * - Uploads never attached to a response, after a day, and those of deleted responses.
  */
+import { createBilling, limitsFromEnv } from "@platform/billing";
 import { connect } from "@platform/db";
 import { cleanupText, runCleanup } from "@platform/docket/server";
-import { createLocalStorage } from "@platform/storage";
+import { storageFromEnv } from "@platform/storage";
 
 const url = process.env.DATABASE_URL;
 const storageSecret = process.env.STORAGE_SECRET;
@@ -19,8 +20,8 @@ if (!url || !storageSecret) {
 }
 const h = connect({ url, max: 2 });
 try {
-  const storage = createLocalStorage({ root: process.env.STORAGE_DIR ?? "./.data/files", secret: storageSecret, urlBase: "/api/files" });
-  const gone = await runCleanup({ db: h.db, storage });
+  const storage = storageFromEnv(process.env);
+  const gone = await runCleanup({ db: h.db, storage, billing: createBilling({ db: h.db, limits: limitsFromEnv(process.env) }) });
   console.log(gone ? `Clean-up: ${cleanupText(gone)}.` : "Another clean-up is running, so there's nothing to do.");
 } finally {
   await h.close();

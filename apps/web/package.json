@@ -12,6 +12,7 @@
     "test": "vitest run",
     "db:seed": "tsx --env-file-if-exists=.env.local scripts/seed-dev.ts",
     "db:cleanup": "tsx --env-file-if-exists=.env.local scripts/cleanup.ts",
+    "storage:to-s3": "tsx --env-file-if-exists=.env.local scripts/storage-to-s3.ts",
     "people": "tsx --env-file-if-exists=.env.local scripts/people.ts",
     "push-keys": "tsx scripts/push-keys.ts",
     "worker": "tsx --env-file-if-exists=.env.local scripts/worker.ts"

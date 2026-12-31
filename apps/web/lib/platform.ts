@@ -1,6 +1,6 @@
 import "server-only";
 import { AccountError, authFromEnv, SESSION_COOKIE, type PeopleAuth, type Session, type Workspace } from "@platform/auth";
-import { createMemoryBilling } from "@platform/billing";
+import { createBilling, limitsFromEnv, type Billing } from "@platform/billing";
 import { ModuleRegistry } from "@platform/core";
 import { connect, type DbHandle } from "@platform/db";
 import { docketModule } from "@platform/docket/module";
@@ -32,7 +32,7 @@ import {
 } from "@platform/docket/server";
 import { createModel } from "@platform/llm";
 import { mailFromEnv, type PlatformMail } from "@platform/mail";
-import { createLocalStorage, type Storage } from "@platform/storage";
+import { storageFromEnv, type Storage } from "@platform/storage";
 import { teamModules } from "@platform/team/modules";
 import { callServerFromEnv, createLiveBus, createMailTransport, createSecretBox, createTeam, oauthFromEnv, pushFromEnv, type LiveBus, type Team } from "@platform/team/server";
 import { cookies, headers } from "next/headers";
@@ -76,7 +76,8 @@ export function mustHaveAccounts(): PeopleAuth {
   return a;
 }
 
-export const billing = createMemoryBilling();
+let billingInstance: Billing | undefined;
+export const billing = (): Billing => (billingInstance ??= createBilling({ db: db(), limits: unlessWrong("Plan limits are", () => limitsFromEnv(process.env)) ?? {} }));
 
 /** The signed-in person, or null. */
 export async function currentSession(): Promise<Session | null> {
@@ -101,19 +102,19 @@ export function formsService(): FormService {
 
 let storageInstance: Storage | undefined;
 export function storage(): Storage {
-  storageInstance ??= createLocalStorage({ root: process.env.STORAGE_DIR ?? "./.data/files", secret: required("STORAGE_SECRET"), urlBase: "/api/files" });
+  storageInstance ??= storageFromEnv(process.env);
   return storageInstance;
 }
 
 let uploadService: UploadService | undefined;
 export function uploads(): UploadService {
-  uploadService ??= createUploadService({ db: db(), storage: storage() });
+  uploadService ??= createUploadService({ db: db(), storage: storage(), billing: billing(), outbox: docketMail() ?? undefined });
   return uploadService;
 }
 
 let responseService: ResponseService | undefined;
 export function responses(): ResponseService {
-  responseService ??= createResponseService({ db: db(), billing, outbox: docketMail() ?? undefined });
+  responseService ??= createResponseService({ db: db(), billing: billing(), outbox: docketMail() ?? undefined });
   return responseService;
 }
 
@@ -186,7 +187,7 @@ export function team(): Team {
   teamInstance ??= createTeam({
     db: db(),
     auth: auth(),
-    billing,
+    billing: billing(),
     mail: { storage: storage(), secrets: createSecretBox(required("MAIL_SECRET")), transport: createMailTransport(), oauth: oauthFromEnv(process.env) },
     calendars: oauthFromEnv(process.env, "calendar"),
     calls: callServerFromEnv(process.env),

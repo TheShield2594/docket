@@ -61,13 +61,13 @@ describe.skipIf(!h)("clean-up", () => {
     expect(await formsSvc.expired(editor, form.id)).toEqual([{ day: "2026-12-20", count: 5 }]);
 
     const attached = await file(form, await submitted(form, 40), now());
-    const gone = await runCleanup({ db: h.db, storage, now });
+    const gone = await runCleanup({ db: h.db, storage, billing: createMemoryBilling(), now });
     expect(gone).toMatchObject({ expired: 1, uploads: 1 });
     expect(cleanupText(gone!)).toContain("1 responses past their form's limit");
     expect(deleted).toEqual([attached]);
     expect(await formsSvc.expired(editor, form.id)).toEqual([{ day: "2026-12-20", count: 6 }]);
     // Again finds nothing.
-    expect(await runCleanup({ db: h.db, storage, now })).toEqual({ links: 0, unfinished: 0, expired: 0, uploads: 0, logos: 0 });
+    expect(await runCleanup({ db: h.db, storage, billing: createMemoryBilling(), now })).toEqual({ links: 0, unfinished: 0, expired: 0, uploads: 0, logos: 0 });
     expect(await lastCleanup(h.db)).toMatchObject({ finishedAt: now(), error: null, result: { expired: 0 } });
   });
 
@@ -76,15 +76,15 @@ describe.skipIf(!h)("clean-up", () => {
     const saved = await responses.saveProgress(form, { answers: { name: "Half" }, today: "2026-12-20" });
     if (!saved.ok) throw new Error(saved.reason);
     await h.db.update(tables.resumeTokens).set({ expiresAt: new Date(0) });
-    expect(await runCleanup({ db: h.db, storage, now })).toMatchObject({ links: 1, unfinished: 1 });
+    expect(await runCleanup({ db: h.db, storage, billing: createMemoryBilling(), now })).toMatchObject({ links: 1, unfinished: 1 });
   });
 
   it("never runs twice at once", async () => {
     await h.db.transaction(async (tx) => {
       await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('docket_cleanup'))`);
-      expect(await runCleanup({ db: h.db, storage, now })).toBeNull();
+      expect(await runCleanup({ db: h.db, storage, billing: createMemoryBilling(), now })).toBeNull();
     });
-    expect(await runCleanup({ db: h.db, storage, now })).not.toBeNull();
+    expect(await runCleanup({ db: h.db, storage, billing: createMemoryBilling(), now })).not.toBeNull();
   });
 
   it("goes on past a file that can't be deleted, says so, and tries it again", async () => {
@@ -92,12 +92,12 @@ describe.skipIf(!h)("clean-up", () => {
     broken = await file(form, null);
     const others = [];
     for (let i = 0; i < 120; i++) others.push(await file(form, null));
-    await expect(runCleanup({ db: h.db, storage, now })).rejects.toThrow("Storage is away.");
+    await expect(runCleanup({ db: h.db, storage, billing: createMemoryBilling(), now })).rejects.toThrow("Storage is away.");
     expect(deleted.sort()).toEqual(others.sort());
     expect((await h.db.select().from(tables.files)).map((f) => f.id)).toEqual([broken]);
     expect((await lastCleanup(h.db))!.error).toBe("Storage is away.");
     broken = "";
-    expect(await runCleanup({ db: h.db, storage, now })).toMatchObject({ uploads: 1 });
+    expect(await runCleanup({ db: h.db, storage, billing: createMemoryBilling(), now })).toMatchObject({ uploads: 1 });
     expect((await lastCleanup(h.db))!.error).toBeNull();
   });
 });

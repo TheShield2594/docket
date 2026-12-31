@@ -146,7 +146,7 @@ describe.skipIf(!h)("logos on forms", () => {
 
   it("cleans up what no form uses, and never what was published", async () => {
     await h.db.delete(tables.forms);
-    await runCleanup({ db: h.db, storage, now: later });
+    await runCleanup({ db: h.db, storage, billing: createMemoryBilling(), now: later });
     expect(await kept()).toEqual([]);
     expect(await readdir(join(dir, "docket", editor!.workspaceId.toLowerCase())).catch(() => readdir(join(dir, "docket", editor!.workspaceId)))).toEqual([]);
 
@@ -158,8 +158,8 @@ describe.skipIf(!h)("logos on forms", () => {
     await make({ fileId: drafted, alt: "x" }, false);
     const gone = await make({ fileId: dropped, alt: "x" }, false);
     await formsSvc.remove(admin!, gone.id);
-    expect((await runCleanup({ db: h.db, storage }))!.logos).toBe(0);
-    expect((await runCleanup({ db: h.db, storage, now: later }))!.logos).toBe(2);
+    expect((await runCleanup({ db: h.db, storage, billing: createMemoryBilling() }))!.logos).toBe(0);
+    expect((await runCleanup({ db: h.db, storage, billing: createMemoryBilling(), now: later }))!.logos).toBe(2);
     expect((await kept()).sort()).toEqual([published, drafted].sort());
     expect(await logos.forOwner(viewer!, never)).toBeNull();
   });

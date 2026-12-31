@@ -16,5 +16,6 @@ case "$1" in
     ;;
   # Once, now. The worker does it every hour.
   clean-up) script cleanup ;;
+  storage-to-s3) script storage-to-s3 ;;
   *) exec "$@" ;;
 esac

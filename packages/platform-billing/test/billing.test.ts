@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createMemoryBilling } from "../src";
 
-describe("memory billing stand-in", () => {
+describe("billing in memory", () => {
   it("is active with no limits by default", async () => {
     const billing = createMemoryBilling();
     expect(await billing.getEntitlement("wsp_a", "docket")).toEqual({ active: true, limits: {} });

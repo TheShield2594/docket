@@ -168,6 +168,9 @@ importers:
       '@vitest/coverage-v8':
         specifier: ^4.1.12
         version: 4.1.12(vitest@4.1.12)
+      aws4fetch:
+        specifier: ^1.0.20
+        version: 1.0.20
       drizzle-kit:
         specifier: ^0.31.11
         version: 0.31.11
@@ -216,10 +219,26 @@ importers:
         version: 4.1.12(@opentelemetry/api@1.10.0)(@types/node@22.20.8)(@vitest/coverage-v8@4.1.12)(jsdom@27.4.0)(vite@8.4.2(@types/node@22.20.8)(esbuild@0.28.2)(tsx@4.23.15))
 
   packages/platform-billing:
+    dependencies:
+      '@platform/db':
+        specifier: workspace:*
+        version: link:../platform-db
+      drizzle-orm:
+        specifier: ^0.45.4
+        version: 0.45.4(@opentelemetry/api@1.10.0)(@types/pg@8.23.1)(pg@8.23.1)
     devDependencies:
       '@types/node':
         specifier: ^22.20.8
         version: 22.20.8
+      '@types/pg':
+        specifier: ^8.23.1
+        version: 8.23.1
+      drizzle-kit:
+        specifier: ^0.31.11
+        version: 0.31.11
+      pg:
+        specifier: ^8.23.1
+        version: 8.23.1
       typescript:
         specifier: ^5.9.3
         version: 5.9.3
@@ -284,6 +303,10 @@ importers:
         version: 4.1.12(@opentelemetry/api@1.10.0)(@types/node@22.20.8)(@vitest/coverage-v8@4.1.12)(jsdom@27.4.0)(vite@8.4.2(@types/node@22.20.8)(esbuild@0.28.2)(tsx@4.23.15))
 
   packages/platform-storage:
+    dependencies:
+      aws4fetch:
+        specifier: ^1.0.20
+        version: 1.0.20
     devDependencies:
       '@types/node':
         specifier: ^22.20.8
@@ -1544,6 +1567,9 @@ packages:
   atomic-sleep@1.0.0:
     resolution: {integrity: sha512-kNOjDqAh7px0XWNI+4QbzoiR/nTkHAWNud2uvnJquD1/x5a7EQZMJT0AczqK0Qn67oY/TTQ1LbUKajZpp3I9tQ==}
     engines: {node: '>=8.0.0'}
+
+  aws4fetch@1.0.20:
+    resolution: {integrity: sha512-/djoAN709iY65ETD6LKCtyyEI04XIBP5xVvfmNxsEP0uJB5tyaGBztSryRr4HqMStr9R06PisQE7m9zDTXKu6g==}
 
   baseline-browser-mapping@2.11.44:
     resolution: {integrity: sha512-PLpJYAY52EQ4M5wQLvf3P4xUN5YkMKgvSj4blxNwUphH7AqgHzXSscLg1xGVHJp0Q7bWAONvTQ8NjUo3R5ERIw==}
@@ -3497,6 +3523,8 @@ snapshots:
       js-tokens: 10.0.2
 
   atomic-sleep@1.0.0: {}
+
+  aws4fetch@1.0.20: {}
 
   baseline-browser-mapping@2.11.44: {}
 

@@ -259,11 +259,15 @@ describe.skipIf(!h)("outbox", () => {
     for (let i = 0; i < 3; i++) expect(await svc.submit(form, { answers, today })).toMatchObject({ ok: true, overLimit: true });
     await outbox.deliver();
     expect(sent.map((m) => m.to)).toEqual(["maria@example.test"]);
+    // Space is its own limit, with its own email.
+    for (let i = 0; i < 2; i++) await outbox.overLimit("wsp_dev", "storage");
+    await outbox.deliver();
+    expect(sent.map((m) => m.subject)).toEqual([expect.stringMatching(/limit for responses/), expect.stringMatching(/limit for form uploads/)]);
     later(24 * 60);
     await outbox.turnOff(new URL(sent[0]!.unsubscribeUrl!).searchParams.get("t")!);
     await svc.submit(form, { answers, today });
     await outbox.deliver();
-    expect(sent).toHaveLength(1);
+    expect(sent).toHaveLength(2);
     expect(await outbox.limitMail(admin)).toBe(false);
     await outbox.setLimitMail(admin, true);
     expect(await outbox.limitMail(admin)).toBe(true);

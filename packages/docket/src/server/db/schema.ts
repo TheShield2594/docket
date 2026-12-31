@@ -335,7 +335,7 @@ export const outbox = pgTable(
     /** The member it's for. Null for a respondent's receipt. */
     userId: text("user_id"),
     /** For a digest: how many responses, and since when. For a webhook that was turned off: which. */
-    detail: jsonb("detail").$type<{ count?: number; since?: string; webhookId?: string; /** Whose part of the response came in, if not the first. */ person?: string }>().notNull().default({}),
+    detail: jsonb("detail").$type<{ count?: number; since?: string; webhookId?: string; /** Whose part of the response came in, if not the first. */ person?: string; /** Which limit it's over. */ metric?: string }>().notNull().default({}),
     /** One of each, however often it's asked for. */
     dedupeKey: text("dedupe_key").notNull(),
     state: text("state", { enum: ["queued", "sending", "sent", "failed", "dropped"] }).notNull().default("queued"),

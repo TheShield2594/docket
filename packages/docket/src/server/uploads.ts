@@ -5,15 +5,17 @@
  */
 import { createHash } from "node:crypto";
 import { newId } from "@platform/core";
+import type { Billing } from "@platform/billing";
 import type { Database } from "@platform/db";
 import { cleanFileName, isKnownType, sniffType, typeOfExtension, type Storage } from "@platform/storage";
-import { and, eq, gt, inArray, isNull, lt } from "drizzle-orm";
+import { and, eq, gt, inArray, isNull, lt, sql } from "drizzle-orm";
 import { accepts } from "../engine/check";
 import type { FileField } from "../schema/fields";
 import type { FileRef } from "../schema/response";
 import { indexForm } from "../schema/structure";
 import { files, formVersions } from "./db/schema";
 import { findPublishedForm } from "./forms";
+import type { Outbox } from "./outbox";
 
 /** Hard ceiling whatever a form says, to protect the server. */
 export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
@@ -47,7 +49,24 @@ export interface UploadInput {
   bytes: Uint8Array;
 }
 
-export function createUploadService({ db, storage }: { db: Database; storage: Storage }) {
+/** Says how much is really stored, as counting along the way can go wrong. */
+export async function recountStorage(db: Database, billing: Billing): Promise<void> {
+  const { rows } = await db.execute<{ id: string; bytes: number }>(sql`
+    SELECT workspace_id AS id, sum(size)::float8 AS bytes FROM (SELECT workspace_id, size FROM docket_files UNION ALL SELECT DISTINCT workspace_id, 0 FROM docket_forms) AS f GROUP BY 1`);
+  for (const w of rows) await billing.setUsage(w.id, "docket", "storage_bytes", w.bytes);
+}
+
+export function createUploadService({ db, storage, billing, outbox }: { db: Database; storage: Storage; billing: Billing; /** Tells the workspace it's over its limit. */ outbox?: Outbox | undefined }) {
+  /** Usage is only ever reported: it never stops a file being kept or deleted. */
+  async function count(workspaceId: string, bytes: number): Promise<void> {
+    try {
+      const { overLimit } = bytes >= 0 ? await billing.recordUsage(workspaceId, "docket", "storage_bytes", bytes) : await billing.releaseUsage(workspaceId, "docket", "storage_bytes", -bytes);
+      if (overLimit && bytes > 0) await outbox?.overLimit(workspaceId, "storage");
+    } catch (e) {
+      console.error("Couldn't report storage used:", e);
+    }
+  }
+
   return {
     async upload(input: UploadInput): Promise<FileRef> {
       const form = await findPublishedForm(db, input.slug);
@@ -102,6 +121,7 @@ export function createUploadService({ db, storage }: { db: Database; storage: St
         await storage.deleteObject(storageKey);
         throw e;
       }
+      await count(form.workspaceId, input.bytes.length);
       return { fileId: id, name, size: input.bytes.length, mimeType };
     },
 
@@ -109,12 +129,13 @@ export function createUploadService({ db, storage }: { db: Database; storage: St
     async removeUnattached(olderThanMs = 24 * 3_600_000, now = new Date()): Promise<number> {
       const cutoff = new Date(now.getTime() - olderThanMs);
       let removed = 0;
+      const freed = new Map<string, number>();
       let failed: unknown;
       for (let last = ""; ; ) {
-        const ids = await db.transaction(async (tx) => {
+        const { ids, left } = await db.transaction(async (tx) => {
           // Locked, so that nobody can send a response with one while it's going.
           const stale = await tx
-            .select({ id: files.id, storageKey: files.storageKey })
+            .select({ id: files.id, storageKey: files.storageKey, size: files.size, workspaceId: files.workspaceId })
             .from(files)
             .where(and(isNull(files.responseId), lt(files.createdAt, cutoff), gt(files.id, last)))
             .orderBy(files.id)
@@ -122,15 +143,18 @@ export function createUploadService({ db, storage }: { db: Database; storage: St
             .for("update");
           const done = await Promise.allSettled(stale.map((f) => storage.deleteObject(f.storageKey)));
           // One that storage can't delete now keeps its record, and is tried again next time.
-          const gone = stale.filter((_, i) => done[i]!.status === "fulfilled").map((f) => f.id);
+          const left = stale.filter((_, i) => done[i]!.status === "fulfilled");
+          const gone = left.map((f) => f.id);
           failed ??= done.find((d) => d.status === "rejected")?.reason;
           if (gone.length) await tx.delete(files).where(inArray(files.id, gone));
           removed += gone.length;
-          return stale.map((f) => f.id);
+          return { ids: stale.map((f) => f.id), left };
         });
+        for (const f of left) freed.set(f.workspaceId, (freed.get(f.workspaceId) ?? 0) + f.size);
         if (ids.length < FILE_BATCH) break;
         last = ids.at(-1)!;
       }
+      for (const [workspaceId, bytes] of freed) await count(workspaceId, -bytes);
       if (failed) throw failed;
       return removed;
     },

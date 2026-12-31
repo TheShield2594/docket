@@ -153,6 +153,7 @@ export function createOutbox({ db, auth, mail, storage, baseUrl, secret, allowRe
     if (row.kind === "over_limit") {
       const [off] = await db.select().from(limitMailOff).where(and(eq(limitMailOff.workspaceId, row.workspaceId), eq(limitMailOff.userId, row.userId!)));
       if (off || who.role !== "admin") return null;
+      if (row.detail.metric === "storage") return owners(to, "Your workspace is over its plan's limit for form uploads", ["Files people send with your forms are still being saved, and nobody filling in a form is told or stopped."], { url: `${base}/docket/responses`, words: "Open the responses" }, offUrl({ workspaceId: row.workspaceId, userId: row.userId! }), "Stop emails about limits");
       return owners(to, "Your workspace is over its plan's limit for responses", ["Responses are still being saved, and nobody filling in a form is told or stopped. New ones are marked as over the limit."], { url: `${base}/docket/responses`, words: "Open the responses" }, offUrl({ workspaceId: row.workspaceId, userId: row.userId! }), "Stop emails about limits");
     }
     if (row.kind === "webhook_off") {
@@ -235,10 +236,10 @@ export function createOutbox({ db, auth, mail, storage, baseUrl, secret, allowRe
     },
 
     /** Tells the workspace's admins it's over its limit, once a day at most. */
-    async overLimit(workspaceId: string): Promise<void> {
+    async overLimit(workspaceId: string, metric: "responses" | "storage" = "responses"): Promise<void> {
       const day = now().toISOString().slice(0, 10);
       const admins = auth.listWorkspaceMembers(workspaceId).filter((m) => m.role === "admin");
-      await queue(db, admins.map((m) => ({ workspaceId, kind: "over_limit" as const, userId: m.user.id, dedupeKey: `limit:${workspaceId}:${m.user.id}:${day}` })));
+      await queue(db, admins.map((m) => ({ workspaceId, kind: "over_limit" as const, userId: m.user.id, detail: { metric }, dedupeKey: `limit:${workspaceId}:${m.user.id}:${day}${metric === "storage" ? ":storage" : ""}` })));
     },
 
     /**

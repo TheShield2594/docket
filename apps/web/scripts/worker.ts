@@ -21,11 +21,11 @@
  * Several can run at once; no message is sent twice, and no calendar is synced by two.
  */
 import { authFromEnv } from "@platform/auth";
-import { createMemoryBilling } from "@platform/billing";
+import { createBilling, limitsFromEnv } from "@platform/billing";
 import { connect } from "@platform/db";
 import { cleanupText, createOutbox, createWebhooks, runCleanup, targetRulesFromEnv } from "@platform/docket/server";
 import { mailFromEnv } from "@platform/mail";
-import { createLocalStorage } from "@platform/storage";
+import { storageFromEnv } from "@platform/storage";
 import { callServerFromEnv, createMailTransport, createSecretBox, createTeam, oauthFromEnv, pushFromEnv } from "@platform/team/server";
 
 const need = (name: string): string => {
@@ -41,12 +41,13 @@ need("SESSION_SECRET");
 const auth = authFromEnv(process.env);
 const mail = mailFromEnv(process.env);
 const webhooks = createWebhooks({ db: h.db, auth, secrets: createSecretBox(need("MAIL_SECRET")), rules: targetRulesFromEnv(process.env) });
-const storage = createLocalStorage({ root: process.env.STORAGE_DIR ?? "./.data/files", secret: need("STORAGE_SECRET"), urlBase: "/api/files" });
+const storage = storageFromEnv(process.env);
+const billing = createBilling({ db: h.db, limits: limitsFromEnv(process.env) });
 const docketMail = mail && createOutbox({ db: h.db, auth, mail, storage, baseUrl: need("APP_URL"), secret: need("MAIL_SECRET") });
 const team = createTeam({
   db: h.db,
   auth,
-  billing: createMemoryBilling(),
+  billing,
   mail: {
     storage,
     secrets: createSecretBox(need("MAIL_SECRET")),
@@ -101,7 +102,7 @@ await Promise.all([
   ...(team.notices.offered.push ? [keep("Notifications", () => team.notices.push(), 2_000), keep("What's due today", () => team.notices.pushDue(), 60_000)] : []),
   ...(team.notices.offered.digest ? [keep("Daily emails", () => team.notices.sendDigests(), 60_000)] : []),
   keep("Docket clean-up", async () => {
-    const gone = await runCleanup({ db: h.db, storage });
+    const gone = await runCleanup({ db: h.db, storage, billing });
     console.log(gone ? `Clean-up: ${cleanupText(gone)}.` : "Clean-up: another one is running.");
   }, 3_600_000),
   keep("Call worker", () => team.calls.sweep(), 10_000),
@@ -117,6 +118,7 @@ await Promise.all([
   keep("Emptying the trash", () => team.trash.tidy(), 3_600_000),
   keep("Reading files", () => team.files.index()),
   keep("Tidying files", () => team.files.tidy(), 60_000),
+  keep("Counting files", () => team.files.recount(), 3_600_000),
   keep("Tidying the assistant", () => team.assistant.tidy(), 60_000),
   keep("Tidying attachments", () => team.mail.tidy(), 60_000),
 ]);

@@ -14,7 +14,7 @@
  * Passwords are made here and shown once.
  */
 import { AccountError, addPerson, hashPassword, newPassword, readPeople, updatePeople, updateWorkspace, readWorkspace, type Person, type Role } from "@platform/auth";
-import { createLocalStorage } from "@platform/storage";
+import { storageFromEnv } from "@platform/storage";
 import { pictureKey } from "../lib/picture";
 
 const fail = (message: string): never => {
@@ -91,8 +91,7 @@ try {
         people.splice(people.indexOf(x), 1);
         return `removed ${x.name} <${x.email}>`;
       });
-      const { STORAGE_DIR: root, STORAGE_SECRET: secret } = process.env;
-      if (p.picture && root && secret) await createLocalStorage({ root, secret, urlBase: "/api/files" }).deleteObject(pictureKey(p.picture));
+            if (p.picture && process.env.STORAGE_SECRET && (process.env.STORAGE_DIR || process.env.S3_BUCKET)) await storageFromEnv(process.env).deleteObject(pictureKey(p.picture));
       console.log(`Removed ${p.name}. What they made stays.`);
       break;
     }

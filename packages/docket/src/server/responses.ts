@@ -296,13 +296,20 @@ export function createResponseService({ db, billing, outbox, now = () => new Dat
       if (!saved.id) return { ok: false, reason: "invalid", errors: saved.errors };
 
       // Counted after the response is safely stored. Over the limit: still saved, flagged, and noted for the owner.
-      const usage = await billing.recordUsage(form.workspaceId, "docket", "responses");
-      if (usage.overLimit) {
-        await db.update(responses).set({ overLimit: true }).where(eq(responses.id, saved.id));
-        await db.insert(responseActivity).values({ id: newId("act"), responseId: saved.id, actorType: "system", type: "over_limit", detail: { used: usage.used } });
-        await outbox?.overLimit(form.workspaceId);
+      // It's saved by now, so nothing about usage may make it look as if it weren't.
+      let overLimit = false;
+      try {
+        const usage = await billing.recordUsage(form.workspaceId, "docket", "responses");
+        overLimit = usage.overLimit;
+        if (overLimit) {
+          await db.update(responses).set({ overLimit: true }).where(eq(responses.id, saved.id));
+          await db.insert(responseActivity).values({ id: newId("act"), responseId: saved.id, actorType: "system", type: "over_limit", detail: { used: usage.used } });
+          await outbox?.overLimit(form.workspaceId);
+        }
+      } catch (e) {
+        console.error("Couldn't report a response:", e);
       }
-      return { ok: true, id: saved.id, reference: responseReference(saved.id), state: first ? onlySections(result.state, prepared.definition, first.sections) : result.state, overLimit: usage.overLimit, emailed: receipt, edit: saved.edit, next: saved.next };
+      return { ok: true, id: saved.id, reference: responseReference(saved.id), state: first ? onlySections(result.state, prepared.definition, first.sections) : result.state, overLimit, emailed: receipt, edit: saved.edit, next: saved.next };
     },
 
     /**

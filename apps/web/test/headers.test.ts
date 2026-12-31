@@ -41,4 +41,10 @@ describe("respondent privacy headers", () => {
     const framed = (await config.headers!()).flatMap((r) => r.headers.filter((h) => h.key === "X-Frame-Options").map((h) => [r.source, h.value]));
     expect(framed).toEqual([["/((?!embed/).*)", "SAMEORIGIN"], ["/f/:path*", "DENY"], ["/book/:path*", "DENY"], ["/guest/:path*", "DENY"], ["/call/:path*", "DENY"]]);
   });
+
+  it("keep pages behind a private link out of caches and search engines", async () => {
+    const rules = await config.headers!();
+    for (const source of ["/f/:slug/resume/:token", "/f/:slug/edit/:token", "/f/:slug/part/:token"])
+      expect(rules.find((r) => r.source === source)?.headers).toEqual([{ key: "Cache-Control", value: "private, no-store" }, { key: "X-Robots-Tag", value: "noindex, nofollow" }]);
+  });
 });
