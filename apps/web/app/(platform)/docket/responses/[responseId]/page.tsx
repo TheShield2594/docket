@@ -31,6 +31,10 @@ function describe(a: ResponseDetail["activity"][number], names: (id: string | nu
   switch (a.type) {
     case "submitted":
       return "Submitted";
+    case "respondent_edited": {
+      const { fieldIds, revision } = a.detail as { fieldIds: string[]; revision: number };
+      return `Changed ${fieldIds.map(question).join(", ")} (revision ${revision})`;
+    }
     case "status_changed":
       return `Moved from ${humanise(d.from ?? "")} to ${humanise(d.to ?? "")}`;
     case "outcome_recorded":
@@ -80,6 +84,7 @@ export default async function ResponsePage({ params, searchParams }: Props) {
   const names = (uid: string | null) => d.members.find((m) => m.user.id === uid)?.user.name ?? "a former member";
   const s = standing({ status: r.status!, firstStage: wf.statuses[0] ?? null, outcome: r.outcome, closed: r.closedAt !== null });
   const closed = r.closedAt !== null;
+  const edited = d.activity.filter((a) => a.type === "respondent_edited").at(-1);
   const stages = wf.statuses.includes(r.status!) ? wf.statuses : [r.status!, ...wf.statuses];
   const keepDays = d.form.definition.settings.retention.deleteAfterDays;
 
@@ -98,6 +103,11 @@ export default async function ResponsePage({ params, searchParams }: Props) {
         </span>
         <span>Submitted {dateTime(r.submittedAt!, tz, clock)}</span>
         <span>Version {r.formVersion} of the form</span>
+        {edited && (
+          <span>
+            Revision {r.revision} · edited by the respondent on {dateTime(edited.at, tz, clock)} · <Link href={`/docket/responses/${id}/revisions`}>What changed</Link>
+          </span>
+        )}
         {r.overLimit && <span className="ib-tag">arrived over the plan limit</span>}
       </div>
       <Flash notice={notice} error={error} />

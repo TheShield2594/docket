@@ -36,6 +36,14 @@ export function redactionReach({ index }: PreparedForm, ids: readonly string[]):
   return out;
 }
 
+/** The questions answered differently in two sets of answers, in the form's order. A repeating group counts as one. */
+export function changedFields({ index }: PreparedForm, before: ResponseData, after: ResponseData): string[] {
+  return [...index.fields.values()].flatMap(({ field, group }) => (!group && keysOf(field, index).some((k) => stable(before[k]) !== stable(after[k])) ? [field.id] : []));
+}
+/** As text that's the same whatever order the keys are in: the database sorts them. */
+const stable = (v: unknown): string =>
+  JSON.stringify(v, (_, x: unknown) => (typeof x === "object" && x !== null && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1))) : x)) ?? "";
+
 /** The answers without those of the given questions. A group's rows stay, unless the group itself is given. */
 export function withoutAnswers({ index }: PreparedForm, data: ResponseData, ids: ReadonlySet<string>): ResponseData {
   const out = structuredClone(data);

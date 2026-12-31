@@ -31,7 +31,7 @@ export interface RendererSubmission {
 }
 
 export type SubmitResult =
-  | { ok: true; title: string; message: string; reference?: string | undefined; /** A copy is on its way by email. */ emailed?: boolean | undefined }
+  | { ok: true; title: string; message: string; reference?: string | undefined; /** A copy is on its way by email. */ emailed?: boolean | undefined; /** Where they can change what they sent (relative is fine), and until when, ISO 8601. */ edit?: { path: string; expiresAt: string } | undefined }
   | { ok: false; message?: string | undefined; errors?: AnswerError[] | undefined };
 
 /** What the renderer sends for "Save and finish later". */
@@ -85,6 +85,8 @@ export interface FormRendererProps {
   /** Where to GET a proof-of-work challenge, when the form uses one. */
   challengeUrl?: string | undefined;
   onSubmit(submission: RendererSubmission): Promise<SubmitResult>;
+  /** They're changing answers they've already sent. */
+  editing?: boolean | undefined;
   /** Shown above the form while it's being filled in (not on the confirmation), e.g. "Welcome back". */
   notice?: ReactNode;
   /** Called with the answers whenever they change (the builder's logic tester uses this). */
@@ -137,7 +139,7 @@ export function FormRenderer(props: FormRendererProps) {
   const [serverErrors, setServerErrors] = useState<AnswerError[]>([]);
   const [serverMessage, setServerMessage] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [done, setDone] = useState<{ title: string; message: string; reference?: string | undefined; emailed?: boolean | undefined } | null>(null);
+  const [done, setDone] = useState<{ title: string; message: string; reference?: string | undefined; emailed?: boolean | undefined; edit?: { url: string; expiresAt: string } | undefined } | null>(null);
   const [token, setToken] = useState<string | null>(props.resumeToken ?? null);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState<{ url: string; expiresAt: string } | null>(null);
@@ -303,7 +305,7 @@ export function FormRenderer(props: FormRendererProps) {
     try {
       const result = await props.onSubmit({ answers, stamp: props.stamp, honeypot, proof, resumeToken: token, ...origins() });
       if (result.ok) {
-        setDone({ title: result.title, message: result.message, reference: result.reference, emailed: result.emailed });
+        setDone({ title: result.title, message: result.message, reference: result.reference, emailed: result.emailed, edit: result.edit && { url: new URL(result.edit.path, window.location.href).toString(), expiresAt: result.edit.expiresAt } });
         window.scrollTo?.(0, 0);
         return;
       }
@@ -360,6 +362,14 @@ export function FormRenderer(props: FormRendererProps) {
           )}
           {done.emailed && <p className="dk-reference">A copy is on its way to the email address you gave.</p>}
         </div>
+        {done.edit && (
+          <section className="dk-saved dk-noprint" aria-labelledby="dk-edit-title">
+            <h2 id="dk-edit-title" className="dk-saved__title">
+              If you need to change something
+            </h2>
+            <PrivateLink url={done.edit.url}>Use this link to change your answers. It stops working once someone starts dealing with them, and on <Until at={done.edit.expiresAt} timeZone={definition.settings.timezone} /> at the latest. Anyone with the link can see and change your answers, so keep it private.</PrivateLink>
+          </section>
+        )}
         {receipt.enabled && (
           <section className="dk-copy" aria-labelledby="dk-copy-title">
             <div className="dk-copy__header">
@@ -414,7 +424,7 @@ export function FormRenderer(props: FormRendererProps) {
           </h2>
           {saved ? (
             <>
-              <SavedLink url={saved.url} expiresAt={saved.expiresAt} timeZone={definition.settings.timezone} />
+              <PrivateLink url={saved.url}>Use this link to come back and finish by <Until at={saved.expiresAt} timeZone={definition.settings.timezone} />. Anyone with the link can see and change your answers, so keep it private.</PrivateLink>
               {props.onEmailLink && token && <EmailLink send={(email) => props.onEmailLink!({ email, token, stamp: props.stamp, honeypot })} />}
               <p className="dk-hint">You can carry on now, or close this page and use the link later.</p>
             </>
@@ -477,7 +487,7 @@ export function FormRenderer(props: FormRendererProps) {
           </button>
         )}
         <button type="submit" className="dk-button" disabled={submitting}>
-          {isLast ? (submitting ? "Sending…" : "Submit") : "Continue"}
+          {isLast ? (submitting ? (props.editing ? "Saving…" : "Sending…") : props.editing ? "Save changes" : "Submit") : "Continue"}
         </button>
         {props.onSave && (
           <button type="button" className="dk-button dk-button--link" onClick={() => void saveForLater()} disabled={saving || submitting}>
@@ -495,16 +505,15 @@ export function FormRenderer(props: FormRendererProps) {
   }
 }
 
-/** The private resume link, with a copy button. */
-function SavedLink({ url, expiresAt, timeZone }: { url: string; expiresAt: string; timeZone?: string | undefined }) {
+/** In the form's time zone, so it matches the date the link's own page shows. */
+const Until = ({ at, timeZone }: { at: string; timeZone?: string | undefined }) => <strong>{new Intl.DateTimeFormat("en", { dateStyle: "long", timeZone: timeZone ?? "UTC" }).format(new Date(at))}</strong>;
+
+/** What a private link is for, and the link, with a copy button. */
+function PrivateLink({ url, children }: { url: string; children: ReactNode }) {
   const [copied, setCopied] = useState(false);
-  // In the form's time zone, so it matches the date the resume page shows.
-  const until = new Intl.DateTimeFormat("en", { dateStyle: "long", timeZone: timeZone ?? "UTC" }).format(new Date(expiresAt));
   return (
     <>
-      <p>
-        Use this link to come back and finish by <strong>{until}</strong>. Anyone with the link can see and change your answers, so keep it private.
-      </p>
+      <p>{children}</p>
       <div className="dk-saved__link">
         <label htmlFor="dk-resume-link" className="dk-label dk-label--small">
           Your private link

@@ -2,7 +2,7 @@ import type { CSSProperties, ReactNode } from "react";
 import { HONEYPOT_NAME, preparePublished, spam, type PublishedForm } from "@platform/docket/server";
 import { FormRenderer, themeStyle, todayIn, type FormRendererProps } from "@platform/docket/ui/renderer";
 import { docketMail, spamGuard } from "@/lib/platform";
-import { emailResumeLink, saveProgress, submitResponse } from "./actions";
+import { emailResumeLink, saveEdit, saveProgress, submitResponse } from "./actions";
 
 /** The respondent's page around the form: header, title, the form (or a message), footer. */
 export function RespondentPage({
@@ -10,6 +10,7 @@ export function RespondentPage({
   form,
   notice,
   start,
+  edit,
   embedded = false,
   children,
 }: {
@@ -19,6 +20,8 @@ export function RespondentPage({
   notice?: ReactNode;
   /** Answers to begin with: from the link, or with their page and token, a resumed attempt's. */
   start?: Pick<FormRendererProps, "initialAnswers" | "prefill" | "initialPageId" | "resumeToken">;
+  /** They're changing a response they sent. */
+  edit?: { token: string; revision: number } | undefined;
   /** Inside another site's page, which has a header of its own. */
   embedded?: boolean;
   /** Shown instead of the form. */
@@ -26,7 +29,7 @@ export function RespondentPage({
 }) {
   const { definition } = form;
   const prepared = preparePublished(form.id, form.version, definition);
-  const captcha = definition.settings.spam.captcha === "altcha";
+  const captcha = !edit && definition.settings.spam.captcha === "altcha";
 
   let body: ReactNode = children;
   if (!body && form.closed) body = <p>This form is no longer taking responses.</p>;
@@ -37,10 +40,11 @@ export function RespondentPage({
       today={todayIn(definition.settings.timezone)}
       stamp={spam.issueStamp(spamGuard.secret(), form.id)}
       honeypotName={HONEYPOT_NAME}
-      uploadUrl={`/api/f/${slug}/files`}
+      uploadUrl={`/api/f/${slug}/files${edit ? `?version=${form.version}` : ""}`}
       challengeUrl={captcha ? `/api/f/${slug}/challenge` : undefined}
-      onSubmit={submitResponse.bind(null, slug)}
-      onSave={definition.settings.saveAndResume.enabled ? saveProgress.bind(null, slug) : undefined}
+      editing={!!edit}
+      onSubmit={edit ? saveEdit.bind(null, slug, edit.token, edit.revision) : submitResponse.bind(null, slug)}
+      onSave={!edit && definition.settings.saveAndResume.enabled ? saveProgress.bind(null, slug) : undefined}
       onEmailLink={docketMail() ? emailResumeLink.bind(null, slug) : undefined}
       notice={notice}
       {...start}

@@ -5,6 +5,7 @@ every hour after. There's nothing to set up. It deletes:
 
 - submitted responses older than their form's limit (Settings, Data in the form's draft), with their notes, history and files
 - "save and finish later" links that have run out, and the unfinished answers left with no link
+- links to change a response, 90 days after they were made
 - uploads that were never sent with a response, after a day
 
 An admin can see when it last finished under Settings, Server. Each form's page shows how many responses its

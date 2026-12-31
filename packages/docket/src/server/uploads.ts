@@ -12,7 +12,7 @@ import { accepts } from "../engine/check";
 import type { FileField } from "../schema/fields";
 import type { FileRef } from "../schema/response";
 import { indexForm } from "../schema/structure";
-import { files } from "./db/schema";
+import { files, formVersions } from "./db/schema";
 import { findPublishedForm } from "./forms";
 
 /** Hard ceiling whatever a form says, to protect the server. */
@@ -39,6 +39,8 @@ export { cleanFileName, sniffType };
 export interface UploadInput {
   slug: string;
   fieldId: string;
+  /** For changing a response sent on an earlier version, whose questions these are. */
+  version?: number | undefined;
   name: string;
   /** The browser's claimed type. Checked against the content where possible. */
   type: string;
@@ -50,7 +52,13 @@ export function createUploadService({ db, storage }: { db: Database; storage: St
     async upload(input: UploadInput): Promise<FileRef> {
       const form = await findPublishedForm(db, input.slug);
       if (!form || form.closed) throw new UploadError("form_unavailable", "This form isn't taking responses.");
-      const entry = indexForm(form.definition).fields.get(input.fieldId);
+      let { definition } = form;
+      if (input.version !== undefined && input.version !== form.version) {
+        const [older] = await db.select({ definition: formVersions.definition }).from(formVersions).where(and(eq(formVersions.formId, form.id), eq(formVersions.version, input.version)));
+        if (!older) throw new UploadError("form_unavailable", "This form isn't taking responses.");
+        definition = older.definition;
+      }
+      const entry = indexForm(definition).fields.get(input.fieldId);
       if (!entry || entry.field.type !== "file") throw new UploadError("not_a_file_field", "This question doesn't take files.");
       const field = entry.field as FileField;
 

@@ -145,6 +145,29 @@ export function SettingsPanel({ def, issues, apply, canEmail = false }: { def: F
       </fieldset>
 
       <fieldset className="bd-fieldset">
+        <legend className="bd-legend">Changing answers</legend>
+        <BoolProp
+          label="Let people change what they sent, with a private link"
+          hint="They're given the link when they send the form. You can see what they changed. It stops once there's a decision, or the response or the form is closed."
+          value={s.respondentEdit.enabled}
+          onChange={(v) => apply((d) => ops.updateSettings(d, "respondentEdit", { enabled: v }))}
+        />
+        {s.respondentEdit.enabled && (
+          <SelectProp
+            label="Until the response reaches"
+            value={s.respondentEdit.untilStatus}
+            issues={settingIssues(issues, "respondentEdit")}
+            options={[
+              { value: "", label: "A decision" },
+              ...s.docket.statuses.slice(1).map((id) => ({ value: id, label: id })),
+              ...(s.respondentEdit.untilStatus && !s.docket.statuses.slice(1).includes(s.respondentEdit.untilStatus) ? [{ value: s.respondentEdit.untilStatus, label: `${s.respondentEdit.untilStatus} (not a later stage)` }] : []),
+            ]}
+            onChange={(v) => apply((d) => ops.updateSettings(d, "respondentEdit", { untilStatus: v || undefined }))}
+          />
+        )}
+      </fieldset>
+
+      <fieldset className="bd-fieldset">
         <legend className="bd-legend">Keeping data</legend>
         <NumberProp
           label="Delete responses after (days)"

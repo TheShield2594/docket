@@ -18,9 +18,10 @@ import type { FormState, PreparedForm } from "../engine/evaluate";
 import { lockedAnswers, prefilledFields, withLocked } from "../engine/prefill";
 import { processSubmission } from "../engine/submit";
 import { evaluateForm } from "../engine/evaluate";
+import { changedFields } from "../engine/redact";
 import { isLocked } from "../schema/fields";
 import type { FileRef, Participant, ResponseData, Row } from "../schema/response";
-import { files, responseActivity, responses, resumeTokens } from "./db/schema";
+import { editTokens, files, formVersions, responseActivity, responseRevisions, responses, resumeTokens, type ResponseRow } from "./db/schema";
 import { findPublishedForm, preparePublished } from "./forms";
 import type { Outbox } from "./outbox";
 import { withStandardPhones } from "./phone";
@@ -62,7 +63,7 @@ export interface SubmitInput extends Origins {
 }
 
 export type SubmitOutcome =
-  | { ok: true; id: string; reference: string; state: FormState; overLimit: boolean; /** A copy is on its way to the address they gave. */ emailed: boolean }
+  | { ok: true; id: string; reference: string; state: FormState; overLimit: boolean; /** For changing it later, if the form lets people. */ edit: EditLink | null; /** A copy is on its way to the address they gave. */ emailed: boolean }
   | { ok: false; reason: "invalid"; errors: AnswerError[] }
   | { ok: false; reason: "too_large" }
   | { ok: false; reason: "stale_link" };
@@ -84,6 +85,40 @@ export interface Resumed {
   prefilled: string[];
   lastPageId: string | null;
   expiresAt: Date;
+}
+
+export interface EditLink {
+  token: string;
+  expiresAt: Date;
+}
+
+/** Why answers can't be changed any more. */
+export type EditRefusal = "gone" | "form_closed" | "closed" | "decided" | "stage" | "redacted";
+
+export type Editable =
+  | { ok: true; /** The form as it was when they sent it. */ form: PublishedForm; answers: ResponseData; prefilled: string[]; revision: number; reference: string; expiresAt: Date }
+  | { ok: false; reason: EditRefusal; reference: string | null };
+
+export interface EditInput {
+  answers: unknown;
+  /** The revision they were looking at. */
+  revision: number;
+  today: string;
+}
+
+export type EditOutcome =
+  | { ok: true; state: FormState; reference: string; revision: number; /** False if the answers are the same as before, when nothing is saved. */ changed: boolean }
+  | { ok: false; reason: "invalid"; errors: AnswerError[] }
+  | { ok: false; reason: EditRefusal | "too_large" | "stale" };
+
+/** How long a link for changing answers works. The form's own rules usually end it before. */
+export const EDIT_DAYS = 90;
+
+/** Makes a link that lets whoever has it change this response, as part of a change to the response. */
+export async function newEditLink(tx: Tx | Database, responseId: string, at: Date): Promise<EditLink> {
+  const link = { token: randomBytes(32).toString("base64url"), expiresAt: new Date(at.getTime() + EDIT_DAYS * DAY_MS) };
+  await tx.insert(editTokens).values({ tokenHash: hashToken(link.token), responseId, expiresAt: link.expiresAt, createdAt: at });
+  return link;
 }
 
 export interface ResponseServiceOptions {
@@ -180,7 +215,8 @@ export function createResponseService({ db, billing, outbox, now = () => new Dat
         });
         // Only noted down here. It's sent later, so a mail server that fails can't lose the response.
         await outbox?.submitted(tx, form, id, receipt);
-        return { id, errors: [] };
+        const edit = form.definition.settings.respondentEdit?.enabled ? await newEditLink(tx, id, at) : null;
+        return { id, errors: [], edit };
       });
       if (!saved.id) return { ok: false, reason: "invalid", errors: saved.errors };
 
@@ -191,7 +227,7 @@ export function createResponseService({ db, billing, outbox, now = () => new Dat
         await db.insert(responseActivity).values({ id: newId("act"), responseId: saved.id, actorType: "system", type: "over_limit", detail: { used: usage.used } });
         await outbox?.overLimit(form.workspaceId);
       }
-      return { ok: true, id: saved.id, reference: responseReference(saved.id), state: result.state, overLimit: usage.overLimit, emailed: receipt };
+      return { ok: true, id: saved.id, reference: responseReference(saved.id), state: result.state, overLimit: usage.overLimit, emailed: receipt, edit: saved.edit };
     },
 
     /**
@@ -245,11 +281,78 @@ export function createResponseService({ db, billing, outbox, now = () => new Dat
     },
 
     /**
+     * What an edit link opens: the answers, with the form as it was when they were sent, or
+     * why they can't be changed. `latest` is the form as published now, whose settings say
+     * whether they can.
+     */
+    async editable(latest: PublishedForm, token: string): Promise<Editable> {
+      const found = await db.transaction((tx) => forEdit(tx, latest, token));
+      if (!found.ok) return { ok: false, reason: found.reason, reference: found.row && responseReference(found.row.id) };
+      const { row, form, expiresAt } = found;
+      return { ok: true, form, answers: row.data, prefilled: row.prefilledFields, revision: row.revision, reference: responseReference(row.id), expiresAt };
+    },
+
+    /**
+     * Saves changed answers as a new revision and keeps the old ones. They're checked just as
+     * when a form is sent, against the version it was filled in on. The response is locked
+     * throughout, so that an owner deciding at the same moment either comes first, and this is
+     * refused, or decides on the new answers.
+     */
+    async saveEdit(latest: PublishedForm, token: string, input: EditInput): Promise<EditOutcome> {
+      if (tooLarge(input.answers)) return { ok: false, reason: "too_large" };
+      const at = now();
+      return db.transaction(async (tx): Promise<EditOutcome> => {
+        const found = await forEdit(tx, latest, token);
+        if (!found.ok) return { ok: false, reason: found.reason };
+        const { row, form } = found;
+        if (row.revision !== input.revision) return { ok: false, reason: "stale" };
+        const prepared = preparePublished(form.id, form.version, form.definition);
+        const result = processSubmission(prepared, withFixed(prepared, input.answers, row.data), { today: input.today });
+        if (!result.ok) return { ok: false, reason: "invalid", errors: result.errors };
+        const phones = withStandardPhones(prepared, result.data);
+        if (phones.errors.length) return { ok: false, reason: "invalid", errors: phones.errors };
+        const settled = await settleFiles(tx, form, prepared, phones.data, row.id, true);
+        if (settled.errors.length) return { ok: false, reason: "invalid", errors: settled.errors };
+
+        const fieldIds = changedFields(prepared, row.data, settled.data);
+        const reference = responseReference(row.id);
+        if (!fieldIds.length) return { ok: true, state: result.state, reference, revision: row.revision, changed: false };
+        const revision = row.revision + 1;
+        const by = row.participants[0]?.id ?? null;
+        await tx.insert(responseRevisions).values({ responseId: row.id, revision: row.revision, data: row.data, editedBy: by, editedAt: at });
+        const changed = new Set(fieldIds);
+        await tx
+          .update(responses)
+          .set({ data: settled.data, revision, prefilledFields: row.prefilledFields.filter((id) => !changed.has(id)), lastSavedAt: at, updatedAt: at })
+          .where(eq(responses.id, row.id));
+        await attachFiles(tx, row.id, settled.fileIds);
+        await tx.insert(responseActivity).values({ id: newId("act"), responseId: row.id, at, actorType: "respondent", actorId: by, type: "respondent_edited", detail: { revision, fieldIds } });
+        return { ok: true, state: result.state, reference, revision, changed: true };
+      });
+    },
+
+    /**
      * Removes expired resume links and the unfinished responses left with no
      * link. Their uploads are detached, so the upload clean-up deletes them.
      */
     removeAbandoned: () => removeAbandoned(db, now()),
   };
+
+  /** The response an edit link is for, locked, with the version of the form it was filled in on. */
+  async function forEdit(tx: Tx, latest: PublishedForm, token: string): Promise<{ ok: true; row: ResponseRow; form: PublishedForm; expiresAt: Date } | { ok: false; reason: EditRefusal; row: ResponseRow | null }> {
+    if (!TOKEN_PATTERN.test(token)) return { ok: false, reason: "gone", row: null };
+    const [found] = await tx
+      .select({ row: responses, expiresAt: editTokens.expiresAt, definition: formVersions.definition })
+      .from(editTokens)
+      .innerJoin(responses, eq(responses.id, editTokens.responseId))
+      .innerJoin(formVersions, and(eq(formVersions.formId, responses.formId), eq(formVersions.version, responses.formVersion)))
+      .where(and(eq(editTokens.tokenHash, hashToken(token)), gt(editTokens.expiresAt, now()), eq(responses.formId, latest.id), eq(responses.state, "submitted")))
+      .for("update", { of: responses });
+    if (!found) return { ok: false, reason: "gone", row: null };
+    const { row, expiresAt, definition } = found;
+    const reason = editRefusal(latest, row, definition.settings.docket.statuses);
+    return reason ? { ok: false, reason, row } : { ok: true, row, expiresAt, form: { ...latest, version: row.formVersion, definition } };
+  }
 
   /**
    * Checks every file answer against the uploads table: it must be this form's,
@@ -329,6 +432,10 @@ export async function removeAbandoned(db: Database, at: Date, batch = DELETE_BAT
     const old = db.select({ hash: resumeTokens.tokenHash }).from(resumeTokens).where(lte(resumeTokens.expiresAt, at)).limit(batch);
     count = (await db.delete(resumeTokens).where(inArray(resumeTokens.tokenHash, old)).returning({ hash: resumeTokens.tokenHash })).length;
   }
+  for (let count = batch; count === batch; ) {
+    const old = db.select({ hash: editTokens.tokenHash }).from(editTokens).where(lte(editTokens.expiresAt, at)).limit(batch);
+    count = (await db.delete(editTokens).where(inArray(editTokens.tokenHash, old)).returning({ hash: editTokens.tokenHash })).length;
+  }
   for (let count = batch; count === batch; out.responses += count) {
     count = await db.transaction(async (tx) => {
       const orphaned = and(
@@ -342,6 +449,35 @@ export async function removeAbandoned(db: Database, at: Date, batch = DELETE_BAT
       }
       return ids.length;
     });
+  }
+  return out;
+}
+
+/** Whether the form's settings, or what the team has done, rule out changing a response. */
+function editRefusal(latest: PublishedForm, row: ResponseRow, older: readonly string[]): EditRefusal | null {
+  const { respondentEdit: rule, docket } = latest.definition.settings;
+  if (!rule?.enabled) return "gone";
+  if (latest.closed) return "form_closed";
+  if (row.closedAt) return "closed";
+  if (row.outcome) return "decided";
+  // Someone asked for these to be gone, so they aren't to be filled in again.
+  if (row.redactedFields.length) return "redacted";
+  if (rule.untilStatus) {
+    // A stage that has since been taken out is where it was in the version they filled in.
+    const stages = docket.statuses.includes(row.status!) ? docket.statuses : older;
+    const [is, until] = [stages.indexOf(row.status!), stages.indexOf(rule.untilStatus)];
+    if (is < 0 || until < 0 ? row.status !== docket.statuses[0] : is >= until) return "stage";
+  }
+  return null;
+}
+
+/** The answers, with those the respondent can't see or change as they were: hidden questions, and ones a signed link fixed. */
+function withFixed(prepared: PreparedForm, answers: unknown, before: ResponseData): Record<string, unknown> {
+  const out = withLocked(prepared, answers, before);
+  for (const { field, group } of prepared.index.fields.values()) {
+    if (group || field.type !== "hidden") continue;
+    delete out[field.id];
+    if (before[field.id] !== undefined) out[field.id] = before[field.id];
   }
   return out;
 }

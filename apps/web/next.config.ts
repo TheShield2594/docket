@@ -57,14 +57,14 @@ const config: NextConfig = {
       },
       // The one place a camera, microphone or screen can be used. Nothing may frame it.
       { source: "/call/:path*", headers: [{ key: "Permissions-Policy", value: "camera=(self), microphone=(self), display-capture=(self), geolocation=(), interest-cohort=(), browsing-topics=()" }, { key: "X-Frame-Options", value: "DENY" }] },
-      // Resume links carry a private token: never cache the page or let search engines keep it.
-      {
-        source: "/f/:slug/resume/:token",
+      // Links to finish or change a response carry a private token: never cache the page or let search engines keep it.
+      ...["resume", "edit"].map((what) => ({
+        source: `/f/:slug/${what}/:token`,
         headers: [
           { key: "Cache-Control", value: "private, no-store" },
           { key: "X-Robots-Tag", value: "noindex, nofollow" },
         ],
-      },
+      })),
     ];
   },
 };

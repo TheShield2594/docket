@@ -282,7 +282,7 @@ that's saved):
   },
   "timezone": "America/Indiana/Indianapolis", // for today(); defaults to the workspace setting
   "saveAndResume": { "enabled": true, "expiresDays": 30 },
-  "respondentEdit": { "enabled": false, "untilStatus": "in_review" },  // phase 2
+  "respondentEdit": { "enabled": false, "untilStatus": "in_review" },
   "receipt": { "enabled": false, "includeAnswers": true, "email": null },  // printable copy on the confirmation; email: { fieldId, subject?, intro? }
   "embed": { "enabled": false },       // whether other sites can show the form in a frame, at /embed/<slug>
   "confirmation": {
@@ -354,7 +354,7 @@ portable part is `data`, and everything else is docket metadata.
   "outcomeReason": null,             // required for "rejected"
   "closedAt": null,                  // set when closed; keeps status and outcome
   "assigneeId": "usr_…",             // a workspace member, or null
-  "revision": 1,                     // increments on each respondent edit (phase 2)
+  "revision": 1,                     // increments on each respondent edit
 
   "data": { /* keyed by field ID; see example in §4.2 */ },
 

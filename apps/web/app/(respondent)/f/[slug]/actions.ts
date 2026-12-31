@@ -1,13 +1,17 @@
 "use server";
 
+import { randomBytes } from "node:crypto";
 import { newId } from "@platform/core";
 import { isAddress } from "@platform/mail";
-import { findPublishedForm, responseReference, spam } from "@platform/docket/server";
+import { EDIT_DAYS, findPublishedForm, responseReference, spam, type EditLink } from "@platform/docket/server";
 import { todayIn, type EmailLinkRequest, type EmailLinkResult, type RendererSubmission, type SaveRequest, type SaveResult, type SubmitResult } from "@platform/docket/ui/renderer";
 import { db, docketMail, responses, spamGuard, visitorIp } from "@/lib/platform";
+import { EDIT_REFUSED } from "./edit-refused";
 
 const UNAVAILABLE = "This form isn't taking responses any more.";
 const STALE_LINK = "The link you opened has been replaced, so your answers can't be sent with it. Ask whoever sent it for a new one.";
+/** In an hour, by one visitor on one form. */
+const EDITS_PER_VISITOR = 30;
 const TOO_LARGE = "Your answers are too long to send. Shorten the longest ones and try again.";
 
 /**
@@ -37,7 +41,7 @@ export async function submitResponse(slug: string, submission: RendererSubmissio
   if (!screened.ok) {
     // Looks automated: answer as if it worked, keep nothing.
     const { title, message } = definition.settings.confirmation;
-    return { ok: true, title, message, reference: responseReference(newId("rsp")) };
+    return { ok: true, title, message, reference: responseReference(newId("rsp")), edit: definition.settings.respondentEdit?.enabled ? editLink(slug, fakeEditLink()) : undefined };
   }
 
   const out = await responses().submit(form, { answers: submission?.answers ?? {}, resumeToken: submission?.resumeToken, signed: submission?.signed, prefilled: submission?.prefilled, today });
@@ -52,7 +56,28 @@ export async function submitResponse(slug: string, submission: RendererSubmissio
     message: out.state.render(definition.settings.confirmation.message),
     reference: out.reference,
     emailed: out.emailed,
+    edit: out.edit ? editLink(slug, out.edit) : undefined,
   };
+}
+
+const editLink = (slug: string, { token, expiresAt }: EditLink) => ({ path: `/f/${slug}/edit/${token}`, expiresAt: expiresAt.toISOString() });
+/** One that opens nothing, for a bot that's told its response was saved. */
+const fakeEditLink = (): EditLink => ({ token: randomBytes(32).toString("base64url"), expiresAt: new Date(Date.now() + EDIT_DAYS * 86_400_000) });
+
+/** Changes answers that were sent before. The link is what lets them, so there are no spam checks but a limit. */
+export async function saveEdit(slug: string, token: string, revision: number, submission: RendererSubmission): Promise<SubmitResult> {
+  const form = await findPublishedForm(db(), slug);
+  if (!form) return { ok: false, message: UNAVAILABLE };
+  if (!(await spamGuard.edits.hit(spam.visitorKey(spamGuard.secret(), `edit ${form.id}`, await visitorIp()), EDITS_PER_VISITOR)).allowed) return { ok: false, message: "That's a lot of changes in a short time. Try again in an hour." };
+  const { timezone } = form.definition.settings;
+  const out = await responses().saveEdit(form, String(token), { answers: submission?.answers ?? {}, revision: Number(revision), today: todayIn(timezone) });
+  if (out.ok) {
+    return { ok: true, title: out.changed ? "Your changes are saved" : "Nothing has changed", message: out.changed ? "They replace the answers you sent before. To change something again, open the same link." : "Your answers are the same as before.", reference: out.reference };
+  }
+  if (out.reason === "invalid") return { ok: false, message: "Some answers need another look.", errors: out.errors };
+  if (out.reason === "too_large") return { ok: false, message: TOO_LARGE };
+  if (out.reason === "stale") return { ok: false, message: "These answers have been changed somewhere else since you opened this page. Reload it to see them, then make your change again." };
+  return { ok: false, message: EDIT_REFUSED[out.reason] };
 }
 
 /** "Save and finish later": stores the unfinished answers and returns a private link. */

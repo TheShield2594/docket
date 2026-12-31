@@ -209,6 +209,8 @@ export const spamGuard = {
   secret: () => required("SPAM_SECRET"),
   submissions: limits.limiter("submissions"),
   saves: limits.limiter("saves"),
+  /** Changes to responses that were sent. */
+  edits: limits.limiter("edits"),
   uploads: limits.limiter("uploads"),
   challenges: limits.limiter("challenges"),
   /** Resume links emailed, by visitor and by address, and receipts by address. */

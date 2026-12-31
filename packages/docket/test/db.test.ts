@@ -72,6 +72,7 @@ describe.skipIf(!h)("database", () => {
     expect(rows[0].n).toBe(journal.entries.length);
     const { rows: names } = await h.pool.query("select table_name from information_schema.tables where table_schema = 'public' order by 1");
     expect(names.map((r) => r.table_name)).toEqual([
+      "docket_edit_tokens",
       "docket_files",
       "docket_form_versions",
       "docket_form_watchers",

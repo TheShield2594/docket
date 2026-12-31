@@ -210,6 +210,23 @@ export const resumeTokens = pgTable(
 );
 
 /**
+ * Links that let a respondent change what they sent. Only a SHA-256 hash of the token is kept,
+ * as with resume links. There can be several: on the confirmation page, and in the receipt.
+ */
+export const editTokens = pgTable(
+  "docket_edit_tokens",
+  {
+    tokenHash: text("token_hash").primaryKey(),
+    responseId: text("response_id")
+      .notNull()
+      .references(() => responses.id, { onDelete: "cascade" }),
+    expiresAt: at("expires_at").notNull(),
+    createdAt: created(),
+  },
+  (t) => [index("docket_edit_tokens_response_idx").on(t.responseId), index("docket_edit_tokens_expiry_idx").on(t.expiresAt)],
+);
+
+/**
  * Uploaded files. `responseId` is null until the upload is attached to a
  * response; unattached uploads older than a day are removed.
  */
@@ -346,5 +363,6 @@ export type FormVersionRow = typeof formVersions.$inferSelect;
 export type ResponseRow = typeof responses.$inferSelect;
 export type NewResponseRow = typeof responses.$inferInsert;
 export type ActivityRow = typeof responseActivity.$inferSelect;
+export type ResponseRevisionRow = typeof responseRevisions.$inferSelect;
 export type NoteRow = typeof responseNotes.$inferSelect;
 export type FileRow = typeof files.$inferSelect;

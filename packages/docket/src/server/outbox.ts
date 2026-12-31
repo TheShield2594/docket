@@ -22,7 +22,7 @@ import { NO_ROWS, receiptSections, type ReceiptItem } from "../ui/renderer/recei
 import { todayIn } from "../ui/renderer/theme";
 import { forms, formVersions, formWatchers, limitMailOff, outbox, responses, type OutboxRow } from "./db/schema";
 import { FormError, preparePublished } from "./forms";
-import { responseReference, type PublishedForm } from "./responses";
+import { newEditLink, responseReference, type PublishedForm } from "./responses";
 
 type Tx = Parameters<Parameters<Database["transaction"]>[0]>[0];
 export type WatchMode = "each" | "daily";
@@ -65,7 +65,7 @@ const itemsHtml = (items: ReceiptItem[]): string =>
   `<dl>${items.map((i) => `<dt><strong>${esc(i.label)}</strong></dt><dd>${"text" in i ? esc(i.text).replace(/\n/g, "<br>") : i.rows.length ? i.rows.map((r) => `<p>${esc(r.name)}</p>${itemsHtml(r.items)}`).join("") : NO_ROWS}</dd>`).join("")}</dl>`;
 
 /** A respondent's receipt, from the response as it was saved. Null if there's nobody to send it to. */
-export function writeReceipt(form: Pick<PublishedForm, "id" | "version" | "definition">, response: { id: string; data: ResponseData; submittedAt: Date }): Omit<Message, "id"> | null {
+export function writeReceipt(form: Pick<PublishedForm, "id" | "version" | "definition">, response: { id: string; data: ResponseData; submittedAt: Date }, /** Where they can change it. */ editUrl?: string): Omit<Message, "id"> | null {
   const { receipt, timezone } = form.definition.settings;
   const to = receipt.email && response.data[receipt.email.fieldId];
   if (!receipt.email || typeof to !== "string" || !isAddress(to)) return null;
@@ -76,11 +76,12 @@ export function writeReceipt(form: Pick<PublishedForm, "id" | "version" | "defin
   const sections = receipt.includeAnswers ? receiptSections(prepared, state) : [];
   const intro = state.render(receipt.email.intro ?? "").trim() || `This is a copy of what you sent to “${title}”.`;
   const quote = `Your reference is ${reference}. Quote it if you get in touch about this.`;
+  const change = "You can change your answers until someone starts dealing with them. Anyone with the link can, so keep it private.";
   return {
     to,
     subject: oneLine(receipt.email.subject ?? "") || `Your answers: ${oneLine(title)}`,
-    text: [intro, quote, ...sections.map((s) => `${s.title ? `${s.title}\n\n` : ""}${itemsText(s.items)}`)].join("\n\n"),
-    html: page(`<h1>${esc(title)}</h1>${paragraphs(intro)}<p>${esc(quote)}</p>${sections.map((s) => `${s.title ? `<h2>${esc(s.title)}</h2>` : ""}${itemsHtml(s.items)}`).join("")}`),
+    text: [intro, quote, ...sections.map((s) => `${s.title ? `${s.title}\n\n` : ""}${itemsText(s.items)}`), ...(editUrl ? [`${change}\n\n${editUrl}`] : [])].join("\n\n"),
+    html: page(`<h1>${esc(title)}</h1>${paragraphs(intro)}<p>${esc(quote)}</p>${sections.map((s) => `${s.title ? `<h2>${esc(s.title)}</h2>` : ""}${itemsHtml(s.items)}`).join("")}${editUrl ? `<p>${esc(change)}</p><p>${link(editUrl, "Change your answers")}</p>` : ""}`),
   };
 }
 
@@ -118,12 +119,16 @@ export function createOutbox({ db, auth, mail, baseUrl, secret, allowReceipt = a
   async function write(row: OutboxRow): Promise<Omit<Message, "id"> | null> {
     if (row.kind === "receipt") {
       const [r] = await db
-        .select({ id: responses.id, data: responses.data, submittedAt: responses.submittedAt, formId: responses.formId, version: responses.formVersion, redacted: responses.redactedFields, definition: formVersions.definition })
+        .select({ id: responses.id, data: responses.data, submittedAt: responses.submittedAt, formId: responses.formId, version: responses.formVersion, redacted: responses.redactedFields, definition: formVersions.definition, slug: forms.slug })
         .from(responses)
+        .innerJoin(forms, eq(forms.id, responses.formId))
         .innerJoin(formVersions, and(eq(formVersions.formId, responses.formId), eq(formVersions.version, responses.formVersion)))
         .where(eq(responses.id, row.responseId!));
       // Once some answers have been redacted, a copy would be both late and incomplete.
-      return r?.submittedAt && !r.redacted.length ? writeReceipt({ id: r.formId, version: r.version, definition: r.definition }, { id: r.id, data: r.data, submittedAt: r.submittedAt }) : null;
+      if (!r?.submittedAt || r.redacted.length) return null;
+      // Only a hash of the link is kept, so it's made as the message is written.
+      const edit = r.definition.settings.respondentEdit?.enabled ? await newEditLink(db, r.id, now()) : null;
+      return writeReceipt({ id: r.formId, version: r.version, definition: r.definition }, { id: r.id, data: r.data, submittedAt: r.submittedAt }, edit ? `${base}/f/${r.slug}/edit/${edit.token}` : undefined);
     }
     // People leave, and turn mail off, while it waits.
     const who = member(row.workspaceId, row.userId!);

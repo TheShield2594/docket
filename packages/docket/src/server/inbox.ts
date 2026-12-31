@@ -15,7 +15,7 @@ import type { DocketSettings, FormDefinition } from "../schema/form";
 import type { ResponseData } from "../schema/response";
 import { indexForm } from "../schema/structure";
 import { decisionProblem } from "../schema/workflow";
-import { files, formVersions, forms, responseActivity, responseNotes, responseRevisions, responses, retentionLog, type ActivityRow, type FileRow, type NoteRow, type ResponseRow } from "./db/schema";
+import { files, formVersions, forms, responseActivity, responseNotes, responseRevisions, responses, retentionLog, type ActivityRow, type FileRow, type NoteRow, type ResponseRevisionRow, type ResponseRow } from "./db/schema";
 import { preparePublished } from "./forms";
 import { answerColumns, exportFilename, toCsv, type ExportFormat } from "./export";
 import { toResponseRecord } from "./records";
@@ -342,6 +342,14 @@ export function createInboxService({ db, auth }: { db: Database; auth: Auth }) {
       };
     },
 
+    /** What it said before the respondent changed it, the latest first. */
+    async revisions(session: Session | null, id: string): Promise<ResponseRevisionRow[]> {
+      const s = allow(session, "viewer");
+      const [row] = await db.select({ id: responses.id }).from(responses).where(mine(s, id));
+      if (!row) throw notFound();
+      return db.select().from(responseRevisions).where(eq(responseRevisions.responseId, id)).orderBy(desc(responseRevisions.revision));
+    },
+
     /** Moves a response to another of its form's stages. */
     async setStatus(session: Session | null, id: string, status: string) {
       const s = allow(session, "editor");
@@ -586,7 +594,7 @@ export function createInboxService({ db, auth }: { db: Database; auth: Auth }) {
           rows.map((r) => r.data),
         );
         const iso = (d: Date | null) => (d ? d.toISOString() : "");
-        const fixed = ["reference", "response_id", "submitted_at", "form_version", "status", "outcome", "outcome_reason", "closed_at", "assignee", "over_limit", "redacted_fields"];
+        const fixed = ["reference", "response_id", "submitted_at", "form_version", "revision", "status", "outcome", "outcome_reason", "closed_at", "assignee", "over_limit", "redacted_fields"];
         body = toCsv([
           [...fixed, ...answers.headers],
           ...rows.map((r) => [
@@ -594,6 +602,7 @@ export function createInboxService({ db, auth }: { db: Database; auth: Auth }) {
             r.id,
             iso(r.submittedAt),
             String(r.formVersion),
+            String(r.revision),
             r.status ?? "",
             r.outcome ?? "",
             r.outcomeReason ?? "",

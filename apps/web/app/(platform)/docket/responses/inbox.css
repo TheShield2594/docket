@@ -121,3 +121,9 @@ button.link { background: none; border: 0; padding: 8px 0 0; color: var(--muted)
 button.link:hover { color: var(--text); }
 @media (max-width: 900px) { .rd .cols { grid-template-columns: 1fr; } .rd-case { order: -1; } }
 @media (max-width: 560px) { .rd-activity li { grid-template-columns: 1fr; gap: 0; } }
+
+/* Two revisions side by side. */
+.rd-compare { overflow-x: auto; margin-block: 16px; }
+.rd-compare table { width: 100%; border-collapse: collapse; }
+.rd-compare :is(th, td) { text-align: left; vertical-align: top; padding: 8px 12px 8px 0; border-bottom: 1px solid var(--line); white-space: pre-line; overflow-wrap: anywhere; }
+.rd-compare td { width: 38%; }
