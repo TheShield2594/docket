@@ -27,7 +27,7 @@ import {
   timestamp,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
-import type { FormDefinition } from "../../schema/form";
+import type { FormDefinition, Section } from "../../schema/form";
 import type { Participant, ResponseData } from "../../schema/response";
 
 const at = (name: string) => timestamp(name, { withTimezone: true, mode: "date" });
@@ -263,6 +263,22 @@ export const files = pgTable(
     check("docket_files_size", sql`${t.size} >= 0`),
   ],
 );
+
+/** Sections to put in forms. Forms take copies, so nothing points here. */
+export const blocks = pgTable(
+  "docket_blocks",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id").notNull(),
+    name: text("name").notNull(),
+    description: text("description").notNull().default(""),
+    section: jsonb("section").$type<Section>().notNull(),
+    createdBy: text("created_by").notNull(),
+    updatedAt: at("updated_at").notNull().defaultNow(),
+  },
+  (t) => [index("docket_blocks_workspace_idx").on(t.workspaceId)],
+);
+export type BlockRow = typeof blocks.$inferSelect;
 
 /** Logos for forms' themes. They belong to the workspace, so that a form made from another's JSON keeps its logo. */
 export const logos = pgTable(

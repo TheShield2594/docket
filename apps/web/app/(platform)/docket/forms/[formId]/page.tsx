@@ -7,7 +7,7 @@ import { Flash } from "@/app/(platform)/flash";
 import { orNotFound, requireSession } from "@/lib/guard";
 import { findPublishedForm } from "@platform/docket/server";
 import { embedCode } from "@/lib/embed-code";
-import { auth, db, docketMail, formsService, webhooks } from "@/lib/platform";
+import { auth, blocks, db, docketMail, formsService, webhooks } from "@/lib/platform";
 import { changeSlug, deleteForm, publishForm, setClosed, setWatchers } from "../../actions";
 import { BuilderHost } from "./builder-host";
 import { CopyText } from "./copy-text";
@@ -48,6 +48,7 @@ export default async function FormPage({ params, searchParams }: Props) {
   const canEdit = role !== "viewer";
   const preview = canEdit ? await svc.previewPublish(session, formId) : null;
   const publishedIds = canEdit ? await svc.publishedFieldIds(session, formId) : [];
+  const saved = canEdit ? (await blocks().list(session)).map(({ id, name, description, section }) => ({ id, name, description, section })) : [];
   const watchers = canEdit ? await docketMail()?.watchers(session, formId) : undefined;
   const hooks = canEdit ? await webhooks().list(session, formId) : undefined;
   const live = canEdit && form.publishedVersion ? (await findPublishedForm(db(), form.slug))?.definition : undefined;
@@ -230,7 +231,7 @@ export default async function FormPage({ params, searchParams }: Props) {
             ) : null}
             <ul>
               <li>
-                <a href={`/api/docket/forms/${formId}/export`}>Draft (JSON)</a>
+                <a href={`/api/docket/forms/${formId}/export`}>Draft (JSON)</a>, or <a href={`/api/docket/forms/${formId}/export?blocks`}>with the workspace&apos;s blocks</a>
               </li>
               {versions.map((v) => (
                 <li key={v}>
@@ -278,7 +279,7 @@ export default async function FormPage({ params, searchParams }: Props) {
           <h2 id="builder-h" className="builder-h">
             Draft
           </h2>
-          <BuilderHost formId={formId} initial={form.draft} draftUpdatedAt={form.draftUpdatedAt.toISOString()} publishedIds={publishedIds} canEmail={docketMail() !== null} />
+          <BuilderHost formId={formId} initial={form.draft} draftUpdatedAt={form.draftUpdatedAt.toISOString()} publishedIds={publishedIds} canEmail={docketMail() !== null} blocks={saved} />
         </section>
       ) : (
         <p className="note">You can see this form&apos;s settings and exports. Editing needs the editor role.</p>

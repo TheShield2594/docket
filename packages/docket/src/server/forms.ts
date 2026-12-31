@@ -229,6 +229,11 @@ export function createFormService({ db, auth }: FormServiceDeps) {
       } catch {
         throw new FormError("invalid_json", "That isn't valid JSON. Export a form from Docket and import the file as it is.");
       }
+      // Blocks can come with a form. They're not part of it: see blocks.ts.
+      if (raw && typeof raw === "object" && "blocks" in raw) {
+        const { blocks: _blocks, ...form } = raw as Record<string, unknown>;
+        raw = form;
+      }
       const shape = formDefinitionSchema.safeParse(raw);
       if (!shape.success) throw new FormError("invalid_definition", "That file isn't a Docket form definition.", shapeIssues(raw));
       const row = await db.transaction(async (tx) => {

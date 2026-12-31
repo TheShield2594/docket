@@ -10,6 +10,7 @@ export * from "./uploads";
 export * from "./responses";
 export { readSigned, signAnswers, signedAnswers } from "./prefill";
 export * from "./outbox";
+export { createBlocks, type BlockInput, type Blocks } from "./blocks";
 export { createLogos, LogoError, MAX_LOGO_BYTES, type Logo, type Logos } from "./logos";
 export * from "./inbox";
 export { fillSummaries, summarise } from "./summary";

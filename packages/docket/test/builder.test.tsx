@@ -42,6 +42,32 @@ describe("Builder", () => {
     expect((onSave.mock.calls[0]![0] as typeof initial).settings.receipt.email).toEqual({ fieldId: "mail" });
   });
 
+  it("keeps a section as a block, and puts blocks in, as one step to undo", async () => {
+    const section = starter().pages[0]!.sections[0]!;
+    const save = vi.fn(async (_b: { name: string }) => ({ ok: true as const }));
+    const { user } = setup({ blocks: { list: [{ id: "b1", name: "About you", description: "Name and age", section }, { id: "b2", name: "Consent", description: "", section }], save } });
+    await user.click(within(outline()).getByRole("button", { name: /Section/ }));
+    await user.type(screen.getByLabelText("Block's name"), "Mine");
+    await user.click(screen.getByRole("button", { name: "Save as a block" }));
+    expect(save.mock.calls[0]![0]).toMatchObject({ name: "Mine", section: { id: section.id } });
+    expect(screen.getByText(/Kept as “Mine”/)).toBeTruthy();
+
+    await user.type(screen.getByLabelText("Find a block"), "age you");
+    expect(screen.queryByRole("button", { name: "Consent" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "About you" }));
+    expect(screen.getByText(/Added “About you”.*name is now name_2, age is now age_2/)).toBeTruthy();
+    expect(within(preview()).getAllByLabelText("Your name")).toHaveLength(2);
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    expect(within(preview()).getAllByLabelText("Your name")).toHaveLength(1);
+  });
+
+  it("builds a block on its own, with nothing about a form", () => {
+    setup({ oneSection: true });
+    expect(screen.queryByRole("tab", { name: "Settings" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add a page" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Save block" })).toBeTruthy();
+  });
+
   it("shows an outline, the form's details and a live preview", () => {
     setup();
     expect(within(outline()).getByRole("button", { name: /Your name/ })).toBeTruthy();

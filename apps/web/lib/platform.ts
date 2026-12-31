@@ -11,9 +11,11 @@ import {
   createResponseService,
   createSharedLimits,
   createUploadService,
+  createBlocks,
   createLogos,
   createStats,
   createWebhooks,
+  type Blocks,
   type Logos,
   type Stats,
   targetRulesFromEnv,
@@ -152,6 +154,12 @@ let inboxService: InboxService | undefined;
 export function inbox(): InboxService {
   inboxService ??= createInboxService({ db: db(), auth: auth() });
   return inboxService;
+}
+
+let blocksInstance: Blocks | undefined;
+export function blocks(): Blocks {
+  blocksInstance ??= createBlocks({ db: db(), auth: auth() });
+  return blocksInstance;
 }
 
 let logosInstance: Logos | undefined;

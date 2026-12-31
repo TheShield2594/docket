@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { evaluateForm, type PreparedForm } from "../../engine/evaluate";
-import { formDefinitionSchema, type FormDefinition } from "../../schema/form";
+import { formDefinitionSchema, type FormDefinition, type Section } from "../../schema/form";
 import type { Issue } from "../../schema/structure";
 import { validateFormDefinition } from "../../validate";
 import { FormHeader } from "../renderer/FormHeader";
@@ -12,12 +12,20 @@ import { themeStyle, todayIn } from "../renderer/theme";
 import { canRedo, canUndo, record, redo, startHistory, undo, type History } from "./history";
 import { Inspector, type IssueIndex } from "./Inspector";
 import { Outline, ownerOf, type Selection } from "./Outline";
+import { insertSection, type Inserted } from "./blocks";
 import * as ops from "./ops";
 import { LogicTester, SettingsPanel, ThemePanel } from "./Panels";
 
 export type SaveDraftResult =
   | { ok: true; draftUpdatedAt: string; errors: Issue[]; warnings: Issue[] }
   | { ok: false; message: string; errors?: Issue[] | undefined };
+
+export interface SavedBlock {
+  id: string;
+  name: string;
+  description: string;
+  section: Section;
+}
 
 export interface BuilderProps {
   initial: FormDefinition;
@@ -28,6 +36,10 @@ export interface BuilderProps {
   onSave(definition: FormDefinition, draftUpdatedAt: string): Promise<SaveDraftResult>;
   /** The platform can send mail, so options that need it are shown. */
   canEmail?: boolean | undefined;
+  /** Sections kept to use in any form. Without this they aren't offered. */
+  blocks?: { list: readonly SavedBlock[]; save(block: { name: string; description: string; section: Section }): Promise<{ ok: true } | { ok: false; message: string }> } | undefined;
+  /** What's being built is one section, to be kept as a block: there's nothing to set about a form. */
+  oneSection?: boolean | undefined;
   /** Keeps a logo someone chose, and gives where it can be seen. Without these, logos aren't offered. */
   logos?: { add(file: File): Promise<{ fileId: string; width: number; height: number }>; url(fileId: string): string } | undefined;
   /** After a successful save, e.g. to refresh the publish panel. */
@@ -43,7 +55,7 @@ type ViewTab = "preview" | "tester";
  * Every edit is undoable. Nothing reaches respondents until it's saved and
  * published.
  */
-export function Builder({ initial, draftUpdatedAt: loadedAt, publishedIds, onSave, onSaved, canEmail, logos }: BuilderProps) {
+export function Builder({ initial, draftUpdatedAt: loadedAt, publishedIds, onSave, onSaved, canEmail, logos, blocks, oneSection = false }: BuilderProps) {
   const [history, setHistory] = useState<History<FormDefinition>>(() => startHistory(initial));
   const def = history.present;
   const [savedDef, setSavedDef] = useState<FormDefinition>(initial);
@@ -102,6 +114,19 @@ export function Builder({ initial, draftUpdatedAt: loadedAt, publishedIds, onSav
     [apply],
   );
 
+  const insert = useCallback(
+    (block: SavedBlock, at: { pageId: string; afterId?: string }) => {
+      let renamed: Inserted["renamed"] | undefined;
+      create((d) => {
+        const done = insertSection(d, block.section, at);
+        renamed = done.renamed;
+        return done;
+      }, "section");
+      if (renamed) setStatus({ tone: "ok", text: `Added “${block.name}”.${renamed.length ? ` New IDs, as the form had these already: ${renamed.map((r) => `${r.from} is now ${r.to}`).join(", ")}.` : ""}` });
+    },
+    [create],
+  );
+
   const save = useCallback(async () => {
     if (saving) return;
     setSaving(true);
@@ -118,7 +143,7 @@ export function Builder({ initial, draftUpdatedAt: loadedAt, publishedIds, onSav
         setStatus({ tone: "error", text: out.message });
       }
     } catch {
-      setStatus({ tone: "error", text: "The draft couldn't be saved. Check your connection and try again; your changes are still here." });
+      setStatus({ tone: "error", text: "That couldn't be saved. Check your connection and try again; your changes are still here." });
     } finally {
       setSaving(false);
     }
@@ -189,7 +214,7 @@ export function Builder({ initial, draftUpdatedAt: loadedAt, publishedIds, onSav
           {status ? <span className={status.tone === "error" ? "bd-problem" : "bd-ok"}>{status.text}</span> : dirty ? <span className="bd-hint">Unsaved changes</span> : null}
         </span>
         <button type="button" className="bd-button bd-button--primary" disabled={saving || !dirty} onClick={() => void save()} aria-keyshortcuts="Control+S">
-          {saving ? "Saving…" : "Save draft"}
+          {saving ? "Saving…" : oneSection ? "Save block" : "Save draft"}
         </button>
       </div>
 
@@ -200,10 +225,8 @@ export function Builder({ initial, draftUpdatedAt: loadedAt, publishedIds, onSav
             current={editTab}
             onChange={setEditTab}
             tabs={[
-              { id: "questions", label: "Questions" },
-              { id: "settings", label: "Settings" },
-              { id: "theme", label: "Theme" },
-              { id: "json", label: "JSON" },
+              { id: "questions" as const, label: "Questions" },
+              ...(oneSection ? [] : [{ id: "settings" as const, label: "Settings" }, { id: "theme" as const, label: "Theme" }, { id: "json" as const, label: "JSON" }]),
             ]}
           />
           <div role="tabpanel" id={`bd-panel-${editTab}`} aria-labelledby={`bd-tab-${editTab}`} className="bd-tabpanel">
@@ -216,7 +239,7 @@ export function Builder({ initial, draftUpdatedAt: loadedAt, publishedIds, onSav
                   problemCounts={counts}
                   onDrop={(id, sectionId, index) => apply((d) => ops.moveFieldTo(d, id, sectionId, index))}
                 />
-                <Inspector def={def} selection={selection} issues={issueIndex} publishedIds={locked} apply={apply} create={create} select={setSelection} />
+                <Inspector def={def} selection={selection} issues={issueIndex} publishedIds={locked} apply={apply} create={create} select={setSelection} blocks={blocks && { ...blocks, insert }} oneSection={oneSection} />
               </div>
             )}
             {editTab === "settings" && <SettingsPanel def={def} issues={issueIndex} apply={apply} canEmail={canEmail} />}

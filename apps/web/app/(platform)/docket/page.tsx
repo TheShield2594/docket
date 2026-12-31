@@ -33,6 +33,9 @@ export default async function FormsPage({ searchParams }: { searchParams: Promis
           <button type="submit">Import</button>
         </form>
       </div>
+      <p className="note">
+        <Link href="/docket/blocks">Blocks</Link>: sections kept to use in any form.
+      </p>
       {forms.length === 0 ? (
         <p className="empty">No forms in this workspace yet. Create one, or import a form exported from Docket.</p>
       ) : (
