@@ -341,14 +341,52 @@ describe.skipIf(!h)("what people do with messages", () => {
     const bus = createLiveBus(h);
     const got: string[] = [];
     let guests = 0;
+    let changes = 0;
     const dm = await chat.openDm(maria, [james.user.id]);
-    const stop = [...(await Promise.all(Object.entries({ maria, james, lena, other }).map(([name, s]) => bus.subscribe(s, (e) => e.data && got.push(`${name} ${e.id} ${(JSON.parse(e.data) as { typing: string }).typing}`))))), await bus.watchChannel(maria.workspaceId, dm.id, () => guests++)];
+    const stop = [...(await Promise.all(Object.entries({ maria, james, lena, other }).map(([name, s]) => bus.subscribe(s, (e) => e.data && got.push(`${name} ${e.id} ${(JSON.parse(e.data) as { typing: string }).typing}`))))), await bus.watchChannel(maria.workspaceId, dm.id, () => guests++), await bus.subscribe(james, (e) => void (e.data === undefined && e.id === dm.id && changes++))];
     await chat.typing(maria, dm.id);
     await expect(chat.typing(lena, dm.id)).rejects.toMatchObject(missing);
     await chat.post(maria, dm.id, "there");
-    await expect.poll(() => guests, { timeout: 3000 }).toBe(1);
+    // Events come in order, so by then the typing has been heard of too.
+    await expect.poll(() => changes, { timeout: 3000 }).toBe(1);
+    expect(guests).toBe(1);
     expect(got).toEqual([`james ${dm.id} ${maria.user.id}`]);
     stop.forEach((x) => x());
     await bus.close();
+  });
+
+  it("says which replies aren't shown in place, who spoke last, and when someone last reacted", async () => {
+    const dm = await chat.openDm(maria, [lena.user.id]);
+    const root = await chat.post(maria, dm.id, "root");
+    const replies = [];
+    for (const x of ["one", "two", "three"]) replies.push(await chat.post(lena, dm.id, x, root.id));
+    const seen = async (s: typeof maria) => {
+      const p = await chat.messages(s, dm.id);
+      return { ...p, m: p.messages.find((x) => x.id === root.id)! };
+    };
+    const hers = await seen(maria);
+    expect(hers.m.replies.map((r) => r.body)).toEqual(["one", "two"]);
+    expect(hers.m.laterReplies).toEqual([{ id: replies[2]!.id, mine: false, deletedAt: null, createdAt: replies[2]!.createdAt }]);
+    // The last thing said was a reply, though the last message was someone else's.
+    expect([hers.latestMine, (await seen(lena)).latestMine]).toEqual([false, true]);
+    expect(hers.m.reactedAt).toBeNull();
+    await chat.react(lena, root.id, "👍");
+    const first = (await seen(maria)).m.reactedAt!;
+    await chat.react(lena, root.id, "👍");
+    await new Promise((r) => setTimeout(r, 5));
+    await chat.react(lena, root.id, "👍");
+    expect((await seen(maria)).m.reactedAt!.getTime()).toBeGreaterThan(first.getTime());
+  });
+
+  it("removes copies again also when their place can't be seen any more, but nobody else's", async () => {
+    const from = await chat.createChannel(maria, { name: "copy-from", isPrivate: true });
+    const to = await chat.createChannel(maria, { name: "copy-to", isPrivate: true, memberIds: [james.user.id] });
+    const { file } = await team.files.upload(maria, { name: "a.txt", bytes: new TextEncoder().encode("hi"), home: from.id });
+    const ids = [...(await team.files.copyFrom(maria, [file.id], from.id, to.id)).values()];
+    await chat.leave(maria, to.id);
+    await team.files.takeBack(james, ids);
+    expect((await team.files.get(james, ids[0]!)).file.name).toBe("a.txt");
+    await team.files.takeBack(maria, ids);
+    await expect(team.files.get(james, ids[0]!)).rejects.toMatchObject({ code: "not_found" });
   });
 });

@@ -596,11 +596,10 @@ export function createFiles(core: Core, { storage, billing, mail }: FilesDeps) {
       }
       return out;
     },
-    /** Removes copies nobody has been told about, for good. */
-    async takeBack(session: Session | null, ids: string[]): Promise<void> {
-      const s = core.allow(session, "editor");
+    /** Removes copies nobody has been told about, for good. Also when whoever made them can't see where they went any more. */
+    async takeBack(s: Session, ids: string[]): Promise<void> {
       if (!ids.length) return;
-      const keys = await db.transaction(async (tx) => destroy(tx, await tx.select().from(files).where(and(visible(s), eq(files.createdBy, s.user.id), inArray(files.id, ids))).for("update")));
+      const keys = await db.transaction(async (tx) => destroy(tx, await tx.select().from(files).where(and(eq(files.workspaceId, s.workspaceId), eq(files.createdBy, s.user.id), inArray(files.id, ids))).for("update")));
       await tidy(keys);
     },
 

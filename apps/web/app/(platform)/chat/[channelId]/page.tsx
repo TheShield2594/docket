@@ -74,16 +74,18 @@ export default async function ChannelPage({ params, searchParams }: Props) {
   const newest = page.messages.at(-1);
   // Everything on screen counts as seen, including the thread that's open.
   const seen = [...page.messages.flatMap((m) => [m.id, ...m.replies.map((r) => r.id)]), ...(thread ? thread.replies.map((r) => r.id) : [])].slice(-200);
+  // In a direct conversation, replies are unread like anything else.
+  const inOrder = channel.type === "dm" ? page.messages.flatMap((m) => [m, ...m.replies, ...m.laterReplies]) : page.messages;
   // Someone may have reacted to what you wrote.
-  const news = onScreen.flatMap((m) => (m.mine ? m.reactions.map((r) => `${m.id}${r.emoji}${r.count}`) : [])).join();
-  const firstNew = (list: MessageView[]) => list.find((m) => !m.mine && !m.deletedAt && channel.readAt && m.createdAt > channel.readAt)?.id;
+  const news = onScreen.flatMap((m) => (m.mine ? [`${m.id}${m.reactedAt?.getTime() ?? ""}`, ...m.reactions.map((r) => `${r.emoji}${r.count}`)] : [])).join();
+  const firstNew = (list: MessageView["laterReplies"]) => list.find((m) => !m.mine && !m.deletedAt && channel.readAt && m.createdAt > channel.readAt)?.id;
   const heard = channel.type === "dm" || !!thread?.following;
   const partner = channel.type === "dm" && channel.memberIds.length === 2 ? channel.memberIds.find((id) => id !== session.user.id) : undefined;
   const missing = members.filter((m) => !channel.memberIds.includes(m.user.id));
 
   return (
     <div className="chat">
-      <ReadUpTo channelId={channelId} newest={old ? undefined : page.latest} seen={seen} news={news} mine={newest?.mine} key={channelId} />
+      <ReadUpTo channelId={channelId} newest={old ? undefined : page.latest} seen={seen} news={news} mine={page.latestMine} key={channelId} />
       <ChatSidebar channels={channels} current={channelId} members={members} session={session} canCreate={role !== "viewer"} />
       <section className="chat__main" data-drop aria-labelledby="chat-h">
         <header className="chat__head">
@@ -160,7 +162,7 @@ export default async function ChannelPage({ params, searchParams }: Props) {
             The message this link goes to isn&apos;t here. It may have been deleted.
           </p>
         )}
-        <Stream newest={old ? undefined : newest?.id} mine={newest?.mine} at={place?.root} unread={old ? undefined : firstNew(page.messages)} key={`${channelId}:${before ?? around ?? ""}`}>
+        <Stream newest={old ? undefined : newest?.id} mine={newest?.mine} at={place?.root} unread={old ? undefined : firstNew(inOrder)} key={`${channelId}:${before ?? around ?? ""}`}>
           {page.more && (
             <p className="stream__more">
               <Link href={`/chat/${channelId}?before=${page.messages[0]?.id ?? ""}`}>Older messages</Link>
@@ -178,8 +180,12 @@ export default async function ChannelPage({ params, searchParams }: Props) {
                 {m.replyCount > 0 && (
                   <div className="replies">
                     {m.replies.map((r) => (
-                      <Message key={r.id} m={r} {...common} />
+                      <Fragment key={r.id}>
+                        <NewLine id={r.id} />
+                        <Message m={r} {...common} />
+                      </Fragment>
                     ))}
+                    <NewLine id={m.laterReplies.map((r) => r.id)} />
                     {m.replyCount > m.replies.length && (
                       <Link href={href({ thread: m.id })} scroll={false}>
                         {m.replyCount - m.replies.length} more {m.replyCount - m.replies.length === 1 ? "reply" : "replies"}

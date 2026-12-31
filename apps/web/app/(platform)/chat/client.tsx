@@ -10,8 +10,11 @@ const UNREAD = "chat-unread";
 /** Coming back to the page brings what was missed within this time. Later messages are seen as they arrive. */
 const CATCH_UP = 5000;
 const FirstNew = createContext<string | undefined>(undefined);
-/** The line above the first message someone hasn't read. */
-export const NewLine = ({ id }: { id: string }) => (useContext(FirstNew) === id ? <p className="newline">New</p> : null);
+/** The line above the first message someone hasn't read, or above a link to several that aren't shown. */
+export function NewLine({ id }: { id: string | string[] }) {
+  const first = useContext(FirstNew);
+  return first && (Array.isArray(id) ? id.includes(first) : id === first) ? <p className="newline">New</p> : null;
+}
 
 /**
  * Scrolls to the newest message, and stays there as more arrive unless you've scrolled up to read. Then it says that there are
@@ -25,6 +28,10 @@ export function Stream({ children, newest, mine = false, at, unread }: { childre
   const last = useRef(newest);
   const [missed, setMissed] = useState(false);
   const [line, setLine] = useState(unread);
+  const shown = useRef(line);
+  shown.current = line;
+  /** Where the line was before something was marked unread, for when that doesn't work. */
+  const before = useRef<string | undefined>(undefined);
   const away = useRef(false);
   /** The line is for what came while scrolled up, or was there at the start, and hasn't been passed yet. */
   const held = useRef(!!unread);
@@ -87,7 +94,9 @@ export function Stream({ children, newest, mine = false, at, unread }: { childre
     };
     const marked = (e: Event) => {
       const id = (e as CustomEvent<string | null>).detail;
-      if (id && box.current?.querySelector(`[data-message="${CSS.escape(id)}"]`)) setLine(id);
+      if (!id) return setLine(before.current);
+      before.current = shown.current;
+      if (box.current?.querySelector(`[data-message="${CSS.escape(id)}"]`)) setLine(id);
     };
     document.addEventListener("visibilitychange", looked);
     window.addEventListener(UNREAD, marked);
@@ -126,8 +135,11 @@ export function Stream({ children, newest, mine = false, at, unread }: { childre
   );
 }
 
+const panes = () => [...document.querySelectorAll(".chat__main, .chat__thread")];
+const inSight = (el: Element) => el.getClientRects().length > 0;
+
 /** Marks what's on screen as read, until something is marked unread: then not before this opens again, or you write here. */
-export function ReadUpTo({ channelId, newest, seen, news, mine = false }: { channelId: string; newest: string | undefined; seen: string[]; /** Changes with anything else the inbox may say about these. */ news: string; /** Whether you wrote the last message. */ mine?: boolean | undefined }) {
+export function ReadUpTo({ channelId, newest, seen, news, mine = false }: { channelId: string; newest: string | undefined; seen: string[]; /** Changes with anything else the inbox may say about these. */ news: string; /** Whether you wrote `newest`. */ mine?: boolean | undefined }) {
   const router = useRouter();
   const key = `${channelId}:${newest ?? ""}:${seen.join()}:${news}`;
   const paused = useRef<string | null>(null);
@@ -136,13 +148,24 @@ export function ReadUpTo({ channelId, newest, seen, news, mine = false }: { chan
   useEffect(() => {
     if (mine && paused.current !== latest.current.newest) paused.current = null;
     const go = async () => {
-      if (document.hidden || paused.current !== null) return;
+      if (document.hidden || !panes().some(inSight) || paused.current !== null) return;
       if (await readChannel(channelId, latest.current.newest, latest.current.seen).catch(() => false)) router.refresh();
     };
     void go();
     const onVisible = () => void go();
     document.addEventListener("visibilitychange", onVisible);
-    return () => document.removeEventListener("visibilitychange", onVisible);
+    // On a narrow screen the list of conversations takes the place of the messages.
+    let sight = panes().some(inSight);
+    const watch = new ResizeObserver(() => {
+      const was = sight;
+      sight = panes().some(inSight);
+      if (sight && !was) void go();
+    });
+    panes().forEach((p) => watch.observe(p));
+    return () => {
+      watch.disconnect();
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, [key, channelId, router, mine]);
   useEffect(() => {
     const marked = (e: Event) => (paused.current = (e as CustomEvent<string | null>).detail ? (latest.current.newest ?? "") : null);

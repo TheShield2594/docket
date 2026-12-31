@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { groupsFor, toRaw, toVisible, withGroups } from "../components/mention-input";
+import { groupsFor, startTokens, toRaw, toVisible, withGroups } from "../components/mention-input";
 import { whoTypes } from "../app/(platform)/chat/typing";
 
 describe("calling a whole channel", () => {
@@ -27,4 +27,11 @@ it("says who is typing", () => {
   expect(whoTypes(["Ann", "Bo"])).toBe("Ann and Bo are typing…");
   expect(whoTypes(["Ann", "Bo", "Cy"])).toBe("Ann, Bo and Cy are typing…");
   expect(whoTypes(["Ann", "Bo", "Cy", "Di"])).toBe("Several people are typing…");
+});
+
+it("doesn't take someone called channel for the channel", () => {
+  const raw = "@[channel](user:u1) and @[channel](group:channel)";
+  const { text, tokens } = toVisible(raw, startTokens(true));
+  expect(text).toBe("@channel (2) and @channel");
+  expect(toRaw(text, tokens)).toBe(raw);
 });

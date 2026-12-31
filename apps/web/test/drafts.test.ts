@@ -32,4 +32,16 @@ describe("drafts", () => {
     const no = { ...memory(), length: 0, setItem: () => { throw new Error("full"); } };
     expect(() => keepDraft("draft:a", "x", no)).not.toThrow();
   });
+
+  it("carries on where even asking for the store isn't allowed", () => {
+    const was = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+    Object.defineProperty(globalThis, "localStorage", { configurable: true, get: () => { throw new Error("denied"); } });
+    try {
+      expect(loadDraft("draft:a")).toBe("");
+      expect(() => keepDraft("draft:a", "x")).not.toThrow();
+    } finally {
+      if (was) Object.defineProperty(globalThis, "localStorage", was);
+      else Reflect.deleteProperty(globalThis, "localStorage");
+    }
+  });
 });

@@ -180,7 +180,12 @@ export function createMessageTools(core: Core, chat: Chat, files: Pick<ReturnTyp
       const attached = away(c) && core.canStill(s.workspaceId, s.user.id, "editor") ? findMentions(m.body).filter((x) => x.kind === "file").map((x) => x.id) : [];
       const copies = attached.length ? await files.copyFrom(s, attached, c.id, input.channelId) : new Map<string, string>();
       try {
-        return await db.transaction(async (tx) => chat.postIn(tx, s, input.channelId, (await write(tx, copies)).text));
+        return await db.transaction(async (tx) => {
+          const now = await write(tx, copies);
+          // It may have other files in it by now, or say something else than what was agreed to.
+          if (attached.length && now.m.body !== m.body) throw new TeamError("conflict", "This message was changed just now. Look at it again before you forward it.");
+          return chat.postIn(tx, s, input.channelId, now.text);
+        });
       } catch (e) {
         if (copies.size) await files.takeBack(s, [...copies.values()]);
         throw e;

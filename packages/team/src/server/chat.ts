@@ -36,6 +36,10 @@ export interface MessageView extends MessageRow {
   reactions: { emoji: string; count: number; mine: boolean; names: string[] }[];
   replyCount: number;
   replies: MessageView[];
+  /** The replies after those, which aren't shown in place. */
+  laterReplies: Pick<MessageView, "id" | "mine" | "deletedAt" | "createdAt">[];
+  /** When someone last reacted to it. */
+  reactedAt: Date | null;
   /** Tasks made from it. */
   tasks: EntityRef[];
   /** Who pinned it for the channel, if anyone did. */
@@ -142,6 +146,8 @@ export function createChat(core: Core) {
         reactions: [...by].map(([emoji, ids]) => ({ emoji, count: ids.length, mine: ids.includes(s.user.id), names: ids.map((id) => core.nameOf(s, id)!) })),
         replyCount: 0,
         replies: [],
+        laterReplies: [],
+        reactedAt: all.filter((r) => r.messageId === m.id).at(-1)?.createdAt ?? null,
         tasks: made.flatMap((l) => (l.toId === m.id ? (tasks.get(`task:${l.fromId}`) ?? []) : [])),
         pinnedBy: core.nameOf(s, pinned.get(m.id) ?? null),
         saved: kept.has(m.id),
@@ -319,13 +325,13 @@ export function createChat(core: Core) {
     /**
      * The newest messages (oldest first), each with its first replies. `before` is a message ID, for older ones, and `around`
      * one to show with what was said before and after it. `newer` says whether more was said since the last of these.
-     * `latest` is the last thing said in the channel by the time they were read, in a thread or not, for marking it read up to there.
+     * `latest` (`latestMine` if this person said it) is the last thing said in the channel by the time they were read, in a thread or not, for marking it read up to there.
      */
-    async messages(session: Session | null, channelId: string, before?: string, around?: string): Promise<{ messages: MessageView[]; more: boolean; newer: boolean; latest: string | undefined }> {
+    async messages(session: Session | null, channelId: string, before?: string, around?: string): Promise<{ messages: MessageView[]; more: boolean; newer: boolean; latest: string | undefined; latestMine: boolean }> {
       const s = core.allow(session, "viewer");
       await mustSee(db, s, channelId);
       // First, so that nothing said after this was read counts as seen.
-      const [last] = await db.select({ id: messages.id }).from(messages).where(eq(messages.channelId, channelId)).orderBy(desc(messages.createdAt), desc(messages.id)).limit(1);
+      const [last] = await db.select({ id: messages.id, by: messages.authorId }).from(messages).where(eq(messages.channelId, channelId)).orderBy(desc(messages.createdAt), desc(messages.id)).limit(1);
       const [edge] = before || around ? await db.select().from(messages).where(and(eq(messages.id, (around ?? before)!), eq(messages.channelId, channelId), isNull(messages.parentId))) : [];
       const here = and(eq(messages.channelId, channelId), isNull(messages.parentId));
       const older = edge ? or(lt(messages.createdAt, edge.createdAt), and(eq(messages.createdAt, edge.createdAt), lt(messages.id, edge.id))) : undefined;
@@ -341,9 +347,9 @@ export function createChat(core: Core) {
       const inline = [...byParent.values()].flatMap((r) => r.slice(0, INLINE_REPLIES));
       const viewed = new Map((await views(s, [...page, ...inline])).map((v) => [v.id, v]));
       const out = page
-        .map((m) => ({ ...viewed.get(m.id)!, replyCount: byParent.get(m.id)?.length ?? 0, replies: (byParent.get(m.id) ?? []).slice(0, INLINE_REPLIES).map((r) => viewed.get(r.id)!) }))
+        .map((m) => ({ ...viewed.get(m.id)!, replyCount: byParent.get(m.id)?.length ?? 0, replies: (byParent.get(m.id) ?? []).slice(0, INLINE_REPLIES).map((r) => viewed.get(r.id)!), laterReplies: (byParent.get(m.id) ?? []).slice(INLINE_REPLIES).map((r) => ({ id: r.id, mine: r.authorId === s.user.id, deletedAt: r.deletedAt, createdAt: r.createdAt })) }))
         .filter((m) => !m.deletedAt || m.replyCount);
-      return { messages: out, more: rows.length > back, newer: middle ? after.length > back : !!edge, latest: last?.id };
+      return { messages: out, more: rows.length > back, newer: middle ? after.length > back : !!edge, latest: last?.id, latestMine: last?.by === s.user.id };
     },
 
     async thread(session: Session | null, channelId: string, messageId: string): Promise<{ root: MessageView; replies: MessageView[]; following: boolean }> {
@@ -468,8 +474,9 @@ export function createChat(core: Core) {
     async typing(session: Session | null, channelId: string, threadId?: string): Promise<void> {
       const s = core.allow(session, "viewer");
       const c = await mustSee(db, s, channelId);
-      const others = (await membersOf(db, c.id)).filter((id) => id !== s.user.id);
-      if (!others.length || others.length > TYPING_PEOPLE) return;
+      const people = await membersOf(db, c.id);
+      const others = people.filter((id) => id !== s.user.id);
+      if (!others.length || people.length > TYPING_PEOPLE) return;
       await core.emit(db, s, "chat", c.id, others, JSON.stringify({ typing: s.user.id, name: s.user.name.slice(0, 100), thread: threadId?.slice(0, 64) ?? null }));
     },
   };

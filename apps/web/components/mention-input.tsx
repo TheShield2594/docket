@@ -37,6 +37,8 @@ export function toRaw(text: string, tokens: Map<string, string>): string {
 }
 /** `@channel` and `@here` mean everyone however they get there, so typing them is enough. */
 export const withGroups = (tokens: Map<string, string>): Map<string, string> => new Map([...tokens, ...(["channel", "here"] as const).map((g): [string, string] => [g, groupToken(g)])]);
+/** Labels to start from. The groups' are taken first, so that someone called "here" doesn't become everyone. */
+export const startTokens = (calls: boolean): Map<string, string> => (calls ? withGroups(new Map()) : new Map<string, string>());
 /** Those that what's typed after the @ could be the start of. */
 export const groupsFor = (q: string): Group[] => (["channel", "here"] as const).filter((g) => g.startsWith(q.toLowerCase()) || (g === "channel" && "everyone".startsWith(q.toLowerCase())));
 
@@ -82,10 +84,7 @@ export function MentionInput({ name, label, showLabel, defaultValue = "", placeh
   const id = useId();
   const box = useRef<HTMLTextAreaElement>(null);
   const calls = !!everyone;
-  const initial = useMemo(() => {
-    const { text, tokens } = toVisible(defaultValue);
-    return { text, tokens: calls ? withGroups(tokens) : tokens };
-  }, [defaultValue, calls]);
+  const initial = useMemo(() => toVisible(defaultValue, startTokens(calls)), [defaultValue, calls]);
   const [text, setText] = useState(initial.text);
   const tokens = useRef(initial.tokens);
   const [menu, setMenu] = useState<{ start: number; q: string } | null>(null);
@@ -97,6 +96,15 @@ export function MentionInput({ name, label, showLabel, defaultValue = "", placeh
   const take = useRef<((files: File[]) => void) | null>(null);
   const kept = useRef(initial.text);
   const people = everyone?.people ?? 0;
+  const sending = useRef<string[]>([]);
+  const unsent = useRef("");
+  const saved = useRef("");
+  const keep = useRef((_raw: string) => {});
+  keep.current = (raw) => {
+    unsent.current = raw;
+    saved.current = [...sending.current, raw].filter((x) => x.trim()).join("\n\n");
+    if (draft) keepDraft(draft, saved.current);
+  };
 
   // Before what's below, which would take the empty box for the draft.
   useEffect(() => {
@@ -109,8 +117,38 @@ export function MentionInput({ name, label, showLabel, defaultValue = "", placeh
   useEffect(() => {
     if (!draft || text === kept.current) return;
     kept.current = text;
-    keepDraft(draft, toRaw(text, tokens.current));
+    keep.current(toRaw(text, tokens.current));
   }, [draft, text]);
+  // What's on its way stays in the draft until it has arrived, in case the page is closed before that.
+  useEffect(() => {
+    const form = box.current?.form;
+    if (!draft || !form) return;
+    const said = (e: Event) => String((e as CustomEvent<FormData>).detail.get(name) ?? "");
+    const settle = (e: Event) => {
+      const i = sending.current.indexOf(said(e));
+      if (i < 0) return;
+      sending.current.splice(i, 1);
+      // Gone from this page by now: whatever was written since, elsewhere, stays.
+      if (!box.current && loadDraft(draft) !== saved.current) return;
+      keep.current(unsent.current);
+    };
+    const onSending = (e: Event) => {
+      sending.current.push(said(e));
+      unsent.current = "";
+      keep.current("");
+    };
+    const onFailed = (e: Event) => box.current && settle(e);
+    form.addEventListener("sending", onSending);
+    // These stay when the box goes, as the answer may come after that. They go with the form.
+    form.addEventListener("sent", settle);
+    form.addEventListener("restore", onFailed);
+    return () => {
+      form.removeEventListener("sending", onSending);
+      if (sending.current.length) return;
+      form.removeEventListener("sent", settle);
+      form.removeEventListener("restore", onFailed);
+    };
+  }, [draft, name]);
 
   // Files can be dropped anywhere in the part of the page this box writes to, not only on the box.
   const attaches = !!attach;
@@ -165,9 +203,9 @@ export function MentionInput({ name, label, showLabel, defaultValue = "", placeh
       setMenu(null);
     };
     const onRestore = (e: Event) => {
-      const sent = toVisible(String((e as CustomEvent<FormData>).detail.get(name) ?? ""));
+      const sent = toVisible(String((e as CustomEvent<FormData>).detail.get(name) ?? ""), startTokens(calls));
       if (box.current?.value) return;
-      tokens.current = calls ? withGroups(sent.tokens) : sent.tokens;
+      tokens.current = sent.tokens;
       setText(sent.text);
     };
     // Something chosen elsewhere on the page, to say something about.

@@ -21,8 +21,10 @@ export async function GET(request: Request) {
   return eventStream(
     request,
     async (send) => {
-      await here();
-      return live().subscribe(session, (e) => send(`data: ${JSON.stringify(e)}\n\n`));
+      const stop = await live().subscribe(session, (e) => send(`data: ${JSON.stringify(e)}\n\n`));
+      // Not waited for: nothing that happens meanwhile may be missed.
+      void here();
+      return stop;
     },
     // Ends once they're signed out elsewhere, or removed.
     async () => {

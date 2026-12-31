@@ -19,8 +19,10 @@ const read = (raw: string | null): { text: string; at: number } | null => {
 };
 
 /** What was being written here, or nothing. Also clears away old ones. */
-export function loadDraft(key: string, store: Store = localStorage, now = Date.now()): string {
+export function loadDraft(key: string, given?: Store, now = Date.now()): string {
   try {
+    // Asking for it fails too where browsers are told to keep nothing.
+    const store = given ?? localStorage;
     const keys = Array.from({ length: store.length }, (_, i) => store.key(i)).filter((k): k is string => !!k?.startsWith(PREFIX));
     for (const k of keys) if (!(now - (read(store.getItem(k))?.at ?? 0) < KEEP_MS)) store.removeItem(k);
     return read(store.getItem(key))?.text ?? "";
@@ -28,8 +30,9 @@ export function loadDraft(key: string, store: Store = localStorage, now = Date.n
     return "";
   }
 }
-export function keepDraft(key: string, text: string, store: Store = localStorage, now = Date.now()): void {
+export function keepDraft(key: string, text: string, given?: Store, now = Date.now()): void {
   try {
+    const store = given ?? localStorage;
     if (text.trim()) store.setItem(key, JSON.stringify({ text, at: now }));
     else store.removeItem(key);
   } catch {
