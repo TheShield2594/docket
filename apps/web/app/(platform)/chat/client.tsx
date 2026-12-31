@@ -4,10 +4,21 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { readChannel } from "./actions";
 
-/** Scrolls to the newest message, and stays there as more arrive unless you've scrolled up to read. With `at`, it starts at that message instead. */
-export function Stream({ children, newest, at }: { children: ReactNode; newest: string | undefined; at?: string | undefined }) {
+/**
+ * Scrolls to the newest message, and stays there as more arrive unless you've scrolled up to read. Then it says that there are
+ * new ones. What you send yourself (`mine`) always comes into sight. With `at`, it starts at that message instead.
+ */
+export function Stream({ children, newest, mine = false, at }: { children: ReactNode; newest: string | undefined; mine?: boolean | undefined; at?: string | undefined }) {
   const box = useRef<HTMLDivElement>(null);
+  const inside = useRef<HTMLDivElement>(null);
   const following = useRef(true);
+  const last = useRef(newest);
+  const [missed, setMissed] = useState(false);
+  const toEnd = () => {
+    following.current = true;
+    setMissed(false);
+    if (box.current) box.current.scrollTop = box.current.scrollHeight;
+  };
   useEffect(() => {
     const el = box.current;
     const m = at && el?.querySelector<HTMLElement>(`[data-message="${CSS.escape(at)}"]`);
@@ -17,28 +28,49 @@ export function Stream({ children, newest, at }: { children: ReactNode; newest: 
     el.scrollTop += m.getBoundingClientRect().top - el.getBoundingClientRect().top - (el.clientHeight - m.offsetHeight) / 3;
   }, [at]);
   useEffect(() => {
-    if (following.current && box.current) box.current.scrollTop = box.current.scrollHeight;
-  }, [newest]);
+    // IDs go up with time. After the last message is deleted, the one before it isn't new.
+    const more = !!newest && newest > (last.current ?? "");
+    last.current = newest;
+    if (following.current || (more && mine)) toEnd();
+    else if (more) setMissed(true);
+  }, [newest, mine]);
+  useEffect(() => {
+    // Pictures take up their room once they've loaded, and so do reactions once they're there.
+    const watch = new ResizeObserver(() => {
+      if (following.current && box.current) box.current.scrollTop = box.current.scrollHeight;
+    });
+    watch.observe(inside.current!);
+    watch.observe(box.current!);
+    return () => watch.disconnect();
+  }, []);
   return (
-    <div
-      ref={box}
-      className="stream"
-      tabIndex={0}
-      role="log"
-      aria-label="Messages"
-      onScroll={(e) => {
-        const el = e.currentTarget;
-        following.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-      }}
-    >
-      {children}
+    <div className="stream__box">
+      <div
+        ref={box}
+        className="stream"
+        tabIndex={0}
+        role="log"
+        aria-label="Messages"
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          following.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+          if (following.current) setMissed(false);
+        }}
+      >
+        <div ref={inside}>{children}</div>
+      </div>
+      {missed && (
+        <button type="button" className="stream__new" onClick={toEnd}>
+          New messages <span aria-hidden="true">↓</span>
+        </button>
+      )}
     </div>
   );
 }
 
 export function ReadUpTo({ channelId, newest, seen }: { channelId: string; newest: string | undefined; seen: string[] }) {
   const router = useRouter();
-  const key = `${channelId}:${seen.join()}`;
+  const key = `${channelId}:${newest ?? ""}:${seen.join()}`;
   const latest = useRef({ newest, seen });
   latest.current = { newest, seen };
   useEffect(() => {

@@ -52,7 +52,14 @@ export const TRASH_DAYS = 30;
 /** How many notes deep a note can be. */
 export const NOTE_DEPTH = 10;
 
+/** Offered first, until someone has favourites of their own. Any emoji can be a reaction. */
 export const REACTIONS = ["👍", "❤️", "🎉", "👀", "✅", "😄"] as const;
+/** How many different ones a message can have. */
+export const MAX_REACTIONS = 30;
+/** Whether a text is one emoji, with nothing else around it. */
+export const isEmoji = (text: string): boolean => text.length <= 40 && (ONE_EMOJI ??= new RegExp("^\\p{RGI_Emoji}$", "v")).test(text);
+/** Made when it's first needed: older browsers don't know the pattern, and only the server asks. */
+let ONE_EMOJI: RegExp | undefined;
 
 export const LIMITS = { title: 200, body: 20_000, note: 500_000, noteUpdate: 1_000_000, attachment: 25_000_000, mailAttachments: 20, file: 100_000_000 } as const;
 

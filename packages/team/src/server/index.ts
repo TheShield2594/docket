@@ -76,7 +76,7 @@ export function createTeam({ db, auth, mail, calendars, calls: callServer, model
     favourites: createFavourites(core),
     chat: {
       ...chat.service,
-      ...createMessageTools(core, chat),
+      ...createMessageTools(core, chat, files),
       async leave(session: Session | null, channelId: string): Promise<void> {
         await chat.service.leave(session, channelId);
         await calls.left(channelId);

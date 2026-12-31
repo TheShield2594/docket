@@ -1,15 +1,42 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { sendFile, uploadUrl, type Uploaded } from "../lib/send-file";
 
-/** A button that opens the file picker and hands over what's chosen, one file at a time. */
-export function PickFiles({ children, onFile, multiple = false, disabled = false, className, accept, onBusy }: { children: ReactNode; onFile: (f: File) => Promise<string | void>; multiple?: boolean; disabled?: boolean; className?: string; accept?: string; onBusy?: (busy: boolean) => void }) {
+/** A button that opens the file picker and hands over what's chosen, one file at a time. `take` is given a way to hand over files that came some other way, such as being pasted. */
+export function PickFiles({ children, onFile, multiple = false, disabled = false, className, accept, onBusy, take }: { children: ReactNode; onFile: (f: File) => Promise<string | void>; multiple?: boolean; disabled?: boolean; className?: string; accept?: string; onBusy?: (busy: boolean) => void; take?: RefObject<((files: File[]) => void) | null> }) {
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState("");
   const [said, setSaid] = useState("");
   const [errors, setErrors] = useState<string[]>([]);
+  const queue = useRef<File[]>([]);
+  const running = useRef(false);
+  const go = async (files: File[]) => {
+    queue.current.push(...files);
+    if (running.current || !files.length) return;
+    running.current = true;
+    setErrors([]);
+    setSaid("");
+    onBusy?.(true);
+    for (let f = queue.current.shift(); f; f = queue.current.shift()) {
+      setBusy(f.name);
+      try {
+        setSaid((await onFile(f)) ?? "");
+      } catch (x) {
+        const said = x instanceof Error ? x.message : "That didn't work. Try again.";
+        setErrors((all) => [...all, said]);
+      }
+    }
+    running.current = false;
+    setBusy("");
+    onBusy?.(false);
+  };
+  useEffect(() => {
+    if (!take) return;
+    take.current = (files) => void go(files);
+    return () => void (take.current = null);
+  });
   return (
     <>
       <button type="button" className={className} disabled={disabled || !!busy} onClick={() => input.current!.click()}>
@@ -21,22 +48,10 @@ export function PickFiles({ children, onFile, multiple = false, disabled = false
         hidden
         multiple={multiple}
         accept={accept}
-        onChange={async (e) => {
+        onChange={(e) => {
           const chosen = [...(e.target.files ?? [])];
           e.target.value = "";
-          setErrors([]);
-          setSaid("");
-          onBusy?.(true);
-          for (const f of chosen) {
-            setBusy(f.name);
-            try {
-              setSaid((await onFile(f)) ?? "");
-            } catch (x) {
-              setErrors((all) => [...all, x instanceof Error ? x.message : "That didn't work. Try again."]);
-            }
-          }
-          setBusy("");
-          onBusy?.(false);
+          void go(chosen);
         }}
       />
       <span className="note" role="status">

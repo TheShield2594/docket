@@ -216,6 +216,9 @@ describe.skipIf(!h)("team apps", () => {
       expect(messages[0]!.replies.map((r) => r.body)).toEqual(["hi", "hello"]);
       expect((await team.inbox.list(maria)).filter((n) => n.entityId === root.id)).toHaveLength(1);
       expect(await team.chat.markRead(james, c.id, root.id)).toBe(true);
+      // Lena's reply, in a thread he's in too.
+      expect((await view(james)).unread).toBe(1);
+      expect(await team.chat.markRead(james, c.id, (await team.chat.messages(james, c.id)).latest!)).toBe(true);
       expect((await view(james)).unread).toBe(0);
     });
 

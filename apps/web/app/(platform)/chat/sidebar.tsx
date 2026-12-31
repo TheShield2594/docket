@@ -5,6 +5,7 @@ import Link from "@/components/link";
 import { ActionForm } from "@/components/forms";
 import { team } from "@/lib/platform";
 import { createChannel } from "./actions";
+import { Drawer } from "./drawer";
 
 export async function ChatSidebar({ channels, current, members, session, canCreate }: { channels: ChannelView[]; /** A channel's ID, or a page's address. */ current?: string; members: Member[]; session: Session; canCreate: boolean }) {
   const rooms = channels.filter((c) => c.type !== "dm");
@@ -39,7 +40,7 @@ export async function ChatSidebar({ channels, current, members, session, canCrea
     </li>
   );
   return (
-    <aside className="aside" aria-label="Conversations">
+    <Drawer unread={channels.reduce((n, c) => n + (c.id === current ? 0 : c.unread), 0)}>
       <form action="/chat/search" className="aside__find" role="search">
         <input type="search" name="q" aria-label="Search messages" placeholder="Search messages" autoComplete="off" />
       </form>
@@ -123,6 +124,6 @@ export async function ChatSidebar({ channels, current, members, session, canCrea
           Add people
         </Link>
       )}
-    </aside>
+    </Drawer>
   );
 }

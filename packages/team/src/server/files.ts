@@ -11,7 +11,7 @@ import { newId } from "@platform/core";
 import type { Database } from "@platform/db";
 import { cleanFileName, sniffType, type Storage } from "@platform/storage";
 import { parseCsv } from "@platform/core";
-import { and, asc, count as countOf, desc, eq, exists, ilike, inArray, isNotNull, isNull, lt, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, count as countOf, desc, eq, exists, ilike, inArray, isNotNull, isNull, lt, lte, or, sql, type SQL } from "drizzle-orm";
 import { around, freeName, previewKind, readText, type FileSort, type PreviewKind } from "../file-kind";
 import { CANVAS_LIMITS } from "../canvas";
 import { isImage, LIMITS, TRASH_DAYS, type EntityRef } from "../model";
@@ -61,6 +61,10 @@ const SHOW_ROWS = 500;
 const QUOTED = 50;
 const SHOW_COLUMNS = 50;
 const RECENT = 50;
+/** The biggest picture shown among messages. Bigger ones are a link. */
+const SHOWN_IN_PLACE = 10_000_000;
+/** How many files are copied for one forwarded message. */
+const COPIES = 20;
 const SEVERAL = 200;
 /** Rows changed by one statement at most, when there's no telling how many there are. */
 const AT_ONCE = 500;
@@ -554,6 +558,40 @@ export function createFiles(core: Core, { storage, billing, mail }: FilesDeps) {
         .where(and(eq(files.id, id), visible(s)));
       if (!r) throw notFound();
       return r;
+    },
+
+    /** Those of these files that are pictures small enough to show in place, and that this person may see. */
+    async pictures(session: Session | null, ids: string[]): Promise<Map<string, { id: string; name: string; version: number }>> {
+      const s = core.allow(session, "viewer");
+      if (!ids.length) return new Map();
+      const rows = await db.select().from(files).where(and(visible(s), inArray(files.id, [...new Set(ids)]), lte(files.size, SHOWN_IN_PLACE)));
+      return new Map(rows.filter((f) => isImage(f.mimeType)).map((f) => [f.id, { id: f.id, name: f.name, version: f.version }]));
+    },
+
+    /**
+     * Copies files that belong to one private conversation into another place, which its people can see. Returns the copy of
+     * each. Whoever asks could have downloaded them and added them there. Files from anywhere else are left out.
+     */
+    async copyFrom(session: Session | null, ids: string[], from: string, to: string): Promise<Map<string, string>> {
+      const s = core.allow(session, "editor");
+      const out = new Map<string, string>();
+      if (!ids.length) return out;
+      const rows = await db.select({ f: files, storageKey: fileVersions.storageKey }).from(files).innerJoin(fileVersions, and(eq(fileVersions.fileId, files.id), eq(fileVersions.number, files.version))).where(and(visible(s), eq(files.channelId, from), inArray(files.id, ids)));
+      if (rows.length > COPIES) throw new TeamError("invalid", `Up to ${COPIES} files can be forwarded at once.`);
+      try {
+        for (const { f, storageKey } of rows) out.set(f.id, (await add(s, { name: f.name, bytes: await read(storageKey), home: to })).file.id);
+      } catch (e) {
+        await service.takeBack(s, [...out.values()]);
+        throw e;
+      }
+      return out;
+    },
+    /** Removes copies nobody has been told about, for good. */
+    async takeBack(session: Session | null, ids: string[]): Promise<void> {
+      const s = core.allow(session, "editor");
+      if (!ids.length) return;
+      const keys = await db.transaction(async (tx) => destroy(tx, await tx.select().from(files).where(and(visible(s), eq(files.createdBy, s.user.id), inArray(files.id, ids))).for("update")));
+      await tidy(keys);
     },
 
     async upload(session: Session | null, input: Upload): Promise<{ file: FileRow; overLimit: boolean }> {

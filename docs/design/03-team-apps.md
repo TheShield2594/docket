@@ -377,6 +377,16 @@ It can do less than those: no export to PDF, voting, or comments on a spot.
   can't be sent, it stays with its author, with the reason.
 - **Forwarding** repeats the words, without mentioning people again, and links back for those who can open the
   original. Something said in private has to be confirmed first, and where it was said isn't named.
+  Files that belong to that private conversation are copied to where it's forwarded, as the link would be no use there. Nobody
+  gets at the originals. Viewers can't add files, so theirs aren't copied, and the page says so.
+- **Reactions** can be any one emoji, up to 30 different ones on a message. The three beside a message are the ones someone
+  used last, kept in their browser. The list to choose from comes from `unicode-emoji-json` and `emojilib`, is served from
+  here, and is only loaded once it's opened.
+- **Pictures** in messages are shown in place, up to 10 MB, read as whoever is looking. Files can be attached by pasting or
+  dropping them too.
+- **Unread** counts messages, replies in direct messages, and replies in threads someone hears about. Opening the channel
+  clears it. What the inbox says about a thread stays until the thread is seen.
+- **Drafts** are kept in the browser, by person, until they're sent, or for a month.
 - **Threads** tell whoever wrote in them or follows them. Someone who stopped following hears nothing more
   until they write there again.
 

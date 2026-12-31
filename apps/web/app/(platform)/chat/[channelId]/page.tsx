@@ -8,9 +8,10 @@ import { ActionButton, ActionForm } from "@/components/forms";
 import { Mute } from "@/components/mute";
 import { MentionInput } from "@/components/mention-input";
 import { brief, dayOf } from "@/lib/dates";
-import { plainText } from "@platform/team/text";
+import { findMentions, plainText } from "@platform/team/text";
 import { orNotFound, requireSession } from "@/lib/guard";
 import { auth, team } from "@/lib/platform";
+import { draftKey } from "@/lib/drafts";
 import { hourClock, timeZone } from "@/lib/time";
 import { addMembers, followThread, leave, pinMessage, post } from "../actions";
 import { ReadUpTo, Stream } from "../client";
@@ -55,8 +56,12 @@ export default async function ChannelPage({ params, searchParams }: Props) {
   if (!channel) notFound();
   const members = auth().listWorkspaceMembers(session.workspaceId);
   const role = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role;
-  const approvals = await team().assistant.approvals(session, "message", [...page.messages, ...(thread ? [thread.root, ...thread.replies] : [])].flatMap((m) => [m.id, ...m.replies.map((r) => r.id)]));
-  const common = { approvals, tz, canEdit: role !== "viewer", isAdmin: role === "admin", open: channel.type === "public", at };
+  const onScreen = [...page.messages, ...(thread ? [thread.root, ...thread.replies] : [])].flatMap((m) => [m, ...m.replies]);
+  const [approvals, pictures] = await Promise.all([
+    team().assistant.approvals(session, "message", onScreen.map((m) => m.id)),
+    team().files.pictures(session, onScreen.flatMap((m) => findMentions(m.body).flatMap((x) => (x.kind === "file" ? x.id : [])))),
+  ]);
+  const common = { approvals, pictures, tz, canEdit: role !== "viewer", isAdmin: role === "admin", open: channel.type === "public", at };
   const here: Record<string, string> | undefined = before ? { before } : around ? { at: around } : undefined;
   const href = (q: Record<string, string>) => `/chat/${channelId}?${new URLSearchParams({ ...here, ...q })}`;
   const later = (parentId: string | null) => waiting.filter((x) => x.channelId === channelId && (parentId ? x.parentId === parentId : !x.parentId)).length;
@@ -68,9 +73,9 @@ export default async function ChannelPage({ params, searchParams }: Props) {
 
   return (
     <div className="chat">
-      <ReadUpTo channelId={channelId} newest={old ? undefined : newest?.id} seen={seen} />
+      <ReadUpTo channelId={channelId} newest={old ? undefined : page.latest} seen={seen} />
       <ChatSidebar channels={channels} current={channelId} members={members} session={session} canCreate={role !== "viewer"} />
-      <section className="chat__main" aria-labelledby="chat-h">
+      <section className="chat__main" data-drop aria-labelledby="chat-h">
         <header className="chat__head">
           <h1 id="chat-h">{title}</h1>
           {channel.topic && <p className="note">{channel.topic}</p>}
@@ -141,7 +146,7 @@ export default async function ChannelPage({ params, searchParams }: Props) {
             The message this link goes to isn&apos;t here. It may have been deleted.
           </p>
         )}
-        <Stream newest={old ? undefined : newest?.id} at={place?.root} key={`${channelId}:${before ?? around ?? ""}`}>
+        <Stream newest={old ? undefined : newest?.id} mine={newest?.mine} at={place?.root} key={`${channelId}:${before ?? around ?? ""}`}>
           {page.more && (
             <p className="stream__more">
               <Link href={`/chat/${channelId}?before=${page.messages[0]?.id ?? ""}`}>Older messages</Link>
@@ -177,14 +182,14 @@ export default async function ChannelPage({ params, searchParams }: Props) {
           </p>
         ) : (
           <ActionForm action={post.bind(null, channelId, undefined)} reset className="send">
-            <MentionInput name="body" label={`Message ${title}`} placeholder={`Message ${title}`} rows={2} required enterSends attach={role === "viewer" ? undefined : channelId} autoFocus={!thread} key={channelId} />
+            <MentionInput name="body" label={`Message ${title}`} placeholder={`Message ${title}`} rows={2} required enterSends attach={role === "viewer" ? undefined : channelId} autoFocus={!thread} emoji draft={draftKey(session.user.id, channelId)} key={channelId} />
             <button>Send</button>
             <SendLater waiting={later(null)} />
           </ActionForm>
         )}
       </section>
       {thread && (
-        <section className="chat__thread" aria-labelledby="thread-h">
+        <section className="chat__thread" data-drop aria-labelledby="thread-h">
           <header className="chat__head">
             <h2 id="thread-h">Thread</h2>
             {/* Direct messages are heard about as a whole. */}
@@ -199,7 +204,7 @@ export default async function ChannelPage({ params, searchParams }: Props) {
               Close
             </Link>
           </header>
-          <Stream newest={thread.replies.at(-1)?.id ?? thread.root.id} at={at} key={thread.root.id}>
+          <Stream newest={thread.replies.at(-1)?.id ?? thread.root.id} mine={thread.replies.at(-1)?.mine} at={at} key={thread.root.id}>
             <Message m={thread.root} {...common} />
             <div className="replies replies--open">
               {thread.replies.map((r) => (
@@ -208,7 +213,7 @@ export default async function ChannelPage({ params, searchParams }: Props) {
             </div>
           </Stream>
           <ActionForm action={post.bind(null, channelId, thread.root.id)} reset className="send">
-            <MentionInput name="body" label="Reply" placeholder="Reply" rows={2} required enterSends attach={role === "viewer" ? undefined : channelId} autoFocus key={thread.root.id} />
+            <MentionInput name="body" label="Reply" placeholder="Reply" rows={2} required enterSends attach={role === "viewer" ? undefined : channelId} autoFocus emoji draft={draftKey(session.user.id, channelId, thread.root.id)} key={thread.root.id} />
             <button>Reply</button>
             <SendLater waiting={later(thread.root.id)} />
           </ActionForm>
