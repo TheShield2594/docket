@@ -72,6 +72,7 @@ export type SubmitOutcome =
 export interface SaveInput extends Origins {
   answers: unknown;
   lastPageId?: string | null | undefined;
+  lastFieldId?: string | null | undefined;
   /** The token from an earlier save of this attempt, so it updates instead of starting again. */
   token?: string | null | undefined;
   today: string;
@@ -85,6 +86,7 @@ export interface Resumed {
   /** Which of them were prefilled. */
   prefilled: string[];
   lastPageId: string | null;
+  lastFieldId: string | null;
   expiresAt: Date;
 }
 
@@ -247,6 +249,7 @@ export function createResponseService({ db, billing, outbox, now = () => new Dat
       if (!locked) return { ok: false, reason: "stale_link" };
       const data = evaluateForm(prepared, withLocked(prepared, input.answers, locked), { today: input.today }).data;
       const lastPageId = form.definition.pages.some((p) => p.id === input.lastPageId) ? input.lastPageId! : null;
+      const lastFieldId = input.lastFieldId && prepared.index.fields.has(input.lastFieldId) ? input.lastFieldId : null;
 
       const expiresAt = new Date(at.getTime() + settings.expiresDays * DAY_MS);
       return db.transaction(async (tx) => {
@@ -257,7 +260,7 @@ export function createResponseService({ db, billing, outbox, now = () => new Dat
           await tx.insert(responses).values({ id, workspaceId: form.workspaceId, formId: form.id, formVersion: form.version, state: "partial", participants: [participant], data: {}, startedAt: at });
         }
         const settled = await settleFiles(tx, form, prepared, data, id, false);
-        await tx.update(responses).set({ formVersion: form.version, data: settled.data, prefilledFields: prefilledFields(prepared.definition, settled.data, input.prefilled), lastPageId, lastSavedAt: at, updatedAt: at }).where(eq(responses.id, id));
+        await tx.update(responses).set({ formVersion: form.version, data: settled.data, prefilledFields: prefilledFields(prepared.definition, settled.data, input.prefilled), lastPageId, lastFieldId, lastSavedAt: at, updatedAt: at }).where(eq(responses.id, id));
         await attachFiles(tx, id, settled.fileIds);
 
         // One live link per attempt: saving again replaces it, so an old copy of the link stops working.
@@ -272,14 +275,16 @@ export function createResponseService({ db, billing, outbox, now = () => new Dat
     async resume(form: PublishedForm, token: string): Promise<Resumed | null> {
       if (!TOKEN_PATTERN.test(token)) return null;
       const [row] = await db
-        .select({ id: responses.id, data: responses.data, prefilled: responses.prefilledFields, lastPageId: responses.lastPageId, expiresAt: resumeTokens.expiresAt, locked: resumeTokens.locked })
+        .select({ id: responses.id, data: responses.data, prefilled: responses.prefilledFields, lastPageId: responses.lastPageId, lastFieldId: responses.lastFieldId, expiresAt: resumeTokens.expiresAt, locked: resumeTokens.locked })
         .from(resumeTokens)
         .innerJoin(responses, eq(responses.id, resumeTokens.responseId))
         .where(and(eq(resumeTokens.tokenHash, hashToken(token)), gt(resumeTokens.expiresAt, now()), eq(responses.formId, form.id), eq(responses.state, "partial")));
       if (!row) return null;
+      const prepared = preparePublished(form.id, form.version, form.definition);
       const lastPageId = form.definition.pages.some((p) => p.id === row.lastPageId) ? row.lastPageId : null;
-      const answers = withLocked(preparePublished(form.id, form.version, form.definition), row.data, row.locked) as ResponseData;
-      return { responseId: row.id, answers, prefilled: row.prefilled, lastPageId, expiresAt: row.expiresAt };
+      const lastFieldId = row.lastFieldId && prepared.index.fields.has(row.lastFieldId) ? row.lastFieldId : null;
+      const answers = withLocked(prepared, row.data, row.locked) as ResponseData;
+      return { responseId: row.id, answers, prefilled: row.prefilled, lastPageId, lastFieldId, expiresAt: row.expiresAt };
     },
 
     /**

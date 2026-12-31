@@ -36,16 +36,25 @@ export function SettingsPanel({ def, issues, apply, canEmail = false }: { def: F
       <fieldset className="bd-fieldset">
         <legend className="bd-legend">Layout</legend>
         <SelectProp
-          label="Progress on multi-page forms"
+          label="Questions are shown"
+          value={s.display.mode}
+          options={[
+            { value: "auto", label: "Together, a page at a time" },
+            { value: "one_at_a_time", label: "One at a time" },
+          ]}
+          onChange={(v) => apply((d) => ops.updateSettings(d, "display", { mode: v ?? "auto" }))}
+        />
+        <SelectProp
+          label={s.display.mode === "auto" ? "Progress on multi-page forms" : "Progress"}
           value={s.display.progress}
           options={[
-            { value: "steps", label: "Step 2 of 4" },
-            { value: "bar", label: "Step 2 of 4, with a bar" },
+            { value: "steps", label: s.display.mode === "auto" ? "Step 2 of 4" : "Question 2 of 4" },
+            { value: "bar", label: s.display.mode === "auto" ? "Step 2 of 4, with a bar" : "Question 2 of 4, with a bar" },
             { value: "none", label: "Don't show" },
           ]}
           onChange={(v) => apply((d) => ops.updateSettings(d, "display", { progress: v ?? "steps" }))}
         />
-        <p className="bd-hint">One page scrolls; several pages show as steps with Back and Continue.</p>
+        <p className="bd-hint">{s.display.mode === "auto" ? "One page scrolls; several pages show as steps with Back and Continue." : "Enter goes on to the next question. Text goes with the question after it, and repeating groups show a row at a time."}</p>
         <TextProp
           label="Time zone"
           hint="For today() in logic and dates people see, e.g. America/Chicago or Europe/London. UTC if empty."

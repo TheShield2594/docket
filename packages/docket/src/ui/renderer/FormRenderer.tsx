@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { checkAnswers, type AnswerError } from "../../engine/check";
 import { evaluateForm, type PreparedForm, type RowRef } from "../../engine/evaluate";
 import type { FileField, GroupField } from "../../schema/fields";
@@ -8,8 +8,9 @@ import type { FormDefinition, Page } from "../../schema/form";
 import type { FileRef } from "../../schema/response";
 import { indexForm } from "../../schema/structure";
 import { solveChallenge, type ChallengeInput } from "../solve";
-import { addRow, removeRow, rowsOf, setAnswer, type Answers, type Slot } from "./answers";
+import { addRow, newRowId, removeRow, rowsOf, setAnswer, type Answers, type Slot } from "./answers";
 import { domId } from "./dom";
+import { asks, isIn, stepsOf, type Mode, type Step } from "./steps";
 import { FieldView, type FieldContext } from "./fields";
 import { AnswerList } from "./receipt";
 
@@ -39,6 +40,8 @@ export interface SaveRequest {
   answers: Answers;
   /** The page the respondent was on, to reopen it there. */
   lastPageId: string | null;
+  /** The question they were at, when they're asked one at a time. */
+  lastFieldId: string | null;
   /** From an earlier save of this attempt; null the first time. */
   token: string | null;
   signed: string | null;
@@ -72,6 +75,7 @@ export interface FormRendererProps {
   /** Which of the initial answers the respondent didn't give, and the signed part of their link if it had one. */
   prefill?: { fields: string[]; signed?: string | null | undefined; /** Query parameters to take out of the address bar. */ params?: string[] | undefined } | undefined;
   /** Reopen on this page (a resumed attempt). */
+  initialFieldId?: string | null | undefined;
   initialPageId?: string | null | undefined;
   /** The token of a resumed attempt. */
   resumeToken?: string | null | undefined;
@@ -96,8 +100,6 @@ export interface FormRendererProps {
   /** Offers to email the resume link when given. Left out when the platform sends no mail. */
   onEmailLink?: ((request: EmailLinkRequest) => Promise<EmailLinkResult>) | undefined;
 }
-
-type Mode = "scroll" | "steps";
 
 export function FormRenderer(props: FormRendererProps) {
   const { definition, order, today } = props;
@@ -128,13 +130,24 @@ export function FormRenderer(props: FormRendererProps) {
   useEffect(() => onAnswersChange?.(answers), [answers, onAnswersChange]);
 
   const pages = definition.pages.filter((p) => state.pages[p.id]?.visible);
-  const mode: Mode = definition.pages.length > 1 ? "steps" : "scroll";
-  const [step, setStep] = useState(() => Math.max(0, pages.findIndex((p) => p.id === props.initialPageId)));
-  const current = Math.min(step, pages.length - 1);
-  const page = pages[current];
+  const mode: Mode = definition.settings.display.mode === "one_at_a_time" ? "one" : definition.pages.length > 1 ? "steps" : "scroll";
+  const steps = stepsOf(mode, prepared, state, answers);
+  // By what it is, as answers can show and hide steps before it. If it's gone itself, whatever took its place.
+  const [at, setAt] = useState(() => {
+    const byField = props.initialFieldId ? steps.findIndex((s) => s.fields?.some((f) => f.id === props.initialFieldId)) : -1;
+    const index = Math.max(0, byField >= 0 ? byField : steps.findIndex((s) => s.page.id === props.initialPageId));
+    return { key: steps[index]?.key, index };
+  });
+  const found = steps.findIndex((s) => s.key === at.key);
+  const current = found >= 0 ? found : Math.min(at.index, steps.length - 1);
+  const step = steps[current];
+  const page = step?.page;
+  const goTo = (index: number) => setAt({ key: steps[index]?.key, index });
 
-  // Pages checked so far (Continue / Submit pressed). Their errors stay live as people fix them.
+  // Steps checked so far (Continue / Submit pressed). Their errors stay live as people fix them.
   const [checked, setChecked] = useState<Set<string>>(new Set());
+  /** They tried to send it, so everything wrong is listed, and not just what's on this step. */
+  const [listAll, setListAll] = useState(false);
   const [summaryShown, setSummaryShown] = useState(false);
   const [serverErrors, setServerErrors] = useState<AnswerError[]>([]);
   const [serverMessage, setServerMessage] = useState<string | null>(null);
@@ -151,14 +164,16 @@ export function FormRenderer(props: FormRendererProps) {
   useLayoutEffect(() => {
     if (saves) savedRef.current?.focus();
   }, [saves]);
+  /** Files on their way. Sending the answers now would leave them out. */
+  const uploads = useRef(0);
   const [honeypot, setHoneypot] = useState("");
 
   const liveErrors = useMemo(
-    () => (checked.size ? checkAnswers(prepared, state, answers, { pageIds: [...checked] }) : []),
-    [checked, prepared, state, answers],
+    () => (checked.size || listAll ? checkAnswers(prepared, state, answers).filter((e) => listAll || stepsOf(mode, prepared, state, answers).some((s) => checked.has(s.key) && isIn(s, e))) : []),
+    [checked, listAll, mode, prepared, state, answers],
   );
   const errors = serverErrors.length ? serverErrors : liveErrors;
-  const shownErrors = mode === "steps" && page ? errors.filter((e) => e.pageId === page.id) : errors;
+  const shownErrors = (mode === "one" && listAll) || !step ? errors : errors.filter((e) => isIn(step, e));
   const errorMap = useMemo(() => new Map(shownErrors.map((e) => [e.key, e.message])), [shownErrors]);
 
   const summaryRef = useRef<HTMLDivElement>(null);
@@ -192,7 +207,7 @@ export function FormRenderer(props: FormRendererProps) {
       return;
     }
     if (!summaryShown) headingRef.current?.focus();
-  }, [current]);
+  }, [step?.key]);
 
   useEffect(() => {
     if (summaryShown) summaryRef.current?.focus();
@@ -216,7 +231,10 @@ export function FormRenderer(props: FormRendererProps) {
     errorFor: (key) => errorMap.get(key),
     addRow(group: GroupField) {
       const before = rowsOf(answers, group.id).length;
-      setAnswers((a) => addRow(a, group.id));
+      const rowId = newRowId();
+      setAnswers((a) => addRow(a, group.id, rowId));
+      // Its own step, where focus goes to the heading as for any other.
+      if (mode === "one") return setAt({ key: `${group.id}#${rowId}`, index: current + 1 });
       requestAnimationFrame(() => {
         const row = document.getElementById(domId(`${group.id}[${before}]`));
         row?.querySelector<HTMLElement>("input, select, textarea")?.focus();
@@ -232,11 +250,14 @@ export function FormRenderer(props: FormRendererProps) {
       const body = new FormData();
       body.set("fieldId", field.id);
       body.set("file", file);
+      uploads.current++;
       let res: Response;
       try {
         res = await fetch(props.uploadUrl, { method: "POST", body });
       } catch {
         throw new Error(`"${file.name}" didn't upload. Check your connection and try again.`);
+      } finally {
+        uploads.current--;
       }
       const json = (await res.json().catch(() => ({}))) as Partial<FileRef> & { error?: string };
       if (!res.ok || !json.fileId) throw new Error(json.error ?? `"${file.name}" didn't upload. Try again.`);
@@ -259,45 +280,48 @@ export function FormRenderer(props: FormRendererProps) {
     }
   }, [prepared, state, answers]);
 
-  function pageErrors(ids: string[]): AnswerError[] {
-    return checkAnswers(prepared, state, answers, { pageIds: ids });
-  }
-
   function next() {
-    if (!page) return;
-    setChecked((c) => new Set(c).add(page.id));
-    if (pageErrors([page.id]).length) {
+    if (!step) return;
+    setListAll(false);
+    setChecked((c) => new Set(c).add(step.key));
+    if (checkAnswers(prepared, state, answers).some((e) => isIn(step, e))) {
       setSummaryShown(true);
       requestAnimationFrame(() => summaryRef.current?.focus());
       return;
     }
     setSummaryShown(false);
-    setStep(current + 1);
+    goTo(current + 1);
     window.scrollTo?.(0, 0);
   }
 
   function back() {
     setSummaryShown(false);
-    setStep(Math.max(0, current - 1));
+    goTo(Math.max(0, current - 1));
     window.scrollTo?.(0, 0);
   }
 
+  /** To the first step with this problem in it, unless it's on this one. */
+  function goToError(e: AnswerError) {
+    const first = steps.findIndex((s) => isIn(s, e));
+    if (first >= 0 && !isIn(step!, e)) goTo(first);
+  }
+
   async function submit() {
-    const all = pages.map((p) => p.id);
-    setChecked(new Set(all));
-    const found = pageErrors(all);
+    setListAll(true);
+    const found = checkAnswers(prepared, state, answers);
     if (found.length) {
-      // In steps mode, go back to the first page with a problem.
-      if (mode === "steps") {
-        const first = pages.findIndex((p) => p.id === found[0]!.pageId);
-        if (first >= 0 && first !== current) setStep(first);
-      }
+      goToError(found[0]!);
       setSummaryShown(true);
       requestAnimationFrame(() => summaryRef.current?.focus());
       return;
     }
     if (props.challengeUrl && !proof && !proofFailed) {
       setServerMessage("Just a moment: checking this is a real browser. Try again in a second.");
+      setSummaryShown(true);
+      return;
+    }
+    if (uploads.current) {
+      setServerMessage(`A file is still uploading. Wait until its name is listed, then ${props.editing ? "save" : "send"} your answers.`);
       setSummaryShown(true);
       return;
     }
@@ -312,10 +336,7 @@ export function FormRenderer(props: FormRendererProps) {
       setServerErrors(result.errors ?? []);
       setServerMessage(result.message ?? null);
       setSummaryShown(true);
-      if (mode === "steps" && result.errors?.length) {
-        const first = pages.findIndex((p) => p.id === result.errors![0]!.pageId);
-        if (first >= 0) setStep(first);
-      }
+      if (result.errors?.length) goToError(result.errors[0]!);
     } catch {
       setServerMessage("Your answers couldn't be sent. Check your connection and try again; nothing you've typed is lost.");
       setSummaryShown(true);
@@ -326,10 +347,16 @@ export function FormRenderer(props: FormRendererProps) {
 
   async function saveForLater() {
     if (!props.onSave || !page) return;
+    if (uploads.current) {
+      setSaved(null);
+      setSaveProblem("A file is still uploading. Wait until its name is listed, then save again.");
+      setSaves((n) => n + 1);
+      return;
+    }
     setSaving(true);
     setSaveProblem(null);
     try {
-      const result = await props.onSave({ answers, lastPageId: page.id, token, stamp: props.stamp, honeypot, ...origins() });
+      const result = await props.onSave({ answers, lastPageId: page.id, lastFieldId: (mode === "one" && step?.fields?.at(-1)?.id) || null, token, stamp: props.stamp, honeypot, ...origins() });
       if (result.ok) {
         setToken(result.token);
         setSaved({ url: new URL(result.path, window.location.href).toString(), expiresAt: result.expiresAt });
@@ -388,8 +415,8 @@ export function FormRenderer(props: FormRendererProps) {
   }
   if (!page) return null;
 
-  const isLast = mode === "scroll" || current === pages.length - 1;
-  const visiblePages: Page[] = mode === "steps" ? [page] : pages;
+  const isLast = current === steps.length - 1;
+  const visiblePages: Page[] = mode === "scroll" ? pages : [page];
   const progress = definition.settings.display.progress;
 
   return (
@@ -403,17 +430,19 @@ export function FormRenderer(props: FormRendererProps) {
         if (isLast) void submit();
         else next();
       }}
+      // As in the other boxes, where the browser does it. Not while an input method is choosing a character.
+      onKeyDown={(e) => {
+        if (mode !== "one" || e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing || !(e.target instanceof HTMLTextAreaElement)) return;
+        e.preventDefault();
+        e.currentTarget.requestSubmit();
+      }}
     >
       {props.notice}
 
       {mode === "steps" && progress !== "none" && (
         <p className="dk-progress">
-          Step {current + 1} of {pages.length}
-          {progress === "bar" && (
-            <span className="dk-progress__bar" aria-hidden="true">
-              <span style={{ width: `${((current + 1) / pages.length) * 100}%` }} />
-            </span>
-          )}
+          Step {current + 1} of {steps.length}
+          {progress === "bar" && <Bar done={(current + 1) / steps.length} />}
         </p>
       )}
 
@@ -442,7 +471,16 @@ export function FormRenderer(props: FormRendererProps) {
             <ul className="dk-summary__list">
               {shownErrors.map((e) => (
                 <li key={e.key + e.code}>
-                  <a href={`#${domId(e.key)}`}>
+                  <a
+                    href={`#${domId(e.key)}`}
+                    onClick={(click) => {
+                      if (isIn(step, e)) return;
+                      click.preventDefault();
+                      goToError(e);
+                      // Once it's on screen, and after its heading has had focus.
+                      requestAnimationFrame(() => document.getElementById(domId(e.key))?.focus());
+                    }}
+                  >
                     {labelFor(e)}: {e.message}
                   </a>
                 </li>
@@ -452,7 +490,8 @@ export function FormRenderer(props: FormRendererProps) {
         </div>
       )}
 
-      {visiblePages.map((p, pi) => (
+      {mode === "one" && <OneStep step={step} steps={steps} current={current} progress={progress} ctx={ctx} headingRef={headingRef} />}
+      {mode !== "one" && visiblePages.map((p, pi) => (
         <section key={p.id} className="dk-page" aria-labelledby={`dk-page-${p.id}`}>
           {(p.title || mode === "steps") && (
             <h2 id={`dk-page-${p.id}`} className="dk-page__title" tabIndex={-1} ref={pi === 0 ? headingRef : undefined}>
@@ -481,7 +520,7 @@ export function FormRenderer(props: FormRendererProps) {
       </div>
 
       <div className="dk-actions">
-        {mode === "steps" && current > 0 && (
+        {current > 0 && (
           <button type="button" className="dk-button dk-button--secondary" onClick={back}>
             Back
           </button>
@@ -503,6 +542,41 @@ export function FormRenderer(props: FormRendererProps) {
     const label = entry && "label" in entry.field && entry.field.label ? entry.field.label : e.fieldId;
     return state.render(label, e.rowIndex !== undefined && entry?.group ? { group: entry.group.id, rowIndex: e.rowIndex } : undefined);
   }
+}
+
+const Bar = ({ done }: { done: number }) => (
+  <span className="dk-progress__bar" aria-hidden="true">
+    <span style={{ width: `${done * 100}%` }} />
+  </span>
+);
+
+/** One question on a screen of its own. Focus goes to its heading, which says how far they've got. */
+function OneStep({ step, steps, current, progress, ctx, headingRef }: { step: Step; steps: Step[]; current: number; progress: "steps" | "bar" | "none"; ctx: FieldContext; headingRef: Ref<HTMLHeadingElement> }) {
+  const questions = steps.filter(asks);
+  const number = questions.indexOf(step) + 1;
+  const { page, section, fields = [], row } = step;
+  const long = fields.some((f) => f.type === "long_text" || (f.type === "group" && f.fields.some((c) => c.type === "long_text")));
+  return (
+    <section className="dk-one" aria-labelledby="dk-one-title">
+      <h2 id="dk-one-title" className="dk-one__title" tabIndex={-1} ref={headingRef}>
+        {!number ? "Before you go on" : progress === "none" ? `Question ${number}` : `Question ${number} of ${questions.length}`}
+        {page.title && <span className="dk-one__page">{ctx.render(page.title)}</span>}
+      </h2>
+      {progress === "bar" && <Bar done={(current + 1) / steps.length} />}
+      {step.opens && (section?.title || section?.description) && (
+        <div className="dk-one__section">
+          {section.title && <h3 className="dk-section__title">{ctx.render(section.title)}</h3>}
+          {section.description && <p className="dk-hint">{ctx.render(section.description)}</p>}
+        </div>
+      )}
+      <div className="dk-grid">
+        {fields.map((f) => (
+          <FieldView key={f.id} field={f} ctx={ctx} onlyRow={f.id === row?.group ? row.rowIndex : undefined} />
+        ))}
+      </div>
+      {long && <p className="dk-hint">Press Shift and Enter for a new line. Enter alone goes on.</p>}
+    </section>
+  );
 }
 
 /** In the form's time zone, so it matches the date the link's own page shows. */

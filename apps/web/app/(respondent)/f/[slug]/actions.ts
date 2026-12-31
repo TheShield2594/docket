@@ -103,6 +103,7 @@ export async function saveProgress(slug: string, request: SaveRequest): Promise<
   const out = await responses().saveProgress(form, {
     answers: request?.answers ?? {},
     lastPageId: request?.lastPageId,
+    lastFieldId: request?.lastFieldId,
     token: request?.token,
     signed: request?.signed,
     prefilled: request?.prefilled,

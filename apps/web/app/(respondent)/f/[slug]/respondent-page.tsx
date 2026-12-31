@@ -19,7 +19,7 @@ export function RespondentPage({
   /** Shown above the form, e.g. "Welcome back". */
   notice?: ReactNode;
   /** Answers to begin with: from the link, or with their page and token, a resumed attempt's. */
-  start?: Pick<FormRendererProps, "initialAnswers" | "prefill" | "initialPageId" | "resumeToken">;
+  start?: Pick<FormRendererProps, "initialAnswers" | "prefill" | "initialPageId" | "initialFieldId" | "resumeToken">;
   /** They're changing a response they sent. */
   edit?: { token: string; revision: number } | undefined;
   /** Inside another site's page, which has a header of its own. */

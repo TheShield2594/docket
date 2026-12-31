@@ -40,7 +40,7 @@ const hexColor = z.string().regex(/^#[0-9A-Fa-f]{6}$/, "Use a six-digit hex colo
 export const settingsSchema = z.strictObject({
   display: z
     .strictObject({
-      /** "auto": scroll for one page, steps for several. "one_at_a_time" is reserved for phase 3. */
+      /** "auto": scroll for one page, steps for several. "one_at_a_time": a question to a screen. Only how it looks: the same questions, checks and answers. */
       mode: z.enum(["auto", "one_at_a_time"]).default("auto"),
       progress: z.enum(["steps", "bar", "none"]).default("steps"),
     })

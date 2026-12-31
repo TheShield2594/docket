@@ -106,6 +106,8 @@ export const responses = pgTable(
     submittedAt: at("submitted_at"),
     lastSavedAt: at("last_saved_at").notNull().defaultNow(),
     lastPageId: text("last_page_id"),
+    /** The question they were at, if the form asks one at a time. */
+    lastFieldId: text("last_field_id"),
     prefilledFields: jsonb("prefilled_fields").$type<string[]>().notNull().default([]),
     /** Questions whose answers were taken out for good. */
     redactedFields: jsonb("redacted_fields").$type<string[]>().notNull().default([]),

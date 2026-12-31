@@ -26,7 +26,7 @@ export function WebhookFields({ id, url = "", events = ["response.submitted"] }:
         <br />
         <input id={`url-${id}`} name="url" type="url" required defaultValue={url} placeholder="https://" maxLength={2000} style={{ width: "100%" }} />
       </p>
-      <fieldset>
+      <fieldset className="plain">
         <legend>Send it when</legend>
         {EVENTS.map(([event, words]) => (
           <div key={event}>
