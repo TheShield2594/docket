@@ -12,6 +12,7 @@ import { addRow, newRowId, removeRow, rowsOf, setAnswer, type Answers, type Slot
 import { domId } from "./dom";
 import { asks, isIn, stepsOf, type Mode, type Step } from "./steps";
 import { FieldView, type FieldContext } from "./fields";
+import { questionAt, visitTo, type Visit } from "./visit";
 import { AnswerList } from "./receipt";
 
 /** What the renderer sends when the respondent submits. */
@@ -97,6 +98,8 @@ export interface FormRendererProps {
   onAnswersChange?: ((answers: Answers) => void) | undefined;
   /** Offers "Save and finish later" when given. */
   onSave?: ((request: SaveRequest) => Promise<SaveResult>) | undefined;
+  /** Where to count how far people get, if they're to be counted, and which version this is. */
+  stats?: { url: string; version: number } | undefined;
   /** Offers to email the resume link when given. Left out when the platform sends no mail. */
   onEmailLink?: ((request: EmailLinkRequest) => Promise<EmailLinkResult>) | undefined;
 }
@@ -142,6 +145,27 @@ export function FormRenderer(props: FormRendererProps) {
   const current = found >= 0 ? found : Math.min(at.index, steps.length - 1);
   const step = steps[current];
   const page = step?.page;
+
+  const visit = useRef<Visit | null>(null);
+  const { url: statsUrl, version: statsVersion } = props.stats ?? {};
+  useEffect(() => {
+    if (!statsUrl || !page) return;
+    const v = (visit.current = visitTo(statsUrl, statsVersion!));
+    if (!v) return;
+    v.open(page.id, props.resumeToken ? pages.slice(0, pages.indexOf(page) + 1).map((p) => p.id) : undefined);
+    const leave = () => v.leave();
+    const back = (e: PageTransitionEvent) => e.persisted && v.returned();
+    window.addEventListener("pagehide", leave);
+    window.addEventListener("pageshow", back);
+    return () => {
+      window.removeEventListener("pagehide", leave);
+      window.removeEventListener("pageshow", back);
+    };
+    // Once. Later pages are counted as they're reached, below.
+  }, [statsUrl, statsVersion]);
+  useEffect(() => {
+    if (page) visit.current?.page(page.id);
+  }, [page?.id]);
   const goTo = (index: number) => setAt({ key: steps[index]?.key, index });
 
   // Steps checked so far (Continue / Submit pressed). Their errors stay live as people fix them.
@@ -215,6 +239,8 @@ export function FormRenderer(props: FormRendererProps) {
 
   const set = useCallback((slot: Slot, value: unknown) => {
     setAnswers((a) => setAnswer(a, slot, value));
+    visit.current?.touched(slot.key);
+    visit.current?.answered();
     setServerErrors([]);
     setServerMessage(null);
   }, []);
@@ -329,6 +355,8 @@ export function FormRenderer(props: FormRendererProps) {
     try {
       const result = await props.onSubmit({ answers, stamp: props.stamp, honeypot, proof, resumeToken: token, ...origins() });
       if (result.ok) {
+        visit.current?.sent();
+        visit.current = null;
         setDone({ title: result.title, message: result.message, reference: result.reference, emailed: result.emailed, edit: result.edit && { url: new URL(result.edit.path, window.location.href).toString(), expiresAt: result.edit.expiresAt } });
         window.scrollTo?.(0, 0);
         return;
@@ -359,6 +387,7 @@ export function FormRenderer(props: FormRendererProps) {
       const result = await props.onSave({ answers, lastPageId: page.id, lastFieldId: (mode === "one" && step?.fields?.at(-1)?.id) || null, token, stamp: props.stamp, honeypot, ...origins() });
       if (result.ok) {
         setToken(result.token);
+        visit.current?.saved();
         setSaved({ url: new URL(result.path, window.location.href).toString(), expiresAt: result.expiresAt });
       } else {
         setSaved(null);
@@ -425,6 +454,10 @@ export function FormRenderer(props: FormRendererProps) {
       // Sent before the script has loaded, answers mustn't end up in the address.
       method="post"
       noValidate
+      onFocus={(e) => {
+        const id = visit.current && questionAt(e.target, definition);
+        if (id) visit.current!.touched(id);
+      }}
       onSubmit={(e) => {
         e.preventDefault();
         if (isLast) void submit();

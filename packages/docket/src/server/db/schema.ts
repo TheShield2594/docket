@@ -382,6 +382,25 @@ export const limitMailOff = pgTable("docket_limit_mail_off", { workspaceId: text
   primaryKey({ columns: [t.workspaceId, t.userId] }),
 ]);
 
+/** How far people get with a form: how many, by day, and nothing about who. */
+export const formStats = pgTable(
+  "docket_form_stats",
+  {
+    formId: text("form_id")
+      .notNull()
+      .references(() => forms.id, { onDelete: "cascade" }),
+    version: integer("version").notNull(),
+    /** In UTC. */
+    day: date("day", { mode: "string" }).notNull(),
+    /** "view", "start", "page", "leave", "submit", or for the time taken "timed" and "seconds". */
+    metric: text("metric").notNull(),
+    /** The page or question it's about, or "". */
+    key: text("key").notNull().default(""),
+    count: integer("count").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.formId, t.version, t.day, t.metric, t.key] })],
+);
+
 /** How many responses a form's own time limit deleted, by day. Nothing else is left of them. */
 export const retentionLog = pgTable(
   "docket_retention_log",

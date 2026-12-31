@@ -74,6 +74,7 @@ export default async function FormPage({ params, searchParams }: Props) {
         ) : (
           <span className="tag">/f/{form.slug}</span>
         )}
+        {form.publishedVersion ? <Link href={`/docket/forms/${formId}/insights`}>Insights</Link> : null}
       </div>
       <Flash notice={notice} error={error} />
 

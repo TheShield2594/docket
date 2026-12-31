@@ -101,6 +101,12 @@ export const settingsSchema = z.strictObject({
       enabled: z.boolean().default(false),
     })
     .prefault({}),
+  /** Counting how far people get. Counts only, with nothing about anyone in them. */
+  analytics: z
+    .strictObject({
+      enabled: z.boolean().default(true),
+    })
+    .prefault({}),
   branding: z
     .strictObject({
       /** "Made with Docket" footer. Free to turn off on every plan. */

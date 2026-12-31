@@ -11,7 +11,9 @@ import {
   createResponseService,
   createSharedLimits,
   createUploadService,
+  createStats,
   createWebhooks,
+  type Stats,
   targetRulesFromEnv,
   type Webhooks,
   answerColumns,
@@ -149,6 +151,12 @@ export function inbox(): InboxService {
   return inboxService;
 }
 
+let statsInstance: Stats | undefined;
+export function stats(): Stats {
+  statsInstance ??= createStats({ db: db(), auth: auth() });
+  return statsInstance;
+}
+
 let webhooksInstance: Webhooks | undefined;
 export function webhooks(): Webhooks {
   webhooksInstance ??= createWebhooks({ db: db(), auth: auth(), secrets: createSecretBox(required("MAIL_SECRET")), rules: targetRulesFromEnv(process.env) });
@@ -221,6 +229,8 @@ export const spamGuard = {
   /** Changes to responses that were sent. */
   edits: limits.limiter("edits"),
   uploads: limits.limiter("uploads"),
+  /** Counting how far people get. */
+  visits: limits.limiter("visits"),
   challenges: limits.limiter("challenges"),
   /** Resume links emailed, by visitor and by address, and receipts by address. */
   links: limits.limiter("links"),

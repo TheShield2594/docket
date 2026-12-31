@@ -1,11 +1,12 @@
 import type { CSSProperties, ReactNode } from "react";
-import { HONEYPOT_NAME, preparePublished, spam, type PublishedForm } from "@platform/docket/server";
+import { headers } from "next/headers";
+import { asksNotToBeCounted, HONEYPOT_NAME, preparePublished, spam, type PublishedForm } from "@platform/docket/server";
 import { FormRenderer, themeStyle, todayIn, type FormRendererProps } from "@platform/docket/ui/renderer";
 import { docketMail, spamGuard } from "@/lib/platform";
 import { emailResumeLink, saveEdit, saveProgress, submitResponse } from "./actions";
 
 /** The respondent's page around the form: header, title, the form (or a message), footer. */
-export function RespondentPage({
+export async function RespondentPage({
   slug,
   form,
   notice,
@@ -41,6 +42,7 @@ export function RespondentPage({
       stamp={spam.issueStamp(spamGuard.secret(), form.id)}
       honeypotName={HONEYPOT_NAME}
       uploadUrl={`/api/f/${slug}/files${edit ? `?version=${form.version}` : ""}`}
+      stats={edit || definition.settings.analytics?.enabled === false || asksNotToBeCounted(await headers()) ? undefined : { url: `/api/f/${slug}/events`, version: form.version }}
       challengeUrl={captcha ? `/api/f/${slug}/challenge` : undefined}
       editing={!!edit}
       onSubmit={edit ? saveEdit.bind(null, slug, edit.token, edit.revision) : submitResponse.bind(null, slug)}

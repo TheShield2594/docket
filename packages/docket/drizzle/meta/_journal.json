@@ -71,6 +71,13 @@
       "when": 1798738927224,
       "tag": "0009_last_field",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798739240921,
+      "tag": "0010_form_stats",
+      "breakpoints": true
     }
   ]
 }

@@ -178,6 +178,12 @@ export function SettingsPanel({ def, issues, apply, canEmail = false }: { def: F
 
       <fieldset className="bd-fieldset">
         <legend className="bd-legend">Keeping data</legend>
+        <BoolProp
+          label="Count how far people get"
+          hint="How many open the form, reach each page and send it, and where they stop. Only numbers: no answers, and nothing about anyone. See them under Insights."
+          value={s.analytics.enabled}
+          onChange={(v) => apply((d) => ops.updateSettings(d, "analytics", { enabled: v }))}
+        />
         <NumberProp
           label="Delete responses after (days)"
           hint="Counted from submission. Leave empty to keep responses until someone deletes them."

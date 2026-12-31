@@ -74,6 +74,7 @@ describe.skipIf(!h)("database", () => {
     expect(names.map((r) => r.table_name)).toEqual([
       "docket_edit_tokens",
       "docket_files",
+      "docket_form_stats",
       "docket_form_versions",
       "docket_form_watchers",
       "docket_forms",
