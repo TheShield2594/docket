@@ -11,7 +11,7 @@ import { Rich } from "@/components/rich";
 import { brief, fullDate } from "@/lib/dates";
 import { makeTaskFrom } from "../tasks/actions";
 import { dropReminder, editMessage, pinMessage, react, remindOfMessage, removeMessage, saveMessage } from "./actions";
-import { CopyLink } from "./client";
+import { CopyLink, MarkUnread } from "./client";
 import { When } from "./later";
 import { React } from "./react";
 
@@ -19,7 +19,7 @@ import { React } from "./react";
 export type Pictures = ReadonlyMap<string, { id: string; name: string; version: number }>;
 
 
-export async function Message({ m, approvals, pictures, tz, canEdit, isAdmin, open, at, threadHref }: { m: MessageView; approvals: ReadonlyMap<string, Approval[]>; pictures: Pictures; tz: string; canEdit: boolean; isAdmin: boolean; /** In a channel everyone can read. */ open: boolean; /** The message a link goes to. */ at?: string | undefined; threadHref?: string }) {
+export async function Message({ m, approvals, pictures, tz, canEdit, isAdmin, open, at, threadHref, counts = false }: { m: MessageView; approvals: ReadonlyMap<string, Approval[]>; pictures: Pictures; tz: string; canEdit: boolean; isAdmin: boolean; /** In a channel everyone can read. */ open: boolean; /** The message a link goes to. */ at?: string | undefined; threadHref?: string; /** Whether it can be unread for this person: not in a channel they're not in, or a thread they don't follow. */ counts?: boolean }) {
   const clock = await hourClock();
   if (m.deletedAt)
     return (
@@ -92,6 +92,7 @@ export async function Message({ m, approvals, pictures, tz, canEdit, isAdmin, op
             <ActionButton action={pinMessage.bind(null, m.id, !m.pinnedBy)} className="linky">
               {m.pinnedBy ? "Unpin" : "Pin for everyone here"}
             </ActionButton>
+            {counts && !m.mine && <MarkUnread id={m.id} />}
             <Link href={`/chat/forward?m=${m.id}`}>Forward</Link>
             {m.remindAt ? (
               <ActionButton action={dropReminder.bind(null, m.id)} className="linky">

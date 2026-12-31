@@ -1,5 +1,5 @@
 import type { EntityRef } from "@platform/team/model";
-import { parse, parseInline, type Block, type Embed, type Inline } from "@platform/team/text";
+import { GROUP, parse, parseInline, type Block, type Embed, type Inline } from "@platform/team/text";
 import { readPull } from "@platform/team/pulls";
 import { Fragment, type ReactNode } from "react";
 import { PullLink } from "./pull-link";
@@ -32,6 +32,12 @@ function inline(nodes: Inline[], outside = false, refs?: Refs): ReactNode {
         );
       }
       case "mention": {
+        if (n.kind === GROUP)
+          return (
+            <strong key={i} className="chip chip--group">
+              @{n.label}
+            </strong>
+          );
         const icon = refs?.get(`${n.kind}:${n.id}`)?.icon;
         return (
           <a key={i} href={`/go/${n.kind}/${n.id}`} className={`chip chip--${n.kind === "user" ? "user" : "thing"}`}>

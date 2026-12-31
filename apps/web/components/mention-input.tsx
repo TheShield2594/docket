@@ -1,7 +1,7 @@
 "use client";
 
 import { kindLabel, type EntityRef } from "@platform/team/model";
-import { findMentions, mentionToken } from "@platform/team/text";
+import { findMentions, GROUP, groupToken, mentionToken, type Group } from "@platform/team/text";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { keepDraft, loadDraft } from "../lib/drafts";
@@ -29,8 +29,16 @@ export function toRaw(text: string, tokens: Map<string, string>): string {
   if (!tokens.size) return text;
   // Longest first, so "@Ann Lee" isn't taken for "@Ann".
   const labels = [...tokens.keys()].sort((a, b) => b.length - a.length).map((l) => l.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-  return text.replace(new RegExp(`@(${labels.join("|")})(?![\\p{L}\\p{N}])`, "gu"), (_, label: string) => tokens.get(label)!);
+  return text.replace(new RegExp(`@(${labels.join("|")})(?![\\p{L}\\p{N}])`, "gu"), (all, label: string, at: number) => {
+    const token = tokens.get(label)!;
+    // The end of an address, such as ann@here.org, doesn't call anyone.
+    return token.endsWith(`](${GROUP}:${label})`) && /[\p{L}\p{N}._-]$/u.test(text.slice(0, at)) ? all : token;
+  });
 }
+/** `@channel` and `@here` mean everyone however they get there, so typing them is enough. */
+export const withGroups = (tokens: Map<string, string>): Map<string, string> => new Map([...tokens, ...(["channel", "here"] as const).map((g): [string, string] => [g, groupToken(g)])]);
+/** Those that what's typed after the @ could be the start of. */
+export const groupsFor = (q: string): Group[] => (["channel", "here"] as const).filter((g) => g.startsWith(q.toLowerCase()) || (g === "channel" && "everyone".startsWith(q.toLowerCase())));
 
 export async function searchAll(q: string, signal?: AbortSignal): Promise<EntityRef[]> {
   const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`, { signal });
@@ -54,6 +62,8 @@ interface Props {
   attach?: Attach | undefined;
   /** Offers to put in an emoji. */
   emoji?: boolean;
+  /** Offers to call everyone in this channel at once. */
+  everyone?: { people: number } | undefined;
   /** Keeps what's written in this browser under this name until it's sent. */
   draft?: string;
 }
@@ -68,10 +78,14 @@ function named(f: File): File {
   return new File([f], `Pasted image ${at}${f.name.slice(5)}`, { type: f.type });
 }
 
-export function MentionInput({ name, label, showLabel, defaultValue = "", placeholder, rows = 3, required, autoFocus, enterSends, attach, emoji, draft }: Props) {
+export function MentionInput({ name, label, showLabel, defaultValue = "", placeholder, rows = 3, required, autoFocus, enterSends, attach, emoji, everyone, draft }: Props) {
   const id = useId();
   const box = useRef<HTMLTextAreaElement>(null);
-  const initial = useMemo(() => toVisible(defaultValue), [defaultValue]);
+  const calls = !!everyone;
+  const initial = useMemo(() => {
+    const { text, tokens } = toVisible(defaultValue);
+    return { text, tokens: calls ? withGroups(tokens) : tokens };
+  }, [defaultValue, calls]);
   const [text, setText] = useState(initial.text);
   const tokens = useRef(initial.tokens);
   const [menu, setMenu] = useState<{ start: number; q: string } | null>(null);
@@ -82,6 +96,7 @@ export function MentionInput({ name, label, showLabel, defaultValue = "", placeh
   const [early, setEarly] = useState(false);
   const take = useRef<((files: File[]) => void) | null>(null);
   const kept = useRef(initial.text);
+  const people = everyone?.people ?? 0;
 
   // Before what's below, which would take the empty box for the draft.
   useEffect(() => {
@@ -152,7 +167,7 @@ export function MentionInput({ name, label, showLabel, defaultValue = "", placeh
     const onRestore = (e: Event) => {
       const sent = toVisible(String((e as CustomEvent<FormData>).detail.get(name) ?? ""));
       if (box.current?.value) return;
-      tokens.current = sent.tokens;
+      tokens.current = calls ? withGroups(sent.tokens) : sent.tokens;
       setText(sent.text);
     };
     // Something chosen elsewhere on the page, to say something about.
@@ -169,15 +184,21 @@ export function MentionInput({ name, label, showLabel, defaultValue = "", placeh
       form?.removeEventListener("reset", onReset);
       form?.removeEventListener("restore", onRestore);
     };
-  }, [initial, name]);
+  }, [initial, name, calls]);
 
   useEffect(() => {
     if (!menu) return setFound([]);
+    const about: Record<Group, string> = { channel: people === 1 ? "Only you are here" : `Tells all ${people} people here`, here: "Tells those active now" };
+    const groups = calls ? groupsFor(menu.q).map((g): EntityRef => ({ kind: GROUP, id: g, title: g, detail: about[g], href: "" })) : [];
+    // Without waiting for the search. Typed past, they mustn't take the Enter that sends the message.
+    setFound((now) => (menu.q && groups.length ? groups : now.filter((e) => e.kind !== GROUP)));
+    setActive(0);
     const stop = new AbortController();
     const t = setTimeout(() => {
       searchAll(menu.q, stop.signal)
         .then((r) => {
-          setFound(r.slice(0, 8));
+          // Someone who only typed the @ is more likely after one person.
+          setFound((menu.q ? [...groups, ...r] : [...r.slice(0, 6), ...groups]).slice(0, 8));
           setActive(0);
         })
         .catch(() => {});
@@ -186,7 +207,7 @@ export function MentionInput({ name, label, showLabel, defaultValue = "", placeh
       clearTimeout(t);
       stop.abort();
     };
-  }, [menu]);
+  }, [menu, calls, people]);
 
   function look(el: HTMLTextAreaElement) {
     const before = el.value.slice(0, el.selectionStart);
@@ -311,7 +332,7 @@ export function MentionInput({ name, label, showLabel, defaultValue = "", placeh
         <ul className="menu" role="listbox" id={`${id}-list`} aria-label="Mention">
           {found.map((e, i) => (
             <li key={`${e.kind}:${e.id}`} id={`${id}-${i}`} role="option" aria-selected={i === active} onMouseDown={(ev) => (ev.preventDefault(), choose(e))}>
-              <span className="kind">{kindLabel(e.kind)}</span>
+              <span className="kind">{e.kind === GROUP ? "group" : kindLabel(e.kind)}</span>
               <span className="menu__title">{e.title}</span>
               <span className="menu__detail">{e.detail}</span>
             </li>

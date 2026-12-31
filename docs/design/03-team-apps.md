@@ -386,6 +386,17 @@ It can do less than those: no export to PDF, voting, or comments on a spot.
   dropping them too.
 - **Unread** counts messages, replies in direct messages, and replies in threads someone hears about. Opening the channel
   clears it. What the inbox says about a thread stays until the thread is seen.
+- **The line above the first new message** stays where it was when the channel opened, though by then it has all been read. A
+  channel opens there if the new messages don't fit. **Mark unread** goes back to before a message, and holds until the
+  channel is next opened or written in.
+- **`@channel` and `@here`** (`@[channel](group:channel)`) put a mention in the inbox of everyone in the channel, or of those who are
+  active. They do nothing in threads, when a message is edited, or when it's forwarded. Guests can't use them.
+- **Reactions** tell whoever wrote the message, once per message, naming who reacted last. Taking one back takes that back while it's
+  unread. They stay in the inbox unless someone asks for them to be pushed.
+- **Active** means having the app on screen. The live connection writes the time down every 25 seconds (`team_presence`), and
+  it counts for a minute. Only the last time is kept. Pages ask who is active once a minute.
+- **Typing** is passed on through the live connection to the others in the conversation and never stored. It carries data, so pages
+  don't reload for it, and guests aren't told. Channels with over 100 people go without.
 - **Drafts** are kept in the browser, by person, until they're sent, or for a month.
 - **Threads** tell whoever wrote in them or follows them. Someone who stopped following hears nothing more
   until they write there again.

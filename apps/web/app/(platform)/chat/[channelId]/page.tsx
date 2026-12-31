@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "@/components/link";
 import { notFound } from "next/navigation";
+import { Fragment } from "react";
 import { CallLink } from "@/components/call-link";
 import { Huddle } from "@/components/huddle";
 import { Assist } from "@/components/assist";
@@ -9,16 +10,19 @@ import { Mute } from "@/components/mute";
 import { MentionInput } from "@/components/mention-input";
 import { brief, dayOf } from "@/lib/dates";
 import { findMentions, plainText } from "@platform/team/text";
+import type { MessageView } from "@platform/team/server";
 import { orNotFound, requireSession } from "@/lib/guard";
 import { auth, team } from "@/lib/platform";
 import { draftKey } from "@/lib/drafts";
 import { hourClock, timeZone } from "@/lib/time";
 import { addMembers, followThread, leave, pinMessage, post } from "../actions";
-import { ReadUpTo, Stream } from "../client";
+import { NewLine, ReadUpTo, Stream } from "../client";
 import { Guests } from "../guests";
+import { Here } from "../here";
 import { SendLater } from "../later";
 import { Message } from "../message";
 import { ChatSidebar } from "../sidebar";
+import { Typing } from "../typing";
 
 type Props = { params: Promise<{ channelId: string }>; searchParams: Promise<Record<string, string | undefined>> };
 
@@ -37,7 +41,7 @@ export default async function ChannelPage({ params, searchParams }: Props) {
   const place = wanted ? await orNotFound(team().chat.place(session, channelId, wanted)) : null;
   const threadId = asked ?? (place?.isReply ? place.root : undefined);
   const at = place ? wanted : undefined;
-  const [channels, newestPage, thread, tz, calling, guests, pins, waiting] = await Promise.all([
+  const [channels, newestPage, thread, tz, calling, guests, pins, waiting, active] = await Promise.all([
     team().chat.channels(session),
     orNotFound(team().chat.messages(session, channelId, before)),
     threadId ? orNotFound(team().chat.thread(session, channelId, threadId)) : null,
@@ -46,6 +50,7 @@ export default async function ChannelPage({ params, searchParams }: Props) {
     orNotFound(team().guests.list(session, channelId)),
     orNotFound(team().chat.pins(session, channelId)),
     team().chat.scheduled(session),
+    team().presence.online(session),
   ]);
   const clock = await hourClock();
   // Only as far back as the link needs, so a recent message is shown with the rest of today and the box to answer in.
@@ -69,15 +74,21 @@ export default async function ChannelPage({ params, searchParams }: Props) {
   const newest = page.messages.at(-1);
   // Everything on screen counts as seen, including the thread that's open.
   const seen = [...page.messages.flatMap((m) => [m.id, ...m.replies.map((r) => r.id)]), ...(thread ? thread.replies.map((r) => r.id) : [])].slice(-200);
+  // Someone may have reacted to what you wrote.
+  const news = onScreen.flatMap((m) => (m.mine ? m.reactions.map((r) => `${m.id}${r.emoji}${r.count}`) : [])).join();
+  const firstNew = (list: MessageView[]) => list.find((m) => !m.mine && !m.deletedAt && channel.readAt && m.createdAt > channel.readAt)?.id;
+  const heard = channel.type === "dm" || !!thread?.following;
+  const partner = channel.type === "dm" && channel.memberIds.length === 2 ? channel.memberIds.find((id) => id !== session.user.id) : undefined;
   const missing = members.filter((m) => !channel.memberIds.includes(m.user.id));
 
   return (
     <div className="chat">
-      <ReadUpTo channelId={channelId} newest={old ? undefined : page.latest} seen={seen} />
+      <ReadUpTo channelId={channelId} newest={old ? undefined : page.latest} seen={seen} news={news} mine={newest?.mine} key={channelId} />
       <ChatSidebar channels={channels} current={channelId} members={members} session={session} canCreate={role !== "viewer"} />
       <section className="chat__main" data-drop aria-labelledby="chat-h">
         <header className="chat__head">
           <h1 id="chat-h">{title}</h1>
+          {partner && <Here id={partner} active={active.includes(partner)} say />}
           {channel.topic && <p className="note">{channel.topic}</p>}
           {team().calls.offered && <CallLink id={channelId} underWay={calling} className="push" />}
           {team().calls.offered && <Huddle id={channelId} underWay={calling} />}
@@ -90,7 +101,10 @@ export default async function ChannelPage({ params, searchParams }: Props) {
               <div className="pop__body">
                 <ul>
                   {members.filter((m) => channel.memberIds.includes(m.user.id)).map((m) => (
-                    <li key={m.user.id}>{m.user.name}</li>
+                    <li key={m.user.id}>
+                      {m.user.name}
+                      <Here id={m.user.id} active={active.includes(m.user.id)} />
+                    </li>
                   ))}
                 </ul>
                 {missing.length > 0 && (
@@ -146,7 +160,7 @@ export default async function ChannelPage({ params, searchParams }: Props) {
             The message this link goes to isn&apos;t here. It may have been deleted.
           </p>
         )}
-        <Stream newest={old ? undefined : newest?.id} mine={newest?.mine} at={place?.root} key={`${channelId}:${before ?? around ?? ""}`}>
+        <Stream newest={old ? undefined : newest?.id} mine={newest?.mine} at={place?.root} unread={old ? undefined : firstNew(page.messages)} key={`${channelId}:${before ?? around ?? ""}`}>
           {page.more && (
             <p className="stream__more">
               <Link href={`/chat/${channelId}?before=${page.messages[0]?.id ?? ""}`}>Older messages</Link>
@@ -159,7 +173,8 @@ export default async function ChannelPage({ params, searchParams }: Props) {
             return (
               <article key={m.id} aria-label={`${m.authorName}`}>
                 {newDay && <h2 className="day">{dayName(m.createdAt, tz)}</h2>}
-                <Message m={m} {...common} threadHref={href({ thread: m.id })} />
+                <NewLine id={m.id} />
+                <Message m={m} {...common} counts={channel.joined} threadHref={href({ thread: m.id })} />
                 {m.replyCount > 0 && (
                   <div className="replies">
                     {m.replies.map((r) => (
@@ -182,7 +197,8 @@ export default async function ChannelPage({ params, searchParams }: Props) {
           </p>
         ) : (
           <ActionForm action={post.bind(null, channelId, undefined)} reset className="send">
-            <MentionInput name="body" label={`Message ${title}`} placeholder={`Message ${title}`} rows={2} required enterSends attach={role === "viewer" ? undefined : channelId} autoFocus={!thread} emoji draft={draftKey(session.user.id, channelId)} key={channelId} />
+            <MentionInput name="body" label={`Message ${title}`} placeholder={`Message ${title}`} rows={2} required enterSends attach={role === "viewer" ? undefined : channelId} autoFocus={!thread} emoji everyone={channel.type === "dm" ? undefined : { people: channel.memberIds.length }} draft={draftKey(session.user.id, channelId)} key={channelId} />
+            <Typing channelId={channelId} last={newest && { id: newest.id, by: newest.authorId }} key={`typing:${channelId}`} />
             <button>Send</button>
             <SendLater waiting={later(null)} />
           </ActionForm>
@@ -204,16 +220,20 @@ export default async function ChannelPage({ params, searchParams }: Props) {
               Close
             </Link>
           </header>
-          <Stream newest={thread.replies.at(-1)?.id ?? thread.root.id} mine={thread.replies.at(-1)?.mine} at={at} key={thread.root.id}>
-            <Message m={thread.root} {...common} />
+          <Stream newest={thread.replies.at(-1)?.id ?? thread.root.id} mine={thread.replies.at(-1)?.mine} at={at} unread={heard ? firstNew(thread.replies) : undefined} key={thread.root.id}>
+            <Message m={thread.root} {...common} counts={channel.joined} />
             <div className="replies replies--open">
               {thread.replies.map((r) => (
-                <Message key={r.id} m={r} {...common} />
+                <Fragment key={r.id}>
+                  <NewLine id={r.id} />
+                  <Message m={r} {...common} counts={channel.joined && heard} />
+                </Fragment>
               ))}
             </div>
           </Stream>
           <ActionForm action={post.bind(null, channelId, thread.root.id)} reset className="send">
             <MentionInput name="body" label="Reply" placeholder="Reply" rows={2} required enterSends attach={role === "viewer" ? undefined : channelId} autoFocus emoji draft={draftKey(session.user.id, channelId, thread.root.id)} key={thread.root.id} />
+            <Typing channelId={channelId} thread={thread.root.id} last={((r) => r && { id: r.id, by: r.authorId })(thread.replies.at(-1))} key={`typing:${thread.root.id}`} />
             <button>Reply</button>
             <SendLater waiting={later(thread.root.id)} />
           </ActionForm>

@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, it } from "vitest";
-import { mentionToken } from "../src/text";
+import { createLiveBus } from "../src/server/live";
+import { groupToken, mentionToken } from "../src/text";
 import { setup, type Setup } from "./helpers";
 
 const h = (await setup()) as Setup;
@@ -272,5 +273,82 @@ describe.skipIf(!h)("what people do with messages", () => {
     await read(lena, dm.id);
     await chat.post(maria, dm.id, "are you there?", first.id);
     expect(await unread(lena, dm.id)).toBe(1);
+  });
+
+  it("marks a message unread again, for that person only", async () => {
+    const c = await chat.createChannel(maria, { name: "again", memberIds: [james.user.id, lena.user.id] });
+    const unread = async (s: typeof maria) => (await chat.channels(s)).find((x) => x.id === c.id)!.unread;
+    const first = await chat.post(maria, c.id, "one");
+    const own = await chat.post(james, c.id, "mine");
+    const last = await chat.post(maria, c.id, "two");
+    for (const s of [james, lena]) await chat.markRead(s, c.id, last.id);
+    await chat.markUnread(james, last.id);
+    expect(await unread(james)).toBe(1);
+    await chat.markUnread(james, first.id);
+    expect(await unread(james)).toBe(2);
+    expect(await unread(lena)).toBe(0);
+    expect((await chat.channels(james)).find((x) => x.id === c.id)!.readAt!.getTime()).toBeLessThan(first.createdAt.getTime());
+    await expect(chat.markUnread(james, own.id)).rejects.toMatchObject({ code: "invalid" });
+    await chat.leave(lena, c.id);
+    await expect(chat.markUnread(lena, last.id)).rejects.toMatchObject({ code: "invalid" });
+    const secret = await chat.createChannel(maria, { name: "again-secret", isPrivate: true });
+    await expect(chat.markUnread(james, (await chat.post(maria, secret.id, "x")).id)).rejects.toMatchObject(missing);
+  });
+
+  it("calls everyone in a channel, or those who are active", async () => {
+    const c = await chat.createChannel(maria, { name: "all-hands", isPrivate: true, memberIds: [james.user.id] });
+    const about = async (s: typeof maria, id: string) => (await inboxOf(s, "mention")).filter((n) => n.entityId === id).length;
+    const all = await chat.post(maria, c.id, `${groupToken("channel")} hello`);
+    expect([await about(james, all.id), await about(lena, all.id), await about(maria, all.id)]).toEqual([1, 0, 0]);
+    expect((await inboxOf(james, "mention")).find((n) => n.entityId === all.id)!.excerpt).toBe("@channel hello");
+    // Mentioned by name as well, someone hears of it once.
+    const both = await chat.post(maria, c.id, `${groupToken("channel")} ${mentionToken({ kind: "user", id: james.user.id, label: "James" })}`);
+    expect(await about(james, both.id)).toBe(1);
+
+    await chat.addMembers(maria, c.id, [lena.user.id]);
+    await team.presence.here(lena);
+    await team.presence.here(james, new Date(Date.now() - 5 * 60_000));
+    expect(await team.presence.online(maria)).toEqual([lena.user.id]);
+    expect(await team.presence.online(other)).toEqual([]);
+    const here = await chat.post(maria, c.id, `${groupToken("here")} lunch`);
+    expect([await about(james, here.id), await about(lena, here.id)]).toEqual([0, 1]);
+
+    // Not in a thread, and not again when it's passed on.
+    const reply = await chat.post(maria, c.id, `${groupToken("channel")} psst`, all.id);
+    expect(await about(james, reply.id)).toBe(0);
+    const open = await chat.createChannel(maria, { name: "all-open", memberIds: [james.user.id] });
+    const passed = await chat.forward(maria, all.id, { channelId: open.id, confirmed: true });
+    expect(passed.body).toContain("@channel hello");
+    expect(await about(james, passed.id)).toBe(0);
+  });
+
+  it("tells whoever wrote a message about reactions to it", async () => {
+    const c = await chat.createChannel(maria, { name: "claps", memberIds: [james.user.id, lena.user.id] });
+    const m = await chat.post(maria, c.id, "we did it");
+    const told = async () => (await inboxOf(maria, "reaction")).filter((n) => n.entityId === m.id).map((n) => [n.actorId, n.excerpt]);
+    await chat.react(maria, m.id, "👍");
+    expect(await told()).toEqual([]);
+    await chat.react(james, m.id, "🎉");
+    await chat.react(lena, m.id, "❤️");
+    expect(await told()).toEqual([[lena.user.id, "❤️ we did it"]]);
+    await chat.react(lena, m.id, "❤️");
+    expect(await told()).toEqual([[james.user.id, "🎉 we did it"]]);
+    await chat.react(james, m.id, "🎉");
+    expect(await told()).toEqual([]);
+  });
+
+  it("says who is typing to the others there, and to nobody else", async () => {
+    const bus = createLiveBus(h);
+    const got: string[] = [];
+    let guests = 0;
+    const dm = await chat.openDm(maria, [james.user.id]);
+    const stop = [...(await Promise.all(Object.entries({ maria, james, lena, other }).map(([name, s]) => bus.subscribe(s, (e) => e.data && got.push(`${name} ${e.id} ${(JSON.parse(e.data) as { typing: string }).typing}`))))), await bus.watchChannel(maria.workspaceId, dm.id, () => guests++)];
+    await chat.typing(maria, dm.id);
+    await expect(chat.typing(lena, dm.id)).rejects.toMatchObject(missing);
+    await chat.post(maria, dm.id, "there");
+    await expect.poll(() => guests, { timeout: 3000 }).toBe(1);
+    expect(got).toEqual([`james ${dm.id} ${maria.user.id}`]);
+    stop.forEach((x) => x());
+    await bus.close();
   });
 });

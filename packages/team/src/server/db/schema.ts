@@ -405,6 +405,13 @@ export const threadFollows = pgTable(
   (t) => [primaryKey({ columns: [t.userId, t.messageId] }), index("team_thread_follows_message_idx").on(t.messageId)],
 );
 
+/** When someone last had the app on their screen. Written again every little while for as long as they do. */
+export const presence = pgTable(
+  "team_presence",
+  { workspaceId: workspace(), userId: text("user_id").notNull(), seenAt: at("seen_at").notNull() },
+  (t) => [primaryKey({ columns: [t.workspaceId, t.userId] })],
+);
+
 /** Messages waiting for their time. Only whoever wrote one sees it. Sending it deletes the row in the same transaction, so it's sent once. */
 export const scheduledMessages = pgTable(
   "team_scheduled_messages",

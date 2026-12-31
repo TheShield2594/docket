@@ -7,11 +7,14 @@ import type { Session } from "@platform/auth";
 import { newId } from "@platform/core";
 import { and, asc, count, desc, eq, exists, gt, ilike, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
 import { isEmoji, LIMITS, MAX_REACTIONS, type EntityRef } from "../model";
-import { outsideText, plainText } from "../text/index";
+import { findGroups, outsideText, plainText } from "../text/index";
 import { like, optional, required, says, TeamError, type Core, type Tx } from "./core";
-import { calls, channelMembers, channels, links, messagePins, messageReminders, messages, reactions, savedMessages, threadFollows, type ChannelRow, type MessageRow } from "./db/schema";
+import { calls, channelMembers, channels, links, messagePins, messageReminders, messages, notifications, reactions, savedMessages, threadFollows, type ChannelRow, type MessageRow } from "./db/schema";
+import { onlineIn } from "./presence";
 
 export const MESSAGE_PAGE = 50;
+/** With more people than this in a channel, nobody is told who is typing. */
+const TYPING_PEOPLE = 100;
 /** Replies shown under a message before the rest fold into the thread. */
 export const INLINE_REPLIES = 2;
 
@@ -20,6 +23,8 @@ export interface ChannelView extends ChannelRow {
   label: string;
   memberIds: string[];
   joined: boolean;
+  /** Up to when this person has read it. Null when they're not in it. */
+  readAt: Date | null;
   unread: number;
   /** Whether a call is under way there. */
   calling: boolean;
@@ -190,6 +195,12 @@ export function createChat(core: Core) {
     const [row] = await tx.insert(messages).values({ id: newId("msg"), workspaceId: s.workspaceId, channelId: c.id, parentId: root?.id ?? null, authorId: s.user.id, body: text, createdAt: new Date() }).returning();
     const about = { kind: "message", id: row!.id };
     const told = new Set(await core.recordText(tx, s, about, text));
+    // The first message of a thread can call everyone. A reply is for those in the thread.
+    const groups = quiet || root || c.type === "dm" ? [] : findGroups(text);
+    if (groups.length) {
+      const online = groups.includes("channel") ? null : new Set(await onlineIn(tx, s.workspaceId));
+      for (const id of await membersOf(tx, c.id)) if (!told.has(id) && (!online || online.has(id))) await core.notify(tx, s, id, "mention", about, text);
+    }
     if (quiet) {
       // Said some other way.
     } else if (c.type === "dm") {
@@ -201,6 +212,16 @@ export function createChat(core: Core) {
     }
     await core.emit(tx, s, "chat", c.id, await audience(tx, c));
     return row!;
+  }
+
+  /** After a reaction is taken back: what its message's author was told about it goes, or says who else reacted. */
+  async function unreact(tx: Tx, s: Session, m: MessageRow): Promise<void> {
+    const about = and(eq(notifications.workspaceId, m.workspaceId), eq(notifications.userId, m.authorId), eq(notifications.type, "reaction"), eq(notifications.kind, "message"), eq(notifications.entityId, m.id), eq(notifications.actorId, s.user.id), isNull(notifications.readAt), isNull(notifications.doneAt));
+    const [left] = await tx.select().from(reactions).where(and(eq(reactions.messageId, m.id), ne(reactions.userId, m.authorId))).orderBy(desc(reactions.createdAt)).limit(1);
+    const changed = left
+      ? await tx.update(notifications).set({ actorId: left.userId, excerpt: plainText(`${left.emoji} ${m.body}`) }).where(about).returning({ id: notifications.id })
+      : await tx.delete(notifications).where(about).returning({ id: notifications.id });
+    if (changed.length) await core.emit(tx, s, "inbox", undefined, [m.authorId]);
   }
 
   const service = {
@@ -235,7 +256,7 @@ export function createChat(core: Core) {
       const counts = new Map(unread.map((u) => [u.id, u.n]));
       return rows.map((c) => {
         const memberIds = people.filter((p) => p.channelId === c.id).map((p) => p.userId);
-        return { ...c, label: label(s, c), memberIds, joined: memberIds.includes(s.user.id), unread: counts.get(c.id) ?? 0, calling: calling.has(c.id) };
+        return { ...c, label: label(s, c), memberIds, joined: memberIds.includes(s.user.id), readAt: people.find((p) => p.channelId === c.id && p.userId === s.user.id)?.lastReadAt ?? null, unread: counts.get(c.id) ?? 0, calling: calling.has(c.id) };
       });
     },
 
@@ -408,7 +429,8 @@ export function createChat(core: Core) {
           const had = (await tx.selectDistinct({ emoji: reactions.emoji }).from(reactions).where(eq(reactions.messageId, m.id))).map((r) => r.emoji);
           if (had.length >= MAX_REACTIONS && !had.includes(emoji)) throw new TeamError("invalid", `A message can have ${MAX_REACTIONS} different reactions. Use one that's there.`);
           await tx.insert(reactions).values({ messageId: m.id, userId: s.user.id, emoji });
-        }
+          await core.notify(tx, s, m.authorId, "reaction", { kind: "message", id: m.id }, `${emoji} ${m.body}`);
+        } else await unreact(tx, s, m);
         await core.emit(tx, s, "chat", c.id, await audience(tx, c));
       });
     },
@@ -424,6 +446,31 @@ export function createChat(core: Core) {
         .where(and(eq(channelMembers.channelId, channelId), eq(channelMembers.userId, s.user.id), lt(channelMembers.lastReadAt, m.createdAt)))
         .returning();
       return changed.length > 0;
+    },
+
+    /** Makes a message someone else wrote, and what came after it, unread again for this person. */
+    async markUnread(session: Session | null, messageId: string): Promise<void> {
+      const s = core.allow(session, "viewer");
+      await db.transaction(async (tx) => {
+        const { m, c } = await mustFind(tx, s, messageId);
+        if (m.authorId === s.user.id) throw new TeamError("invalid", "Your own messages are never unread.");
+        const changed = await tx
+          .update(channelMembers)
+          .set({ lastReadAt: new Date(m.createdAt.getTime() - 1) })
+          .where(and(eq(channelMembers.channelId, c.id), eq(channelMembers.userId, s.user.id)))
+          .returning();
+        if (!changed.length) throw new TeamError("invalid", "Join this channel to keep track of what's unread in it.");
+        await core.emit(tx, s, "chat", c.id, [s.user.id]);
+      });
+    },
+
+    /** Tells the others in a conversation that this person is writing there, or in one of its threads. Nothing is kept. */
+    async typing(session: Session | null, channelId: string, threadId?: string): Promise<void> {
+      const s = core.allow(session, "viewer");
+      const c = await mustSee(db, s, channelId);
+      const others = (await membersOf(db, c.id)).filter((id) => id !== s.user.id);
+      if (!others.length || others.length > TYPING_PEOPLE) return;
+      await core.emit(db, s, "chat", c.id, others, JSON.stringify({ typing: s.user.id, name: s.user.name.slice(0, 100), thread: threadId?.slice(0, 64) ?? null }));
     },
   };
   return { service, membersOf, postIn, mustSee, label: hash, audience, visible, findMessages, views, mustFind, followers };

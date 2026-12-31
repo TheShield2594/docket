@@ -48,6 +48,11 @@ export async function readChannel(channelId: string, upTo: string | undefined, s
   return moved;
 }
 
+/** Unread again from this message on. */
+export async function markUnread(id: string) {
+  return attempt((s) => team().chat.markUnread(s, id));
+}
+
 export type GuestLink = { path: string } | { error: string };
 const guestLink = async (make: (s: Session) => Promise<string>): Promise<GuestLink> => {
   let token = "";
