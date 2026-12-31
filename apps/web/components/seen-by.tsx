@@ -15,7 +15,7 @@ export function SeenByBadge({ seen }: { seen: SeenBy }) {
 
 /** Who can see something, and a way to post it in a conversation. `note` is anything the person should know before they do. */
 export async function Sharing({ session, about, seen, note }: { session: Session; about: Pointer; seen: SeenBy; note?: string }) {
-  const channels = seen.everyone || seen.mine ? await team().chat.channels(session) : [];
+  const channels = seen.everyone || seen.mine ? (await team().chat.channels(session)).filter((c) => !c.archivedAt) : [];
   return (
     <section className="block" aria-labelledby="seen-h">
       <h2 id="seen-h">Who can see this</h2>

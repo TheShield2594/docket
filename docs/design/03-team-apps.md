@@ -398,6 +398,13 @@ It can do less than those: no export to PDF, voting, or comments on a spot.
 - **Typing** is passed on through the live connection to the others in the conversation and never stored. It carries data, so pages
   don't reload for it, and guests aren't told. Channels with over 100 people go without.
 - **Drafts** are kept in the browser, by person, until they're sent, or for a month.
+- **Link previews** show a page's title and description, for up to three links in a message. This server asks for the page, once
+  for the workspace and again after a month, and says nothing about who linked to it. It can't be made to reach a private network,
+  also by a redirect (`@platform/core/target`, as for webhooks). Links that look secret or do something when opened, such as
+  signing in or unsubscribing, are left alone, and so are pictures. A message's author can hide them, and `LINK_PREVIEWS=off` stops it all.
+- **Quoting** puts what someone said in the box to write in, and mentions them.
+- **Channels** are renamed and archived by whoever made them, and by admins. An archived one can be read and searched, but not
+  written in, also by guests and scheduled messages. It keeps its name.
 - **Threads** tell whoever wrote in them or follows them. Someone who stopped following hears nothing more
   until they write there again.
 

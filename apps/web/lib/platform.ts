@@ -193,6 +193,7 @@ export function team(): Team {
     calls: callServerFromEnv(process.env),
     // Makes a connection only when asked to, which is only while an admin has the assistant turned on.
     model: createModel,
+    previews: process.env.LINK_PREVIEWS === "off" ? undefined : { baseUrl: process.env.APP_URL },
     notices: { push: unlessWrong("Notifications to browsers are", () => pushFromEnv(process.env)), mail: platformMail(), baseUrl: process.env.APP_URL, secret: required("MAIL_SECRET") },
     entities: [
       {

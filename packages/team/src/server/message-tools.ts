@@ -174,7 +174,7 @@ export function createMessageTools(core: Core, chat: Chat, files: Pick<ReturnTyp
       };
       // Everything that could be wrong is found before anything is copied.
       const { m, c } = await db.transaction(async (tx) => {
-        await chat.mustSee(tx, s, input.channelId);
+        chat.mustBeOpen(await chat.mustSee(tx, s, input.channelId));
         return write(tx, new Map());
       });
       const attached = away(c) && core.canStill(s.workspaceId, s.user.id, "editor") ? findMentions(m.body).filter((x) => x.kind === "file").map((x) => x.id) : [];
@@ -199,6 +199,7 @@ export function createMessageTools(core: Core, chat: Chat, files: Pick<ReturnTyp
       checkTime(sendAt);
       return db.transaction(async (tx) => {
         const c = await chat.mustSee(tx, s, channelId);
+        chat.mustBeOpen(c);
         if (parentId) {
           const [root] = await tx.select({ id: messages.id }).from(messages).where(and(eq(messages.id, parentId), eq(messages.channelId, c.id)));
           if (!root) throw new TeamError("not_found", "The message you're replying to doesn't exist.");

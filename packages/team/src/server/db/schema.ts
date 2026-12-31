@@ -332,6 +332,9 @@ export const channels = pgTable(
     dmKey: text("dm_key"),
     createdBy: text("created_by").notNull(),
     createdAt: created(),
+    /** Set once it's archived: it can be read, but nothing new is said in it. */
+    archivedAt: at("archived_at"),
+    archivedBy: text("archived_by"),
   },
   (t) => [
     uniqueIndex("team_channels_name_key").on(t.workspaceId, t.name).where(sql`${t.type} <> 'dm'`),
@@ -360,6 +363,8 @@ export const messages = pgTable(
     body: text("body").notNull(),
     createdAt: created(),
     editedAt: at("edited_at"),
+    /** Whether previews of the links in it are shown. */
+    previews: boolean("previews").notNull().default(true),
     /** Deleted messages keep their place in the thread, with the text erased. */
     deletedAt: at("deleted_at"),
   },
@@ -403,6 +408,13 @@ export const threadFollows = pgTable(
   "team_thread_follows",
   { userId: text("user_id").notNull(), messageId: text("message_id").notNull().references(() => messages.id, { onDelete: "cascade" }), following: boolean("following").notNull(), createdAt: created() },
   (t) => [primaryKey({ columns: [t.userId, t.messageId] }), index("team_thread_follows_message_idx").on(t.messageId)],
+);
+
+/** What pages linked to in chat say they are. Without a title there was nothing to show, which is kept so as not to ask again at once. */
+export const linkPreviews = pgTable(
+  "team_link_previews",
+  { workspaceId: workspace(), url: text("url").notNull(), title: text("title"), description: text("description").notNull().default(""), site: text("site").notNull().default(""), fetchedAt: at("fetched_at").notNull() },
+  (t) => [primaryKey({ columns: [t.workspaceId, t.url] })],
 );
 
 /** When someone last had the app on their screen. Written again every little while for as long as they do. */

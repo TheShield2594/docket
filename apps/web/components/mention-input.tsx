@@ -211,8 +211,10 @@ export function MentionInput({ name, label, showLabel, defaultValue = "", placeh
     // Something chosen elsewhere on the page, to say something about.
     const onQuote = (e: Event) => {
       const quote = toVisible((e as CustomEvent<string>).detail.trim(), tokens.current).text.split("\n").map((l) => `> ${l}`).join("\n");
-      setText((now) => `${now.trim() ? `${now.trimEnd()}\n\n` : ""}${quote}\n\n`);
-      box.current?.focus();
+      flushSync(() => setText((now) => `${now.trim() ? `${now.trimEnd()}\n\n` : ""}${quote}\n\n`));
+      const el = box.current;
+      el?.focus();
+      el?.setSelectionRange(el.value.length, el.value.length);
     };
     form?.addEventListener("quote", onQuote);
     form?.addEventListener("reset", onReset);

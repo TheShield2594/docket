@@ -389,4 +389,34 @@ describe.skipIf(!h)("what people do with messages", () => {
     await team.files.takeBack(maria, ids);
     await expect(team.files.get(james, ids[0]!)).rejects.toMatchObject({ code: "not_found" });
   });
+
+  it("renames a channel, for whoever looks after it", async () => {
+    const c = await chat.createChannel(james, { name: "plans", memberIds: [lena.user.id] });
+    await chat.createChannel(maria, { name: "plans-taken" });
+    await expect(chat.updateChannel(lena, c.id, { name: "mine", topic: "" })).rejects.toMatchObject({ code: "invalid" });
+    await expect(chat.updateChannel(james, c.id, { name: "plans-taken", topic: "" })).rejects.toMatchObject({ code: "conflict" });
+    await chat.updateChannel(james, c.id, { name: "Plans 2027", topic: "next year" });
+    const seen = async (s: typeof maria) => (await chat.channels(s)).find((x) => x.id === c.id)!;
+    expect(await seen(lena)).toMatchObject({ name: "plans-2027", topic: "next year", canManage: false });
+    expect((await chat.messages(lena, c.id)).messages.at(-1)!.body).toBe("Renamed this channel from #plans to #plans-2027.");
+    // An admin can too, and changing only what it's for isn't announced.
+    await chat.updateChannel(maria, c.id, { name: "plans-2027", topic: "later" });
+    expect((await chat.messages(lena, c.id)).messages).toHaveLength(1);
+    const dm = await chat.openDm(maria, [james.user.id]);
+    await expect(chat.updateChannel(maria, dm.id, { name: "x", topic: "" })).rejects.toMatchObject({ code: "invalid" });
+  });
+
+  it("archives a channel: to read, but not to write in", async () => {
+    const c = await chat.createChannel(james, { name: "old-news", memberIds: [lena.user.id] });
+    const m = await chat.post(james, c.id, "the archive remembers");
+    await expect(chat.archive(lena, c.id, true)).rejects.toMatchObject({ code: "invalid" });
+    await chat.archive(james, c.id, true);
+    expect((await chat.channels(lena)).find((x) => x.id === c.id)).toMatchObject({ unread: 0, archivedByName: james.user.name });
+    for (const run of [() => chat.post(lena, c.id, "hi"), () => chat.post(lena, c.id, "hi", m.id), () => chat.react(lena, m.id, "👍"), () => chat.schedule(lena, c.id, "hi", past()), () => chat.updateChannel(james, c.id, { name: "newer", topic: "" })]) await expect(run()).rejects.toThrow("archived");
+    await expect(chat.forward(maria, (await chat.post(maria, (await chat.createChannel(maria, { name: "from-here" })).id, "x")).id, { channelId: c.id })).rejects.toThrow("archived");
+    expect(await find(lena, "archive remembers")).toEqual(["the archive remembers"]);
+    await chat.archive(james, c.id, false);
+    await chat.post(lena, c.id, "back");
+    expect((await chat.messages(lena, c.id)).messages.map((x) => x.body)).toEqual(["the archive remembers", "Archived this channel.", "Took this channel out of the archive.", "back"]);
+  });
 });

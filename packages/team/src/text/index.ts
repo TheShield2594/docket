@@ -117,6 +117,21 @@ export const guestText = (text: string): string =>
     .replace(new RegExp(MENTION, "g"), (_, label: string, kind: string) => (kind === "user" || kind === GROUP ? `@${label}` : `(${kindLabel(kind)} only members can see)`))
     .trim();
 
+/** The web links in a text, in order and each once, without those in code or in something quoted. */
+export function findLinks(text: string): string[] {
+  const out = new Set<string>();
+  const walk = (x: unknown): void => {
+    if (Array.isArray(x)) return x.forEach(walk);
+    if (!x || typeof x !== "object") return;
+    const { type, href } = x as { type?: string; href?: string };
+    if (type === "quote" || type === "code") return;
+    if (type === "link" && href?.startsWith("http")) out.add(href);
+    Object.values(x).forEach(walk);
+  };
+  walk(parse(text));
+  return [...out];
+}
+
 export type Inline =
   | { type: "text"; text: string }
   | { type: "strong" | "em"; children: Inline[] }

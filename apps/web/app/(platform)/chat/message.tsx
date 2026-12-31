@@ -1,25 +1,31 @@
 import { hourClock } from "@/lib/time";
-import { findMentions } from "@platform/team/text";
-import type { MessageView } from "@platform/team/server";
+import { findMentions, mentionToken, shorten, unembed, unmention } from "@platform/team/text";
+import type { LinkPreview, MessageView } from "@platform/team/server";
 import { Avatar } from "@/components/avatar";
 import Link from "@/components/link";
 import { Approved, type Approval } from "@/components/approved";
 import { ActionButton, ActionForm } from "@/components/forms";
-import { MentionInput } from "@/components/mention-input";
 import { TaskMark } from "@/components/record";
 import { Rich } from "@/components/rich";
 import { brief, fullDate } from "@/lib/dates";
 import { makeTaskFrom } from "../tasks/actions";
-import { dropReminder, editMessage, pinMessage, react, remindOfMessage, removeMessage, saveMessage } from "./actions";
+import { dropReminder, pinMessage, react, remindOfMessage, removeMessage, saveMessage, setPreviews } from "./actions";
 import { CopyLink, MarkUnread } from "./client";
+import { Forward } from "./forward/dialog";
 import { When } from "./later";
 import { React } from "./react";
+import { Edit, Quote } from "./write";
 
 /** Pictures among the files that messages link to, by file ID. */
 export type Pictures = ReadonlyMap<string, { id: string; name: string; version: number }>;
 
+/** What someone said, to answer it. They hear of that, as when they're mentioned. */
+function quoted(m: MessageView): string {
+  const said = unmention(unembed(m.body)).split(/\r?\n/).filter((l) => !l.startsWith(">")).join("\n").trim();
+  return `${m.mine || m.guestName ? m.authorName : mentionToken({ label: m.authorName, kind: "user", id: m.authorId })} said:\n${shorten(said || "(a quote)", 600)}`;
+}
 
-export async function Message({ m, approvals, pictures, tz, canEdit, isAdmin, open, at, threadHref, counts = false }: { m: MessageView; approvals: ReadonlyMap<string, Approval[]>; pictures: Pictures; tz: string; canEdit: boolean; isAdmin: boolean; /** In a channel everyone can read. */ open: boolean; /** The message a link goes to. */ at?: string | undefined; threadHref?: string; /** Whether it can be unread for this person: not in a channel they're not in, or a thread they don't follow. */ counts?: boolean }) {
+export async function Message({ m, approvals, pictures, links, tz, canEdit, isAdmin, open, at, threadHref, counts = false, writable }: { m: MessageView; approvals: ReadonlyMap<string, Approval[]>; pictures: Pictures; /** What the links in each message lead to. */ links: ReadonlyMap<string, LinkPreview[]>; tz: string; canEdit: boolean; isAdmin: boolean; /** In a channel everyone can read. */ open: boolean; /** The message a link goes to. */ at?: string | undefined; threadHref?: string; /** Whether there's a box to answer in, in a channel that isn't archived. */ writable: boolean; /** Whether it can be unread for this person: not in a channel they're not in, or a thread they don't follow. */ counts?: boolean }) {
   const clock = await hourClock();
   if (m.deletedAt)
     return (
@@ -51,6 +57,15 @@ export async function Message({ m, approvals, pictures, tz, canEdit, isAdmin, op
           ))}
         </div>
       )}
+      {(links.get(m.id) ?? []).map((l) => (
+        <div key={l.url} className="link-card">
+          <span className="note">{l.site}</span>
+          <a href={l.url} target="_blank" rel="noopener noreferrer nofollow">
+            {l.title}
+          </a>
+          {l.description && <p>{l.description}</p>}
+        </div>
+      ))}
       <Approved list={approvals.get(m.id)} tz={tz} />
       {m.reactions.length > 0 && (
         <div className="reacts">
@@ -59,7 +74,7 @@ export async function Message({ m, approvals, pictures, tz, canEdit, isAdmin, op
               {r.emoji} {r.count}
             </ActionButton>
           ))}
-          <React id={m.id} className="react react--add" />
+          {writable && <React id={m.id} className="react react--add" />}
         </div>
       )}
       {m.tasks.length > 0 && (
@@ -75,9 +90,9 @@ export async function Message({ m, approvals, pictures, tz, canEdit, isAdmin, op
       )}
       <div className="msg__tools">
         <div className="msg__quick">
-          <React id={m.id} quick className="tool" />
+          {writable && <React id={m.id} quick className="tool" />}
         </div>
-        {threadHref && (
+        {threadHref && (writable || m.replyCount > 0) && (
           <Link href={threadHref} scroll={false}>
             Reply
           </Link>
@@ -93,7 +108,13 @@ export async function Message({ m, approvals, pictures, tz, canEdit, isAdmin, op
               {m.pinnedBy ? "Unpin" : "Pin for everyone here"}
             </ActionButton>
             {counts && !m.mine && <MarkUnread id={m.id} />}
-            <Link href={`/chat/forward?m=${m.id}`}>Forward</Link>
+            {writable && <Quote text={quoted(m)} />}
+            <Forward id={m.id} />
+            {(m.mine || isAdmin) && (!m.previews || !!links.get(m.id)?.length) && (
+              <ActionButton action={setPreviews.bind(null, m.id, !m.previews)} className="linky">
+                {m.previews ? "Hide link previews" : "Show link previews"}
+              </ActionButton>
+            )}
             {m.remindAt ? (
               <ActionButton action={dropReminder.bind(null, m.id)} className="linky">
                 Remove reminder
@@ -111,13 +132,7 @@ export async function Message({ m, approvals, pictures, tz, canEdit, isAdmin, op
           </ActionButton>
         )}
         {m.mine && (
-          <details name="message-menu">
-            <summary>Edit</summary>
-            <ActionForm action={editMessage.bind(null, m.id)} className="fields" key={m.body}>
-              <MentionInput name="body" label="Message" defaultValue={m.body} rows={3} required />
-              <button>Save</button>
-            </ActionForm>
-          </details>
+          <Edit id={m.id} body={m.body} />
         )}
         {(m.mine || isAdmin) && (
           <ActionButton action={removeMessage.bind(null, m.id)} className="linky" confirm="Delete this message for everyone?">

@@ -97,16 +97,24 @@ export async function cancelScheduled(id: string) {
 export async function sendScheduledNow(id: string) {
   return attempt((s) => team().chat.sendScheduledNow(s, id));
 }
-/** `to` is a channel, or `with:` someone. */
-export async function forwardMessage(id: string, data: FormData) {
+/** `to` is a channel, or `with:` someone. Says where it is now. */
+export async function forwardMessage(id: string, data: FormData): Promise<{ error: string } | { href: string }> {
   const to = text(data, "to");
   if (!to) return { error: "Choose where to send it." };
   let href = "";
-  const result = await attempt(async (s) => {
+  const { error } = await attempt(async (s) => {
     const channelId = to.startsWith("with:") ? (await team().chat.openDm(s, [to.slice(5)])).id : to;
     const m = await team().chat.forward(s, id, { channelId, note: text(data, "note"), confirmed: data.get("confirmed") === "on" });
     href = `/chat/${m.channelId}?at=${m.id}`;
   });
-  if (result.error) return result;
-  redirect(href);
+  return error ? { error } : { href };
+}
+export async function updateChannel(id: string, data: FormData) {
+  return attempt((s) => team().chat.updateChannel(s, id, { name: text(data, "name"), topic: text(data, "topic") }));
+}
+export async function archiveChannel(id: string, on: boolean) {
+  return attempt((s) => team().chat.archive(s, id, on));
+}
+export async function setPreviews(id: string, on: boolean) {
+  return attempt((s) => team().chat.setPreviews(s, id, on));
 }
