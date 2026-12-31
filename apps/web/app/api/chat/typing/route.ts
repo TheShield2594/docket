@@ -6,10 +6,12 @@ import { currentSession, team } from "@/lib/platform";
 export async function POST(request: Request) {
   // Other sites' forms can't send this type.
   if (request.headers.get("content-type") !== "application/json") return new Response("Send JSON.", { status: 415 });
+  const session = await currentSession();
+  if (!session) return new Response("Sign in to continue.", { status: 401 });
   const { channel, thread } = ((await request.json().catch(() => null)) ?? {}) as { channel?: unknown; thread?: unknown };
   if (typeof channel !== "string") return new Response("Say where.", { status: 400 });
   try {
-    await team().chat.typing(await currentSession(), channel, typeof thread === "string" ? thread : undefined);
+    await team().chat.typing(session, channel, typeof thread === "string" ? thread : undefined);
     return new Response(null, { status: 204 });
   } catch (e) {
     if (e instanceof AccessDenied) return new Response(e.message, { status: 403 });
