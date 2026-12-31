@@ -203,10 +203,13 @@ export function MentionInput({ name, label, showLabel, defaultValue = "", placeh
       setMenu(null);
     };
     const onRestore = (e: Event) => {
-      const sent = toVisible(String((e as CustomEvent<FormData>).detail.get(name) ?? ""), startTokens(calls));
-      if (box.current?.value) return;
+      const raw = String((e as CustomEvent<FormData>).detail.get(name) ?? "");
+      const since = box.current?.value ?? "";
+      const more = !!since.trim() && since !== initial.text;
+      // Above what was written since, so that neither is lost.
+      const sent = toVisible(raw, more ? tokens.current : startTokens(calls));
       tokens.current = sent.tokens;
-      setText(sent.text);
+      setText(more && sent.text.trim() ? `${sent.text}\n\n${since}` : more ? since : sent.text);
     };
     // Something chosen elsewhere on the page, to say something about.
     const onQuote = (e: Event) => {
