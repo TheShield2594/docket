@@ -67,7 +67,7 @@ describe.skipIf(!h)("clean-up", () => {
     expect(deleted).toEqual([attached]);
     expect(await formsSvc.expired(editor, form.id)).toEqual([{ day: "2026-12-20", count: 6 }]);
     // Again finds nothing.
-    expect(await runCleanup({ db: h.db, storage, now })).toEqual({ links: 0, unfinished: 0, expired: 0, uploads: 0 });
+    expect(await runCleanup({ db: h.db, storage, now })).toEqual({ links: 0, unfinished: 0, expired: 0, uploads: 0, logos: 0 });
     expect(await lastCleanup(h.db)).toMatchObject({ finishedAt: now(), error: null, result: { expired: 0 } });
   });
 

@@ -1,7 +1,9 @@
 import type { CSSProperties, ReactNode } from "react";
+import { preload } from "react-dom";
 import { headers } from "next/headers";
 import { asksNotToBeCounted, HONEYPOT_NAME, preparePublished, spam, type PublishedForm } from "@platform/docket/server";
-import { FormRenderer, themeStyle, todayIn, type FormRendererProps } from "@platform/docket/ui/renderer";
+import { FONTS_CSS, formFont } from "@platform/docket/schema";
+import { FormHeader, FormRenderer, themeStyle, todayIn, type FormRendererProps } from "@platform/docket/ui/renderer";
 import { docketMail, spamGuard } from "@/lib/platform";
 import { emailResumeLink, saveEdit, saveProgress, submitResponse } from "./actions";
 
@@ -53,15 +55,17 @@ export async function RespondentPage({
     />
   );
 
+  const font = formFont(definition.theme.font);
+  if (font) preload(font.file, { as: "font", type: "font/woff2", crossOrigin: "anonymous" });
+
   return (
     <div className="dk-root" style={themeStyle(definition.theme) as CSSProperties}>
+      {font && <link rel="stylesheet" href={FONTS_CSS} precedence="default" />}
       <a className="dk-skip" href="#form">
         Skip to the form
       </a>
       {!embedded && (
-        <header className="dk-header">
-          <span>{definition.title}</span>
-        </header>
+<FormHeader definition={definition} logoUrl={(id) => `/f/${slug}/logo/${id}`} />
       )}
       <main className="dk-main" id="form">
         <h1>{definition.title}</h1>

@@ -4,3 +4,4 @@ export { AnswerList, answerText } from "./receipt";
 export { changedAnswers, type ChangedAnswer } from "./receipt-text";
 export type { Answers } from "./answers";
 export { themeStyle, todayIn } from "./theme";
+export { FormHeader } from "./FormHeader";

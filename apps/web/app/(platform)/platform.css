@@ -1,5 +1,5 @@
-/* Owner screens. Graphite plate palette from the approved mockups; system fonts until the
-   platform self-hosts its typefaces (never loaded from Google). */
+/* Owner screens. Graphite plate palette from the approved mockups, and the platform's own
+   typeface from app/typeface. */
 /* .board--drawn too, so that they're worked out again where the page is light but the canvas is dark:
    the build turns light-dark() into variables that are settled wherever they're declared. */
 :root { color-scheme: dark; }
@@ -15,7 +15,7 @@
   --hint: light-dark(#6a6d69, #8d918c);
   --bad: light-dark(#a0302a, #f3a59e);
   --bad-line: light-dark(#c4483e, #e5766c);
-  --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font: var(--grotesk), system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }
 /* Only dark unless someone has chosen otherwise. Whatever has to stay dark sets color-scheme: dark for itself. */

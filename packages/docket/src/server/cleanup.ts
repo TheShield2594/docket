@@ -8,6 +8,7 @@ import { eq, sql } from "drizzle-orm";
 import { jobRuns, type JobRunRow } from "./db/schema";
 import { applyRetention } from "./inbox";
 import { forgetLimits } from "./limits";
+import { removeUnusedLogos } from "./logos";
 import { fillSummaries } from "./summary";
 import { removeAbandoned } from "./responses";
 import { createUploadService } from "./uploads";
@@ -22,10 +23,12 @@ export interface CleanupCounts {
   /** Submitted responses past their form's limit. */
   expired: number;
   uploads: number;
+  /** Logos no form uses. */
+  logos: number;
 }
 
 /** The counts in words, for a log. */
-export const cleanupText = (c: CleanupCounts): string => `removed ${c.links} expired links, ${c.unfinished} unfinished responses, ${c.expired} responses past their form's limit and ${c.uploads} unattached uploads`;
+export const cleanupText = (c: CleanupCounts): string => `removed ${c.links} expired links, ${c.unfinished} unfinished responses, ${c.expired} responses past their form's limit, ${c.uploads} unattached uploads and ${c.logos} unused logos`;
 
 /**
  * Runs it, unless it's running already, which gives null. One step going wrong doesn't stop
@@ -39,7 +42,7 @@ export async function runCleanup({ db, storage, now = () => new Date() }: { db: 
     const startedAt = now();
     await db.insert(jobRuns).values({ name: JOB, startedAt }).onConflictDoUpdate({ target: jobRuns.name, set: { startedAt } });
 
-    const counts: CleanupCounts = { links: 0, unfinished: 0, expired: 0, uploads: 0 };
+    const counts: CleanupCounts = { links: 0, unfinished: 0, expired: 0, uploads: 0, logos: 0 };
     const wrong: unknown[] = [];
     const step = (run: () => Promise<void>) => run().catch((e: unknown) => void wrong.push(e));
     await step(async () => {
@@ -50,6 +53,7 @@ export async function runCleanup({ db, storage, now = () => new Date() }: { db: 
     await step(async () => void (counts.expired = await applyRetention(db, now())));
     await step(async () => void (await forgetLimits(db, now())));
     await step(async () => void (await fillSummaries(db)));
+    await step(async () => void (counts.logos = await removeUnusedLogos(db, storage, now())));
     // Last, so that the uploads of what has just gone go too.
     await step(async () => void (counts.uploads = await createUploadService({ db, storage }).removeUnattached(undefined, now())));
 

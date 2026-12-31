@@ -11,8 +11,10 @@ import {
   createResponseService,
   createSharedLimits,
   createUploadService,
+  createLogos,
   createStats,
   createWebhooks,
+  type Logos,
   type Stats,
   targetRulesFromEnv,
   type Webhooks,
@@ -137,6 +139,7 @@ export function docketMail(): Outbox | null {
         db: db(),
         auth: auth(),
         mail,
+        storage: storage(),
         baseUrl: required("APP_URL"),
         secret: required("MAIL_SECRET"),
         allowReceipt: async (address) => (await spamGuard.receipts.hit(spam.visitorKey(spamGuard.secret(), "receipt", address), 5)).allowed,
@@ -149,6 +152,12 @@ let inboxService: InboxService | undefined;
 export function inbox(): InboxService {
   inboxService ??= createInboxService({ db: db(), auth: auth() });
   return inboxService;
+}
+
+let logosInstance: Logos | undefined;
+export function logos(): Logos {
+  logosInstance ??= createLogos({ db: db(), auth: auth(), storage: storage() });
+  return logosInstance;
 }
 
 let statsInstance: Stats | undefined;

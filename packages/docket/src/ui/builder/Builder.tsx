@@ -5,6 +5,7 @@ import { evaluateForm, type PreparedForm } from "../../engine/evaluate";
 import { formDefinitionSchema, type FormDefinition } from "../../schema/form";
 import type { Issue } from "../../schema/structure";
 import { validateFormDefinition } from "../../validate";
+import { FormHeader } from "../renderer/FormHeader";
 import { FormRenderer } from "../renderer/FormRenderer";
 import type { Answers } from "../renderer/answers";
 import { themeStyle, todayIn } from "../renderer/theme";
@@ -27,6 +28,8 @@ export interface BuilderProps {
   onSave(definition: FormDefinition, draftUpdatedAt: string): Promise<SaveDraftResult>;
   /** The platform can send mail, so options that need it are shown. */
   canEmail?: boolean | undefined;
+  /** Keeps a logo someone chose, and gives where it can be seen. Without these, logos aren't offered. */
+  logos?: { add(file: File): Promise<{ fileId: string; width: number; height: number }>; url(fileId: string): string } | undefined;
   /** After a successful save, e.g. to refresh the publish panel. */
   onSaved?: (() => void) | undefined;
 }
@@ -40,7 +43,7 @@ type ViewTab = "preview" | "tester";
  * Every edit is undoable. Nothing reaches respondents until it's saved and
  * published.
  */
-export function Builder({ initial, draftUpdatedAt: loadedAt, publishedIds, onSave, onSaved, canEmail }: BuilderProps) {
+export function Builder({ initial, draftUpdatedAt: loadedAt, publishedIds, onSave, onSaved, canEmail, logos }: BuilderProps) {
   const [history, setHistory] = useState<History<FormDefinition>>(() => startHistory(initial));
   const def = history.present;
   const [savedDef, setSavedDef] = useState<FormDefinition>(initial);
@@ -217,7 +220,7 @@ export function Builder({ initial, draftUpdatedAt: loadedAt, publishedIds, onSav
               </div>
             )}
             {editTab === "settings" && <SettingsPanel def={def} issues={issueIndex} apply={apply} canEmail={canEmail} />}
-            {editTab === "theme" && <ThemePanel def={def} apply={apply} />}
+            {editTab === "theme" && <ThemePanel def={def} apply={apply} issues={issueIndex} logos={logos} />}
             {editTab === "json" && <JsonPanel def={def} apply={apply} />}
           </div>
         </section>
@@ -237,7 +240,8 @@ export function Builder({ initial, draftUpdatedAt: loadedAt, publishedIds, onSav
             <>
               {/* Kept mounted on both tabs so the answers survive switching. */}
               <div role="tabpanel" id="bd-panel-preview" aria-labelledby="bd-tab-preview" hidden={viewTab !== "preview"} className="bd-tabpanel">
-                <div className="dk-root bd-preview" style={themeStyle(prepared.definition.theme) as CSSProperties}>
+                <div className="dk-root bd-preview" style={themeStyle(def.theme) as CSSProperties}>
+                  {def.theme.logo && logos && <FormHeader definition={def} logoUrl={logos.url} />}
                   <div className="dk-main">
                     <h1>{prepared.definition.title}</h1>
                     {prepared.definition.description ? <p className="dk-intro">{prepared.definition.description}</p> : null}

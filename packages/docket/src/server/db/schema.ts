@@ -264,6 +264,22 @@ export const files = pgTable(
   ],
 );
 
+/** Logos for forms' themes. They belong to the workspace, so that a form made from another's JSON keeps its logo. */
+export const logos = pgTable(
+  "docket_logos",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id").notNull(),
+    storageKey: text("storage_key").notNull(),
+    mimeType: text("mime_type").notNull(),
+    size: integer("size").notNull(),
+    sha256: text("sha256").notNull(),
+    /** When it was last chosen. */
+    createdAt: created(),
+  },
+  (t) => [uniqueIndex("docket_logos_content").on(t.workspaceId, t.sha256)],
+);
+
 export const OUTBOX_KINDS = ["receipt", "new_response", "digest", "over_limit", "webhook_off"] as const;
 export type OutboxKind = (typeof OUTBOX_KINDS)[number];
 

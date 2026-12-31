@@ -3,7 +3,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { checkAnswers } from "../../engine/check";
 import { evaluateForm, type LogicProblem, type PreparedForm } from "../../engine/evaluate";
+import { FONTS_CSS, FORM_FONTS, formFont, SYSTEM_FONT } from "../../schema/fonts";
 import type { FormDefinition, Theme } from "../../schema/form";
+import type { BuilderProps } from "./Builder";
 import type { Issue } from "../../schema/structure";
 import { BoolProp, ListProp, NumberProp, SelectProp, TextProp } from "./controls";
 import { themeContrast } from "./contrast";
@@ -260,7 +262,100 @@ const COLOR_LABELS: Record<keyof Theme["colors"], string> = {
 };
 
 /** Colours and corners for the respondent page, with a contrast check against WCAG 2.2 AA. */
-export function ThemePanel({ def, apply }: { def: FormDefinition; apply: Apply }) {
+type Logos = NonNullable<BuilderProps["logos"]>;
+
+/** Choosing the logo, and saying what it shows. */
+function LogoProp({ def, apply, issues, logos }: { def: FormDefinition; apply: Apply; issues: IssueIndex; logos: Logos }) {
+  const { logo } = def.theme;
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  async function choose(file: File) {
+    setBusy(true);
+    setError(undefined);
+    try {
+      const { fileId, width, height } = await logos.add(file);
+      apply((d) => ops.updateTheme(d, { logo: { alt: "", ...d.theme.logo, fileId, width, height } }));
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <fieldset className="bd-fieldset">
+      <legend className="bd-legend">Logo</legend>
+      {logo && <img className="bd-logo" src={logos.url(logo.fileId)} alt="The logo now" width={logo.width} height={logo.height} />}
+      <label className="bd-prop">
+        <span className="bd-prop__label">{logo ? "Change the logo" : "Add a logo"}</span>
+        <input
+          type="file"
+          accept="image/png,image/jpeg,image/webp,image/svg+xml"
+          disabled={busy}
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            e.target.value = "";
+            if (file) void choose(file);
+          }}
+        />
+      </label>
+      <p className="bd-hint">PNG, JPEG, WebP or SVG, up to 512 KB. In an SVG, turn text into shapes first, or it may look different.</p>
+      <p className={error ? "bd-problem" : "bd-hint"} role="status">
+        {busy ? "Adding…" : error}
+      </p>
+      {logo && (
+        <>
+          {!logo.decorative && (
+            <TextProp
+              label="What the logo says"
+              hint="Read out to people who can't see it, such as “Acme Housing”."
+              value={logo.alt}
+              issues={issues.get("form")?.get("theme")}
+              onChange={(alt) => apply((d) => ops.updateTheme(d, { logo: { ...d.theme.logo!, alt: alt ?? "" } }), "theme.logo.alt")}
+            />
+          )}
+          <BoolProp
+            label="It's only decorative"
+            hint="Nothing is read out for it. Right if the form's title already says whose it is."
+            value={!!logo.decorative}
+            onChange={(v) =>
+              apply((d) => {
+                const { decorative: _was, ...rest } = d.theme.logo!;
+                return ops.updateTheme(d, { logo: v ? { ...rest, alt: "", decorative: true } : rest });
+              })
+            }
+          />
+          <button type="button" className="bd-button" onClick={() => apply((d) => ops.updateTheme(d, { logo: undefined }))}>
+            Remove the logo
+          </button>
+        </>
+      )}
+    </fieldset>
+  );
+}
+
+function FontProp({ def, apply }: { def: FormDefinition; apply: Apply }) {
+  const fonts = [{ id: "system", name: "The reader's own", family: SYSTEM_FONT }, ...FORM_FONTS];
+  return (
+    <fieldset className="bd-fieldset">
+      <legend className="bd-legend">Font</legend>
+      <link rel="stylesheet" href={FONTS_CSS} precedence="default" />
+      {fonts.map((f) => (
+        <label key={f.id} className="bd-font">
+          <input type="radio" name="bd-font" checked={(formFont(def.theme.font)?.id ?? "system") === f.id} onChange={() => apply((d) => ops.updateTheme(d, { font: f.id }))} />
+          <span>
+            <span className="bd-font__name">{f.name}</span>
+            <span className="bd-font__sample" style={{ fontFamily: f.family }}>
+              What is your full name? 0123456789
+            </span>
+          </span>
+        </label>
+      ))}
+      <p className="bd-hint">Fonts are kept here and never loaded from other sites.</p>
+    </fieldset>
+  );
+}
+
+export function ThemePanel({ def, apply, issues, logos }: { def: FormDefinition; apply: Apply; issues: IssueIndex; logos?: Logos | undefined }) {
   const colors = def.theme.colors;
   const checks = themeContrast(colors);
   const failing = checks.filter((c) => !c.ok);
@@ -287,7 +382,8 @@ export function ThemePanel({ def, apply }: { def: FormDefinition; apply: Apply }
         ]}
         onChange={(v) => apply((d) => ops.updateTheme(d, { radius: v ?? "md" }))}
       />
-      <p className="bd-hint">Text uses the reader's own system font. Fonts are never loaded from other sites.</p>
+      <FontProp def={def} apply={apply} />
+      {logos && <LogoProp def={def} apply={apply} issues={issues} logos={logos} />}
 
       <section className="bd-contrast" aria-labelledby="bd-contrast-h">
         <h3 id="bd-contrast-h" className="bd-legend">
@@ -306,7 +402,7 @@ export function ThemePanel({ def, apply }: { def: FormDefinition; apply: Apply }
             </li>
           ))}
         </ul>
-        <button type="button" className="bd-button" onClick={() => apply((d) => ops.updateTheme(d, { colors: { ...DEFAULT_COLORS }, radius: "md" }))}>
+        <button type="button" className="bd-button" onClick={() => apply((d) => ops.updateTheme(d, { colors: { ...DEFAULT_COLORS }, radius: "md", font: "system" }))}>
           Reset to the default theme
         </button>
       </section>

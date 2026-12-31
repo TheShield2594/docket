@@ -143,7 +143,13 @@ export const themeSchema = z.strictObject({
   logo: z
     .strictObject({
       fileId: z.string().min(1).max(200),
+      /** What it says, for people who can't see it. */
       alt: z.string().max(200),
+      /** It adds nothing to the form's title, so it can go without `alt`. */
+      decorative: z.literal(true).optional(),
+      /** Its size, so that the page doesn't jump as it loads. */
+      width: z.int().min(1).max(10_000).optional(),
+      height: z.int().min(1).max(10_000).optional(),
     })
     .optional(),
 });

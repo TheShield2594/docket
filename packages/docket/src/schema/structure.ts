@@ -145,6 +145,10 @@ export function checkStructure(def: FormDefinition): Issue[] {
   if (until !== undefined && !statuses.includes(until)) {
     issues.push({ path: ["settings", "respondentEdit", "untilStatus"], code: "unknown_status", message: `"${until}" isn't one of this form's statuses.` });
   }
+  const { logo } = def.theme;
+  if (logo && !logo.alt.trim() && !logo.decorative) {
+    issues.push({ path: ["theme", "logo", "alt"], code: "logo_needs_words", message: "Say what the logo shows, for people who can't see it, or mark it as decorative." });
+  }
   const emailTo = def.settings.receipt.email?.fieldId;
   if (emailTo !== undefined) {
     const entry = index.fields.get(emailTo);

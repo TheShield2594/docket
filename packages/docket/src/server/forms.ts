@@ -18,8 +18,10 @@ import { linkable, paramOf, prefillAnswers, SIGNED_PARAM } from "../engine/prefi
 import { todayIn } from "../logic/dates";
 import { isLocked } from "../schema/fields";
 import { validateFormDefinition } from "../validate";
-import { forms, formVersions, prefillKeys, responses, retentionLog, type FormRow } from "./db/schema";
+import { forms, formVersions, logos, prefillKeys, responses, retentionLog, type FormRow } from "./db/schema";
 import { MAX_SIGNED, newKey, signAnswers } from "./prefill";
+
+type Tx = Parameters<Parameters<Database["transaction"]>[0]>[0];
 
 export type FormErrorCode =
   | "not_found"
@@ -161,17 +163,20 @@ export function createFormService({ db, auth }: FormServiceDeps) {
   /** Postgres stores JSONB with its keys sorted; put them back in the schema's order for people to read. */
   const readable = <T extends { draft: FormDefinition }>(row: T): T => ({ ...row, draft: formDefinitionSchema.parse(row.draft) });
 
-  async function insertForm(session: Session, definition: FormDefinition, slug: string | undefined): Promise<FormRow> {
+  /** Whether the workspace has this logo, which then stays until the transaction is over. */
+  async function hasLogo(tx: Tx, workspaceId: string, id: string): Promise<boolean> {
+    return (await tx.select({ id: logos.id }).from(logos).where(and(eq(logos.id, id), eq(logos.workspaceId, workspaceId))).for("share")).length > 0;
+  }
+
+  async function insertForm(session: Session, definition: FormDefinition, slug: string | undefined, on: Database | Tx = db): Promise<FormRow> {
     if (slug !== undefined && !SLUG_PATTERN.test(slug)) throw new FormError("invalid_slug", "Links use 3–64 lowercase letters, digits and hyphens.");
     const wanted = slug ?? slugify(definition.title);
     // Explicit slugs must be free; generated ones get a short suffix until they are.
     for (let attempt = 0; attempt < 5; attempt++) {
       const candidate = attempt === 0 ? wanted : `${wanted.slice(0, 57)}-${randomBytes(3).toString("hex")}`;
       try {
-        const [row] = await db
-          .insert(forms)
-          .values({ id: newId("frm"), workspaceId: session.workspaceId, slug: candidate, draft: definition, createdBy: session.user.id })
-          .returning();
+        // A transaction of its own, as a taken link would end the one around it.
+        const [row] = await on.transaction((tx) => tx.insert(forms).values({ id: newId("frm"), workspaceId: session.workspaceId, slug: candidate, draft: definition, createdBy: session.user.id }).returning());
         return row!;
       } catch (e) {
         if (!isUniqueViolation(e)) throw e;
@@ -226,7 +231,12 @@ export function createFormService({ db, auth }: FormServiceDeps) {
       }
       const shape = formDefinitionSchema.safeParse(raw);
       if (!shape.success) throw new FormError("invalid_definition", "That file isn't a Docket form definition.", shapeIssues(raw));
-      const row = await insertForm(s, shape.data, slug);
+      const row = await db.transaction(async (tx) => {
+        const { logo, ...theme } = shape.data.theme;
+        // Another workspace's logo stays there.
+        const known = logo && (await hasLogo(tx, s.workspaceId, logo.fileId));
+        return insertForm(s, known ? shape.data : { ...shape.data, theme }, slug, tx);
+      });
       return { ...row, ...check(row.draft) };
     },
 
@@ -240,17 +250,21 @@ export function createFormService({ db, auth }: FormServiceDeps) {
       const shape = formDefinitionSchema.safeParse(input);
       if (!shape.success) throw new FormError("invalid_definition", "The draft isn't in the right shape, so it wasn't saved.", shapeIssues(input));
       const now = new Date();
-      const [row] = await db
-        .update(forms)
-        .set({ draft: shape.data, draftUpdatedAt: now, updatedAt: now })
-        .where(
-          and(
-            eq(forms.id, formId),
-            eq(forms.workspaceId, s.workspaceId),
-            sql`date_trunc('milliseconds', ${forms.draftUpdatedAt}) = ${new Date(expectedDraftUpdatedAt).toISOString()}::timestamptz`,
-          ),
-        )
-        .returning();
+      const [row] = await db.transaction(async (tx) => {
+        const { logo } = shape.data.theme;
+        if (logo && !(await hasLogo(tx, s.workspaceId, logo.fileId))) throw new FormError("invalid_definition", "The form's logo isn't here any more. Choose it again under Theme, or remove it.");
+        return tx
+          .update(forms)
+          .set({ draft: shape.data, draftUpdatedAt: now, updatedAt: now })
+          .where(
+            and(
+              eq(forms.id, formId),
+              eq(forms.workspaceId, s.workspaceId),
+              sql`date_trunc('milliseconds', ${forms.draftUpdatedAt}) = ${new Date(expectedDraftUpdatedAt).toISOString()}::timestamptz`,
+            ),
+          )
+          .returning();
+      });
       if (!row) {
         await load(s, formId); // not_found if it isn't there at all
         throw new FormError("stale", "Someone else changed this form since you opened it. Reload to see their changes.");

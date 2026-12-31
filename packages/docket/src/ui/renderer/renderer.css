@@ -1,5 +1,5 @@
 /*
- * Respondent form. Light, system fonts, nothing loaded from elsewhere.
+ * Respondent form. Light, the reader's own font or one of ours, nothing loaded from elsewhere.
  * Theme tokens arrive as custom properties on .dk-root (see themeStyle()).
  * Targets are at least 44px; focus is a 3px outline plus a yellow-free
  * high-contrast ring that works on every theme colour.
@@ -32,7 +32,7 @@
 .dk-skip:focus { left: 16px; z-index: 10; background: var(--dk-text); color: var(--dk-background); padding: 10px 14px; }
 
 .dk-header { min-height: 64px; display: flex; align-items: center; gap: 12px; padding: 12px 24px; border-bottom: 1px solid #d5d8d4; }
-.dk-header img { max-height: 40px; width: auto; }
+.dk-header img { display: block; max-width: 60%; max-height: 40px; width: auto; height: auto; object-fit: contain; }
 .dk-main { width: 100%; max-width: 680px; margin: 0 auto; padding: 32px 20px 48px; flex: 1; }
 .dk-main h1 { font-size: 30px; line-height: 1.2; margin: 0 0 12px; letter-spacing: -0.01em; }
 .dk-intro { color: var(--dk-muted); margin: 0 0 28px; }
@@ -201,7 +201,8 @@ input.dk-score__input[type="radio"] { position: absolute; inset: -2px; width: ca
 @media (max-width: 559px) { .dk-receipt__item { grid-template-columns: 1fr; } }
 
 @media print {
-  .dk-noprint, .dk-header, .dk-footer, .dk-skip { display: none !important; }
+  .dk-noprint, .dk-header__title, .dk-header:not(:has(img)), .dk-footer, .dk-skip { display: none !important; }
+  .dk-header { min-height: 0; border: 0; }
   .dk-root { font-size: 12pt; }
   .dk-confirmation { border-width: 1px; }
   .dk-receipt__item { break-inside: avoid; }

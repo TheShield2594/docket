@@ -80,6 +80,7 @@ describe.skipIf(!h)("database", () => {
       "docket_forms",
       "docket_job_runs",
       "docket_limit_mail_off",
+      "docket_logos",
       "docket_migrations",
       "docket_outbox",
       "docket_prefill_keys",

@@ -138,3 +138,8 @@
 
 @media (prefers-reduced-motion: reduce) { .bd * { transition: none !important; } }
 .bd-prop select.bd-input { max-width: 28em; }
+
+.bd-logo { display: block; max-width: 240px; max-height: 60px; width: auto; height: auto; padding: 8px; background: #fff; }
+.bd-font { display: flex; align-items: flex-start; gap: 8px; }
+.bd-font__name, .bd-font__sample { display: block; }
+.bd-font__sample { font-size: 18px; }

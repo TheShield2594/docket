@@ -392,10 +392,11 @@ export function setTimezone(def: Def, timezone: string | undefined): Def {
   return next;
 }
 
-export function updateTheme(def: Def, patch: { colors?: Partial<Def["theme"]["colors"]>; font?: string; radius?: Def["theme"]["radius"] }): Def {
+export function updateTheme(def: Def, patch: { colors?: Partial<Def["theme"]["colors"]>; font?: string; radius?: Def["theme"]["radius"]; logo?: Def["theme"]["logo"] }): Def {
   const next = clone(def);
   const { colors, ...rest } = patch;
   next.theme = { ...next.theme, ...rest, colors: { ...next.theme.colors, ...colors } };
+  if (!next.theme.logo) delete next.theme.logo;
   return next;
 }
 

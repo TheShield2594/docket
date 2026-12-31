@@ -13,6 +13,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import type { Auth, Session } from "@platform/auth";
 import { newId } from "@platform/core";
 import type { Database } from "@platform/db";
+import type { Storage } from "@platform/storage";
 import { esc, isAddress, link, MailError, page, writeNotice, type Message, type PlatformMail } from "@platform/mail";
 import { and, asc, count, eq, gt, inArray, lt, lte, sql } from "drizzle-orm";
 import { evaluateForm } from "../engine/evaluate";
@@ -22,6 +23,7 @@ import { NO_ROWS, receiptSections, type ReceiptItem } from "../ui/renderer/recei
 import { todayIn } from "../ui/renderer/theme";
 import { forms, formVersions, formWatchers, limitMailOff, outbox, responses, webhooks, type OutboxRow } from "./db/schema";
 import { FormError, preparePublished } from "./forms";
+import { logoFor } from "./logos";
 import { newEditLink, responseReference, type PublishedForm } from "./responses";
 
 type Tx = Parameters<Parameters<Database["transaction"]>[0]>[0];
@@ -31,6 +33,8 @@ export interface OutboxOptions {
   db: Database;
   auth: Auth;
   mail: PlatformMail;
+  /** For forms' logos, which receipts go without otherwise. */
+  storage?: Storage | undefined;
   /** This platform's own address, for links. Never taken from a request, which could name any. */
   baseUrl: string;
   /** Signs the links that turn mail off. At least 32 characters. */
@@ -64,8 +68,15 @@ function itemsText(items: ReceiptItem[], indent = ""): string {
 const itemsHtml = (items: ReceiptItem[]): string =>
   `<dl>${items.map((i) => `<dt><strong>${esc(i.label)}</strong></dt><dd>${"text" in i ? esc(i.text).replace(/\n/g, "<br>") : i.rows.length ? i.rows.map((r) => `<p>${esc(r.name)}</p>${itemsHtml(r.items)}`).join("") : NO_ROWS}</dd>`).join("")}</dl>`;
 
+/** Shown at the size it has on the form. Some mail programs only go by the attributes. */
+function logoHtml(logo: NonNullable<FormDefinition["theme"]["logo"]>): string {
+  const scale = logo.width && logo.height ? Math.min(1, 40 / logo.height, 300 / logo.width) : null;
+  const size = scale ? `width="${Math.round(logo.width! * scale)}" height="${Math.round(logo.height! * scale)}"` : 'height="40"';
+  return `<p><img src="cid:logo" alt="${logo.decorative ? "" : esc(logo.alt)}" ${size}></p>`;
+}
+
 /** A respondent's receipt, from the response as it was saved. Null if there's nobody to send it to. */
-export function writeReceipt(form: Pick<PublishedForm, "id" | "version" | "definition">, response: { id: string; data: ResponseData; submittedAt: Date }, /** Where they can change it. */ editUrl?: string): Omit<Message, "id"> | null {
+export function writeReceipt(form: Pick<PublishedForm, "id" | "version" | "definition">, response: { id: string; data: ResponseData; submittedAt: Date }, /** Where they can change it. */ editUrl?: string, logo?: { mimeType: string; bytes: Uint8Array } | null): Omit<Message, "id"> | null {
   const { receipt, timezone } = form.definition.settings;
   const to = receipt.email && response.data[receipt.email.fieldId];
   if (!receipt.email || typeof to !== "string" || !isAddress(to)) return null;
@@ -81,11 +92,12 @@ export function writeReceipt(form: Pick<PublishedForm, "id" | "version" | "defin
     to,
     subject: oneLine(receipt.email.subject ?? "") || `Your answers: ${oneLine(title)}`,
     text: [intro, quote, ...sections.map((s) => `${s.title ? `${s.title}\n\n` : ""}${itemsText(s.items)}`), ...(editUrl ? [`${change}\n\n${editUrl}`] : [])].join("\n\n"),
-    html: page(`<h1>${esc(title)}</h1>${paragraphs(intro)}<p>${esc(quote)}</p>${sections.map((s) => `${s.title ? `<h2>${esc(s.title)}</h2>` : ""}${itemsHtml(s.items)}`).join("")}${editUrl ? `<p>${esc(change)}</p><p>${link(editUrl, "Change your answers")}</p>` : ""}`),
+    ...(logo ? { pictures: [{ cid: "logo", ...logo }] } : {}),
+    html: page(`${logo ? logoHtml(form.definition.theme.logo!) : ""}<h1>${esc(title)}</h1>${paragraphs(intro)}<p>${esc(quote)}</p>${sections.map((s) => `${s.title ? `<h2>${esc(s.title)}</h2>` : ""}${itemsHtml(s.items)}`).join("")}${editUrl ? `<p>${esc(change)}</p><p>${link(editUrl, "Change your answers")}</p>` : ""}`),
   };
 }
 
-export function createOutbox({ db, auth, mail, baseUrl, secret, allowReceipt = async () => true, now = () => new Date() }: OutboxOptions) {
+export function createOutbox({ db, auth, mail, storage, baseUrl, secret, allowReceipt = async () => true, now = () => new Date() }: OutboxOptions) {
   if (secret.length < 32) throw new Error("The mail secret must be at least 32 characters.");
   const base = baseUrl.replace(/\/+$/, "");
 
@@ -128,7 +140,7 @@ export function createOutbox({ db, auth, mail, baseUrl, secret, allowReceipt = a
       if (!r?.submittedAt || r.redacted.length) return null;
       // Only a hash of the link is kept, so it's made as the message is written.
       const edit = r.definition.settings.respondentEdit?.enabled ? await newEditLink(db, r.id, now()) : null;
-      return writeReceipt({ id: r.formId, version: r.version, definition: r.definition }, { id: r.id, data: r.data, submittedAt: r.submittedAt }, edit ? `${base}/f/${r.slug}/edit/${edit.token}` : undefined);
+      return writeReceipt({ id: r.formId, version: r.version, definition: r.definition }, { id: r.id, data: r.data, submittedAt: r.submittedAt }, edit ? `${base}/f/${r.slug}/edit/${edit.token}` : undefined, storage && (await logoFor(db, storage, r.definition)));
     }
     // People leave, and turn mail off, while it waits.
     const who = member(row.workspaceId, row.userId!);

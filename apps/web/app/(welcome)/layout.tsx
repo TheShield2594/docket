@@ -1,12 +1,9 @@
 import type { Metadata, Viewport } from "next";
-import localFont from "next/font/local";
 import type { ReactNode } from "react";
+import { grotesk } from "../typeface";
 import "../(platform)/platform.css";
 import "../(platform)/team.css";
 import "./welcome.css";
-
-// Served from here like everything else. Schibsted Grotesk, under the licence beside it.
-const grotesk = localFont({ src: "./schibsted-grotesk.woff2", weight: "400 900", variable: "--grotesk" });
 
 export const metadata: Metadata = {
   title: "Docket",

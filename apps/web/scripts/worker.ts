@@ -40,9 +40,9 @@ const h = connect({ url: need("DATABASE_URL"), max: 8 });
 need("SESSION_SECRET");
 const auth = authFromEnv(process.env);
 const mail = mailFromEnv(process.env);
-const docketMail = mail && createOutbox({ db: h.db, auth, mail, baseUrl: need("APP_URL"), secret: need("MAIL_SECRET") });
 const webhooks = createWebhooks({ db: h.db, auth, secrets: createSecretBox(need("MAIL_SECRET")), rules: targetRulesFromEnv(process.env) });
 const storage = createLocalStorage({ root: process.env.STORAGE_DIR ?? "./.data/files", secret: need("STORAGE_SECRET"), urlBase: "/api/files" });
+const docketMail = mail && createOutbox({ db: h.db, auth, mail, storage, baseUrl: need("APP_URL"), secret: need("MAIL_SECRET") });
 const team = createTeam({
   db: h.db,
   auth,

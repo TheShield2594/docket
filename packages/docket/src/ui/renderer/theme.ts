@@ -1,3 +1,4 @@
+import { formFont, SYSTEM_FONT } from "../../schema/fonts";
 import type { FormDefinition } from "../../schema/form";
 
 const RADIUS = { none: "0", sm: "3px", md: "6px", lg: "12px" } as const;
@@ -11,6 +12,7 @@ export function themeStyle(theme: FormDefinition["theme"]): Record<string, strin
     "--dk-text": theme.colors.text,
     "--dk-muted": theme.colors.muted,
     "--dk-error": theme.colors.error,
+    "--dk-font": formFont(theme.font)?.family ?? SYSTEM_FONT,
     "--dk-radius": RADIUS[theme.radius],
   };
 }
