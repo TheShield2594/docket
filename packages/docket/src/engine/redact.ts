@@ -9,7 +9,7 @@ import type { PreparedForm } from "./evaluate";
 const rowsOf = (data: ResponseData, groupId: string) => (Array.isArray(data[groupId]) ? (data[groupId] as Row[]) : []);
 
 /** The keys a question's answer is stored under: its own, what was typed for "Other", and a phone number's standard form. */
-const keysOf = (f: Field, { fields }: FormIndex) => ("allowOther" in f && f.allowOther ? [f.id, otherTextKey(f.id)] : f.type === "phone" && !fields.has(e164Key(f.id)) ? [f.id, e164Key(f.id)] : [f.id]);
+export const keysOf = (f: Field, { fields }: FormIndex) => ("allowOther" in f && f.allowOther ? [f.id, otherTextKey(f.id)] : f.type === "phone" && !fields.has(e164Key(f.id)) ? [f.id, e164Key(f.id)] : [f.id]);
 
 /** The questions with an answer in any of these sets of answers, in the form's order. */
 export function heldFields({ index }: PreparedForm, sets: readonly ResponseData[]): string[] {

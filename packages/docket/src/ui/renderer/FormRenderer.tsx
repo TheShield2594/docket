@@ -2,11 +2,12 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { checkAnswers, type AnswerError } from "../../engine/check";
-import { evaluateForm, type PreparedForm, type RowRef } from "../../engine/evaluate";
+import { evaluateForm, onlySections, type PreparedForm, type RowRef } from "../../engine/evaluate";
 import type { FileField, GroupField } from "../../schema/fields";
 import type { FormDefinition, Page } from "../../schema/form";
 import type { FileRef } from "../../schema/response";
 import { indexForm } from "../../schema/structure";
+import { otherTextKey } from "../../schema/ids";
 import { solveChallenge, type ChallengeInput } from "../solve";
 import { addRow, newRowId, removeRow, rowsOf, setAnswer, type Answers, type Slot } from "./answers";
 import { domId } from "./dom";
@@ -33,7 +34,7 @@ export interface RendererSubmission {
 }
 
 export type SubmitResult =
-  | { ok: true; title: string; message: string; reference?: string | undefined; /** A copy is on its way by email. */ emailed?: boolean | undefined; /** Where they can change what they sent (relative is fine), and until when, ISO 8601. */ edit?: { path: string; expiresAt: string } | undefined }
+  | { ok: true; title: string; message: string; reference?: string | undefined; /** A copy is on its way by email. */ emailed?: boolean | undefined; /** Where they can change what they sent (relative is fine), and until when, ISO 8601. */ edit?: { path: string; expiresAt: string } | undefined; /** Someone else has a part to fill in after this one. */ next?: { label: string; token: string; path: string; expiresAt: string } | undefined }
   | { ok: false; message?: string | undefined; errors?: AnswerError[] | undefined };
 
 /** What the renderer sends for "Save and finish later". */
@@ -94,6 +95,10 @@ export interface FormRendererProps {
   editing?: boolean | undefined;
   /** Shown above the form while it's being filled in (not on the confirmation), e.g. "Welcome back". */
   notice?: ReactNode;
+  /** One of several people fills this in: the sections that are theirs. The rest is only there for logic and words to go by. */
+  fills?: readonly string[] | undefined;
+  /** Emails the next person the link to their part, on the confirmation. */
+  onEmailNext?: ((request: EmailLinkRequest) => Promise<EmailLinkResult>) | undefined;
   /** Called with the answers whenever they change (the builder's logic tester uses this). */
   onAnswersChange?: ((answers: Answers) => void) | undefined;
   /** Offers "Save and finish later" when given. */
@@ -108,7 +113,17 @@ export function FormRenderer(props: FormRendererProps) {
   const { definition, order, today } = props;
   const prepared: PreparedForm = useMemo(() => ({ definition, index: indexForm(definition), order }), [definition, order]);
   const [answers, setAnswers] = useState<Answers>(props.initialAnswers ?? {});
-  const state = useMemo(() => evaluateForm(prepared, answers, { today }), [prepared, answers, today]);
+  const { fills } = props;
+  const state = useMemo(() => {
+    const all = evaluateForm(prepared, answers, { today });
+    return fills ? onlySections(all, definition, fills) : all;
+  }, [prepared, answers, today, fills, definition]);
+  /** What's sent: with several people, nothing that was only put here to go by. */
+  const mine = () => {
+    if (!fills) return answers;
+    const others = [...prepared.index.fields.values()].flatMap(({ field, section }) => (fills.includes(section.id) || field.type === "hidden" ? [] : [field.id, otherTextKey(field.id)]));
+    return Object.fromEntries(Object.entries(answers).filter(([k]) => !others.includes(k)));
+  };
   /** As they were when the form opened, to tell which are still as they were filled in. */
   const [initial] = useState<Answers>(props.initialAnswers ?? {});
   const origins = () => ({
@@ -176,7 +191,7 @@ export function FormRenderer(props: FormRendererProps) {
   const [serverErrors, setServerErrors] = useState<AnswerError[]>([]);
   const [serverMessage, setServerMessage] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [done, setDone] = useState<{ title: string; message: string; reference?: string | undefined; emailed?: boolean | undefined; edit?: { url: string; expiresAt: string } | undefined } | null>(null);
+  const [done, setDone] = useState<{ title: string; message: string; reference?: string | undefined; emailed?: boolean | undefined; edit?: { url: string; expiresAt: string } | undefined; next?: { label: string; token: string; url: string; expiresAt: string } | undefined } | null>(null);
   const [token, setToken] = useState<string | null>(props.resumeToken ?? null);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState<{ url: string; expiresAt: string } | null>(null);
@@ -193,8 +208,8 @@ export function FormRenderer(props: FormRendererProps) {
   const [honeypot, setHoneypot] = useState("");
 
   const liveErrors = useMemo(
-    () => (checked.size || listAll ? checkAnswers(prepared, state, answers).filter((e) => listAll || stepsOf(mode, prepared, state, answers).some((s) => checked.has(s.key) && isIn(s, e))) : []),
-    [checked, listAll, mode, prepared, state, answers],
+    () => (checked.size || listAll ? checkAnswers(prepared, state, answers, { sectionIds: fills }).filter((e) => listAll || stepsOf(mode, prepared, state, answers).some((s) => checked.has(s.key) && isIn(s, e))) : []),
+    [checked, listAll, mode, prepared, state, answers, fills],
   );
   const errors = serverErrors.length ? serverErrors : liveErrors;
   const shownErrors = (mode === "one" && listAll) || !step ? errors : errors.filter((e) => isIn(step, e));
@@ -294,7 +309,7 @@ export function FormRenderer(props: FormRendererProps) {
   // Groups that must have rows start with them, so people see the questions straight away.
   useEffect(() => {
     for (const [id, entry] of prepared.index.fields) {
-      if (entry.field.type !== "group" || entry.group) continue;
+      if (entry.field.type !== "group" || entry.group || (fills && !fills.includes(entry.section.id))) continue;
       const min = Math.max(entry.field.minRows ?? 0, state.fields[id]?.required ? 1 : 0);
       if (state.fields[id]?.visible && rowsOf(answers, id).length < min) {
         setAnswers((a) => {
@@ -304,13 +319,13 @@ export function FormRenderer(props: FormRendererProps) {
         });
       }
     }
-  }, [prepared, state, answers]);
+  }, [prepared, state, answers, fills]);
 
   function next() {
     if (!step) return;
     setListAll(false);
     setChecked((c) => new Set(c).add(step.key));
-    if (checkAnswers(prepared, state, answers).some((e) => isIn(step, e))) {
+    if (checkAnswers(prepared, state, answers, { sectionIds: fills }).some((e) => isIn(step, e))) {
       setSummaryShown(true);
       requestAnimationFrame(() => summaryRef.current?.focus());
       return;
@@ -334,7 +349,7 @@ export function FormRenderer(props: FormRendererProps) {
 
   async function submit() {
     setListAll(true);
-    const found = checkAnswers(prepared, state, answers);
+    const found = checkAnswers(prepared, state, answers, { sectionIds: fills });
     if (found.length) {
       goToError(found[0]!);
       setSummaryShown(true);
@@ -353,11 +368,11 @@ export function FormRenderer(props: FormRendererProps) {
     }
     setSubmitting(true);
     try {
-      const result = await props.onSubmit({ answers, stamp: props.stamp, honeypot, proof, resumeToken: token, ...origins() });
+      const result = await props.onSubmit({ answers: mine(), stamp: props.stamp, honeypot, proof, resumeToken: token, ...origins() });
       if (result.ok) {
         visit.current?.sent();
         visit.current = null;
-        setDone({ title: result.title, message: result.message, reference: result.reference, emailed: result.emailed, edit: result.edit && { url: new URL(result.edit.path, window.location.href).toString(), expiresAt: result.edit.expiresAt } });
+        setDone({ title: result.title, message: result.message, reference: result.reference, emailed: result.emailed, edit: result.edit && { url: new URL(result.edit.path, window.location.href).toString(), expiresAt: result.edit.expiresAt }, next: result.next && { ...result.next, url: new URL(result.next.path, window.location.href).toString() } });
         window.scrollTo?.(0, 0);
         return;
       }
@@ -384,7 +399,7 @@ export function FormRenderer(props: FormRendererProps) {
     setSaving(true);
     setSaveProblem(null);
     try {
-      const result = await props.onSave({ answers, lastPageId: page.id, lastFieldId: (mode === "one" && step?.fields?.at(-1)?.id) || null, token, stamp: props.stamp, honeypot, ...origins() });
+      const result = await props.onSave({ answers: mine(), lastPageId: page.id, lastFieldId: (mode === "one" && step?.fields?.at(-1)?.id) || null, token, stamp: props.stamp, honeypot, ...origins() });
       if (result.ok) {
         setToken(result.token);
         visit.current?.saved();
@@ -418,6 +433,18 @@ export function FormRenderer(props: FormRendererProps) {
           )}
           {done.emailed && <p className="dk-reference">A copy is on its way to the email address you gave.</p>}
         </div>
+        {done.next && (
+          <section className="dk-saved dk-noprint" aria-labelledby="dk-next-title">
+            <h2 id="dk-next-title" className="dk-saved__title">
+              Next: {done.next.label}
+            </h2>
+            <PrivateLink url={done.next.url} label={`Private link for ${done.next.label}`}>
+              There&apos;s another part, for someone else to fill in. Send them this link. It works until <Until at={done.next.expiresAt} timeZone={definition.settings.timezone} />. Anyone with it can fill in that part, so only send it to them.
+            </PrivateLink>
+            {props.onEmailNext && <EmailLink send={(email) => props.onEmailNext!({ email, token: done.next!.token, stamp: props.stamp, honeypot })} label="Email it to them" hint="Kept with your answers, so that whoever runs this form can see who was asked." />}
+            <p className="dk-hint">Whoever runs this form can also send it to them.</p>
+          </section>
+        )}
         {done.edit && (
           <section className="dk-saved dk-noprint" aria-labelledby="dk-edit-title">
             <h2 id="dk-edit-title" className="dk-saved__title">
@@ -616,14 +643,14 @@ function OneStep({ step, steps, current, progress, ctx, headingRef }: { step: St
 const Until = ({ at, timeZone }: { at: string; timeZone?: string | undefined }) => <strong>{new Intl.DateTimeFormat("en", { dateStyle: "long", timeZone: timeZone ?? "UTC" }).format(new Date(at))}</strong>;
 
 /** What a private link is for, and the link, with a copy button. */
-function PrivateLink({ url, children }: { url: string; children: ReactNode }) {
+function PrivateLink({ url, label = "Your private link", children }: { url: string; label?: string; children: ReactNode }) {
   const [copied, setCopied] = useState(false);
   return (
     <>
       <p>{children}</p>
       <div className="dk-saved__link">
         <label htmlFor="dk-resume-link" className="dk-label dk-label--small">
-          Your private link
+          {label}
         </label>
         <div className="dk-saved__row">
           <input id="dk-resume-link" className="dk-input" readOnly value={url} onFocus={(e) => e.currentTarget.select()} />
@@ -648,7 +675,7 @@ function PrivateLink({ url, children }: { url: string; children: ReactNode }) {
 }
 
 /** Sends the link to an address, which is used for that and not kept. Not a form of its own: this is inside one. */
-function EmailLink({ send }: { send(email: string): Promise<EmailLinkResult> }) {
+function EmailLink({ send, label = "Email me this link (optional)", hint = "Only used to send this link. The address isn't kept." }: { send(email: string): Promise<EmailLinkResult>; label?: string; hint?: string }) {
   const [email, setEmail] = useState("");
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState<{ ok: boolean; text: string } | null>(null);
@@ -665,7 +692,7 @@ function EmailLink({ send }: { send(email: string): Promise<EmailLinkResult> }) 
   return (
     <div className="dk-saved__link">
       <label htmlFor="dk-email-link" className="dk-label dk-label--small">
-        Email me this link (optional)
+        {label}
       </label>
       <div className="dk-saved__row">
         <input
@@ -689,7 +716,7 @@ function EmailLink({ send }: { send(email: string): Promise<EmailLinkResult> }) 
         </button>
       </div>
       <p id="dk-email-link-hint" className="dk-hint">
-        Only used to send this link. The address isn&apos;t kept.
+        {hint}
       </p>
       <p id="dk-email-link-said" role="status" className={said && !said.ok ? "dk-error-text" : undefined}>
         {said?.text}

@@ -9,19 +9,20 @@ import { newId } from "@platform/core";
 import type { Database } from "@platform/db";
 import { and, asc, count, desc, eq, ilike, inArray, isNotNull, isNull, lt, or, sql, type SQL } from "drizzle-orm";
 import { evaluateForm, type PreparedForm } from "../engine/evaluate";
+import { peopleOf } from "../engine/people";
 import { heldFields, redactionReach, withoutAnswers } from "../engine/redact";
 import { todayIn } from "../logic/dates";
 import type { DocketSettings, FormDefinition } from "../schema/form";
 import type { ResponseData } from "../schema/response";
 import { indexForm } from "../schema/structure";
 import { decisionProblem } from "../schema/workflow";
-import { files, formVersions, forms, responseActivity, responseNotes, responseRevisions, responses, retentionLog, type ActivityRow, type FileRow, type NoteRow, type ResponseRevisionRow, type ResponseRow } from "./db/schema";
+import { files, formVersions, forms, participantLinks, responseActivity, responseNotes, responseRevisions, responses, retentionLog, type ActivityRow, type FileRow, type NoteRow, type ResponseRevisionRow, type ResponseRow } from "./db/schema";
 import { preparePublished } from "./forms";
 import { answerColumns, exportFilename, toCsv, type ExportFormat } from "./export";
 import { toResponseRecord } from "./records";
 import { summarise } from "./summary";
-import { queueChange, queueDeleted, redactDeliveries } from "./webhooks";
-import { DELETE_BATCH, responseReference } from "./responses";
+import { queueChange, queueDeleted, redactDeliveries, withoutEmails } from "./webhooks";
+import { DELETE_BATCH, newPartLink, nextUp, responseReference, type NextPart } from "./responses";
 
 export type InboxErrorCode = "not_found" | "invalid" | "conflict";
 
@@ -34,6 +35,10 @@ export class InboxError extends Error {
     super(message);
   }
 }
+
+/** The uploads in some answers. */
+const fileIdsIn = (data: unknown): string[] =>
+  Array.isArray(data) ? data.flatMap(fileIdsIn) : typeof data === "object" && data !== null ? ("fileId" in data ? [String(data.fileId)] : Object.values(data).flatMap(fileIdsIn)) : [];
 
 /** Groups that aren't stages. A stage group holds responses at that stage with no decision, not closed. */
 export const INBOX_GROUPS = ["open", "decided", "closed", "all"] as const;
@@ -110,6 +115,21 @@ export interface ResponseDetail {
   notes: (NoteRow & { authorName: string })[];
   files: FileRow[];
   members: Member[];
+  /** For a form that several people fill in: how far each has got, in order. */
+  people: PersonProgress[];
+}
+
+export interface PersonProgress {
+  id: string;
+  label: string;
+  email: string | null;
+  state: "waiting" | "invited" | "started" | "submitted";
+  /** When it got to that. */
+  since: string | null;
+  /** When their link stops working. */
+  expiresAt: Date | null;
+  /** It's their turn. */
+  next: boolean;
 }
 
 export const INBOX_PAGE_SIZE = 50;
@@ -410,7 +430,7 @@ export function createInboxService({ db, auth }: { db: Database; auth: Auth }) {
       const s = allow(session, "viewer");
       const [row] = await db.select().from(responses).where(mine(s, id));
       if (!row) throw notFound();
-      const [[form], activity, notes, attached, workflow] = await Promise.all([
+      const [[form], activity, notes, attached, workflow, links] = await Promise.all([
         db
           .select({ id: forms.id, slug: forms.slug, title: sql<string>`${forms.draft} ->> 'title'`, definition: formVersions.definition })
           .from(forms)
@@ -420,15 +440,31 @@ export function createInboxService({ db, auth }: { db: Database; auth: Auth }) {
         db.select().from(responseNotes).where(eq(responseNotes.responseId, id)).orderBy(asc(responseNotes.createdAt), asc(responseNotes.id)),
         db.select().from(files).where(eq(files.responseId, id)).orderBy(asc(files.createdAt), asc(files.id)),
         workflowOf(row.formId),
+        db.select().from(participantLinks).where(eq(participantLinks.responseId, id)),
       ]);
       const name = namer(s);
+      // What someone has only saved isn't sent yet.
+      const unsent = new Set(links.flatMap((l) => fileIdsIn(l.draft)));
+      const turn = nextUp(row.participants);
+      const people = peopleOf(form!.definition);
       return {
         response: row,
         reference: responseReference(row.id),
         form: { ...form!, workflow },
         activity: activity.map((a) => ({ ...a, actorName: a.actorType === "user" ? name(a.actorId) : null })),
         notes: notes.map((n) => ({ ...n, authorName: name(n.authorId)! })),
-        files: attached,
+        files: attached.filter((f) => !unsent.has(f.id)),
+        people: people.length && row.participants.length === people.length
+          ? row.participants.map((p) => ({
+              id: p.id,
+              label: people.find((x) => x.id === p.role)?.label ?? p.role,
+              email: p.email,
+              state: p.submittedAt ? "submitted" : p.startedAt ? "started" : p.invitedAt ? "invited" : "waiting",
+              since: p.submittedAt ?? p.startedAt ?? p.invitedAt ?? null,
+              expiresAt: (!p.submittedAt && links.find((l) => l.participantId === p.id)?.expiresAt) || null,
+              next: p === turn,
+            }))
+          : [],
         members: auth.listWorkspaceMembers(s.workspaceId),
       };
     },
@@ -458,6 +494,28 @@ export function createInboxService({ db, auth }: { db: Database; auth: Auth }) {
         const problem = decisionProblem(workflow, outcome, why);
         if (problem) throw new InboxError("invalid", problem);
         return { type: "outcome_recorded", detail: { outcome, reason: why }, set: { outcome, outcomeReason: why } };
+      });
+    },
+
+    /**
+     * Makes a new link for whoever's turn it is to fill in their part. The one they had stops
+     * working; what they'd saved stays. Returns it once: only a hash is kept.
+     */
+    async invite(session: Session | null, id: string, email: string | null = null): Promise<{ link: NextPart; formId: string; slug: string; definition: FormDefinition }> {
+      const s = allow(session, "editor");
+      return db.transaction(async (tx) => {
+        const [row] = await tx.select().from(responses).where(mine(s, id)).for("update");
+        if (!row) throw notFound();
+        const turn = nextUp(row.participants);
+        if (!turn) throw new InboxError("conflict", "Everyone has sent their part.");
+        mustBeOpen(row, "asking someone to fill in their part");
+        if (row.outcome) throw new InboxError("conflict", "A decision has been recorded. Undo it before asking someone to fill in their part.");
+        if (row.redactedFields.length) throw new InboxError("conflict", "Some answers have been redacted, so the rest can't be filled in any more.");
+        const [form] = await tx.select({ slug: forms.slug, definition: formVersions.definition }).from(forms).innerJoin(formVersions, and(eq(formVersions.formId, forms.id), eq(formVersions.version, row.formVersion))).where(eq(forms.id, row.formId));
+        const at = new Date();
+        const { link } = await newPartLink(tx, row, turn.id, form!.definition, at, email);
+        await tx.insert(responseActivity).values({ id: newId("act"), responseId: id, at, actorType: "user", actorId: s.user.id, type: "part_invited", detail: { role: turn.role } });
+        return { link, formId: row.formId, ...form! };
       });
     },
 
@@ -567,10 +625,14 @@ export function createInboxService({ db, auth }: { db: Database; auth: Auth }) {
         const fieldIds = plan.fields.map((f) => f.id);
         const at = new Date();
         const redactedFields = [...new Set([...row.redactedFields, ...fieldIds])];
-        await redactDeliveries(tx, id, without, redactedFields);
+        await redactDeliveries(tx, id, without, redactedFields, all);
+        // Nobody can carry on with it now, so what they had only saved goes as well.
+        const links = await tx.delete(participantLinks).where(eq(participantLinks.responseId, id)).returning();
+        const unsent = links.flatMap((l) => fileIdsIn(l.draft));
+        if (unsent.length) await tx.update(files).set({ responseId: null, createdAt: new Date(0) }).where(inArray(files.id, unsent));
         await tx
           .update(responses)
-          .set({ data: without(row.data), summary: summarise(prepared.definition, without(row.data)), redactedFields, updatedAt: at })
+          .set({ data: without(row.data), summary: summarise(prepared.definition, without(row.data)), redactedFields, updatedAt: at, ...(all ? { participants: withoutEmails(row.participants) } : {}) })
           .where(eq(responses.id, id));
         for (const r of revisions) await tx.update(responseRevisions).set({ data: without(r.data) }).where(and(eq(responseRevisions.responseId, id), eq(responseRevisions.revision, r.revision)));
         if (plan.files.length) await tx.update(files).set({ responseId: null, createdAt: new Date(0) }).where(inArray(files.id, plan.files.map((f) => f.id)));
@@ -611,7 +673,7 @@ export function createInboxService({ db, auth }: { db: Database; auth: Auth }) {
           rows.map((r) => r.data),
         );
         const iso = (d: Date | null) => (d ? d.toISOString() : "");
-        const fixed = ["reference", "response_id", "submitted_at", "form_version", "revision", "status", "outcome", "outcome_reason", "closed_at", "assignee", "over_limit", "redacted_fields"];
+        const fixed = ["reference", "response_id", "submitted_at", "form_version", "revision", "status", "outcome", "outcome_reason", "closed_at", "assignee", "over_limit", "redacted_fields", "participants"];
         body = toCsv([
           [...fixed, ...answers.headers],
           ...rows.map((r) => [
@@ -627,6 +689,8 @@ export function createInboxService({ db, auth }: { db: Database; auth: Auth }) {
             name(r.assigneeId) ?? "",
             String(r.overLimit),
             r.redactedFields.join("; "),
+            // One person says nothing that isn't in the other columns.
+            r.participants.length > 1 ? JSON.stringify(r.participants) : "",
             ...answers.cells(r.data),
           ]),
         ]);

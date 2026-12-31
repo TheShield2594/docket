@@ -7,6 +7,7 @@ import { addWebhook, newWebhookSecret, redeliver, testWebhook, type SecretResult
 
 export const EVENTS: readonly [string, string][] = [
   ["response.submitted", "A response arrives"],
+  ["response.part_submitted", "A later person sends their part"],
   ["response.edited", "The respondent changes their answers"],
   ["response.status_changed", "Its stage changes"],
   ["response.decided", "A decision is recorded"],

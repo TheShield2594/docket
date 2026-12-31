@@ -69,12 +69,16 @@ export type ResponseState = z.infer<typeof responseStateSchema>;
 
 export const participantSchema = z.strictObject({
   id: z.string().min(1),
-  /** v1 always "respondent". Later: "signer", "reviewer", … */
+  /** "respondent", or on a form that several people fill in, the ID that person has there. */
   role: z.string().min(1).max(64),
   userId: z.string().nullable(),
   email: z.string().nullable(),
-  /** Later: the field IDs this participant may fill. `null` means all. */
+  /** The questions this participant fills in. `null` means all. */
   fieldScope: z.array(z.string()).nullable(),
+  /** When a link was last made for them, when they first saved something, and when they sent their part. Not kept when there's only one. */
+  invitedAt: z.iso.datetime().nullable().optional(),
+  startedAt: z.iso.datetime().nullable().optional(),
+  submittedAt: z.iso.datetime().nullable().optional(),
 });
 export type Participant = z.infer<typeof participantSchema>;
 

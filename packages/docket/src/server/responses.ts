@@ -14,19 +14,22 @@ import type { Billing } from "@platform/billing";
 import type { Database } from "@platform/db";
 import { and, eq, gt, inArray, isNull, lte, notExists, notInArray, or, sql } from "drizzle-orm";
 import type { AnswerError } from "../engine/check";
-import type { FormState, PreparedForm } from "../engine/evaluate";
+import { onlySections, type FormState, type PreparedForm } from "../engine/evaluate";
+import { hasOthers, ownAnswers, partFor, peopleOf, questionsOf, type Part } from "../engine/people";
 import { lockedAnswers, prefilledFields, withLocked } from "../engine/prefill";
 import { processSubmission } from "../engine/submit";
 import { evaluateForm } from "../engine/evaluate";
 import { changedFields } from "../engine/redact";
 import { isLocked } from "../schema/fields";
+import type { FormDefinition, Person } from "../schema/form";
 import type { FileRef, Participant, ResponseData, Row } from "../schema/response";
-import { editTokens, files, formVersions, responseActivity, responseRevisions, responses, resumeTokens, type ResponseRow } from "./db/schema";
+import { editTokens, files, formVersions, participantLinks, responseActivity, responseRevisions, responses, resumeTokens, type ResponseRow } from "./db/schema";
 import { findPublishedForm, preparePublished } from "./forms";
 import type { Outbox } from "./outbox";
 import { withStandardPhones } from "./phone";
 import { signedAnswers } from "./prefill";
 import { summarise } from "./summary";
+import { todayIn } from "../ui/renderer/theme";
 import { queueChange } from "./webhooks";
 
 export type PublishedForm = NonNullable<Awaited<ReturnType<typeof findPublishedForm>>>;
@@ -65,10 +68,12 @@ export interface SubmitInput extends Origins {
 }
 
 export type SubmitOutcome =
-  | { ok: true; id: string; reference: string; state: FormState; overLimit: boolean; /** For changing it later, if the form lets people. */ edit: EditLink | null; /** A copy is on its way to the address they gave. */ emailed: boolean }
+  | { ok: true; id: string; reference: string; state: FormState; overLimit: boolean; /** For changing it later, if the form lets people. */ edit: EditLink | null; /** A copy is on its way to the address they gave. */ emailed: boolean; /** Who fills in the next part, and their link. */ next: NextPart | null }
   | { ok: false; reason: "invalid"; errors: AnswerError[] }
   | { ok: false; reason: "too_large" }
-  | { ok: false; reason: "stale_link" };
+  | { ok: false; reason: "stale_link" }
+  /** There were answers to questions that someone else fills in. */
+  | { ok: false; reason: "not_yours" };
 
 export interface SaveInput extends Origins {
   answers: unknown;
@@ -117,6 +122,60 @@ export type EditOutcome =
 
 /** How long a link for changing answers works. The form's own rules usually end it before. */
 export const EDIT_DAYS = 90;
+
+/** For the next of several people. */
+export interface NextPart {
+  label: string;
+  token: string;
+  expiresAt: Date;
+}
+
+/** Why someone can't fill in their part. */
+export type PartRefusal = "gone" | "sent" | "form_closed" | "closed" | "decided" | "redacted";
+
+export type OpenPart =
+  | {
+      ok: true;
+      /** The form as it was when the first person sent it, with only what this one needs. */
+      form: PublishedForm;
+      part: Part;
+      person: Person;
+      /** What they start with: what they've saved, and the earlier answers their questions use. */
+      answers: ResponseData;
+      lastPageId: string | null;
+      lastFieldId: string | null;
+      /** They've saved something before. */
+      started: boolean;
+      /** Everything before their part, to read, if the form lets them. */
+      earlier: { prepared: PreparedForm; state: FormState } | null;
+      reference: string;
+      expiresAt: Date;
+    }
+  | { ok: false; reason: PartRefusal; reference: string | null };
+
+export type PartOutcome =
+  | { ok: true; id: string; state: FormState; reference: string; next: NextPart | null; emailed: boolean }
+  | { ok: false; reason: "invalid"; errors: AnswerError[] }
+  | { ok: false; reason: PartRefusal | "too_large" | "not_yours" };
+export type PartSaveOutcome = { ok: true; expiresAt: Date } | { ok: false; reason: PartRefusal | "too_large" | "not_yours" | "disabled" };
+
+/** Whether people can change what they sent. Never with several people: the next one may have gone by it. */
+export const letsEdit = (def: FormDefinition): boolean => Boolean(def.settings.respondentEdit?.enabled) && !peopleOf(def).length;
+
+/** Makes a new link for one of several people, as part of a change to the response. An older one stops working; what they'd saved stays. */
+export async function newPartLink(tx: Tx, row: Pick<ResponseRow, "id" | "participants">, participantId: string, def: FormDefinition, at: Date, email?: string | null): Promise<{ link: NextPart; participants: Participant[] }> {
+  const token = randomBytes(32).toString("base64url");
+  const expiresAt = new Date(at.getTime() + def.settings.saveAndResume.expiresDays * DAY_MS);
+  const made = { tokenHash: hashToken(token), expiresAt };
+  await tx.insert(participantLinks).values({ responseId: row.id, participantId, ...made, createdAt: at }).onConflictDoUpdate({ target: [participantLinks.responseId, participantLinks.participantId], set: made });
+  const participants = row.participants.map((p) => (p.id === participantId ? { ...p, invitedAt: at.toISOString(), ...(email ? { email } : {}) } : p));
+  await tx.update(responses).set({ participants }).where(eq(responses.id, row.id));
+  const { role } = row.participants.find((p) => p.id === participantId)!;
+  return { link: { label: peopleOf(def).find((p) => p.id === role)?.label ?? role, token, expiresAt }, participants };
+}
+
+/** Whose turn it is: the first who hasn't sent their part. Null once everyone has, or if there's only one. */
+export const nextUp = (participants: readonly Participant[]): Participant | null => (participants.length > 1 ? (participants.find((p) => !p.submittedAt) ?? null) : null);
 
 /** Makes a link that lets whoever has it change this response, as part of a change to the response. */
 export async function newEditLink(tx: Tx | Database, responseId: string, at: Date): Promise<EditLink> {
@@ -175,22 +234,30 @@ export function createResponseService({ db, billing, outbox, now = () => new Dat
       const at = now();
       const locked = await lockedFor(form, prepared, input.signed, input.resumeToken, input.today, at);
       if (!locked) return { ok: false, reason: "stale_link" };
-      const result = processSubmission(prepared, withLocked(prepared, input.answers, locked), { today: input.today });
+      const people = peopleOf(form.definition);
+      const [first] = people;
+      if (first && hasOthers(prepared, first, input.answers)) return { ok: false, reason: "not_yours" };
+      const result = processSubmission(prepared, withLocked(prepared, input.answers, locked), { today: input.today, sectionIds: first?.sections });
       if (!result.ok) return { ok: false, reason: "invalid", errors: result.errors };
 
-      const phones = withStandardPhones(prepared, result.data);
+      // What's worked out in later parts waits for them.
+      const phones = withStandardPhones(prepared, first ? ownAnswers(prepared, first, result.data, { first: true }) : result.data);
       if (phones.errors.length) return { ok: false, reason: "invalid", errors: phones.errors };
 
       const receipt = (await outbox?.wantsReceipt(form, phones.data)) ?? false;
-      const status = form.definition.settings.docket.statuses[0]!;
+      const status = first?.moveTo ?? form.definition.settings.docket.statuses[0]!;
       const saved = await db.transaction(async (tx) => {
         const partial = await partialFor(tx, form.id, input.resumeToken, at);
         const id = partial?.id ?? newId("rsp");
         const settled = await settleFiles(tx, form, prepared, phones.data, id, true);
         if (settled.errors.length) return { id: null, errors: settled.errors };
 
-        const participant: Participant = { id: newId("prt"), role: "respondent", userId: null, email: null, fieldScope: null };
+        const startedAt = partial?.startedAt ?? at;
+        const participants: Participant[] | null = people.length
+          ? people.map((p, i) => ({ id: newId("prt"), role: p.id, userId: null, email: null, fieldScope: questionsOf(prepared, p), invitedAt: null, startedAt: i ? null : startedAt.toISOString(), submittedAt: i ? null : at.toISOString() }))
+          : null;
         const values = {
+          ...(participants ? { participants } : {}),
           formVersion: form.version,
           state: "submitted" as const,
           status,
@@ -206,9 +273,10 @@ export function createResponseService({ db, billing, outbox, now = () => new Dat
           await tx.update(responses).set(values).where(eq(responses.id, id));
           await tx.delete(resumeTokens).where(eq(resumeTokens.responseId, id));
         } else {
-          await tx.insert(responses).values({ id, workspaceId: form.workspaceId, formId: form.id, participants: [participant], startedAt: at, ...values });
+          await tx.insert(responses).values({ id, workspaceId: form.workspaceId, formId: form.id, participants: [onlyOne()], startedAt: at, ...values });
         }
         await attachFiles(tx, id, settled.fileIds);
+        const then = participants && (await newPartLink(tx, { id, participants }, participants[1]!.id, form.definition, at));
         const [row] = await tx.select().from(responses).where(eq(responses.id, id));
         await tx.insert(responseActivity).values({
           id: newId("act"),
@@ -222,8 +290,8 @@ export function createResponseService({ db, billing, outbox, now = () => new Dat
         // Only noted down here. It's sent later, so a mail server that fails can't lose the response.
         await outbox?.submitted(tx, form, id, receipt);
         await queueChange(tx, "submitted", row!, "respondent", at);
-        const edit = form.definition.settings.respondentEdit?.enabled ? await newEditLink(tx, id, at) : null;
-        return { id, errors: [], edit };
+        const edit = letsEdit(form.definition) ? await newEditLink(tx, id, at) : null;
+        return { id, errors: [], edit, next: then?.link ?? null };
       });
       if (!saved.id) return { ok: false, reason: "invalid", errors: saved.errors };
 
@@ -234,7 +302,7 @@ export function createResponseService({ db, billing, outbox, now = () => new Dat
         await db.insert(responseActivity).values({ id: newId("act"), responseId: saved.id, actorType: "system", type: "over_limit", detail: { used: usage.used } });
         await outbox?.overLimit(form.workspaceId);
       }
-      return { ok: true, id: saved.id, reference: responseReference(saved.id), state: result.state, overLimit: usage.overLimit, emailed: receipt, edit: saved.edit };
+      return { ok: true, id: saved.id, reference: responseReference(saved.id), state: first ? onlySections(result.state, prepared.definition, first.sections) : result.state, overLimit: usage.overLimit, emailed: receipt, edit: saved.edit, next: saved.next };
     },
 
     /**
@@ -250,7 +318,9 @@ export function createResponseService({ db, billing, outbox, now = () => new Dat
       const at = now();
       const locked = await lockedFor(form, prepared, input.signed, input.token, input.today, at);
       if (!locked) return { ok: false, reason: "stale_link" };
-      const data = evaluateForm(prepared, withLocked(prepared, input.answers, locked), { today: input.today }).data;
+      const [first] = peopleOf(form.definition);
+      const all = evaluateForm(prepared, withLocked(prepared, input.answers, locked), { today: input.today }).data;
+      const data = first ? ownAnswers(prepared, first, all, { first: true }) : all;
       const lastPageId = form.definition.pages.some((p) => p.id === input.lastPageId) ? input.lastPageId! : null;
       const lastFieldId = input.lastFieldId && prepared.index.fields.has(input.lastFieldId) ? input.lastFieldId : null;
 
@@ -259,8 +329,7 @@ export function createResponseService({ db, billing, outbox, now = () => new Dat
         const partial = await partialFor(tx, form.id, input.token, at);
         const id = partial?.id ?? newId("rsp");
         if (!partial) {
-          const participant: Participant = { id: newId("prt"), role: "respondent", userId: null, email: null, fieldScope: null };
-          await tx.insert(responses).values({ id, workspaceId: form.workspaceId, formId: form.id, formVersion: form.version, state: "partial", participants: [participant], data: {}, startedAt: at });
+          await tx.insert(responses).values({ id, workspaceId: form.workspaceId, formId: form.id, formVersion: form.version, state: "partial", participants: [onlyOne()], data: {}, startedAt: at });
         }
         const settled = await settleFiles(tx, form, prepared, data, id, false);
         await tx.update(responses).set({ formVersion: form.version, data: settled.data, prefilledFields: prefilledFields(prepared.definition, settled.data, input.prefilled), lastPageId, lastFieldId, lastSavedAt: at, updatedAt: at }).where(eq(responses.id, id));
@@ -343,12 +412,140 @@ export function createResponseService({ db, billing, outbox, now = () => new Dat
       });
     },
 
+    /** What a later person's link opens: their part of the form, on the version the first one filled in. */
+    async openPart(latest: PublishedForm, token: string): Promise<OpenPart> {
+      const found = await db.transaction((tx) => forPart(tx, latest, token));
+      if (!found.ok) return { ok: false, reason: found.reason, reference: found.row && responseReference(found.row.id) };
+      const { row, form, prepared, person, place, link } = found;
+      const part = partFor(prepared, person, row.data);
+      const before = peopleOf(form.definition).slice(0, place).flatMap((p) => p.sections);
+      const earlier = person.seesEarlier ? { prepared, state: onlySections(evaluateForm(prepared, row.data, { today: todayIn(form.definition.settings.timezone, row.submittedAt!) }), form.definition, before) } : null;
+      return {
+        ok: true,
+        form,
+        part,
+        person,
+        answers: { ...link.draft, ...part.answers },
+        lastPageId: link.lastPageId,
+        lastFieldId: link.lastFieldId,
+        started: Object.keys(link.draft).length > 0,
+        earlier,
+        reference: responseReference(row.id),
+        expiresAt: link.expiresAt,
+      };
+    },
+
+    /** Keeps a later person's unfinished answers beside the response, under the same link, which lasts longer for it. */
+    async savePart(latest: PublishedForm, token: string, input: { answers: unknown; lastPageId?: string | null; lastFieldId?: string | null; today: string }): Promise<PartSaveOutcome> {
+      if (tooLarge(input.answers)) return { ok: false, reason: "too_large" };
+      const at = now();
+      return db.transaction(async (tx): Promise<PartSaveOutcome> => {
+        const found = await forPart(tx, latest, token);
+        if (!found.ok) return { ok: false, reason: found.reason };
+        const { row, form, prepared, person } = found;
+        const { enabled, expiresDays } = form.definition.settings.saveAndResume;
+        if (!enabled) return { ok: false, reason: "disabled" };
+        if (hasOthers(prepared, person, input.answers)) return { ok: false, reason: "not_yours" };
+        const { data } = evaluateForm(prepared, withPart(prepared, person, input.answers, row.data), { today: input.today });
+        const settled = await settleFiles(tx, form, prepared, { ...row.data, ...ownAnswers(prepared, person, data, { first: false }) }, row.id, false);
+        await attachFiles(tx, row.id, settled.fileIds);
+        const expiresAt = new Date(at.getTime() + expiresDays * DAY_MS);
+        await tx
+          .update(participantLinks)
+          .set({ draft: ownAnswers(prepared, person, settled.data, { first: false }), expiresAt, lastPageId: form.definition.pages.some((p) => p.id === input.lastPageId) ? input.lastPageId! : null, lastFieldId: input.lastFieldId && prepared.index.fields.has(input.lastFieldId) ? input.lastFieldId : null })
+          .where(eq(participantLinks.tokenHash, hashToken(token)));
+        await tx.update(responses).set({ participants: row.participants.map((p) => (p.role === person.id ? { ...p, startedAt: p.startedAt ?? at.toISOString() } : p)), updatedAt: at }).where(eq(responses.id, row.id));
+        return { ok: true, expiresAt };
+      });
+    },
+
+    /**
+     * Adds a later person's answers to the response. Only their own questions are checked and
+     * changed: what was sent before them stays exactly as it was.
+     */
+    async submitPart(latest: PublishedForm, token: string, input: { answers: unknown; today: string }): Promise<PartOutcome> {
+      if (tooLarge(input.answers)) return { ok: false, reason: "too_large" };
+      const at = now();
+      return db.transaction(async (tx): Promise<PartOutcome> => {
+        const found = await forPart(tx, latest, token);
+        if (!found.ok) return { ok: false, reason: found.reason };
+        const { row, form, prepared, person } = found;
+        if (hasOthers(prepared, person, input.answers)) return { ok: false, reason: "not_yours" };
+        const result = processSubmission(prepared, withPart(prepared, person, input.answers, row.data), { today: input.today, sectionIds: person.sections });
+        if (!result.ok) return { ok: false, reason: "invalid", errors: result.errors };
+        const phones = withStandardPhones(prepared, ownAnswers(prepared, person, result.data, { first: false }));
+        if (phones.errors.length) return { ok: false, reason: "invalid", errors: phones.errors };
+        const settled = await settleFiles(tx, form, prepared, { ...row.data, ...phones.data }, row.id, true);
+        if (settled.errors.length) return { ok: false, reason: "invalid", errors: settled.errors };
+
+        const receipt = (await outbox?.wantsReceipt(form, phones.data)) ?? false;
+        const me = row.participants.find((p) => p.role === person.id)!;
+        const participants = row.participants.map((p) => (p === me ? { ...p, startedAt: p.startedAt ?? at.toISOString(), submittedAt: at.toISOString() } : p));
+        // Only ever forwards, and to a stage the inbox still has.
+        const { statuses } = latest.definition.settings.docket;
+        const to = person.moveTo && statuses.indexOf(person.moveTo) > statuses.indexOf(row.status!) ? person.moveTo : null;
+        await tx.update(responses).set({ data: settled.data, summary: summarise(form.definition, settled.data), participants, lastSavedAt: at, updatedAt: at, ...(to ? { status: to, stageChangedAt: at } : {}) }).where(eq(responses.id, row.id));
+        await attachFiles(tx, row.id, settled.fileIds);
+        // The link stays, to say that their part has been sent.
+        await tx.update(participantLinks).set({ draft: {} }).where(eq(participantLinks.tokenHash, hashToken(token)));
+        const after = nextUp(participants);
+        const then = after && (await newPartLink(tx, { id: row.id, participants }, after.id, form.definition, at));
+        const [saved] = await tx.select().from(responses).where(eq(responses.id, row.id));
+        const about = { responseId: row.id, at, actorType: "respondent" as const, actorId: me.id };
+        await tx.insert(responseActivity).values({ id: newId("act"), ...about, type: "part_submitted", detail: { role: person.id } });
+        await queueChange(tx, "part_submitted", saved!, "respondent", at);
+        if (to) {
+          await tx.insert(responseActivity).values({ id: newId("act"), ...about, at: new Date(at.getTime() + 1), type: "status_changed", detail: { from: row.status, to } });
+          await queueChange(tx, "status_changed", saved!, "respondent", at);
+        }
+        await outbox?.submitted(tx, form, row.id, receipt, person);
+        return { ok: true, id: row.id, state: onlySections(result.state, form.definition, person.sections), reference: responseReference(row.id), next: then?.link ?? null, emailed: receipt };
+      });
+    },
+
+    /** Notes who a link was emailed to, so that the team can see it. */
+    async notePartEmail(latest: PublishedForm, token: string, email: string): Promise<void> {
+      await db.transaction(async (tx) => {
+        const found = await forPart(tx, latest, token);
+        if (found.ok) await tx.update(responses).set({ participants: found.row.participants.map((p) => (p.role === found.person.id ? { ...p, email } : p)) }).where(eq(responses.id, found.row.id));
+      });
+    },
+
     /**
      * Removes expired resume links and the unfinished responses left with no
      * link. Their uploads are detached, so the upload clean-up deletes them.
      */
     removeAbandoned: () => removeAbandoned(db, now()),
   };
+
+  /** The response a later person's link is for, locked, with the form as the first one filled it in. */
+  async function forPart(
+    tx: Tx,
+    latest: PublishedForm,
+    token: string,
+  ): Promise<{ ok: true; row: ResponseRow; form: PublishedForm; prepared: PreparedForm; person: Person; place: number; link: typeof participantLinks.$inferSelect } | { ok: false; reason: PartRefusal; row: ResponseRow | null }> {
+    if (!TOKEN_PATTERN.test(token)) return { ok: false, reason: "gone", row: null };
+    const [found] = await tx
+      .select({ row: responses, link: participantLinks, definition: formVersions.definition })
+      .from(participantLinks)
+      .innerJoin(responses, eq(responses.id, participantLinks.responseId))
+      .innerJoin(formVersions, and(eq(formVersions.formId, responses.formId), eq(formVersions.version, responses.formVersion)))
+      .where(and(eq(participantLinks.tokenHash, hashToken(token)), gt(participantLinks.expiresAt, now()), eq(responses.formId, latest.id)))
+      .for("update", { of: responses });
+    const me = found?.row.participants.find((p) => p.id === found.link.participantId);
+    const place = found && me ? peopleOf(found.definition).findIndex((p) => p.id === me.role) : -1;
+    if (!found || !me || place < 0) return { ok: false, reason: "gone", row: null };
+    const { row, link, definition } = found;
+    const no = (reason: PartRefusal) => ({ ok: false as const, reason, row });
+    if (me.submittedAt) return no("sent");
+    if (latest.closed) return no("form_closed");
+    if (row.closedAt) return no("closed");
+    if (row.outcome) return no("decided");
+    // Some of what their part goes by may be gone.
+    if (row.redactedFields.length) return no("redacted");
+    const form = { ...latest, version: row.formVersion, definition };
+    return { ok: true, row, form, prepared: preparePublished(form.id, form.version, definition), person: peopleOf(definition)[place]!, place, link };
+  }
 
   /** The response an edit link is for, locked, with the version of the form it was filled in on. */
   async function forEdit(tx: Tx, latest: PublishedForm, token: string): Promise<{ ok: true; row: ResponseRow; form: PublishedForm; expiresAt: Date } | { ok: false; reason: EditRefusal; row: ResponseRow | null }> {
@@ -468,7 +665,7 @@ export async function removeAbandoned(db: Database, at: Date, batch = DELETE_BAT
 /** Whether the form's settings, or what the team has done, rule out changing a response. */
 function editRefusal(latest: PublishedForm, row: ResponseRow, older: readonly string[]): EditRefusal | null {
   const { respondentEdit: rule, docket } = latest.definition.settings;
-  if (!rule?.enabled) return "gone";
+  if (!rule || !letsEdit(latest.definition)) return "gone";
   if (latest.closed) return "form_closed";
   if (row.closedAt) return "closed";
   if (row.outcome) return "decided";
@@ -482,6 +679,15 @@ function editRefusal(latest: PublishedForm, row: ResponseRow, older: readonly st
   }
   return null;
 }
+
+/** The one participant of a form that one person fills in, or that nobody has sent yet. */
+const onlyOne = (): Participant => ({ id: newId("prt"), role: "respondent", userId: null, email: null, fieldScope: null });
+
+/** What was sent before, with this person's answers. What a link set at the start stays. */
+const withPart = (prepared: PreparedForm, person: Person, answers: unknown, before: ResponseData): Record<string, unknown> => {
+  const given = typeof answers === "object" && answers !== null && !Array.isArray(answers) ? (answers as Record<string, unknown>) : {};
+  return { ...before, ...ownAnswers(prepared, person, given, { first: false }) };
+};
 
 /** The answers, with those the respondent can't see or change as they were: hidden questions, and ones a signed link fixed. */
 function withFixed(prepared: PreparedForm, answers: unknown, before: ResponseData): Record<string, unknown> {

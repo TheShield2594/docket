@@ -16,7 +16,8 @@ import type { Database } from "@platform/db";
 import type { Storage } from "@platform/storage";
 import { esc, isAddress, link, MailError, page, writeNotice, type Message, type PlatformMail } from "@platform/mail";
 import { and, asc, count, eq, gt, inArray, lt, lte, sql } from "drizzle-orm";
-import { evaluateForm } from "../engine/evaluate";
+import { evaluateForm, onlySections } from "../engine/evaluate";
+import { peopleOf } from "../engine/people";
 import type { FormDefinition } from "../schema/form";
 import type { ResponseData } from "../schema/response";
 import { NO_ROWS, receiptSections, type ReceiptItem } from "../ui/renderer/receipt-text";
@@ -24,7 +25,7 @@ import { todayIn } from "../ui/renderer/theme";
 import { forms, formVersions, formWatchers, limitMailOff, outbox, responses, webhooks, type OutboxRow } from "./db/schema";
 import { FormError, preparePublished } from "./forms";
 import { logoFor } from "./logos";
-import { newEditLink, responseReference, type PublishedForm } from "./responses";
+import { letsEdit, newEditLink, responseReference, type PublishedForm } from "./responses";
 
 type Tx = Parameters<Parameters<Database["transaction"]>[0]>[0];
 export type WatchMode = "each" | "daily";
@@ -81,7 +82,10 @@ export function writeReceipt(form: Pick<PublishedForm, "id" | "version" | "defin
   const to = receipt.email && response.data[receipt.email.fieldId];
   if (!receipt.email || typeof to !== "string" || !isAddress(to)) return null;
   const prepared = preparePublished(form.id, form.version, form.definition);
-  const state = evaluateForm(prepared, response.data, { today: todayIn(timezone, response.submittedAt) });
+  const whole = evaluateForm(prepared, response.data, { today: todayIn(timezone, response.submittedAt) });
+  // Of several people, it's for the one who gives the address, with what they said.
+  const person = peopleOf(form.definition).find((p) => p.sections.includes(prepared.index.fields.get(receipt.email!.fieldId)!.section.id));
+  const state = person ? onlySections(whole, form.definition, person.sections) : whole;
   const title = form.definition.title;
   const reference = responseReference(response.id);
   const sections = receipt.includeAnswers ? receiptSections(prepared, state) : [];
@@ -139,7 +143,7 @@ export function createOutbox({ db, auth, mail, storage, baseUrl, secret, allowRe
       // Once some answers have been redacted, a copy would be both late and incomplete.
       if (!r?.submittedAt || r.redacted.length) return null;
       // Only a hash of the link is kept, so it's made as the message is written.
-      const edit = r.definition.settings.respondentEdit?.enabled ? await newEditLink(db, r.id, now()) : null;
+      const edit = letsEdit(r.definition) ? await newEditLink(db, r.id, now()) : null;
       return writeReceipt({ id: r.formId, version: r.version, definition: r.definition }, { id: r.id, data: r.data, submittedAt: r.submittedAt }, edit ? `${base}/f/${r.slug}/edit/${edit.token}` : undefined, storage && (await logoFor(db, storage, r.definition)));
     }
     // People leave, and turn mail off, while it waits.
@@ -171,6 +175,8 @@ export function createOutbox({ db, auth, mail, storage, baseUrl, secret, allowRe
     }
     // Only that there is one: the answers stay in the platform.
     const reference = responseReference(row.responseId!);
+    const { person } = row.detail;
+    if (person) return owners(to, `${oneLine(person)} has sent their part: ${title}`, [`${oneLine(person)} has filled in their part of response ${reference} to “${title}”.`], { url: `${base}/docket/responses/${row.responseId}`, words: "Open it" }, off, stop);
     return owners(to, `New response: ${title}`, [`“${title}” has a new response, ${reference}.`], { url: `${base}/docket/responses/${row.responseId}`, words: "Open it" }, off, stop);
   }
 
@@ -220,11 +226,11 @@ export function createOutbox({ db, auth, mail, storage, baseUrl, secret, allowRe
       return typeof to === "string" && isAddress(to) && (await allowReceipt(to.toLowerCase()));
     },
 
-    /** Queues what a new response calls for, as part of saving it. */
-    async submitted(tx: Tx, form: PublishedForm, responseId: string, receipt: boolean): Promise<void> {
+    /** Queues what a new response calls for, as part of saving it, or with `person`, a later person's part of one. */
+    async submitted(tx: Tx, form: PublishedForm, responseId: string, receipt: boolean, person?: { id: string; label: string }): Promise<void> {
       const about = { workspaceId: form.workspaceId, formId: form.id, responseId };
       const watching = await tx.select().from(formWatchers).where(and(eq(formWatchers.formId, form.id), eq(formWatchers.mode, "each")));
-      await queue(tx, watching.map((w) => ({ ...about, kind: "new_response" as const, userId: w.userId, dedupeKey: `new:${responseId}:${w.userId}` })));
+      await queue(tx, watching.map((w) => ({ ...about, kind: "new_response" as const, userId: w.userId, ...(person ? { detail: { person: person.label } } : {}), dedupeKey: `new:${responseId}:${w.userId}${person ? `:${person.id}` : ""}` })));
       if (receipt) await queue(tx, [{ ...about, kind: "receipt", dedupeKey: `receipt:${responseId}` }]);
     },
 
@@ -247,6 +253,22 @@ export function createOutbox({ db, auth, mail, storage, baseUrl, secret, allowRe
       const last = "Anyone with the link can see and change the answers, so keep it private. If you didn't ask for this, you can ignore it.";
       try {
         await mail.send({ to, subject: `Finish later: ${title}`, text: `${first}\n\n${url}\n\n${last}`, html: page(`<p>${esc(first)}</p><p>${link(url, "Carry on with your answers")}</p><p>${esc(last)}</p>`) });
+        return true;
+      } catch (e) {
+        if (e instanceof MailError) return false;
+        throw e;
+      }
+    },
+
+    /** Emails one of several people the link to their part of a response. False if it couldn't be sent. */
+    async sendPartLink(form: Pick<PublishedForm, "definition">, slug: string, { token, expiresAt, label, to }: { token: string; expiresAt: Date; label: string; to: string }): Promise<boolean> {
+      const title = oneLine(form.definition.title);
+      const url = `${base}/f/${slug}/part/${token}`;
+      const until = new Intl.DateTimeFormat("en", { dateStyle: "long", timeZone: form.definition.settings.timezone ?? "UTC" }).format(expiresAt);
+      const first = `You've been asked to fill in a part of “${title}”: ${oneLine(label)}. The link works until ${until}.`;
+      const last = "It's only for you: anyone with the link can fill in your part, so keep it private. If you weren't expecting this, you can ignore it.";
+      try {
+        await mail.send({ to, subject: `Your part of a form: ${title}`, text: `${first}\n\n${url}\n\n${last}`, html: page(`<p>${esc(first)}</p><p>${link(url, "Fill in your part")}</p><p>${esc(last)}</p>`) });
         return true;
       } catch (e) {
         if (e instanceof MailError) return false;

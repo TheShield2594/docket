@@ -84,7 +84,7 @@ export function Builder({ initial, draftUpdatedAt: loadedAt, publishedIds, onSav
   const apply = useCallback(
     (edit: (d: ops.Def) => ops.Def, key?: string): string | null => {
       try {
-        const next = edit(history.present);
+        const next = ops.tidyPeople(edit(history.present));
         setHistory((h) => record(h, next, key ?? null));
         return null;
       } catch (e) {

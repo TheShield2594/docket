@@ -144,7 +144,7 @@ describe.skipIf(!h)("webhooks", () => {
     later(1);
     while (await hooks.deliver());
     const main = payloads().filter((_, i) => got[i]!.path === "/in");
-    expect(main.map((p) => p.type).sort()).toEqual(all.filter((e) => e !== "response.deleted").sort());
+    expect(main.map((p) => p.type).sort()).toEqual(all.filter((e) => e !== "response.part_submitted" && e !== "response.deleted").sort());
     expect(main.find((p) => p.type === "response.assigned")).toMatchObject({ actor: "usr_dev_james", response: { assigneeId: "usr_dev_lena" } });
     expect(got.filter((g) => g.path === "/closed")).toHaveLength(1);
     // One event, whichever webhook it went to.

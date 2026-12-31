@@ -37,6 +37,19 @@ function isTimeZone(tz: string): boolean {
 
 const hexColor = z.string().regex(/^#[0-9A-Fa-f]{6}$/, "Use a six-digit hex colour, e.g. #2F5D50.");
 
+/** One of several people who fill in a response, one after another. */
+export const personSchema = z.strictObject({
+  id: idSchema,
+  /** What they're called, on the form and in the inbox, e.g. "Employer". */
+  label: z.string().trim().min(1).max(100),
+  /** The sections they fill in. Each section with anything in it belongs to exactly one person. */
+  sections: z.array(idSchema).max(1000).default([]),
+  /** They can read all that was answered before them. Otherwise only what their own questions use is sent to them. */
+  seesEarlier: z.boolean().default(false),
+  /** The stage a response moves on to once they've sent their part. */
+  moveTo: idSchema.optional(),
+});
+
 export const settingsSchema = z.strictObject({
   display: z
     .strictObject({
@@ -95,6 +108,8 @@ export const settingsSchema = z.strictObject({
       captcha: z.enum(["none", "altcha"]).default("none"),
     })
     .prefault({}),
+  /** Who fills in what, in order. Empty when one person fills in everything. */
+  participants: z.array(personSchema).max(10).default([]),
   /** Showing the form inside a page of another site. */
   embed: z
     .strictObject({
@@ -166,6 +181,7 @@ export const formDefinitionSchema = z.strictObject({
 export type Section = z.infer<typeof sectionSchema>;
 export type Page = z.infer<typeof pageSchema>;
 export type FormSettings = z.infer<typeof settingsSchema>;
+export type Person = z.infer<typeof personSchema>;
 export type DocketSettings = FormSettings["docket"];
 export type Theme = z.infer<typeof themeSchema>;
 /** A parsed form definition, with defaults applied. */

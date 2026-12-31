@@ -10,6 +10,7 @@ import type { Issue } from "../../schema/structure";
 import { BoolProp, ListProp, NumberProp, SelectProp, TextProp } from "./controls";
 import { themeContrast } from "./contrast";
 import type { IssueIndex } from "./Inspector";
+import { People } from "./People";
 import * as ops from "./ops";
 
 type Apply = (edit: (d: ops.Def) => ops.Def, key?: string) => string | null;
@@ -171,15 +172,18 @@ export function SettingsPanel({ def, issues, apply, canEmail = false }: { def: F
         />
       </fieldset>
 
+      <People def={def} issues={settingIssues(issues, "participants")} apply={apply} />
+
       <fieldset className="bd-fieldset">
         <legend className="bd-legend">Changing answers</legend>
         <BoolProp
           label="Let people change what they sent, with a private link"
           hint="They're given the link when they send the form. You can see what they changed. It stops once there's a decision, or the response or the form is closed."
-          value={s.respondentEdit.enabled}
+          disabled={s.participants.length > 0}
+          value={s.respondentEdit.enabled && !s.participants.length}
           onChange={(v) => apply((d) => ops.updateSettings(d, "respondentEdit", { enabled: v }))}
         />
-        {s.respondentEdit.enabled && (
+        {s.respondentEdit.enabled && !s.participants.length && (
           <SelectProp
             label="Until the response reaches"
             value={s.respondentEdit.untilStatus}

@@ -25,7 +25,7 @@ A `POST` with JSON:
   only `id`, `formId` and `workspaceId`.
 - `actor` is a member's user ID, `respondent`, or `system` for what the platform does by itself, such as
   deleting old responses.
-- `type` is `response.submitted`, `response.edited`, `response.status_changed`, `response.decided`,
+- `type` is `response.submitted`, `response.part_submitted`, `response.edited`, `response.status_changed`, `response.decided`,
   `response.decision_undone`, `response.assigned`, `response.closed`, `response.reopened`,
   `response.deleted`, or `ping` for a test.
 

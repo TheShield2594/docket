@@ -1,5 +1,6 @@
-import { prefillAnswers, prefillParams, SIGNED_PARAM } from "@platform/docket/engine";
+import { partFor, peopleOf, prefillAnswers, prefillParams, SIGNED_PARAM } from "@platform/docket/engine";
 import { preparePublished, signedAnswers, type PublishedForm } from "@platform/docket/server";
+import type { ResponseData } from "@platform/docket/schema";
 import { todayIn, type FormRendererProps } from "@platform/docket/ui/renderer";
 import { currentSession, db } from "@/lib/platform";
 
@@ -17,5 +18,8 @@ export async function startFrom(form: PublishedForm, params: Params, { account }
   const token = Array.isArray(given) ? given[0] : given;
   const signed = await signedAnswers(db(), form.id, token);
   const initialAnswers = prefillAnswers(prepared, { params, signed, user: signedIn }, { today: todayIn(form.definition.settings.timezone) });
+  const [first] = peopleOf(form.definition);
+  const theirs = first && partFor(prepared, first, initialAnswers as ResponseData).answers;
+  if (theirs) for (const id of Object.keys(initialAnswers)) if (!(id in theirs) && prepared.index.fields.get(id)?.field.type !== "hidden") delete initialAnswers[id];
   return { initialAnswers, prefill: { fields: Object.keys(initialAnswers), signed: signed && token ? token : null, params: prefillParams(form.definition) } };
 }

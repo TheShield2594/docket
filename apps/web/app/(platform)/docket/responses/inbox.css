@@ -138,3 +138,4 @@ button.link:hover { color: var(--text); }
 .rd-compare table { width: 100%; border-collapse: collapse; }
 .rd-compare :is(th, td) { text-align: left; vertical-align: top; padding: 8px 12px 8px 0; border-bottom: 1px solid var(--line); white-space: pre-line; overflow-wrap: anywhere; }
 .rd-compare td { width: 38%; }
+.rd-people { margin: 0 0 16px; padding-left: 20px; display: grid; gap: 10px; }

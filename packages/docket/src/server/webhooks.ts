@@ -9,13 +9,13 @@ import { newId } from "@platform/core";
 import type { Database } from "@platform/db";
 import { createHmac, randomBytes } from "node:crypto";
 import { and, arrayContains, asc, desc, eq, exists, getTableColumns, inArray, lt, lte, sql } from "drizzle-orm";
-import type { ResponseData, ResponseRecord } from "../schema/response";
+import type { Participant, ResponseData, ResponseRecord } from "../schema/response";
 import { forms, outbox, webhookDeliveries, webhooks, type ResponseRow, type WebhookAttempt, type WebhookDeliveryRow, type WebhookRow } from "./db/schema";
 import { FormError } from "./forms";
 import { toResponseRecord } from "./records";
 import { checkTarget, post, TargetError, type Resolve, type TargetRules } from "./webhook-target";
 
-export const WEBHOOK_EVENTS = ["response.submitted", "response.edited", "response.status_changed", "response.decided", "response.decision_undone", "response.assigned", "response.closed", "response.reopened", "response.deleted"] as const;
+export const WEBHOOK_EVENTS = ["response.submitted", "response.part_submitted", "response.edited", "response.status_changed", "response.decided", "response.decision_undone", "response.assigned", "response.closed", "response.reopened", "response.deleted"] as const;
 export type WebhookEvent = (typeof WEBHOOK_EVENTS)[number];
 
 export interface WebhookPayload {
@@ -45,6 +45,7 @@ export const MAX_WEBHOOKS = 10;
 /** What an entry in the activity log is called to the outside. Others, such as notes and exports, stay inside. */
 const EVENT_OF: Record<string, WebhookEvent> = {
   submitted: "response.submitted",
+  part_submitted: "response.part_submitted",
   respondent_edited: "response.edited",
   status_changed: "response.status_changed",
   outcome_recorded: "response.decided",
@@ -80,15 +81,17 @@ export async function queueDeleted(tx: Tx, rows: About[], actor: string, at: Dat
   for (const { id, formId, workspaceId } of rows) await queue(tx, "response.deleted", { id, formId, workspaceId }, { id, formId, workspaceId }, actor, at);
 }
 
+export const withoutEmails = (list: Participant[]): Participant[] => list.map((p) => ({ ...p, email: null }));
+
 /** Takes redacted answers out of what was sent or waits to be. */
-export async function redactDeliveries(tx: Tx, responseId: string, without: (data: ResponseData) => ResponseData, redactedFields: string[]): Promise<void> {
+export async function redactDeliveries(tx: Tx, responseId: string, without: (data: ResponseData) => ResponseData, redactedFields: string[], /** Who was invited goes too. */ all = false): Promise<void> {
   const rows = await tx.select().from(webhookDeliveries).where(eq(webhookDeliveries.responseId, responseId)).for("update");
   for (const { id, body } of rows) {
     if (!body?.response || !("data" in body.response)) continue;
     const { response } = body;
     await tx
       .update(webhookDeliveries)
-      .set({ body: { ...body, response: { ...response, data: without(response.data), meta: { ...response.meta, redactedFields } } } })
+      .set({ body: { ...body, response: { ...response, data: without(response.data), ...(all ? { participants: withoutEmails(response.participants) } : {}), meta: { ...response.meta, redactedFields } } } })
       .where(eq(webhookDeliveries.id, id));
   }
 }

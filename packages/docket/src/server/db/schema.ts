@@ -221,6 +221,26 @@ export const resumeTokens = pgTable(
  * Links that let a respondent change what they sent. Only a SHA-256 hash of the token is kept,
  * as with resume links. There can be several: on the confirmation page, and in the receipt.
  */
+/** Private links for the people who fill in a response after the first, one each, and what they've saved so far. */
+export const participantLinks = pgTable(
+  "docket_participant_links",
+  {
+    responseId: text("response_id")
+      .notNull()
+      .references(() => responses.id, { onDelete: "cascade" }),
+    participantId: text("participant_id").notNull(),
+    /** Making a new link replaces the old one. */
+    tokenHash: text("token_hash").notNull(),
+    expiresAt: at("expires_at").notNull(),
+    /** Unfinished answers. They join the response once they're sent. */
+    draft: jsonb("draft").$type<ResponseData>().notNull().default({}),
+    lastPageId: text("last_page_id"),
+    lastFieldId: text("last_field_id"),
+    createdAt: created(),
+  },
+  (t) => [primaryKey({ columns: [t.responseId, t.participantId] }), uniqueIndex("docket_participant_links_token_key").on(t.tokenHash)],
+);
+
 export const editTokens = pgTable(
   "docket_edit_tokens",
   {
@@ -315,7 +335,7 @@ export const outbox = pgTable(
     /** The member it's for. Null for a respondent's receipt. */
     userId: text("user_id"),
     /** For a digest: how many responses, and since when. For a webhook that was turned off: which. */
-    detail: jsonb("detail").$type<{ count?: number; since?: string; webhookId?: string }>().notNull().default({}),
+    detail: jsonb("detail").$type<{ count?: number; since?: string; webhookId?: string; /** Whose part of the response came in, if not the first. */ person?: string }>().notNull().default({}),
     /** One of each, however often it's asked for. */
     dedupeKey: text("dedupe_key").notNull(),
     state: text("state", { enum: ["queued", "sending", "sent", "failed", "dropped"] }).notNull().default("queued"),

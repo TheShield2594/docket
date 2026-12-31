@@ -6,6 +6,7 @@ import type { Auth, Session } from "@platform/auth";
 import type { Database } from "@platform/db";
 import { and, eq, gte, lte, sql } from "drizzle-orm";
 import { z } from "zod";
+import { peopleOf } from "../engine/people";
 import { indexForm } from "../schema/structure";
 import { formStats, forms, formVersions } from "./db/schema";
 import { FormError } from "./forms";
@@ -95,7 +96,10 @@ export function createStats({ db, auth, now = () => new Date() }: { db: Database
       // The latest version's order and words, then what only older ones had.
       const done = new Set<string>();
       for (const { definition } of versions.filter((v) => !version || v.version === version)) {
+        // Only the first of several people is counted.
+        const [first] = peopleOf(definition);
         definition.pages.forEach((p, i) => {
+          if (first && !p.sections.some((s) => first.sections.includes(s.id))) return;
           if (done.has(`page ${p.id}`)) return;
           done.add(`page ${p.id}`);
           const count = of("page", p.id);

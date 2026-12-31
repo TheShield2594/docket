@@ -5,7 +5,8 @@ import type { ManyResult } from "@platform/docket/server";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { messageOf, requireSession } from "@/lib/guard";
-import { inbox } from "@/lib/platform";
+import { isAddress } from "@platform/mail";
+import { docketMail, inbox } from "@/lib/platform";
 
 const text = (data: FormData, key: string) => String(data.get(key) ?? "");
 const page = (id: string) => `/docket/responses/${id}`;
@@ -118,3 +119,22 @@ export const reopenSelected = async (ids: string[]) => bulk((s) => inbox().reope
 export const assignSelected = async (ids: string[], userId: string) => bulk((s) => inbox().assignMany(s, ids, userId || null), (n) => (userId ? `Assigned ${n}.` : `Unassigned ${n}.`));
 export const assignSelectedToMe = async (ids: string[]) => bulk((s) => inbox().assignMany(s, ids, s.user.id), (n) => `Assigned ${n} to you.`);
 export const moveSelected = async (ids: string[], status: string) => bulk((s) => inbox().moveMany(s, ids, status), (n) => `Moved ${n}.`);
+
+export type Invited = { ok: true; url: string; /** The address it was emailed to. */ sent?: string; warning?: string } | { ok: false; message: string };
+
+/** Makes a new link for whoever's turn it is to fill in their part, and emails it if there's an address. */
+export async function invite(id: string, email: string): Promise<Invited> {
+  const session = await requireSession();
+  const to = String(email).trim();
+  const mail = docketMail();
+  if (to && (!mail || !isAddress(to))) return { ok: false, message: mail ? "Enter an email address like name@example.com." : "This platform doesn't send mail. Copy the link instead." };
+  try {
+    const { link, slug, definition } = await inbox().invite(session, id, to || null);
+    revalidatePath(page(id));
+    const url = `${(process.env.APP_URL ?? "").replace(/\/+$/, "")}/f/${slug}/part/${link.token}`;
+    if (!to) return { ok: true, url };
+    return (await mail!.sendPartLink({ definition }, slug, { ...link, to })) ? { ok: true, url, sent: to } : { ok: true, url, warning: "The link was made, but it couldn't be emailed. Copy it instead." };
+  } catch (e) {
+    return { ok: false, message: messageOf(e) };
+  }
+}
