@@ -78,6 +78,13 @@
       "when": 1798739240921,
       "tag": "0010_form_stats",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1798739378919,
+      "tag": "0011_inbox_sorting",
+      "breakpoints": true
     }
   ]
 }

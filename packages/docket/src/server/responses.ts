@@ -26,6 +26,7 @@ import { findPublishedForm, preparePublished } from "./forms";
 import type { Outbox } from "./outbox";
 import { withStandardPhones } from "./phone";
 import { signedAnswers } from "./prefill";
+import { summarise } from "./summary";
 import { queueChange } from "./webhooks";
 
 export type PublishedForm = NonNullable<Awaited<ReturnType<typeof findPublishedForm>>>;
@@ -196,6 +197,8 @@ export function createResponseService({ db, billing, outbox, now = () => new Dat
           data: settled.data,
           prefilledFields: prefilledFields(prepared.definition, settled.data, input.prefilled),
           submittedAt: at,
+          stageChangedAt: at,
+          summary: summarise(form.definition, settled.data),
           lastSavedAt: at,
           updatedAt: at,
         };
@@ -330,7 +333,7 @@ export function createResponseService({ db, billing, outbox, now = () => new Dat
         const changed = new Set(fieldIds);
         const [saved] = await tx
           .update(responses)
-          .set({ data: settled.data, revision, prefilledFields: row.prefilledFields.filter((id) => !changed.has(id)), lastSavedAt: at, updatedAt: at })
+          .set({ data: settled.data, summary: summarise(form.definition, settled.data), revision, prefilledFields: row.prefilledFields.filter((id) => !changed.has(id)), lastSavedAt: at, updatedAt: at })
           .where(eq(responses.id, row.id))
           .returning();
         await attachFiles(tx, row.id, settled.fileIds);

@@ -19,6 +19,7 @@ import { files, formVersions, forms, responseActivity, responseNotes, responseRe
 import { preparePublished } from "./forms";
 import { answerColumns, exportFilename, toCsv, type ExportFormat } from "./export";
 import { toResponseRecord } from "./records";
+import { summarise } from "./summary";
 import { queueChange, queueDeleted, redactDeliveries } from "./webhooks";
 import { DELETE_BATCH, responseReference } from "./responses";
 
@@ -47,8 +48,17 @@ export interface InboxQuery {
   assignee?: string | undefined;
   /** A reference such as `7F3K-9Q2M`, or words in the answers. */
   q?: string | undefined;
+  /** Only those that have waited past their stage's target. */
+  late?: boolean | undefined;
+  sort?: InboxSort | undefined;
+  dir?: "asc" | "desc" | undefined;
   page?: number | undefined;
 }
+
+export const INBOX_SORTS = ["submitted", "waiting", "respondent"] as const;
+export type InboxSort = (typeof INBOX_SORTS)[number];
+/** The way each goes unless asked otherwise: the newest, the longest wait, and A to Z. */
+export const defaultDir = (sort: InboxSort): "asc" | "desc" => (sort === "respondent" ? "asc" : "desc");
 
 export interface InboxRow {
   id: string;
@@ -66,6 +76,10 @@ export interface InboxRow {
   overLimit: boolean;
   /** The first short answers (usually the respondent's name), to tell rows apart. */
   summary: string;
+  /** Since when it has been at its stage. Null once it's decided or closed. */
+  waitingSince: Date | null;
+  /** How many days the form allows for that stage, if it says. */
+  targetDays: number | null;
 }
 
 export interface InboxPage {
@@ -77,6 +91,12 @@ export interface InboxPage {
   counts: Record<string, number>;
   /** The chosen form's stages in order, or every stage across the workspace's forms. */
   stages: string[];
+  /** Open ones past their stage's target, whatever the group. */
+  late: number;
+  /** Open ones with nobody assigned, when looking at your own. */
+  unassigned?: number | undefined;
+  /** Any of the forms shown has targets. */
+  hasTargets: boolean;
   /** Responses saved after a plan limit was reached. Shown so the owner knows. */
   overLimit: number;
 }
@@ -217,6 +237,7 @@ export function createInboxService({ db, auth }: { db: Database; auth: Auth }) {
     else if (query.assignee === "none") scope.push(isNull(responses.assigneeId));
     else if (query.assignee) scope.push(eq(responses.assigneeId, query.assignee));
     if (query.undecided) scope.push(isNull(responses.outcome));
+    if (query.late) scope.push(isLate);
     const q = query.q?.trim().slice(0, 200);
     if (q) {
       const ref = q.replace(/[^A-Za-z0-9]/g, "").toUpperCase();
@@ -239,6 +260,21 @@ export function createInboxService({ db, auth }: { db: Database; auth: Auth }) {
     return { scope, where: and(...scope, groupWhere) };
   }
 
+  /** Past its stage's target, by the form as it's published now. */
+  const isLate: SQL = sql`${responses.closedAt} IS NULL AND ${responses.outcome} IS NULL AND ${responses.stageChangedAt} <= now() - interval '1 day' * (1 + (
+    SELECT (v.definition -> 'settings' -> 'docket' -> 'targetDays' ->> ${responses.status})::int
+    FROM ${forms} f JOIN ${formVersions} v ON v.form_id = f.id AND v.version = f.published_version
+    WHERE f.id = ${responses.formId}))`;
+
+  /** In the order asked for. Those waiting for nothing come last, and ties go newest first, so that pages don't overlap. */
+  function orderOf({ sort = "submitted", dir = defaultDir(sort) }: InboxQuery): SQL[] {
+    const way = (x: SQL, up: boolean) => (up ? sql`${x} ASC NULLS LAST` : sql`${x} DESC NULLS LAST`);
+    const ties = [desc(responses.submittedAt), desc(responses.id)];
+    if (sort === "waiting") return [way(sql`CASE WHEN ${responses.closedAt} IS NULL AND ${responses.outcome} IS NULL THEN ${responses.stageChangedAt} END`, dir === "desc"), ...ties];
+    if (sort === "respondent") return [way(sql`nullif(lower(${responses.summary}), '')`, dir === "asc"), ...ties];
+    return dir === "asc" ? [asc(responses.submittedAt), asc(responses.id)] : ties;
+  }
+
   const mustBeOpen = (row: ResponseRow, doing: string) => {
     if (row.closedAt) throw new InboxError("conflict", `Reopen the response before ${doing}.`);
   };
@@ -248,7 +284,7 @@ export function createInboxService({ db, auth }: { db: Database; auth: Auth }) {
     mustBeOpen(row, "changing its stage");
     if (!workflow.statuses.includes(status)) throw new InboxError("invalid", `"${status}" isn't one of this form's stages.`);
     if (row.status === status) throw new InboxError("conflict", `It's already at "${status}".`);
-    return { type: "status_changed", detail: { from: row.status, to: status }, set: { status } };
+    return { type: "status_changed", detail: { from: row.status, to: status }, set: { status, stageChangedAt: new Date() } };
   };
   const assigning = (userId: string | null) => (row: ResponseRow): Change => {
     if (row.assigneeId === userId) throw new InboxError("conflict", userId ? "It's already assigned to them." : "It isn't assigned to anyone.");
@@ -293,13 +329,13 @@ export function createInboxService({ db, auth }: { db: Database; auth: Auth }) {
 
       const decided = sql<boolean>`${responses.outcome} IS NOT NULL`;
       const closed = sql<boolean>`${responses.closedAt} IS NOT NULL`;
-      const [rows, totals, byGroup] = await Promise.all([
+      const [rows, totals, byGroup, lateOnes, nobodys] = await Promise.all([
         db
           .select({ r: responses, formTitle: sql<string>`${forms.draft} ->> 'title'` })
           .from(responses)
           .innerJoin(forms, eq(forms.id, responses.formId))
           .where(where)
-          .orderBy(desc(responses.submittedAt), desc(responses.id))
+          .orderBy(...orderOf(query))
           .limit(INBOX_PAGE_SIZE)
           .offset((page - 1) * INBOX_PAGE_SIZE),
         db.select({ n: count() }).from(responses).where(where),
@@ -308,6 +344,8 @@ export function createInboxService({ db, auth }: { db: Database; auth: Auth }) {
           .from(responses)
           .where(and(...scope))
           .groupBy(responses.status, decided, closed, responses.overLimit),
+        db.select({ n: count() }).from(responses).where(and(...scope, isLate)),
+        query.assignee === "me" ? db.select({ n: count() }).from(responses).where(filterFor(s, { formId: query.formId, assignee: "none" }).where) : null,
       ]);
 
       const counts: Record<string, number> = { open: 0, decided: 0, closed: 0, all: 0 };
@@ -352,13 +390,18 @@ export function createInboxService({ db, auth }: { db: Database; auth: Auth }) {
           assigneeName: name(r.assigneeId),
           submittedAt: r.submittedAt!,
           overLimit: r.overLimit,
-          summary: summarise(defs.get(r.formId), r.data),
+          summary: r.summary ?? summarise(defs.get(r.formId), r.data),
+          waitingSince: r.closedAt || r.outcome ? null : r.stageChangedAt,
+          targetDays: r.closedAt || r.outcome ? null : (defs.get(r.formId)?.settings.docket.targetDays?.[r.status!] ?? null),
         })),
         total: totals[0]!.n,
         page,
         pageSize: INBOX_PAGE_SIZE,
         counts,
         stages,
+        late: lateOnes[0]!.n,
+        unassigned: nobodys?.[0]!.n,
+        hasTargets: [...defs.values()].some((d) => Object.keys(d.settings.docket.targetDays ?? {}).length > 0),
         overLimit,
       };
     },
@@ -527,7 +570,7 @@ export function createInboxService({ db, auth }: { db: Database; auth: Auth }) {
         await redactDeliveries(tx, id, without, redactedFields);
         await tx
           .update(responses)
-          .set({ data: without(row.data), redactedFields, updatedAt: at })
+          .set({ data: without(row.data), summary: summarise(prepared.definition, without(row.data)), redactedFields, updatedAt: at })
           .where(eq(responses.id, id));
         for (const r of revisions) await tx.update(responseRevisions).set({ data: without(r.data) }).where(and(eq(responseRevisions.responseId, id), eq(responseRevisions.revision, r.revision)));
         if (plan.files.length) await tx.update(files).set({ responseId: null, createdAt: new Date(0) }).where(inArray(files.id, plan.files.map((f) => f.id)));
@@ -667,19 +710,6 @@ function noteText(body: string): string {
   if (!text) throw new InboxError("invalid", "Write something in the note first.");
   if (text.length > MAX_NOTE_LENGTH) throw new InboxError("invalid", "Keep notes under 10,000 characters.");
   return text;
-}
-
-/** The first one or two short text answers, joined: usually the respondent's name. */
-export function summarise(def: FormDefinition | undefined, data: ResponseData): string {
-  if (!def) return "";
-  const parts: string[] = [];
-  for (const [id, entry] of indexForm(def).fields) {
-    if (entry.group || entry.field.type !== "text") continue;
-    const v = data[id];
-    if (typeof v === "string" && v.trim()) parts.push(v.trim());
-    if (parts.length === 2) break;
-  }
-  return parts.join(" ").slice(0, 120);
 }
 
 export type InboxService = ReturnType<typeof createInboxService>;

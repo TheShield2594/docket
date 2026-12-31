@@ -119,6 +119,8 @@ export const settingsSchema = z.strictObject({
       outcomes: z.array(idSchema).min(1).max(20).default([...DEFAULT_OUTCOMES]),
       /** Outcomes that can't be recorded without a reason. */
       reasonRequiredFor: z.array(idSchema).max(20).default(["rejected"]),
+      /** How many days a response should wait at a stage, by stage. Ones past it are pointed out in the inbox. */
+      targetDays: z.record(idSchema, z.int().min(1).max(365)).optional(),
       defaultAssignee: z.string().max(200).nullable().default(null),
     })
     .prefault({}),

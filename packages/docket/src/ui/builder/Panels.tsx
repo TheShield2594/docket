@@ -145,6 +145,22 @@ export function SettingsPanel({ def, issues, apply, canEmail = false }: { def: F
           issues={settingIssues(issues, "docket")}
           onChange={(v) => apply((d) => ops.updateSettings(d, "docket", { statuses: v ?? [] }), "settings.statuses")}
         />
+        {s.docket.statuses.map((stage) => (
+          <NumberProp
+            key={stage}
+            label={`Days at “${stage}” before it's late`}
+            step={1}
+            value={s.docket.targetDays?.[stage]}
+            onChange={(v) =>
+              apply((d) => {
+                const { [stage]: _was, ...rest } = d.settings.docket.targetDays ?? {};
+                const next = v ? { ...rest, [stage]: Math.round(v) } : rest;
+                return ops.updateSettings(d, "docket", { targetDays: Object.keys(next).length ? next : undefined });
+              }, `settings.target.${stage}`)
+            }
+          />
+        ))}
+        <p className="bd-hint">Leave these empty for no target. Late ones are pointed out in Responses.</p>
         <ListProp label="Decisions" value={s.docket.outcomes} onChange={(v) => apply((d) => ops.updateSettings(d, "docket", { outcomes: v ?? [] }), "settings.outcomes")} />
         <ListProp
           label="Decisions that need a reason"

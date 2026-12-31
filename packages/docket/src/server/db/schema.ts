@@ -106,6 +106,10 @@ export const responses = pgTable(
     submittedAt: at("submitted_at"),
     lastSavedAt: at("last_saved_at").notNull().defaultNow(),
     lastPageId: text("last_page_id"),
+    /** When it got to the stage it's at. Null until it's submitted. */
+    stageChangedAt: at("stage_changed_at"),
+    /** The first short answers, usually a name, to tell responses apart and sort them by. Null if not worked out yet. */
+    summary: text("summary"),
     /** The question they were at, if the form asks one at a time. */
     lastFieldId: text("last_field_id"),
     prefilledFields: jsonb("prefilled_fields").$type<string[]>().notNull().default([]),
@@ -121,6 +125,7 @@ export const responses = pgTable(
     ),
     // The inbox: newest submitted first, filtered by form, stage, decision, assignee.
     index("docket_responses_inbox_idx").on(t.formId, t.submittedAt.desc()).where(sql`${t.state} = 'submitted'`),
+    index("docket_responses_waiting_idx").on(t.workspaceId, t.stageChangedAt).where(sql`${t.state} = 'submitted' AND ${t.closedAt} IS NULL AND ${t.outcome} IS NULL`),
     index("docket_responses_status_idx").on(t.formId, t.status, t.outcome, t.closedAt),
     index("docket_responses_assignee_idx").on(t.workspaceId, t.assigneeId),
     // Retention clean-up of abandoned partials.
