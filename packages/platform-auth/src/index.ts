@@ -52,6 +52,8 @@ export interface Auth {
   requireWorkspaceRole(session: Session | null, workspaceId: string, role: Role): Member;
   /** Everyone in a workspace, for the assignee picker. */
   listWorkspaceMembers(workspaceId: string): Member[];
+  /** The name of someone who is or was in a workspace, for what they did there. Null if it isn't known. */
+  nameOf(workspaceId: string, userId: string): string | null;
   /** How someone wants times written, for what is sent to them. 12 hours unless they've chosen otherwise. */
   clockOf(userId: string): Clock;
 }
@@ -111,6 +113,8 @@ export function createDevAuth(options: DevAuthOptions): DevAuth {
     listWorkspaceMembers(workspaceId) {
       return options.members.filter((m) => m.workspaceId === workspaceId);
     },
+
+    nameOf: (workspaceId, userId) => options.members.find((m) => m.workspaceId === workspaceId && m.user.id === userId)?.user.name ?? null,
 
     clockOf: () => "12",
   };

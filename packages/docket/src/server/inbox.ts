@@ -171,8 +171,8 @@ export function createInboxService({ db, auth }: { db: Database; auth: Auth }) {
   };
 
   const namer = (s: Session) => {
-    const members = auth.listWorkspaceMembers(s.workspaceId);
-    return (id: string | null) => (id ? (members.find((m) => m.user.id === id)?.user.name ?? "Former member") : null);
+    const members = new Map(auth.listWorkspaceMembers(s.workspaceId).map((m) => [m.user.id, m.user.name]));
+    return (id: string | null) => (id ? (members.get(id) ?? auth.nameOf(s.workspaceId, id) ?? "Former member") : null);
   };
 
   const notFound = () => new InboxError("not_found", "That response doesn't exist, or it's in another workspace.");

@@ -89,7 +89,7 @@ export default async function ResponsePage({ params, searchParams }: Props) {
     return (field && "label" in field && field.label && state.render(field.label).trim()) || fid;
   };
   const person = (role: string) => peopleOf(d.form.definition).find((p) => p.id === role)?.label ?? role;
-  const names = (uid: string | null) => d.members.find((m) => m.user.id === uid)?.user.name ?? "a former member";
+  const names = (uid: string | null) => (uid && auth().nameOf(session.workspaceId, uid)) || "a former member";
   const s = standing({ status: r.status!, firstStage: wf.statuses[0] ?? null, outcome: r.outcome, closed: r.closedAt !== null });
   const closed = r.closedAt !== null;
   const edited = d.activity.filter((a) => a.type === "respondent_edited").at(-1);
@@ -303,7 +303,7 @@ export default async function ResponsePage({ params, searchParams }: Props) {
                         {m.user.name}
                       </option>
                     ))}
-                    {r.assigneeId && !d.members.some((m) => m.user.id === r.assigneeId) && <option value={r.assigneeId}>A former member</option>}
+                    {r.assigneeId && !d.members.some((m) => m.user.id === r.assigneeId) && <option value={r.assigneeId}>{names(r.assigneeId)}</option>}
                   </select>
                   <button type="submit">Assign</button>
                 </form>
