@@ -23,6 +23,8 @@ import { MAX_SIGNED, newKey, signAnswers } from "./prefill";
 
 export type FormErrorCode =
   | "not_found"
+  | "invalid"
+  | "conflict"
   | "invalid_slug"
   | "slug_taken"
   | "invalid_definition"

@@ -19,6 +19,7 @@ import { files, formVersions, forms, responseActivity, responseNotes, responseRe
 import { preparePublished } from "./forms";
 import { answerColumns, exportFilename, toCsv, type ExportFormat } from "./export";
 import { toResponseRecord } from "./records";
+import { queueChange, queueDeleted, redactDeliveries } from "./webhooks";
 import { DELETE_BATCH, responseReference } from "./responses";
 
 export type InboxErrorCode = "not_found" | "invalid" | "conflict";
@@ -118,6 +119,11 @@ export const REDACTED_NOTE = "[redacted]";
 type Tx = Parameters<Parameters<Database["transaction"]>[0]>[0];
 type Change = { type: string; detail: Record<string, unknown>; set: Partial<ResponseRow> };
 
+export interface ManyResult {
+  changed: string[];
+  failed: { id: string; reference: string; message: string }[];
+}
+
 export function createInboxService({ db, auth }: { db: Database; auth: Auth }) {
   const allow = (session: Session | null, role: Role): Session => {
     auth.requireWorkspaceRole(session, session?.workspaceId ?? "", role);
@@ -166,6 +172,7 @@ export function createInboxService({ db, auth }: { db: Database; auth: Auth }) {
         .where(eq(responses.id, id))
         .returning();
       await tx.insert(responseActivity).values({ id: newId("act"), responseId: id, at, actorType: "user", actorId: s.user.id, type, detail });
+      await queueChange(tx, type, updated!, s.user.id, at);
       return updated!;
     });
   }
@@ -235,6 +242,47 @@ export function createInboxService({ db, auth }: { db: Database; auth: Auth }) {
   const mustBeOpen = (row: ResponseRow, doing: string) => {
     if (row.closedAt) throw new InboxError("conflict", `Reopen the response before ${doing}.`);
   };
+
+  // What each change checks and does. The same whether it's made to one response or to many.
+  const moving = (status: string) => (row: ResponseRow, workflow: DocketSettings): Change => {
+    mustBeOpen(row, "changing its stage");
+    if (!workflow.statuses.includes(status)) throw new InboxError("invalid", `"${status}" isn't one of this form's stages.`);
+    if (row.status === status) throw new InboxError("conflict", `It's already at "${status}".`);
+    return { type: "status_changed", detail: { from: row.status, to: status }, set: { status } };
+  };
+  const assigning = (userId: string | null) => (row: ResponseRow): Change => {
+    if (row.assigneeId === userId) throw new InboxError("conflict", userId ? "It's already assigned to them." : "It isn't assigned to anyone.");
+    return { type: "assigned", detail: { from: row.assigneeId, to: userId }, set: { assigneeId: userId } };
+  };
+  const closing = (row: ResponseRow): Change => {
+    if (row.closedAt) throw new InboxError("conflict", "It's already closed.");
+    return { type: "closed", detail: {}, set: { closedAt: new Date() } };
+  };
+  const reopening = (row: ResponseRow): Change => {
+    if (!row.closedAt) throw new InboxError("conflict", "It isn't closed.");
+    return { type: "reopened", detail: {}, set: { closedAt: null } };
+  };
+
+  const mustBeMember = (s: Session, userId: string | null) => {
+    if (userId && !auth.listWorkspaceMembers(s.workspaceId).some((m) => m.user.id === userId)) throw new InboxError("invalid", "That person isn't in this workspace.");
+  };
+
+  /** Makes a change to several responses, each in a transaction of its own, and says which it couldn't be made to and why. */
+  async function many(session: Session | null, ids: string[], run: (s: Session, id: string) => Promise<unknown>, first?: (s: Session) => void): Promise<ManyResult> {
+    const s = allow(session, "editor");
+    first?.(s);
+    const out: ManyResult = { changed: [], failed: [] };
+    for (const id of [...new Set(ids)].slice(0, 200)) {
+      try {
+        await run(s, id);
+        out.changed.push(id);
+      } catch (e) {
+        if (!(e instanceof InboxError)) throw e;
+        out.failed.push({ id, reference: responseReference(id), message: e.message });
+      }
+    }
+    return out;
+  }
 
   return {
     async list(session: Session | null, query: InboxQuery = {}): Promise<InboxPage> {
@@ -353,12 +401,7 @@ export function createInboxService({ db, auth }: { db: Database; auth: Auth }) {
     /** Moves a response to another of its form's stages. */
     async setStatus(session: Session | null, id: string, status: string) {
       const s = allow(session, "editor");
-      return change(s, id, (row, workflow) => {
-        mustBeOpen(row, "changing its stage");
-        if (!workflow.statuses.includes(status)) throw new InboxError("invalid", `"${status}" isn't one of this form's stages.`);
-        if (row.status === status) throw new InboxError("conflict", `It's already at "${status}".`);
-        return { type: "status_changed", detail: { from: row.status, to: status }, set: { status } };
-      });
+      return change(s, id, moving(status));
     },
 
     /** Records a decision. Some outcomes need a reason (the form's `reasonRequiredFor`). */
@@ -388,100 +431,28 @@ export function createInboxService({ db, auth }: { db: Database; auth: Auth }) {
     /** Assigns the response to a workspace member, or to nobody with `null`. */
     async assign(session: Session | null, id: string, userId: string | null) {
       const s = allow(session, "editor");
-      if (userId && !auth.listWorkspaceMembers(s.workspaceId).some((m) => m.user.id === userId)) {
-        throw new InboxError("invalid", "That person isn't in this workspace.");
-      }
-      return change(s, id, (row) => {
-        if (row.assigneeId === userId) throw new InboxError("conflict", userId ? "It's already assigned to them." : "It isn't assigned to anyone.");
-        return { type: "assigned", detail: { from: row.assigneeId, to: userId }, set: { assigneeId: userId } };
-      });
+      mustBeMember(s, userId);
+      return change(s, id, assigning(userId));
     },
 
     /** Closing keeps the stage and decision as they were, so reopening puts it back where it was. */
     async close(session: Session | null, id: string) {
       const s = allow(session, "editor");
-      return change(s, id, (row) => {
-        if (row.closedAt) throw new InboxError("conflict", "It's already closed.");
-        return { type: "closed", detail: {}, set: { closedAt: new Date() } };
-      });
+      return change(s, id, closing);
     },
 
     async reopen(session: Session | null, id: string) {
       const s = allow(session, "editor");
-      return change(s, id, (row) => {
-        if (!row.closedAt) throw new InboxError("conflict", "It isn't closed.");
-        return { type: "reopened", detail: {}, set: { closedAt: null } };
-      });
+      return change(s, id, reopening);
     },
 
-    /** Closes several responses in one transaction; already-closed or missing ones are skipped. */
-    async closeMany(session: Session | null, ids: string[]) {
-      const s = allow(session, "editor");
-      const wanted = [...new Set(ids)].slice(0, 200);
-      return db.transaction(async (tx) => {
-        const changed: string[] = [];
-        const skipped: string[] = [];
-        const at = new Date();
-        for (const id of wanted) {
-          const [row] = await tx.select().from(responses).where(mine(s, id)).for("update");
-          if (!row || row.closedAt) {
-            skipped.push(id);
-            continue;
-          }
-          await tx.update(responses).set({ closedAt: at, updatedAt: at }).where(eq(responses.id, id));
-          await tx.insert(responseActivity).values({ id: newId("act"), responseId: id, at, actorType: "user", actorId: s.user.id, type: "closed", detail: {} });
-          changed.push(id);
-        }
-        return { changed, skipped };
-      });
-    },
-
-    /** Reopens several responses in one transaction; already-open or missing ones are skipped. */
-    async reopenMany(session: Session | null, ids: string[]) {
-      const s = allow(session, "editor");
-      const wanted = [...new Set(ids)].slice(0, 200);
-      return db.transaction(async (tx) => {
-        const changed: string[] = [];
-        const skipped: string[] = [];
-        const at = new Date();
-        for (const id of wanted) {
-          const [row] = await tx.select().from(responses).where(mine(s, id)).for("update");
-          if (!row || !row.closedAt) {
-            skipped.push(id);
-            continue;
-          }
-          await tx.update(responses).set({ closedAt: null, updatedAt: at }).where(eq(responses.id, id));
-          await tx.insert(responseActivity).values({ id: newId("act"), responseId: id, at, actorType: "user", actorId: s.user.id, type: "reopened", detail: {} });
-          changed.push(id);
-        }
-        return { changed, skipped };
-      });
-    },
-
-    /** Assigns several responses to one workspace member (or nobody), in one transaction. */
-    async assignMany(session: Session | null, ids: string[], userId: string | null) {
-      const s = allow(session, "editor");
-      if (userId && !auth.listWorkspaceMembers(s.workspaceId).some((m) => m.user.id === userId)) {
-        throw new InboxError("invalid", "That person isn't in this workspace.");
-      }
-      const wanted = [...new Set(ids)].slice(0, 200);
-      return db.transaction(async (tx) => {
-        const changed: string[] = [];
-        const skipped: string[] = [];
-        const at = new Date();
-        for (const id of wanted) {
-          const [row] = await tx.select().from(responses).where(mine(s, id)).for("update");
-          if (!row || row.assigneeId === userId) {
-            skipped.push(id);
-            continue;
-          }
-          await tx.update(responses).set({ assigneeId: userId, updatedAt: at }).where(eq(responses.id, id));
-          await tx.insert(responseActivity).values({ id: newId("act"), responseId: id, at, actorType: "user", actorId: s.user.id, type: "assigned", detail: { from: row.assigneeId, to: userId } });
-          changed.push(id);
-        }
-        return { changed, skipped };
-      });
-    },
+    /** Closes several responses, each on its own, so that one that can't be doesn't stop the rest. */
+    closeMany: (session: Session | null, ids: string[]) => many(session, ids, (s, id) => change(s, id, closing)),
+    reopenMany: (session: Session | null, ids: string[]) => many(session, ids, (s, id) => change(s, id, reopening)),
+    /** Assigns several responses to one workspace member, or nobody. */
+    assignMany: (session: Session | null, ids: string[], userId: string | null) => many(session, ids, (s, id) => change(s, id, assigning(userId)), (s) => mustBeMember(s, userId)),
+    /** Moves several responses to a stage. They can be from different forms: one without that stage says so. */
+    moveMany: (session: Session | null, ids: string[], status: string) => many(session, ids, (s, id) => change(s, id, moving(status))),
 
     /** Internal notes are for the team. They are never shown to the respondent. */
     async addNote(session: Session | null, id: string, body: string) {
@@ -520,8 +491,9 @@ export function createInboxService({ db, auth }: { db: Database; auth: Auth }) {
     async remove(session: Session | null, id: string) {
       const s = allow(session, "admin");
       await db.transaction(async (tx) => {
-        const [row] = await tx.select({ id: responses.id }).from(responses).where(mine(s, id)).for("update");
+        const [row] = await tx.select({ id: responses.id, formId: responses.formId, workspaceId: responses.workspaceId }).from(responses).where(mine(s, id)).for("update");
         if (!row) throw notFound();
+        await queueDeleted(tx, [row], s.user.id, new Date());
         await tx.update(files).set({ responseId: null, createdAt: new Date(0) }).where(eq(files.responseId, id));
         await tx.delete(responses).where(eq(responses.id, id));
       });
@@ -551,9 +523,11 @@ export function createInboxService({ db, auth }: { db: Database; auth: Auth }) {
         const without = (data: ResponseData): ResponseData => (all ? {} : withoutAnswers(prepared, data, reach));
         const fieldIds = plan.fields.map((f) => f.id);
         const at = new Date();
+        const redactedFields = [...new Set([...row.redactedFields, ...fieldIds])];
+        await redactDeliveries(tx, id, without, redactedFields);
         await tx
           .update(responses)
-          .set({ data: without(row.data), redactedFields: [...new Set([...row.redactedFields, ...fieldIds])], updatedAt: at })
+          .set({ data: without(row.data), redactedFields, updatedAt: at })
           .where(eq(responses.id, id));
         for (const r of revisions) await tx.update(responseRevisions).set({ data: without(r.data) }).where(and(eq(responseRevisions.responseId, id), eq(responseRevisions.revision, r.revision)));
         if (plan.files.length) await tx.update(files).set({ responseId: null, createdAt: new Date(0) }).where(inArray(files.id, plan.files.map((f) => f.id)));
@@ -660,13 +634,14 @@ export async function applyRetention(db: Database, now = new Date(), batch = DEL
     for (let count = batch; count === batch; ) {
       count = await db.transaction(async (tx) => {
         const old = await tx
-          .select({ id: responses.id })
+          .select({ id: responses.id, formId: responses.formId, workspaceId: responses.workspaceId })
           .from(responses)
           .where(and(eq(responses.formId, f.id), eq(responses.state, "submitted"), lt(responses.submittedAt, cutoff)))
           .limit(batch)
           .for("update");
         const ids = old.map((r) => r.id);
         if (!ids.length) return 0;
+        await queueDeleted(tx, old, "system", now);
         await tx.update(files).set({ responseId: null, createdAt: new Date(0) }).where(inArray(files.responseId, ids));
         await tx.delete(responses).where(inArray(responses.id, ids));
         await tx

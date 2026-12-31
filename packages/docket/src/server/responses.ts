@@ -26,6 +26,7 @@ import { findPublishedForm, preparePublished } from "./forms";
 import type { Outbox } from "./outbox";
 import { withStandardPhones } from "./phone";
 import { signedAnswers } from "./prefill";
+import { queueChange } from "./webhooks";
 
 export type PublishedForm = NonNullable<Awaited<ReturnType<typeof findPublishedForm>>>;
 
@@ -203,18 +204,19 @@ export function createResponseService({ db, billing, outbox, now = () => new Dat
           await tx.insert(responses).values({ id, workspaceId: form.workspaceId, formId: form.id, participants: [participant], startedAt: at, ...values });
         }
         await attachFiles(tx, id, settled.fileIds);
-        const [first] = await tx.select({ participants: responses.participants }).from(responses).where(eq(responses.id, id));
+        const [row] = await tx.select().from(responses).where(eq(responses.id, id));
         await tx.insert(responseActivity).values({
           id: newId("act"),
           responseId: id,
           at,
           actorType: "respondent",
-          actorId: first?.participants[0]?.id ?? null,
+          actorId: row!.participants[0]?.id ?? null,
           type: "submitted",
           detail: { formVersion: form.version, status },
         });
         // Only noted down here. It's sent later, so a mail server that fails can't lose the response.
         await outbox?.submitted(tx, form, id, receipt);
+        await queueChange(tx, "submitted", row!, "respondent", at);
         const edit = form.definition.settings.respondentEdit?.enabled ? await newEditLink(tx, id, at) : null;
         return { id, errors: [], edit };
       });
@@ -321,12 +323,14 @@ export function createResponseService({ db, billing, outbox, now = () => new Dat
         const by = row.participants[0]?.id ?? null;
         await tx.insert(responseRevisions).values({ responseId: row.id, revision: row.revision, data: row.data, editedBy: by, editedAt: at });
         const changed = new Set(fieldIds);
-        await tx
+        const [saved] = await tx
           .update(responses)
           .set({ data: settled.data, revision, prefilledFields: row.prefilledFields.filter((id) => !changed.has(id)), lastSavedAt: at, updatedAt: at })
-          .where(eq(responses.id, row.id));
+          .where(eq(responses.id, row.id))
+          .returning();
         await attachFiles(tx, row.id, settled.fileIds);
         await tx.insert(responseActivity).values({ id: newId("act"), responseId: row.id, at, actorType: "respondent", actorId: by, type: "respondent_edited", detail: { revision, fieldIds } });
+        await queueChange(tx, "respondent_edited", saved!, "respondent", at);
         return { ok: true, state: result.state, reference, revision, changed: true };
       });
     },

@@ -1,5 +1,7 @@
 "use server";
 
+import type { Session } from "@platform/auth";
+import type { ManyResult } from "@platform/docket/server";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { messageOf, requireSession } from "@/lib/guard";
@@ -90,47 +92,29 @@ export async function redact(id: string, data: FormData) {
 export interface BulkResult {
   notice?: string;
   error?: string;
+  /** Those it couldn't be done to, and why. */
+  failed?: { id: string; reference: string; message: string }[];
 }
 
 function count(n: number, noun: string): string {
   return `${n} ${noun}${n === 1 ? "" : "s"}`;
 }
 
-/** Closes the chosen responses in the inbox list without leaving it. */
-export async function closeSelected(ids: string[]): Promise<BulkResult> {
+/** Does one thing to the chosen responses without leaving the list. Those it can't be done to are named. */
+async function bulk(run: (session: Session) => Promise<ManyResult>, done: (n: string) => string): Promise<BulkResult> {
   const session = await requireSession();
   try {
-    const { changed, skipped } = await inbox().closeMany(session, ids);
+    const { changed, failed } = await run(session);
     revalidatePath("/docket/responses");
-    if (!changed.length) return { notice: "Nothing to close there." };
-    return { notice: skipped.length ? `Closed ${count(changed.length, "response")}. ${count(skipped.length, "response")} already closed.` : `Closed ${count(changed.length, "response")}.` };
+    return { ...(changed.length ? { notice: done(count(changed.length, "response")) } : {}), failed };
   } catch (e) {
     return { error: messageOf(e) };
   }
 }
 
-/** Reopens the chosen responses in the inbox list without leaving it. */
-export async function reopenSelected(ids: string[]): Promise<BulkResult> {
-  const session = await requireSession();
-  try {
-    const { changed, skipped } = await inbox().reopenMany(session, ids);
-    revalidatePath("/docket/responses");
-    if (!changed.length) return { notice: "Nothing to reopen there." };
-    return { notice: skipped.length ? `Reopened ${count(changed.length, "response")}. ${count(skipped.length, "response")} were already open.` : `Reopened ${count(changed.length, "response")}.` };
-  } catch (e) {
-    return { error: messageOf(e) };
-  }
-}
-
-/** Assigns the chosen responses to the signed-in person from the inbox list. */
-export async function assignSelectedToMe(ids: string[]): Promise<BulkResult> {
-  const session = await requireSession();
-  try {
-    const { changed } = await inbox().assignMany(session, ids, session.user.id);
-    revalidatePath("/docket/responses");
-    if (!changed.length) return { notice: "Those are already assigned to you." };
-    return { notice: `Assigned ${count(changed.length, "response")} to you.` };
-  } catch (e) {
-    return { error: messageOf(e) };
-  }
-}
+export const closeSelected = async (ids: string[]) => bulk((s) => inbox().closeMany(s, ids), (n) => `Closed ${n}.`);
+export const reopenSelected = async (ids: string[]) => bulk((s) => inbox().reopenMany(s, ids), (n) => `Reopened ${n}.`);
+/** To a member, or to nobody with "". */
+export const assignSelected = async (ids: string[], userId: string) => bulk((s) => inbox().assignMany(s, ids, userId || null), (n) => (userId ? `Assigned ${n}.` : `Unassigned ${n}.`));
+export const assignSelectedToMe = async (ids: string[]) => bulk((s) => inbox().assignMany(s, ids, s.user.id), (n) => `Assigned ${n} to you.`);
+export const moveSelected = async (ids: string[], status: string) => bulk((s) => inbox().moveMany(s, ids, status), (n) => `Moved ${n}.`);

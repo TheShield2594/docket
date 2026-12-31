@@ -89,6 +89,8 @@ describe.skipIf(!h)("database", () => {
       "docket_responses",
       "docket_resume_tokens",
       "docket_retention_log",
+      "docket_webhook_deliveries",
+      "docket_webhooks",
     ]);
   });
 

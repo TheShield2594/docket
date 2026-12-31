@@ -20,7 +20,7 @@ import type { FormDefinition } from "../schema/form";
 import type { ResponseData } from "../schema/response";
 import { NO_ROWS, receiptSections, type ReceiptItem } from "../ui/renderer/receipt-text";
 import { todayIn } from "../ui/renderer/theme";
-import { forms, formVersions, formWatchers, limitMailOff, outbox, responses, type OutboxRow } from "./db/schema";
+import { forms, formVersions, formWatchers, limitMailOff, outbox, responses, webhooks, type OutboxRow } from "./db/schema";
 import { FormError, preparePublished } from "./forms";
 import { newEditLink, responseReference, type PublishedForm } from "./responses";
 
@@ -138,6 +138,14 @@ export function createOutbox({ db, auth, mail, baseUrl, secret, allowReceipt = a
       const [off] = await db.select().from(limitMailOff).where(and(eq(limitMailOff.workspaceId, row.workspaceId), eq(limitMailOff.userId, row.userId!)));
       if (off || who.role !== "admin") return null;
       return owners(to, "Your workspace is over its plan's limit for responses", ["Responses are still being saved, and nobody filling in a form is told or stopped. New ones are marked as over the limit."], { url: `${base}/docket/responses`, words: "Open the responses" }, offUrl({ workspaceId: row.workspaceId, userId: row.userId! }), "Stop emails about limits");
+    }
+    if (row.kind === "webhook_off") {
+      const [w] = await db.select({ url: webhooks.url, why: webhooks.disabledReason, at: webhooks.disabledAt, title: sql<string>`${forms.draft} ->> 'title'` }).from(webhooks).innerJoin(forms, eq(forms.id, webhooks.formId)).where(eq(webhooks.id, row.detail.webhookId!));
+      if (!w?.at) return null;
+      const title = oneLine(w.title);
+      const open = { url: `${base}/docket/forms/${row.formId}/webhooks`, words: "Open the form's webhooks" };
+      const said = [`Nothing sent to ${new URL(w.url).host} about “${title}” got through for a day, so its webhook was turned off. ${w.why ?? ""}`.trim(), "Responses aren't affected. What was waiting to be sent goes once you turn it on again."];
+      return { to, subject: `A webhook was turned off: ${title}`, text: [...said, `${open.words}: ${open.url}`].join("\n\n"), html: page(`${said.map((l) => `<p>${esc(l)}</p>`).join("")}<p>${link(open.url, open.words)}</p>`) };
     }
     const [f] = await db.select({ title: sql<string>`coalesce(${formVersions.definition}, ${forms.draft}) ->> 'title'`, mode: formWatchers.mode }).from(forms).innerJoin(formWatchers, and(eq(formWatchers.formId, forms.id), eq(formWatchers.userId, row.userId!))).leftJoin(formVersions, and(eq(formVersions.formId, forms.id), eq(formVersions.version, forms.publishedVersion))).where(eq(forms.id, row.formId!));
     if (!f || f.mode !== (row.kind === "digest" ? "daily" : "each")) return null;

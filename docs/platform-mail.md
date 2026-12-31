@@ -30,6 +30,7 @@ with mail off, so people can still send forms.
 - **New responses.** On a form's page, choose who is emailed: for each response, or once a day
   after 7:00 in the form's time zone. The mail says there is one, not what it says.
 - **What's waiting in someone's inbox.** Once a day, for people who [turned it on](notifications.md).
+- **A webhook was turned off.** Whoever [made it](webhooks.md) is told, once.
 - **Over the plan's limit.** Admins are told, once a day at most.
 
 Mail to owners, and about the inbox, has a link that turns it off without signing in.

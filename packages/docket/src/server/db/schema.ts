@@ -10,6 +10,7 @@
  *   pnpm --filter @platform/docket db:generate
  * and commit the SQL. Never edit a migration that has been released.
  */
+import type { WebhookEvent, WebhookPayload } from "../webhooks";
 import { sql } from "drizzle-orm";
 import {
   boolean,
@@ -256,7 +257,7 @@ export const files = pgTable(
   ],
 );
 
-export const OUTBOX_KINDS = ["receipt", "new_response", "digest", "over_limit"] as const;
+export const OUTBOX_KINDS = ["receipt", "new_response", "digest", "over_limit", "webhook_off"] as const;
 export type OutboxKind = (typeof OUTBOX_KINDS)[number];
 
 /**
@@ -274,8 +275,8 @@ export const outbox = pgTable(
     responseId: text("response_id").references(() => responses.id, { onDelete: "cascade" }),
     /** The member it's for. Null for a respondent's receipt. */
     userId: text("user_id"),
-    /** For a digest: how many responses, and since when. */
-    detail: jsonb("detail").$type<{ count?: number; since?: string }>().notNull().default({}),
+    /** For a digest: how many responses, and since when. For a webhook that was turned off: which. */
+    detail: jsonb("detail").$type<{ count?: number; since?: string; webhookId?: string }>().notNull().default({}),
     /** One of each, however often it's asked for. */
     dedupeKey: text("dedupe_key").notNull(),
     state: text("state", { enum: ["queued", "sending", "sent", "failed", "dropped"] }).notNull().default("queued"),
@@ -308,6 +309,71 @@ export const formWatchers = pgTable(
   },
   (t) => [primaryKey({ columns: [t.formId, t.userId] })],
 );
+
+/** Where a form's owner is told, by machine, what happens to its responses. */
+export const webhooks = pgTable(
+  "docket_webhooks",
+  {
+    id: text("id").primaryKey(),
+    formId: text("form_id")
+      .notNull()
+      .references(() => forms.id, { onDelete: "cascade" }),
+    url: text("url").notNull(),
+    /** What deliveries are signed with, encrypted. */
+    secret: text("secret").notNull(),
+    events: text("events").array().$type<WebhookEvent[]>().notNull(),
+    enabled: boolean("enabled").notNull().default(true),
+    /** Set when it was turned off for failing, rather than by someone. */
+    disabledAt: at("disabled_at"),
+    disabledReason: text("disabled_reason"),
+    lastSentAt: at("last_sent_at"),
+    createdBy: text("created_by").notNull(),
+    createdAt: created(),
+  },
+  (t) => [index("docket_webhooks_form_idx").on(t.formId)],
+);
+
+export interface WebhookAttempt {
+  /** ISO 8601. */
+  at: string;
+  /** The answer's status, or null if there was none. */
+  status: number | null;
+  ms: number;
+  /** Null if it got there. */
+  error: string | null;
+}
+
+/** What is to be sent to webhooks, and what became of it. */
+export const webhookDeliveries = pgTable(
+  "docket_webhook_deliveries",
+  {
+    id: text("id").primaryKey(),
+    webhookId: text("webhook_id")
+      .notNull()
+      .references(() => webhooks.id, { onDelete: "cascade" }),
+    event: text("event").$type<WebhookEvent | "ping">().notNull(),
+    /** Not a reference: this outlasts the response, to say that it was deleted. */
+    responseId: text("response_id"),
+    /** What it says, answers included. Null once the response was deleted. */
+    body: jsonb("body").$type<WebhookPayload>(),
+    state: text("state", { enum: ["queued", "sending", "sent", "failed", "dropped"] }).notNull().default("queued"),
+    /** Tries since it was queued, or turned on again. */
+    tries: integer("tries").notNull().default(0),
+    /** Every one there has been. */
+    attempts: jsonb("attempts").$type<WebhookAttempt[]>().notNull().default([]),
+    /** While it's being sent, when to take it that the sender stopped. */
+    nextAttemptAt: at("next_attempt_at").notNull().defaultNow(),
+    createdAt: created(),
+  },
+  (t) => [
+    index("docket_webhook_deliveries_due_idx").on(t.nextAttemptAt).where(sql`${t.state} IN ('queued', 'sending')`),
+    index("docket_webhook_deliveries_webhook_idx").on(t.webhookId, t.createdAt),
+    index("docket_webhook_deliveries_response_idx").on(t.responseId),
+    index("docket_webhook_deliveries_created_idx").on(t.createdAt),
+  ],
+);
+export type WebhookRow = typeof webhooks.$inferSelect;
+export type WebhookDeliveryRow = typeof webhookDeliveries.$inferSelect;
 
 /** Admins who turned off emails about plan limits. */
 export const limitMailOff = pgTable("docket_limit_mail_off", { workspaceId: text("workspace_id").notNull(), userId: text("user_id").notNull(), createdAt: created() }, (t) => [

@@ -7,7 +7,7 @@ import { Flash } from "@/app/(platform)/flash";
 import { orNotFound, requireSession } from "@/lib/guard";
 import { findPublishedForm } from "@platform/docket/server";
 import { embedCode } from "@/lib/embed-code";
-import { auth, db, docketMail, formsService } from "@/lib/platform";
+import { auth, db, docketMail, formsService, webhooks } from "@/lib/platform";
 import { changeSlug, deleteForm, publishForm, setClosed, setWatchers } from "../../actions";
 import { BuilderHost } from "./builder-host";
 import { CopyText } from "./copy-text";
@@ -49,6 +49,7 @@ export default async function FormPage({ params, searchParams }: Props) {
   const preview = canEdit ? await svc.previewPublish(session, formId) : null;
   const publishedIds = canEdit ? await svc.publishedFieldIds(session, formId) : [];
   const watchers = canEdit ? await docketMail()?.watchers(session, formId) : undefined;
+  const hooks = canEdit ? await webhooks().list(session, formId) : undefined;
   const live = canEdit && form.publishedVersion ? (await findPublishedForm(db(), form.slug))?.definition : undefined;
   const embeddable = !!live?.settings.embed?.enabled;
   const questions = live ? linkable(live).map(linkQuestion) : [];
@@ -193,6 +194,17 @@ export default async function FormPage({ params, searchParams }: Props) {
                 ))}
                 <button type="submit">Save</button>
               </form>
+            </section>
+          )}
+
+          {hooks && (
+            <section className="panel" aria-labelledby="hooks-h">
+              <h2 id="hooks-h">Webhooks</h2>
+              {hooks.some((h) => h.disabledAt) && <p role="alert">One was turned off because nothing got through.</p>}
+              <p className="note">{hooks.length ? `${hooks.filter((h) => h.enabled).length} of ${hooks.length} turned on.` : "Tell another system when something happens to a response."}</p>
+              <p>
+                <Link href={`/docket/forms/${formId}/webhooks`}>{hooks.length ? "Webhooks and what was sent" : "Add a webhook"}</Link>
+              </p>
             </section>
           )}
 

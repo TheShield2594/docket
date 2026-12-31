@@ -11,6 +11,9 @@ import {
   createResponseService,
   createSharedLimits,
   createUploadService,
+  createWebhooks,
+  targetRulesFromEnv,
+  type Webhooks,
   answerColumns,
   InboxError,
   spam,
@@ -144,6 +147,12 @@ let inboxService: InboxService | undefined;
 export function inbox(): InboxService {
   inboxService ??= createInboxService({ db: db(), auth: auth() });
   return inboxService;
+}
+
+let webhooksInstance: Webhooks | undefined;
+export function webhooks(): Webhooks {
+  webhooksInstance ??= createWebhooks({ db: db(), auth: auth(), secrets: createSecretBox(required("MAIL_SECRET")), rules: targetRulesFromEnv(process.env) });
+  return webhooksInstance;
 }
 
 let teamInstance: Team | undefined;

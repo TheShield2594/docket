@@ -11,6 +11,8 @@ export * from "./responses";
 export { readSigned, signAnswers, signedAnswers } from "./prefill";
 export * from "./outbox";
 export * from "./inbox";
+export { createWebhooks, MAX_WEBHOOKS, signWebhook, WEBHOOK_EVENTS, type WebhookEvent, type WebhookInfo, type WebhookInput, type WebhookPayload, type Webhooks } from "./webhooks";
+export { targetRulesFromEnv } from "./webhook-target";
 export * from "./cleanup";
 export * as spam from "./spam";
 export * from "./limits";

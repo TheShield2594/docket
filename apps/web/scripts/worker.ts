@@ -7,6 +7,7 @@
  * Reminds people of tasks, and of contacts and companies to follow up.
  * Keeps events in step with people's connected calendars.
  * Sends receipts and news about form responses, if the platform sends mail.
+ * Tells owners' own systems what happens to form responses, through webhooks.
  * Tells people about notifications outside the app: pushes to their browsers, what's due today, and a daily email.
  * Asks GitHub how linked pull requests are going, where an admin has turned that on.
  * Forgets guests whose time is up.
@@ -22,7 +23,7 @@
 import { authFromEnv } from "@platform/auth";
 import { createMemoryBilling } from "@platform/billing";
 import { connect } from "@platform/db";
-import { cleanupText, createOutbox, runCleanup } from "@platform/docket/server";
+import { cleanupText, createOutbox, createWebhooks, runCleanup, targetRulesFromEnv } from "@platform/docket/server";
 import { mailFromEnv } from "@platform/mail";
 import { createLocalStorage } from "@platform/storage";
 import { callServerFromEnv, createMailTransport, createSecretBox, createTeam, oauthFromEnv, pushFromEnv } from "@platform/team/server";
@@ -40,6 +41,7 @@ need("SESSION_SECRET");
 const auth = authFromEnv(process.env);
 const mail = mailFromEnv(process.env);
 const docketMail = mail && createOutbox({ db: h.db, auth, mail, baseUrl: need("APP_URL"), secret: need("MAIL_SECRET") });
+const webhooks = createWebhooks({ db: h.db, auth, secrets: createSecretBox(need("MAIL_SECRET")), rules: targetRulesFromEnv(process.env) });
 const storage = createLocalStorage({ root: process.env.STORAGE_DIR ?? "./.data/files", secret: need("STORAGE_SECRET"), urlBase: "/api/files" });
 const team = createTeam({
   db: h.db,
@@ -94,6 +96,8 @@ await Promise.all([
   // Apart from checking and sending, so a slow account holds up neither.
   keep("Changes to mail accounts", () => team.mail.pushChanges()),
   ...(docketMail ? [keep("Docket mail", () => docketMail.deliver()), keep("Docket summaries", () => docketMail.summarise(), 60_000), keep("Tidying Docket mail", () => docketMail.tidy(), 3_600_000)] : []),
+  keep("Webhooks", () => webhooks.deliver()),
+  keep("Tidying webhooks", () => webhooks.tidy(), 3_600_000),
   ...(team.notices.offered.push ? [keep("Notifications", () => team.notices.push(), 2_000), keep("What's due today", () => team.notices.pushDue(), 60_000)] : []),
   ...(team.notices.offered.digest ? [keep("Daily emails", () => team.notices.sendDigests(), 60_000)] : []),
   keep("Docket clean-up", async () => {
