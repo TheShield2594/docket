@@ -55,7 +55,7 @@
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.2.3",
     "aws4fetch": "1.0.20",
-    "typescript": "^5.9.3",
+    "typescript": "^7.1.2",
     "vitest": "^4.1.12"
   }
 }
