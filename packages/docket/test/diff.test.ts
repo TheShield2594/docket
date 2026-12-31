@@ -28,6 +28,15 @@ describe("diffForPublish", () => {
     expect(diffForPublish([v1], same)).toEqual({ firstPublish: false, changes: [], blocked: false });
   });
 
+  it("warns when responses will be deleted sooner", () => {
+    const keeping = (days: number | null) => form(base, { settings: { retention: { deleteAfterDays: days } } });
+    expect(kinds([keeping(90)], keeping(30))).toEqual(["warning:retention_shorter:retention"]);
+    expect(diffForPublish([keeping(90)], keeping(1)).changes[0]!.message).toMatch(/deleted 1 day after they're sent, not 90 days/);
+    expect(kinds([v1], keeping(30))).toEqual(["warning:retention_shorter:retention"]);
+    expect(kinds([keeping(30)], keeping(90))).toEqual([]);
+    expect(kinds([keeping(30)], keeping(null))).toEqual([]);
+  });
+
   it("lists added and removed fields", () => {
     const draft = form([...base.filter((f) => f.id !== "name"), { id: "email", type: "email", label: "Email" }]);
     expect(kinds([v1], draft)).toEqual(["warning:field_removed:name", "info:field_added:email"]);

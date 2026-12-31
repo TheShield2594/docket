@@ -243,23 +243,7 @@ export function createResponseService({ db, billing, outbox, now = () => new Dat
      * Removes expired resume links and the unfinished responses left with no
      * link. Their uploads are detached, so the upload clean-up deletes them.
      */
-    async removeAbandoned(): Promise<{ tokens: number; responses: number }> {
-      const at = now();
-      return db.transaction(async (tx) => {
-        const tokens = await tx.delete(resumeTokens).where(lte(resumeTokens.expiresAt, at)).returning({ hash: resumeTokens.tokenHash });
-        const orphaned = and(
-          eq(responses.state, "partial"),
-          notExists(tx.select({ one: sql`1` }).from(resumeTokens).where(eq(resumeTokens.responseId, responses.id))),
-        );
-        const gone = await tx.select({ id: responses.id }).from(responses).where(orphaned).for("update");
-        const ids = gone.map((r) => r.id);
-        if (ids.length) {
-          await tx.update(files).set({ responseId: null }).where(inArray(files.responseId, ids));
-          await tx.delete(responses).where(inArray(responses.id, ids));
-        }
-        return { tokens: tokens.length, responses: ids.length };
-      });
-    },
+    removeAbandoned: () => removeAbandoned(db, now()),
   };
 
   /**
@@ -329,3 +313,30 @@ export function createResponseService({ db, billing, outbox, now = () => new Dat
 }
 
 export type ResponseService = ReturnType<typeof createResponseService>;
+
+/** How many rows go in one transaction, so that clearing up never holds many for long. */
+export const DELETE_BATCH = 1000;
+
+/** Expired "finish later" links, then unfinished responses that no link opens. A batch at a time, so that nobody saving waits long. */
+export async function removeAbandoned(db: Database, at: Date, batch = DELETE_BATCH): Promise<{ tokens: number; responses: number }> {
+  const out = { tokens: 0, responses: 0 };
+  for (let count = batch; count === batch; out.tokens += count) {
+    const old = db.select({ hash: resumeTokens.tokenHash }).from(resumeTokens).where(lte(resumeTokens.expiresAt, at)).limit(batch);
+    count = (await db.delete(resumeTokens).where(inArray(resumeTokens.tokenHash, old)).returning({ hash: resumeTokens.tokenHash })).length;
+  }
+  for (let count = batch; count === batch; out.responses += count) {
+    count = await db.transaction(async (tx) => {
+      const orphaned = and(
+        eq(responses.state, "partial"),
+        notExists(tx.select({ one: sql`1` }).from(resumeTokens).where(eq(resumeTokens.responseId, responses.id))),
+      );
+      const ids = (await tx.select({ id: responses.id }).from(responses).where(orphaned).limit(batch).for("update")).map((r) => r.id);
+      if (ids.length) {
+        await tx.update(files).set({ responseId: null }).where(inArray(files.responseId, ids));
+        await tx.delete(responses).where(inArray(responses.id, ids));
+      }
+      return ids.length;
+    });
+  }
+  return out;
+}

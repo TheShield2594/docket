@@ -11,6 +11,7 @@ export * from "./responses";
 export { readSigned, signAnswers, signedAnswers } from "./prefill";
 export * from "./outbox";
 export * from "./inbox";
+export * from "./cleanup";
 export * as spam from "./spam";
 export { HONEYPOT_NAME } from "./spam";
 export * from "./export";

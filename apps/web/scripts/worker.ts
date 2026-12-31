@@ -12,6 +12,7 @@
  * Forgets guests whose time is up.
  * Reads new files, so that what they say can be searched for.
  * Deletes for good what has been in the trash long enough.
+ * Deletes form responses past their form's time limit, and uploads nobody sent.
  * Deletes old questions to the assistant. It never calls an AI provider.
  * Also finishes deleting files that storage couldn't delete at the time, and removes
  * files attached to mail that was never sent.
@@ -21,7 +22,7 @@
 import { authFromEnv } from "@platform/auth";
 import { createMemoryBilling } from "@platform/billing";
 import { connect } from "@platform/db";
-import { createOutbox } from "@platform/docket/server";
+import { cleanupText, createOutbox, runCleanup } from "@platform/docket/server";
 import { mailFromEnv } from "@platform/mail";
 import { createLocalStorage } from "@platform/storage";
 import { callServerFromEnv, createMailTransport, createSecretBox, createTeam, oauthFromEnv, pushFromEnv } from "@platform/team/server";
@@ -33,18 +34,19 @@ const need = (name: string): string => {
   process.exit(1);
 };
 
-const h = connect({ url: need("DATABASE_URL"), max: 5 });
+const h = connect({ url: need("DATABASE_URL"), max: 8 });
 // Only used to look up who to notify.
 need("SESSION_SECRET");
 const auth = authFromEnv(process.env);
 const mail = mailFromEnv(process.env);
 const docketMail = mail && createOutbox({ db: h.db, auth, mail, baseUrl: need("APP_URL"), secret: need("MAIL_SECRET") });
+const storage = createLocalStorage({ root: process.env.STORAGE_DIR ?? "./.data/files", secret: need("STORAGE_SECRET"), urlBase: "/api/files" });
 const team = createTeam({
   db: h.db,
   auth,
   billing: createMemoryBilling(),
   mail: {
-    storage: createLocalStorage({ root: process.env.STORAGE_DIR ?? "./.data/files", secret: need("STORAGE_SECRET"), urlBase: "/api/files" }),
+    storage,
     secrets: createSecretBox(need("MAIL_SECRET")),
     transport: createMailTransport(),
     oauth: oauthFromEnv(process.env),
@@ -94,6 +96,10 @@ await Promise.all([
   ...(docketMail ? [keep("Docket mail", () => docketMail.deliver()), keep("Docket summaries", () => docketMail.summarise(), 60_000), keep("Tidying Docket mail", () => docketMail.tidy(), 3_600_000)] : []),
   ...(team.notices.offered.push ? [keep("Notifications", () => team.notices.push(), 2_000), keep("What's due today", () => team.notices.pushDue(), 60_000)] : []),
   ...(team.notices.offered.digest ? [keep("Daily emails", () => team.notices.sendDigests(), 60_000)] : []),
+  keep("Docket clean-up", async () => {
+    const gone = await runCleanup({ db: h.db, storage });
+    console.log(gone ? `Clean-up: ${cleanupText(gone)}.` : "Clean-up: another one is running.");
+  }, 3_600_000),
   keep("Call worker", () => team.calls.sweep(), 10_000),
   keep("Scheduled messages", () => team.chat.sendDue()),
   keep("Message reminders", () => team.chat.remindDue(), 10_000),

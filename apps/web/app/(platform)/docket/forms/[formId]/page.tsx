@@ -55,6 +55,7 @@ export default async function FormPage({ params, searchParams }: Props) {
   const asked = await headers();
   // As people type it, if whoever runs the server said. Only ever shown to the person asking.
   const base = process.env.APP_URL ?? `${asked.get("x-forwarded-proto") ?? "http"}://${asked.get("host")}`;
+  const expired = await svc.expired(session, formId);
   const versions = Array.from({ length: form.publishedVersion ?? 0 }, (_, i) => i + 1).reverse();
 
   return (
@@ -225,6 +226,20 @@ export default async function FormPage({ params, searchParams }: Props) {
               ))}
             </ul>
           </section>
+
+          {expired.length > 0 && (
+            <section className="panel" aria-labelledby="expired-h">
+              <h2 id="expired-h">Deleted by age</h2>
+              <p className="note">Responses past the time limit in the form&apos;s settings. Only how many is kept.</p>
+              <ul>
+                {expired.map((e) => (
+                  <li key={e.day}>
+                    <time dateTime={e.day}>{e.day}</time>: {e.count}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
 
           {role === "admin" && (
             <section className="panel" aria-labelledby="delete-h">

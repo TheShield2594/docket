@@ -14,6 +14,7 @@ import { sql } from "drizzle-orm";
 import {
   boolean,
   check,
+  date,
   foreignKey,
   index,
   integer,
@@ -295,6 +296,31 @@ export const limitMailOff = pgTable("docket_limit_mail_off", { workspaceId: text
   primaryKey({ columns: [t.workspaceId, t.userId] }),
 ]);
 
+/** How many responses a form's own time limit deleted, by day. Nothing else is left of them. */
+export const retentionLog = pgTable(
+  "docket_retention_log",
+  {
+    formId: text("form_id")
+      .notNull()
+      .references(() => forms.id, { onDelete: "cascade" }),
+    /** In UTC. */
+    day: date("day", { mode: "string" }).notNull(),
+    count: integer("count").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.formId, t.day] })],
+);
+
+/** When work that runs by itself last did, so that an admin can see it still does. */
+export const jobRuns = pgTable("docket_job_runs", {
+  name: text("name").primaryKey(),
+  startedAt: at("started_at").notNull(),
+  /** When it last got to the end with nothing going wrong. */
+  finishedAt: at("finished_at"),
+  error: text("error"),
+  result: jsonb("result").$type<Record<string, number>>().notNull().default({}),
+});
+
+export type JobRunRow = typeof jobRuns.$inferSelect;
 export type OutboxRow = typeof outbox.$inferSelect;
 export type FormRow = typeof forms.$inferSelect;
 export type NewFormRow = typeof forms.$inferInsert;

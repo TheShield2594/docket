@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { newId } from "@platform/core";
 import type { Database } from "@platform/db";
 import { cleanFileName, isKnownType, sniffType, typeOfExtension, type Storage } from "@platform/storage";
-import { and, eq, inArray, isNull, lt } from "drizzle-orm";
+import { and, eq, gt, inArray, isNull, lt } from "drizzle-orm";
 import { accepts } from "../engine/check";
 import type { FileField } from "../schema/fields";
 import type { FileRef } from "../schema/response";
@@ -17,6 +17,8 @@ import { findPublishedForm } from "./forms";
 
 /** Hard ceiling whatever a form says, to protect the server. */
 export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
+/** How many are deleted at a time. */
+const FILE_BATCH = 100;
 /** Used when a file field doesn't set `maxSizeMb`. */
 export const DEFAULT_MAX_SIZE_MB = 10;
 
@@ -98,13 +100,31 @@ export function createUploadService({ db, storage }: { db: Database; storage: St
     /** Removes uploads never attached to a response, older than `olderThanMs` (default a day). */
     async removeUnattached(olderThanMs = 24 * 3_600_000, now = new Date()): Promise<number> {
       const cutoff = new Date(now.getTime() - olderThanMs);
-      const stale = await db
-        .select({ id: files.id, storageKey: files.storageKey })
-        .from(files)
-        .where(and(isNull(files.responseId), lt(files.createdAt, cutoff)));
-      for (const f of stale) await storage.deleteObject(f.storageKey);
-      if (stale.length) await db.delete(files).where(inArray(files.id, stale.map((f) => f.id)));
-      return stale.length;
+      let removed = 0;
+      let failed: unknown;
+      for (let last = ""; ; ) {
+        const ids = await db.transaction(async (tx) => {
+          // Locked, so that nobody can send a response with one while it's going.
+          const stale = await tx
+            .select({ id: files.id, storageKey: files.storageKey })
+            .from(files)
+            .where(and(isNull(files.responseId), lt(files.createdAt, cutoff), gt(files.id, last)))
+            .orderBy(files.id)
+            .limit(FILE_BATCH)
+            .for("update");
+          const done = await Promise.allSettled(stale.map((f) => storage.deleteObject(f.storageKey)));
+          // One that storage can't delete now keeps its record, and is tried again next time.
+          const gone = stale.filter((_, i) => done[i]!.status === "fulfilled").map((f) => f.id);
+          failed ??= done.find((d) => d.status === "rejected")?.reason;
+          if (gone.length) await tx.delete(files).where(inArray(files.id, gone));
+          removed += gone.length;
+          return stale.map((f) => f.id);
+        });
+        if (ids.length < FILE_BATCH) break;
+        last = ids.at(-1)!;
+      }
+      if (failed) throw failed;
+      return removed;
     },
 
     /** An upload's record, if it belongs to the form and hasn't been attached yet. Used on submit. */

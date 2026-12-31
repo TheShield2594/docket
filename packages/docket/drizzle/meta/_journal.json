@@ -36,6 +36,13 @@
       "when": 1798577689856,
       "tag": "0004_redaction",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798737733835,
+      "tag": "0005_clean_up",
+      "breakpoints": true
     }
   ]
 }

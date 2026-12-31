@@ -25,7 +25,8 @@ export type ChangeKind =
   | "now_required"
   | "label_changed"
   | "status_removed"
-  | "outcome_removed";
+  | "outcome_removed"
+  | "retention_shorter";
 
 export interface Change {
   kind: ChangeKind;
@@ -210,6 +211,13 @@ export function diffForPublish(published: readonly FormDefinition[], draft: Form
     if (!nextDocket.outcomes.includes(outcome)) {
       add("outcome_removed", "warning", outcome, `The decision "${outcome}" is removed. Responses already decided that way keep it.`);
     }
+  }
+
+  // Published versions are read as they were saved, so an old one may not have it.
+  const [kept, keeps] = [latest.settings.retention?.deleteAfterDays, draft.settings.retention?.deleteAfterDays];
+  if (keeps && (!kept || keeps < kept)) {
+    const days = (n: number) => (n === 1 ? "1 day" : `${n} days`);
+    add("retention_shorter", "warning", "retention", `Responses will be deleted ${days(keeps)} after they're sent${kept ? `, not ${days(kept)}` : ""}. Those that are already older go within about an hour of publishing, for good.`);
   }
 
   const order: Record<ChangeSeverity, number> = { blocked: 0, warning: 1, info: 2 };

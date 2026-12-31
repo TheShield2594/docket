@@ -11,6 +11,7 @@ import { fromResponseRecord, tables, toResponseRecord } from "../src/server";
 import { docketMigrations } from "../src/server/migrations";
 import type { ResponseRecord } from "../src/schema";
 import { form } from "./helpers";
+import journal from "../drizzle/meta/_journal.json";
 import { testDb, type TestDb } from "./pg";
 
 const h = (await testDb()) as TestDb;
@@ -68,13 +69,14 @@ describe.skipIf(!h)("database", () => {
   it("applies migrations once and is safe to run again", async () => {
     await runMigrations(h.db, [docketMigrations]);
     const { rows } = await h.pool.query("select count(*)::int as n from docket_migrations");
-    expect(rows[0].n).toBe(5);
+    expect(rows[0].n).toBe(journal.entries.length);
     const { rows: names } = await h.pool.query("select table_name from information_schema.tables where table_schema = 'public' order by 1");
     expect(names.map((r) => r.table_name)).toEqual([
       "docket_files",
       "docket_form_versions",
       "docket_form_watchers",
       "docket_forms",
+      "docket_job_runs",
       "docket_limit_mail_off",
       "docket_migrations",
       "docket_outbox",
@@ -84,6 +86,7 @@ describe.skipIf(!h)("database", () => {
       "docket_response_revisions",
       "docket_responses",
       "docket_resume_tokens",
+      "docket_retention_log",
     ]);
   });
 

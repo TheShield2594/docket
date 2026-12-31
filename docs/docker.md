@@ -71,8 +71,7 @@ passwords here still matter.
 | Service | |
 |---|---|
 | `web` | The app. Only reachable from the server itself, on port 3000 (`PORT` in `.env` changes that) |
-| `worker` | Mail, notifications, connected calendars, GitHub, calls and clearing up. Run only one |
-| `clean-up` | Deletes old responses and unfinished uploads, every hour |
+| `worker` | Mail, notifications, connected calendars, GitHub, calls, and [deleting what's past its time](clean-up.md). Run only one |
 | `migrate` | Brings the database up to date, then stops |
 | `db` | PostgreSQL. Not reachable from outside |
 | `caddy` | HTTPS. Only if you gave a name |
@@ -127,7 +126,7 @@ docker compose up -d --wait
 Back up first. Old versions mustn't run while the database is being changed, so stop them:
 
 ```bash
-git pull && docker compose build && docker compose down && docker compose up -d --wait
+git pull && docker compose build && docker compose down --remove-orphans && docker compose up -d --wait
 ```
 
 `docker compose down -v` deletes the database and all files. Leave out the `-v`.

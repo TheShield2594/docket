@@ -15,11 +15,11 @@ import type { DocketSettings, FormDefinition } from "../schema/form";
 import type { ResponseData } from "../schema/response";
 import { indexForm } from "../schema/structure";
 import { decisionProblem } from "../schema/workflow";
-import { files, formVersions, forms, responseActivity, responseNotes, responseRevisions, responses, type ActivityRow, type FileRow, type NoteRow, type ResponseRow } from "./db/schema";
+import { files, formVersions, forms, responseActivity, responseNotes, responseRevisions, responses, retentionLog, type ActivityRow, type FileRow, type NoteRow, type ResponseRow } from "./db/schema";
 import { preparePublished } from "./forms";
 import { answerColumns, exportFilename, toCsv, type ExportFormat } from "./export";
 import { toResponseRecord } from "./records";
-import { responseReference } from "./responses";
+import { DELETE_BATCH, responseReference } from "./responses";
 
 export type InboxErrorCode = "not_found" | "invalid" | "conflict";
 
@@ -637,8 +637,9 @@ export function createInboxService({ db, auth }: { db: Database; auth: Auth }) {
  * Retention: deletes submitted responses older than their form's
  * `retention.deleteAfterDays` (from the latest published version). Run by
  * the clean-up job. Uploads are detached and marked stale, as in `remove`.
+ * A shorter limit counts for responses already here, from the next run.
  */
-export async function applyRetention(db: Database, now = new Date()): Promise<number> {
+export async function applyRetention(db: Database, now = new Date(), batch = DELETE_BATCH): Promise<number> {
   const kept = await db
     .select({ id: forms.id, days: sql<number | null>`(${formVersions.definition} -> 'settings' -> 'retention' ->> 'deleteAfterDays')::int` })
     .from(forms)
@@ -647,18 +648,26 @@ export async function applyRetention(db: Database, now = new Date()): Promise<nu
   for (const f of kept) {
     if (!f.days) continue;
     const cutoff = new Date(now.getTime() - f.days * 86_400_000);
-    removed += await db.transaction(async (tx) => {
-      const old = await tx
-        .select({ id: responses.id })
-        .from(responses)
-        .where(and(eq(responses.formId, f.id), eq(responses.state, "submitted"), lt(responses.submittedAt, cutoff)))
-        .for("update");
-      const ids = old.map((r) => r.id);
-      if (!ids.length) return 0;
-      await tx.update(files).set({ responseId: null, createdAt: new Date(0) }).where(inArray(files.responseId, ids));
-      await tx.delete(responses).where(inArray(responses.id, ids));
-      return ids.length;
-    });
+    for (let count = batch; count === batch; ) {
+      count = await db.transaction(async (tx) => {
+        const old = await tx
+          .select({ id: responses.id })
+          .from(responses)
+          .where(and(eq(responses.formId, f.id), eq(responses.state, "submitted"), lt(responses.submittedAt, cutoff)))
+          .limit(batch)
+          .for("update");
+        const ids = old.map((r) => r.id);
+        if (!ids.length) return 0;
+        await tx.update(files).set({ responseId: null, createdAt: new Date(0) }).where(inArray(files.responseId, ids));
+        await tx.delete(responses).where(inArray(responses.id, ids));
+        await tx
+          .insert(retentionLog)
+          .values({ formId: f.id, day: now.toISOString().slice(0, 10), count: ids.length })
+          .onConflictDoUpdate({ target: [retentionLog.formId, retentionLog.day], set: { count: sql`${retentionLog.count} + ${ids.length}` } });
+        return ids.length;
+      });
+      removed += count;
+    }
   }
   return removed;
 }

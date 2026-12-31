@@ -18,7 +18,7 @@ import { linkable, paramOf, prefillAnswers, SIGNED_PARAM } from "../engine/prefi
 import { todayIn } from "../logic/dates";
 import { isLocked } from "../schema/fields";
 import { validateFormDefinition } from "../validate";
-import { forms, formVersions, prefillKeys, responses, type FormRow } from "./db/schema";
+import { forms, formVersions, prefillKeys, responses, retentionLog, type FormRow } from "./db/schema";
 import { MAX_SIGNED, newKey, signAnswers } from "./prefill";
 
 export type FormErrorCode =
@@ -395,6 +395,12 @@ export function createFormService({ db, auth }: FormServiceDeps) {
       const ids = new Set<string>();
       for (const r of rows) for (const id of indexForm(r.definition).fields.keys()) ids.add(id);
       return [...ids].sort();
+    },
+
+    /** How many responses the form's time limit has deleted, by day, the latest first. */
+    async expired(session: Session | null, formId: string, most = 30): Promise<{ day: string; count: number }[]> {
+      await load(allow(session, "viewer"), formId);
+      return db.select({ day: retentionLog.day, count: retentionLog.count }).from(retentionLog).where(eq(retentionLog.formId, formId)).orderBy(desc(retentionLog.day)).limit(most);
     },
 
     async exportJson(session: Session | null, formId: string, version?: number): Promise<{ filename: string; json: string }> {
