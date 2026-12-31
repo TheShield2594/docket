@@ -27,7 +27,7 @@ const BOOKINGS_PER_ADDRESS = 3;
 
 /** Only when it's open. Nothing about what's there otherwise. */
 export async function openTimes(slug: string, o: { minutes: number; from: string; days: number }): Promise<Times> {
-  if (!spamGuard.bookings.hit(spam.visitorKey(spamGuard.secret(), "book look", await visitorIp()), LOOKS_PER_VISITOR).allowed) return { error: "That's a lot of looking in a short time. Try again in an hour." };
+  if (!(await spamGuard.bookings.hit(spam.visitorKey(spamGuard.secret(), "book look", await visitorIp()), LOOKS_PER_VISITOR)).allowed) return { error: "That's a lot of looking in a short time. Try again in an hour." };
   try {
     return { times: (await team().bookings.openTimes(slug, { minutes: Number(o?.minutes), from: String(o?.from), days: Number(o?.days) })).map((d) => d.toISOString()) };
   } catch (e) {
@@ -40,8 +40,8 @@ export async function book(slug: string, r: BookRequest): Promise<BookResult> {
   const secret = spamGuard.secret();
   const text = (x: unknown) => (typeof x === "string" ? x : "");
   if (spam.honeypotTripped(r?.trap) || !spam.checkStamp(secret, `book ${slug}`, r?.stamp).ok) return { ok: false, message: "That couldn't be sent. Reload the page and try again." };
-  const visitor = spamGuard.bookings.hit(spam.visitorKey(secret, "book", await visitorIp()), BOOKINGS_PER_VISITOR);
-  if (!visitor.allowed || !spamGuard.bookings.hit(spam.visitorKey(secret, "book address", text(r.email).trim().toLowerCase()), BOOKINGS_PER_ADDRESS).allowed) return { ok: false, message: "That's a lot of bookings in a short time. Try again in an hour." };
+  const visitor = await spamGuard.bookings.hit(spam.visitorKey(secret, "book", await visitorIp()), BOOKINGS_PER_VISITOR);
+  if (!visitor.allowed || !(await spamGuard.bookings.hit(spam.visitorKey(secret, "book address", text(r.email).trim().toLowerCase()), BOOKINGS_PER_ADDRESS)).allowed) return { ok: false, message: "That's a lot of bookings in a short time. Try again in an hour." };
   try {
     const b = await team().bookings.book(slug, { minutes: Number(r.minutes), startsAt: new Date(text(r.startsAt)), name: text(r.name), email: text(r.email), note: text(r.note), answers: Array.isArray(r.answers) ? r.answers.slice(0, 50).map(text) : [], asked: Array.isArray(r.asked) ? r.asked.slice(0, 50).map(text) : [] });
     // The invitation. The worker tries again if this can't.

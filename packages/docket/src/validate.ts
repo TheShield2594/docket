@@ -19,12 +19,13 @@ export function validateFormDefinition(input: unknown): ValidationResult {
 
   const definition = parsed.data;
   const structural = checkStructure(definition);
-  if (structural.length) return { ok: false, errors: structural, warnings: [] };
+  const [wrong, noted] = [structural.filter((i) => i.severity !== "warning"), structural.filter((i) => i.severity === "warning")];
+  if (wrong.length) return { ok: false, errors: wrong, warnings: noted };
 
   const index = indexForm(definition);
   const analysis = analyzeForm(definition, index);
   const errors = analysis.issues.filter((i) => i.severity !== "warning");
-  const warnings = analysis.issues.filter((i) => i.severity === "warning");
+  const warnings = [...noted, ...analysis.issues.filter((i) => i.severity === "warning")];
   if (errors.length) return { ok: false, errors, warnings };
   return { ok: true, definition, index, order: analysis.order, warnings };
 }

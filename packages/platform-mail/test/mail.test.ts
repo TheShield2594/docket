@@ -17,6 +17,11 @@ describe("checking a message", () => {
   it("refuses HTML that loads anything, and allows links and words about it", () => {
     for (const html of ['<img src="https://t.example/p.gif">', "<p><img\nsrc=x></p>", '<div style="background:url(https://x)">', '<table background="https://x">', '<link rel="stylesheet" href="https://x">', "<style>@import 'x'</style>"]) expect(() => checkMessage({ ...hello, html }), html).toThrow(/load anything/);
     expect(() => checkMessage({ ...hello, html: '<p>My url(x) src=1 is <a href="https://example.org/x">here</a></p>' })).not.toThrow();
+    // Only pictures that come with it.
+    const pictures = [{ cid: "logo", mimeType: "image/png", bytes: new Uint8Array([1]) }];
+    expect(() => checkMessage({ ...hello, html: '<img src="cid:logo" alt="Us">' })).toThrow(MailError);
+    expect(() => checkMessage({ ...hello, pictures, html: '<img src="cid:logo" alt="Us">' })).not.toThrow();
+    for (const html of ['<img src="cid:logo"><img src="https://t.example/p.gif">', '<img src="cid:logo" srcset="https://t.example/p.gif">']) expect(() => checkMessage({ ...hello, pictures, html })).toThrow(MailError);
   });
 });
 
@@ -36,7 +41,8 @@ describe("development mail", () => {
 
     const dir = await mkdtemp(join(tmpdir(), "mail-"));
     try {
-      const { id } = await createFolderMail({ from: "d@example.org", dir }).send({ ...hello, html: "<p>Hi</p>" });
+      const { id } = await createFolderMail({ from: "d@example.org", dir }).send({ ...hello, html: '<p>Hi</p><img src="cid:logo">', pictures: [{ cid: "logo", mimeType: "image/png", bytes: new Uint8Array([1]) }] });
+      expect(await readFile(join(dir, (await readdir(dir)).find((f) => f.endsWith(".html"))!), "utf8")).toContain('src="data:image/png;base64,AQ=="');
       const files = (await readdir(dir)).sort();
       expect(files.map((f) => f.split(".").pop())).toEqual(["html", "txt"]);
       expect(await readFile(join(dir, files[1]!), "utf8")).toContain(`Message-ID: <${id}>`);
@@ -65,11 +71,13 @@ describe("SMTP", () => {
       },
     });
     const mail = createSmtpMail({ from: "Docket <docket@example.org>", host: "127.0.0.1", port, secure: false, insecure: true });
-    expect(await mail.send({ ...hello, html: "<p>Hi Ada</p>", id: "x1@docket", unsubscribeUrl: "https://example.org/off" })).toEqual({ id: "x1@docket" });
+    expect(await mail.send({ ...hello, html: '<p>Hi Ada</p><img src="cid:logo">', pictures: [{ cid: "logo", mimeType: "image/png", bytes: new Uint8Array([1]) }], id: "x1@docket", unsubscribeUrl: "https://example.org/off" })).toEqual({ id: "x1@docket" });
     expect(raw).toContain("Message-ID: <x1@docket>");
     expect(raw).toContain("From: Docket <docket@example.org>");
     expect(raw).toContain("text/plain");
     expect(raw).toContain("text/html");
+    expect(raw).toMatch(/Content-Id: <logo>/i);
+    expect(raw).toContain("Content-Disposition: inline");
     expect(raw).toContain("List-Unsubscribe-Post: List-Unsubscribe=One-Click");
   });
 

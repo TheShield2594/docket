@@ -211,6 +211,11 @@ describe("an account", () => {
     await auth.resetPassword(ada, "usr_bo");
     expect(auth.sessionFromCookie(b)).toBe(null);
     auth.remove(ada, user.id);
+    // What they did still says who it was, though they're nobody here now.
+    expect(auth.nameOf(WORKSPACE_ID, user.id)).toBe(user.name);
+    expect(auth.nameOf(WORKSPACE_ID, "usr_ada")).toBe("Ada");
+    expect([auth.nameOf(WORKSPACE_ID, "usr_nobody"), auth.nameOf(WORKSPACE_ID, "constructor"), auth.nameOf("wsp_other", user.id)]).toEqual([null, null, null]);
+    expect(auth.listWorkspaceMembers(WORKSPACE_ID).map((m) => m.user.id)).not.toContain(user.id);
     expect(await auth.signIn("cy@example.test", password)).toBe(null);
     expect(readPeople(file)).toHaveLength(2);
   });

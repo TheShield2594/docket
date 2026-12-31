@@ -14,8 +14,8 @@ export interface Submission {
  * Re-runs all logic on the exact form version and checks every visible answer; the
  * browser's own checks are only there for quick feedback.
  */
-export function processSubmission(form: PreparedForm, answers: unknown, options: { today: string; pageIds?: readonly string[] }): Submission {
+export function processSubmission(form: PreparedForm, answers: unknown, options: { today: string; pageIds?: readonly string[]; sectionIds?: readonly string[] | undefined }): Submission {
   const state = evaluateForm(form, answers, { today: options.today });
-  const errors = checkAnswers(form, state, answers, options.pageIds ? { pageIds: options.pageIds } : {});
+  const errors = checkAnswers(form, state, answers, { ...(options.pageIds ? { pageIds: options.pageIds } : {}), sectionIds: options.sectionIds });
   return { ok: errors.length === 0, data: state.data, errors, state };
 }

@@ -116,3 +116,13 @@ export function closeIntent(targets: readonly TriageTargetRow[]): { action: "clo
 export function assignableIds(targets: readonly TriageTargetRow[], currentUserId: string): string[] {
   return targets.filter((row) => row.assigneeId !== currentUserId).map((row) => row.id);
 }
+
+const DAY_MS = 86_400_000;
+/** How long it has been at its stage, and how far that is past the form's target. */
+export function waiting(since: Date | null, targetDays: number | null, now = new Date()): { text: string; over: string | null } | null {
+  if (!since) return null;
+  const days = Math.max(0, Math.floor((now.getTime() - since.getTime()) / DAY_MS));
+  const over = targetDays === null ? 0 : days - targetDays;
+  const count = (n: number) => `${n} ${n === 1 ? "day" : "days"}`;
+  return { text: days ? count(days) : "Under a day", over: over > 0 ? `${count(over)} over` : null };
+}

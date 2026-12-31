@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { AccessDenied, DEV_WORKSPACE_ID, createDevAuth, devMembers } from "../src";
+import { describe, expect, it, vi } from "vitest";
+import { AccessDenied, AccountError, DEV_WORKSPACE_ID, createDevAuth, devMembers } from "../src";
 
 const secret = "x".repeat(32);
 const auth = createDevAuth({ secret, members: devMembers, env: "development" });
@@ -41,4 +41,14 @@ describe("dev auth stand-in", () => {
     expect(() => createDevAuth({ secret, members: devMembers })).not.toThrow();
     expect(() => createDevAuth({ secret, members: devMembers, env: "production", allowInProduction: true })).not.toThrow();
   });
+});
+
+it("its errors are known by name, as a build has several copies of each class", async () => {
+  vi.resetModules();
+  const copy = await import("../src");
+  expect(copy.AccessDenied).not.toBe(AccessDenied);
+  expect(new copy.AccessDenied("No.")).toBeInstanceOf(AccessDenied);
+  expect(new copy.AccountError("No.")).toBeInstanceOf(AccountError);
+  expect(new copy.AccountError("No.")).not.toBeInstanceOf(AccessDenied);
+  expect(new Error("No.")).not.toBeInstanceOf(AccessDenied);
 });

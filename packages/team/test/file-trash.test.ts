@@ -25,10 +25,18 @@ describe.skipIf(!h)("files: the trash, finding and doing several at once", () =>
 
   it("keeps a deleted file with its versions for 30 days, then nothing of it", async () => {
     const before = await counted();
+    // Counting what is there gives the same, while files wait to be removed too.
+    const recounts = async () => {
+      const now = await counted();
+      await team.files.recount();
+      expect(await counted()).toBe(now);
+    };
     const f = await add(maria, "minutes.txt");
     await team.files.addVersion(maria, f.id, bytes("second"));
     const { versions } = await team.files.get(maria, f.id);
+    await recounts();
     await team.files.remove(maria, f.id);
+    await recounts();
     for (const who of [maria, james]) {
       await expect(team.files.get(who, f.id)).rejects.toMatchObject(missing);
       await expect(team.files.content(who, f.id, 1)).rejects.toMatchObject(missing);

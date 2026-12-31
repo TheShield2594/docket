@@ -1,10 +1,10 @@
 import { AccessDenied, createDevAuth, devMembers, type Member } from "@platform/auth";
 import { createMemoryBilling } from "@platform/billing";
 import { newId } from "@platform/core";
-import { eq } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 import type { FormDefinitionInput } from "../src/schema";
-import { applyRetention, createFormService, createInboxService, createResponseService, findPublishedForm, InboxError, summarise, tables, type PublishedForm } from "../src/server";
+import { applyRetention, createFormService, createInboxService, createResponseService, findPublishedForm, fillSummaries, InboxError, summarise, tables, type PublishedForm } from "../src/server";
 import { form as buildForm, formInput } from "./helpers";
 import { testDb, type TestDb } from "./pg";
 
@@ -282,15 +282,68 @@ describe.skipIf(!h)("inbox service", () => {
       const b = await submit(form, "B");
       const c = await submit(form, "C");
       await inbox.close(editor, a.id);
-      expect(await inbox.closeMany(editor, [a.id, b.id, "missing"])).toEqual({ changed: [b.id], skipped: [a.id, "missing"] });
+      expect(await inbox.closeMany(editor, [a.id, b.id, "missing"])).toMatchObject({ changed: [b.id], failed: [{ id: a.id, reference: a.reference, message: "It's already closed." }, { id: "missing" }] });
       expect((await inbox.get(viewer, b.id)).response.closedAt).toBeInstanceOf(Date);
       expect((await inbox.reopenMany(editor, [a.id, b.id, c.id])).changed.sort()).toEqual([a.id, b.id].sort());
-      expect(await inbox.reopenMany(editor, [a.id])).toEqual({ changed: [], skipped: [a.id] });
-      expect(await inbox.assignMany(editor, [a.id, b.id, a.id], "usr_dev_lena")).toEqual({ changed: [a.id, b.id], skipped: [] });
-      expect(await inbox.assignMany(editor, [a.id], "usr_dev_lena")).toEqual({ changed: [], skipped: [a.id] });
+      expect(await inbox.reopenMany(editor, [a.id])).toMatchObject({ changed: [], failed: [{ id: a.id }] });
+      expect(await inbox.assignMany(editor, [a.id, b.id, a.id], "usr_dev_lena")).toEqual({ changed: [a.id, b.id], failed: [] });
+      expect(await inbox.assignMany(editor, [a.id], "usr_dev_lena")).toMatchObject({ changed: [], failed: [{ id: a.id }] });
       await expectError(inbox.assignMany(editor, [a.id], "usr_other"), "invalid");
+      const [x, y] = [await submit(form, "X"), await submit(form, "Y")];
+      await inbox.close(editor, x.id);
+      expect(await inbox.moveMany(editor, [x.id, y.id], "in_review")).toMatchObject({ changed: [y.id], failed: [{ id: x.id, message: "Reopen the response before changing its stage." }] });
       await expect(inbox.closeMany(viewer, [c.id])).rejects.toBeInstanceOf(AccessDenied);
       expect((await activity(b.id)).map((x) => x.type).sort()).toEqual(["assigned", "closed", "reopened", "submitted"]);
+    });
+
+    it("gives each of many responses its own entry, whatever happens to the others", async () => {
+      const form = await publish();
+      const all = [];
+      for (let i = 0; i < 20; i++) all.push(await submit(form, `P${i}`));
+      expect((await inbox.assignMany(editor, all.map((r) => r.id), "usr_dev_lena")).changed).toHaveLength(20);
+      const entries = await h.db.select({ at: tables.responseActivity.at, id: tables.responseActivity.responseId, tx: sql<string>`xmin::text` }).from(tables.responseActivity).where(and(inArray(tables.responseActivity.responseId, all.map((r) => r.id)), eq(tables.responseActivity.type, "assigned")));
+      expect(new Set(entries.map((e) => e.id)).size).toBe(20);
+      // Each in a transaction of its own.
+      expect(new Set(entries.map((e) => e.tx)).size).toBe(20);
+    });
+
+    it("sorts by who and by how long they've waited, across pages and filters, and finds late ones", async () => {
+      const form = await publish({ settings: { docket: { targetDays: { new: 2 } } } });
+      const [c, a, b, none] = [await submit(form, "cleo"), await submit(form, "Abe"), await submit(form, "Bea"), await submit(form, "Zed")];
+      await h.db.update(tables.responses).set({ summary: "" }).where(eq(tables.responses.id, none.id));
+      const ago = (id: string, days: number) => h.db.update(tables.responses).set({ stageChangedAt: new Date(Date.now() - days * 86_400_000 - 60_000) }).where(eq(tables.responses.id, id));
+      await ago(a.id, 2);
+      await ago(b.id, 5);
+      await ago(c.id, 3);
+      const list = async (q: object) => (await inbox.list(viewer, { formId: form.id, ...q })).rows.map((r) => r.id);
+      expect(await list({})).toEqual([none.id, b.id, a.id, c.id]);
+      expect(await list({ dir: "asc" })).toEqual([c.id, a.id, b.id, none.id]);
+      expect(await list({ sort: "respondent" })).toEqual([a.id, b.id, c.id, none.id]);
+      expect(await list({ sort: "respondent", dir: "desc" })).toEqual([c.id, b.id, a.id, none.id]);
+      expect(await list({ sort: "waiting" })).toEqual([b.id, c.id, a.id, none.id]);
+      const late = await inbox.list(viewer, { formId: form.id, late: true, sort: "waiting" });
+      expect(late).toMatchObject({ late: 2, hasTargets: true, total: 2 });
+      expect(late.rows.map((r) => [r.id, r.targetDays])).toEqual([[b.id, 2], [c.id, 2]]);
+      // Moving it on starts the wait again, and a decision ends it.
+      await inbox.setStatus(editor, b.id, "in_review");
+      await inbox.decide(editor, c.id, "approved", null);
+      const now = await inbox.list(viewer, { formId: form.id, sort: "waiting" });
+      expect(now.late).toBe(0);
+      expect(now.rows.map((r) => r.id)).toEqual([a.id, none.id, b.id, c.id]);
+      expect(now.rows.at(-1)!.waitingSince).toBeNull();
+      await inbox.assign(editor, a.id, "usr_dev_lena");
+      expect((await inbox.list(viewer, { formId: form.id, assignee: "me" })).unassigned).toBe(3);
+    });
+
+    it("stores what a response is called, and fills it in for older ones", async () => {
+      const form = await publish();
+      const a = await submit(form, "Ada");
+      await h.db.update(tables.responses).set({ summary: null }).where(eq(tables.responses.id, a.id));
+      expect((await inbox.list(viewer, { formId: form.id })).rows[0]!.summary).toBe("Ada Leeds");
+      expect(await fillSummaries(h.db, 1)).toBeGreaterThan(0);
+      expect((await inbox.get(viewer, a.id)).response.summary).toBe("Ada Leeds");
+      await inbox.redact(admin, a.id, { fields: "all" });
+      expect((await inbox.get(viewer, a.id)).response.summary).toBe("");
     });
 
     it("lets viewers read but not change anything, and refuses other workspaces", async () => {

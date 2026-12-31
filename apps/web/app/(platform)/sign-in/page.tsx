@@ -26,10 +26,10 @@ async function signIn(formData: FormData): Promise<{ error?: string } | void> {
   const a = accounts();
   if (!a) return;
   const email = String(formData.get("email") ?? "").trim().toLowerCase().slice(0, 254);
-  const hit = (what: string, who: string, limit: number) => spamGuard.signIns.hit(spam.visitorKey(spamGuard.secret(), what, who), limit).allowed;
+  const hit = async (what: string, who: string, limit: number) => (await spamGuard.signIns.hit(spam.visitorKey(spamGuard.secret(), what, who), limit)).allowed;
   const ip = await visitorIp();
   // By both, so that someone guessing can't lock out the person whose address it is.
-  if (!hit("sign-in from", ip, 100) || !hit("sign-in", `${ip} ${email}`, 10)) return { error: "Too many tries. Wait an hour, or ask an admin for a new password." };
+  if (!(await hit("sign-in from", ip, 100)) || !(await hit("sign-in", `${ip} ${email}`, 10))) return { error: "Too many tries. Wait an hour, or ask an admin for a new password." };
   const done = await a.signIn(email, String(formData.get("password") ?? ""), await userAgent());
   if (!done) return { error: "That email address and password don't go together." };
   await goOn(done);
@@ -43,7 +43,7 @@ async function giveCode(formData: FormData): Promise<{ error?: string } | void> 
   const who = a?.halfway(pending);
   if (!a || !who) redirect("/sign-in");
   // By person: whoever gets here has the password already, from wherever they are.
-  if (!spamGuard.proofs.hit(spam.visitorKey(spamGuard.secret(), "code", who), 10).allowed) return { error: "Too many tries. Wait an hour." };
+  if (!(await spamGuard.proofs.hit(spam.visitorKey(spamGuard.secret(), "code", who), 10)).allowed) return { error: "Too many tries. Wait an hour." };
   const value = a.finishSignIn(pending, String(formData.get("code") ?? ""), await userAgent());
   if (!value) return { error: "That code isn't right, or has been used. Try the next one the app shows." };
   await setHalfway(null);

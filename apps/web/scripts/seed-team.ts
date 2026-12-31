@@ -1,8 +1,8 @@
 /** Demo data for the team apps, made through the same services people use. Safe to run again. */
 import { createDevAuth, devMembers, type Session } from "@platform/auth";
-import { createMemoryBilling } from "@platform/billing";
+import { createBilling } from "@platform/billing";
 import type { DbHandle } from "@platform/db";
-import { createLocalStorage } from "@platform/storage";
+import { storageFromEnv } from "@platform/storage";
 import { mentionToken } from "@platform/team/text";
 import { createMailTransport, createSecretBox, createTeam } from "@platform/team/server";
 
@@ -10,8 +10,8 @@ export async function seedTeam(h: DbHandle, env: { SESSION_SECRET: string; STORA
   const team = createTeam({
     db: h.db,
     auth: createDevAuth({ secret: env.SESSION_SECRET, members: devMembers }),
-    billing: createMemoryBilling(),
-    mail: { storage: createLocalStorage({ root: env.STORAGE_DIR ?? "./.data/files", secret: env.STORAGE_SECRET, urlBase: "/api/files" }), secrets: createSecretBox(env.MAIL_SECRET), transport: createMailTransport() },
+    billing: createBilling({ db: h.db }),
+    mail: { storage: storageFromEnv({ ...process.env, ...env }), secrets: createSecretBox(env.MAIL_SECRET), transport: createMailTransport() },
   });
   const [maria, james] = devMembers.map((m): Session => ({ user: m.user, workspaceId: m.workspaceId })) as [Session, Session];
   if ((await team.chat.channels(maria)).length) return false;

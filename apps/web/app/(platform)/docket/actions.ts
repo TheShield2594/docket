@@ -5,7 +5,7 @@ import type { SaveDraftResult } from "@platform/docket/ui/builder";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { messageOf, requireSession } from "@/lib/guard";
-import { docketMail, formsService } from "@/lib/platform";
+import { blocks, docketMail, formsService } from "@/lib/platform";
 
 const text = (data: FormData, key: string) => String(data.get(key) ?? "");
 const back = (formId: string, kind: "notice" | "error", message: string) => `/docket/forms/${formId}?${kind}=${encodeURIComponent(message)}`;
@@ -27,12 +27,21 @@ export async function importForm(data: FormData) {
   if (!(file instanceof File) || file.size === 0) redirect(`/docket?error=${encodeURIComponent("Choose a .json file to import.")}`);
   if (file.size > 2_000_000) redirect(`/docket?error=${encodeURIComponent("That file is over 2 MB, which is too big for a form definition.")}`);
   let id: string;
+  const json = await file.text();
   try {
-    id = (await formsService().importJson(session, await file.text())).id;
+    id = (await formsService().importJson(session, json)).id;
   } catch (e) {
     redirect(`/docket?error=${encodeURIComponent(messageOf(e))}`);
   }
-  redirect(`/docket/forms/${id}?notice=${encodeURIComponent("Imported as a draft. Review it, then publish.")}`);
+  let also = "";
+  const { blocks: inFile } = JSON.parse(json) as { blocks?: unknown };
+  try {
+    const added = inFile === undefined ? 0 : await blocks().importAll(session, inFile);
+    if (added) also = ` ${added} ${added === 1 ? "block was" : "blocks were"} added too.`;
+  } catch (e) {
+    also = ` The blocks in the file weren't added: ${messageOf(e)}`;
+  }
+  redirect(`/docket/forms/${id}?notice=${encodeURIComponent(`Imported as a draft. Review it, then publish.${also}`)}`);
 }
 
 /** The builder's save. Returns problems instead of throwing, so the builder keeps the edits on screen. */

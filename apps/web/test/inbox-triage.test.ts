@@ -1,3 +1,4 @@
+import { waiting } from "../lib/triage";
 import { describe, expect, it } from "vitest";
 import { customInboxSnoozeUntil, groupInbox, inboxActs, inboxSnoozeUntil, isInteractiveTarget, matchInboxKey, moveActive, toggleAll, toggleSelected } from "../lib/inbox-triage";
 
@@ -105,5 +106,17 @@ describe("inbox groups", () => {
     expect(inboxActs(on("thread"), true)).toEqual(["archive", "reply"]);
     expect(inboxActs(on("thread"), false)).toEqual([]);
     expect(inboxActs(on("event"), true)).toEqual([]);
+  });
+});
+
+describe("waiting", () => {
+  const now = new Date("2026-03-10T12:00:00Z");
+  const ago = (days: number) => new Date(now.getTime() - days * 86_400_000);
+  it("says how long in days, and how far past its target", () => {
+    expect(waiting(null, 2, now)).toBeNull();
+    expect(waiting(ago(0.9), null, now)).toEqual({ text: "Under a day", over: null });
+    expect(waiting(ago(2.9), 2, now)).toEqual({ text: "2 days", over: null });
+    expect(waiting(ago(3), 2, now)).toEqual({ text: "3 days", over: "1 day over" });
+    expect(waiting(ago(1), null, now)!.text).toBe("1 day");
   });
 });

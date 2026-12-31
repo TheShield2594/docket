@@ -69,10 +69,12 @@ interface ControlProps {
   field: Field;
   ctx: FieldContext;
   at?: RowRef | undefined;
+  /** For a repeating group shown a row at a time. */
+  onlyRow?: number | undefined;
 }
 
 /** One field: label, hint, error and control. Renders nothing if the field is hidden. */
-export function FieldView({ field, ctx, at }: ControlProps) {
+export function FieldView({ field, ctx, at, onlyRow }: ControlProps) {
   const s = ctx.stateOf(field.id, at);
   if (!s.visible) return null;
   const width = "width" in field && field.width === "half" ? " dk-field--half" : "";
@@ -80,7 +82,7 @@ export function FieldView({ field, ctx, at }: ControlProps) {
   if (field.type === "hidden") return null;
   if (field.type === "content") return <ContentView field={field} ctx={ctx} at={at} width={width} />;
   if (field.type === "calculated") return <CalculatedView field={field} ctx={ctx} at={at} value={s.value} width={width} />;
-  if (field.type === "group") return <GroupView field={field} ctx={ctx} required={s.required} />;
+  if (field.type === "group") return <GroupView field={field} ctx={ctx} required={s.required} onlyRow={onlyRow} />;
   if (isLocked(field) && !ctx.preview) return <LockedView field={field} ctx={ctx} required={s.required} width={width} />;
 
   const key = errorKey(field.id, at?.group, at?.rowIndex);
@@ -365,7 +367,7 @@ function LockedView({ field, ctx, required, width }: { field: Field; ctx: FieldC
   );
 }
 
-function GroupView({ field, ctx, required }: { field: GroupField; ctx: FieldContext; required: boolean }) {
+function GroupView({ field, ctx, required, onlyRow }: { field: GroupField; ctx: FieldContext; required: boolean; onlyRow?: number | undefined }) {
   const rows = rowsOf(ctx.answers, field.id);
   const id = domId(field.id);
   const error = ctx.errorFor(field.id);
@@ -387,6 +389,7 @@ function GroupView({ field, ctx, required }: { field: GroupField; ctx: FieldCont
         {/* The error summary links here when the group itself has a problem. */}
         <span id={id} tabIndex={-1} />
         {rows.map((row, i) => {
+          if (onlyRow !== undefined && i !== onlyRow) return null;
           const rowError = ctx.errorFor(`${field.id}[${i}]`);
           return (
             <fieldset key={row._rowId} className="dk-row" id={domId(`${field.id}[${i}]`)} tabIndex={-1}>
@@ -412,7 +415,8 @@ function GroupView({ field, ctx, required }: { field: GroupField; ctx: FieldCont
             </fieldset>
           );
         })}
-        <p>
+        {/* A row at a time, it comes after the last. */}
+        <p hidden={onlyRow !== undefined && onlyRow < rows.length - 1}>
           <button ref={addRef} type="button" className="dk-button dk-button--secondary" disabled={full} onClick={() => ctx.addRow(field)}>
             {field.addLabel ?? (rows.length ? "Add another" : "Add")}
           </button>

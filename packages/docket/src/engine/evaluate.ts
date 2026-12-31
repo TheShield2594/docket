@@ -74,6 +74,16 @@ export interface FormState {
   environment(at?: RowRef): Environment;
 }
 
+/** The same with only these sections shown, and pages with one in them. Logic still sees every answer. */
+export function onlySections(state: FormState, def: FormDefinition, ids: readonly string[]): FormState {
+  const shown = (id: string) => ids.includes(id) && state.sections[id]?.visible === true;
+  return {
+    ...state,
+    sections: Object.fromEntries(Object.keys(state.sections).map((id) => [id, { visible: shown(id) }])),
+    pages: Object.fromEntries(def.pages.map((p) => [p.id, { visible: p.sections.some((s) => shown(s.id)) }])),
+  };
+}
+
 type Raw = Record<string, unknown>;
 
 const isPlainObject = (v: unknown): v is Raw => typeof v === "object" && v !== null && !Array.isArray(v);

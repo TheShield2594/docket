@@ -20,6 +20,8 @@ export interface Message {
   text: string;
   /** Must load nothing from anywhere: no remote images, styles or scripts. */
   html?: string | undefined;
+  /** Pictures sent along with it. `html` shows one with `<img src="cid:its-id" …>`. */
+  pictures?: { cid: string; mimeType: string; bytes: Uint8Array }[] | undefined;
   replyTo?: string | undefined;
   /** Stays the same when a message is tried again, so mail programs can tell it's the same one. */
   id?: string | undefined;
@@ -58,7 +60,8 @@ export function checkMessage(m: Message): void {
   if (!isAddress(m.to)) throw new MailError("invalid", "That isn't an email address.");
   if (m.replyTo !== undefined && !isAddress(m.replyTo)) throw new MailError("invalid", "The reply address isn't an email address.");
   if (!m.subject.trim() || /[\r\n]/.test(m.subject)) throw new MailError("invalid", "A message needs a subject, on one line.");
-  if (m.html !== undefined && REMOTE.test(m.html.replace(/>[^<]*</g, "><"))) throw new MailError("invalid", "A message can't load anything when it's opened.");
+  const own = (html: string) => (m.pictures ?? []).reduce((h, p) => h.replaceAll(`<img src="cid:${p.cid}"`, "<p"), html);
+  if (m.html !== undefined && REMOTE.test(own(m.html).replace(/>[^<]*</g, "><"))) throw new MailError("invalid", "A message can't load anything when it's opened.");
 }
 
 const newMessageId = (from: string) => `${randomUUID()}@${from.split("@")[1]}`;
@@ -87,7 +90,9 @@ export function createFolderMail({ from, dir }: { from: string; dir: string }): 
       const name = `${new Date().toISOString().replace(/[:.]/g, "-")}-${id.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 80)}`;
       await mkdir(dir, { recursive: true });
       await writeFile(join(dir, `${name}.txt`), asText(m, from, id), { mode: 0o600 });
-      if (m.html) await writeFile(join(dir, `${name}.html`), m.html, { mode: 0o600 });
+      // Pictures go inside it here, so that it can be looked at in a browser.
+      const html = (m.pictures ?? []).reduce((h, p) => h.replaceAll(`src="cid:${p.cid}"`, `src="data:${p.mimeType};base64,${Buffer.from(p.bytes).toString("base64")}"`), m.html ?? "");
+      if (html) await writeFile(join(dir, `${name}.html`), html, { mode: 0o600 });
       return { id };
     },
   };
@@ -139,6 +144,7 @@ export function createSmtpMail(o: SmtpOptions): PlatformMail {
           subject: m.subject,
           text: m.text,
           ...(m.html ? { html: m.html } : {}),
+          ...(m.pictures?.length ? { attachments: m.pictures.map((p) => ({ cid: p.cid, filename: `${p.cid}.${p.mimeType.split("/")[1]}`, contentType: p.mimeType, contentDisposition: "inline" as const, content: Buffer.from(p.bytes) })) } : {}),
           ...(m.replyTo ? { replyTo: { name: "", address: m.replyTo } } : {}),
           messageId: `<${id}>`,
           headers: {

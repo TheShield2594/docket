@@ -36,13 +36,25 @@ export interface Session {
   workspaceId: string;
 }
 
+/**
+ * A production build has a copy of these in each bundle, while who's signed in is kept once for all of
+ * them. So one is told by its name: by its class, a route wouldn't know one thrown by another's copy.
+ */
+const isNamed = (e: unknown, name: string) => e instanceof Error && e.name === name;
+
 export class AccessDenied extends Error {
   override name = "AccessDenied";
+  static override [Symbol.hasInstance](e: unknown): boolean {
+    return isNamed(e, "AccessDenied");
+  }
 }
 
 /** Something someone asked for about an account that can't be done, in words for them. */
 export class AccountError extends Error {
   override name = "AccountError";
+  static override [Symbol.hasInstance](e: unknown): boolean {
+    return isNamed(e, "AccountError");
+  }
 }
 
 export interface Auth {
@@ -52,6 +64,8 @@ export interface Auth {
   requireWorkspaceRole(session: Session | null, workspaceId: string, role: Role): Member;
   /** Everyone in a workspace, for the assignee picker. */
   listWorkspaceMembers(workspaceId: string): Member[];
+  /** The name of someone who is or was in a workspace, for what they did there. Null if it isn't known. */
+  nameOf(workspaceId: string, userId: string): string | null;
   /** How someone wants times written, for what is sent to them. 12 hours unless they've chosen otherwise. */
   clockOf(userId: string): Clock;
 }
@@ -111,6 +125,8 @@ export function createDevAuth(options: DevAuthOptions): DevAuth {
     listWorkspaceMembers(workspaceId) {
       return options.members.filter((m) => m.workspaceId === workspaceId);
     },
+
+    nameOf: (workspaceId, userId) => options.members.find((m) => m.workspaceId === workspaceId && m.user.id === userId)?.user.name ?? null,
 
     clockOf: () => "12",
   };

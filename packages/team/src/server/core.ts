@@ -104,7 +104,7 @@ export function createCore({ db, auth }: { db: Database; auth: Auth }) {
 
   const isAdmin = (s: Session): boolean => members(s).some((m) => m.user.id === s.user.id && m.role === "admin");
   const members = (s: Session): Member[] => auth.listWorkspaceMembers(s.workspaceId);
-  const nameOf = (s: Session, id: string | null): string | null => (id ? (members(s).find((m) => m.user.id === id)?.user.name ?? "Former member") : null);
+  const nameOf = (s: Session, id: string | null): string | null => (id ? (auth.nameOf(s.workspaceId, id) ?? "Former member") : null);
 
   /** Whether someone is in a workspace and may do what `role` may, for what happens without them. */
   function canStill(workspaceId: string, userId: string, role: Role): boolean {

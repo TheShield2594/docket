@@ -15,7 +15,7 @@ beforeAll(async () => {
 });
 afterAll(() => rm(root, { recursive: true, force: true }));
 
-describe("local storage stand-in", () => {
+describe("files in a folder", () => {
   it("stores, reads and deletes objects", async () => {
     await storage.putObject("docket/wsp_a/fil_1", new TextEncoder().encode("hello"), { mimeType: "text/plain", size: 5 });
     const got = await storage.getObject("docket/wsp_a/fil_1");

@@ -6,6 +6,7 @@ import { plainText } from "@platform/team/text";
 import { Avatar } from "./avatar";
 import Link from "./link";
 import type { ReactNode } from "react";
+import { auth } from "@/lib/platform";
 import { brief, dayLabel, fullDate, sayTime } from "@/lib/dates";
 import { resolveDiscussion } from "@/app/(platform)/comment-actions";
 import { About, AnchorField, Answer, Comment } from "./comment";
@@ -105,7 +106,7 @@ type Said = Extract<HistoryItem, { type: "comment" }>;
 
 export async function Discussion({ items, tz, members, me, canEdit, comment, attach, about }: { items: HistoryItem[]; tz: string; members: Member[]; /** Who's looking. */ me: string; canEdit: boolean; comment: (data: FormData) => Promise<{ error?: string }>; attach?: Attach | undefined; /** On a note, comments can be about a part of it. `gone` has the ones whose part has been deleted. */ about?: { gone: string[] } }) {
   const clock = await hourClock();
-  const names = (id: string | null | undefined) => members.find((m) => m.user.id === id)?.user.name ?? "a former member";
+  const names = (id: string | null | undefined) => (id && members[0] && auth().nameOf(members[0].workspaceId, id)) || "a former member";
   const answers = new Map<string, Said[]>();
   for (const h of items) if (h.type === "comment" && h.row.parentId) answers.set(h.row.parentId, [...(answers.get(h.row.parentId) ?? []), h]);
   const when = (at: Date) => (

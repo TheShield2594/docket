@@ -2,7 +2,7 @@ import { createDevAuth, devMembers } from "@platform/auth";
 import { createMemoryBilling } from "@platform/billing";
 import { newId } from "@platform/core";
 import { eq } from "drizzle-orm";
-import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FormDefinitionInput } from "../src/schema";
 import {
   createFormService,
@@ -137,6 +137,14 @@ describe.skipIf(!h)("response service", () => {
         ]),
       );
     });
+  });
+
+  it("takes a response as usual when usage can't be reported", async () => {
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+    const away = createResponseService({ db: h.db, billing: { ...createMemoryBilling(), recordUsage: () => Promise.reject(new Error("Billing is away.")) } });
+    expect(await away.submit(await publish(basic), { answers: { name: "A" }, today })).toMatchObject({ ok: true, overLimit: false });
+    expect(quiet).toHaveBeenCalledOnce();
+    quiet.mockRestore();
   });
 
   describe("files on submit", () => {

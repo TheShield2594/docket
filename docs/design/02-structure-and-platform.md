@@ -250,8 +250,7 @@ while §4 is decided.
   same attempt. Submitting from a resumed link submits that attempt, against
   the latest published version, and the link stops working. Resume pages are
   `no-store` and `noindex`; links work in any browser, with no account.
-- **Clean-up**: `pnpm --filter web db:cleanup` (run hourly from cron or a
-  timer) removes expired links, unfinished responses left with no link, and
+- **Clean-up**: the worker (`docs/clean-up.md`) removes expired links, unfinished responses left with no link, and
   uploads never attached to a response.
 
 **Step 8 notes**
@@ -313,7 +312,7 @@ while §4 is decided.
   worked out again, and a receipt still waiting to go out is dropped. The reason
   for a decision isn't redacted, since the log that has it is write-once.
 - Retention: `applyRetention(db)` deletes submitted responses older than the
-  form's `retention.deleteAfterDays`; `pnpm --filter web db:cleanup` runs it.
+  form's `retention.deleteAfterDays`; the worker runs it every hour (`docs/clean-up.md`).
 - Over-limit responses are counted in a banner on the inbox and tagged on
   their row; they're never hidden.
 - The response page shows the answers as the version they were filled

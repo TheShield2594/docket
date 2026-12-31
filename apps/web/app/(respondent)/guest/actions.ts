@@ -36,7 +36,7 @@ export async function say(id: string, parentId: string | undefined, data: FormDa
   const result = await trying(async () => {
     // Known to be them first, so nobody else can use up their turns.
     await team().guests.where(String(id), secret);
-    if (!spamGuard.guests.hit(String(id), POSTS_PER_HOUR).allowed) throw new TeamError("invalid", "That's a lot of messages in an hour. Try again later.");
+    if (!(await spamGuard.guests.hit(String(id), POSTS_PER_HOUR)).allowed) throw new TeamError("invalid", "That's a lot of messages in an hour. Try again later.");
     await team().guests.post(String(id), secret, String(data.get("body") ?? ""), parentId && String(parentId));
   });
   if (!result.error) revalidatePath(`/guest/${id}`);

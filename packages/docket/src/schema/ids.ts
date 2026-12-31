@@ -18,6 +18,9 @@ export const OTHER_OPTION_VALUE = "_other";
 /** Key holding the free text typed for "Other": `<fieldId>_other`. */
 export const otherTextKey = (fieldId: string): string => `${fieldId}_other`;
 
+/** Key holding a phone number as it's dialled from anywhere, such as `+447700900123`: `<fieldId>_e164`. Only the server adds it. */
+export const e164Key = (fieldId: string): string => `${fieldId}_e164`;
+
 /** Key that stores the stable ID of a repeating-group row. */
 export const ROW_ID_KEY = "_rowId";
 

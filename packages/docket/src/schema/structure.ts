@@ -3,7 +3,7 @@ import type { Field, GroupField } from "./fields";
 import { canPrefill, hasOptions, isLocked } from "./fields";
 import type { FormDefinition, Page, Section } from "./form";
 import { RESERVED_DOCKET_IDS } from "./form";
-import { isIsoDate, otherTextKey } from "./ids";
+import { e164Key, isIsoDate, otherTextKey } from "./ids";
 
 export type IssuePath = (string | number)[];
 
@@ -17,6 +17,9 @@ export interface Issue {
   /** For problems inside an expression or template: the character range it's about. */
   span?: { start: number; end: number };
 }
+
+/** A question has the name kept for a phone number's standard form. A new one can't be published. */
+export const PHONE_KEY_TAKEN = "reserved_phone_key";
 
 export interface FieldEntry {
   field: Field;
@@ -111,6 +114,12 @@ export function checkStructure(def: FormDefinition): Issue[] {
         issues.push({ path: [...clash, "id"], code: "reserved_other_key", message: `"${key}" is reserved for the "Other" answer of "${field.id}".` });
       }
     }
+    // The same goes for the copy of a phone number that the server works out.
+    if (field.type === "phone" && fieldIds.has(e164Key(field.id))) {
+      // Only a warning: a form published before the name was reserved has to go on working.
+      const key = e164Key(field.id);
+      issues.push({ path: [...fieldIds.get(key)!, "id"], code: PHONE_KEY_TAKEN, severity: "warning", message: `"${key}" is reserved for the standard form of the phone number in "${field.id}". Give this question another ID.` });
+    }
   }
 
   const { statuses, outcomes, reasonRequiredFor } = def.settings.docket;
@@ -136,6 +145,11 @@ export function checkStructure(def: FormDefinition): Issue[] {
   if (until !== undefined && !statuses.includes(until)) {
     issues.push({ path: ["settings", "respondentEdit", "untilStatus"], code: "unknown_status", message: `"${until}" isn't one of this form's statuses.` });
   }
+  checkPeople(def, sectionIds, issues);
+  const { logo } = def.theme;
+  if (logo && !logo.alt.trim() && !logo.decorative) {
+    issues.push({ path: ["theme", "logo", "alt"], code: "logo_needs_words", message: "Say what the logo shows, for people who can't see it, or mark it as decorative." });
+  }
   const emailTo = def.settings.receipt.email?.fieldId;
   if (emailTo !== undefined) {
     const entry = index.fields.get(emailTo);
@@ -144,6 +158,35 @@ export function checkStructure(def: FormDefinition): Issue[] {
     }
   }
   return issues;
+}
+
+/** Which person fills in a section, by their place in the order. -1 if none does, or if one person fills in everything. */
+export const fillerOf = (def: FormDefinition, sectionId: string): number => (def.settings.participants ?? []).findIndex((p) => p.sections.includes(sectionId));
+
+function checkPeople(def: FormDefinition, sectionIds: Map<string, IssuePath>, issues: Issue[]): void {
+  const people = def.settings.participants;
+  if (!people.length) return;
+  const at: IssuePath = ["settings", "participants"];
+  if (people.length === 1) issues.push({ path: at, code: "one_person", message: "Add a second person, or turn this off so that one person fills in everything." });
+  const seen = new Set<string>();
+  const filler = new Map<string, string>();
+  people.forEach((p, i) => {
+    if (seen.has(p.id)) issues.push({ path: [...at, i, "id"], code: "duplicate_person_id", message: `The ID "${p.id}" is used by two people.` });
+    seen.add(p.id);
+    if (!p.sections.length) issues.push({ path: [...at, i, "sections"], code: "nothing_to_fill", message: `${p.label} has nothing to fill in. Give them a section, or take them out.` });
+    p.sections.forEach((id, si) => {
+      const taken = filler.get(id);
+      if (!sectionIds.has(id)) issues.push({ path: [...at, i, "sections", si], code: "unknown_section", message: `There's no section with the ID "${id}".` });
+      else if (taken !== undefined) issues.push({ path: [...at, i, "sections", si], code: "section_taken", message: `The section "${id}" is filled in by both ${taken} and ${p.label}. Only one person can.` });
+      else filler.set(id, p.label);
+    });
+    if (p.moveTo !== undefined && !def.settings.docket.statuses.includes(p.moveTo)) issues.push({ path: [...at, i, "moveTo"], code: "unknown_status", message: `"${p.moveTo}" isn't one of this form's statuses.` });
+  });
+  def.pages.forEach((page, pi) =>
+    page.sections.forEach((s, si) => {
+      if (s.fields.length && !filler.has(s.id)) issues.push({ path: ["pages", pi, "sections", si], code: "nobody_fills", message: "Nobody fills in this section. Choose who does in Settings, under Several people." });
+    }),
+  );
 }
 
 const cantLock = (path: IssuePath): Issue => ({ path: [...path, "prefill"], code: "cant_lock", message: "A link can't fill in this question, so it can't be locked to one. That goes for questions in repeating groups, and boxes that have to be ticked." });

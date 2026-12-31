@@ -31,11 +31,11 @@ async function show<T extends object>(run: (s: Session) => Promise<T>): Promise<
 }
 
 /** Someone at a browser that was left signed in shouldn't be able to guess the password. */
-const tries = (s: Session): boolean => spamGuard.proofs.hit(spam.visitorKey(spamGuard.secret(), "password", s.user.id), 10).allowed;
+const tries = async (s: Session): Promise<boolean> => (await spamGuard.proofs.hit(spam.visitorKey(spamGuard.secret(), "password", s.user.id), 10)).allowed;
 const TOO_MANY = { error: "Too many tries. Wait an hour." };
 /** Runs a change that needs the password. */
 async function withPassword(run: (s: Session) => Promise<unknown>): Promise<Result> {
-  if (!tries(await requireSession())) return TOO_MANY;
+  if (!(await tries(await requireSession()))) return TOO_MANY;
   return attempt(run);
 }
 /** Whoever is setting up two-step sign-in, which they may have to do before anything else. */
@@ -68,7 +68,7 @@ export async function signOutDevice(id: string): Promise<Result> {
 }
 /** With mail, the new address has to be confirmed first, through a link. */
 export async function changeEmail(data: FormData): Promise<Shown<{ sentTo?: string }>> {
-  if (!tries(await requireSession())) return TOO_MANY;
+  if (!(await tries(await requireSession()))) return TOO_MANY;
   return show(async (s) => {
     const to = text(data, "email").trim();
     const token = await mustHaveAccounts().changeEmail(s, to, text(data, "password"), platformMail() !== null);
@@ -117,7 +117,7 @@ export async function offerCodes(): Promise<Shown<{ setup: string; secret: strin
 }
 export async function turnOnCodes(setup: string, data: FormData): Promise<Shown<{ recovery: string[] }>> {
   const s = await settingUp();
-  if (!tries(s)) return TOO_MANY;
+  if (!(await tries(s))) return TOO_MANY;
   const had = await currentSession();
   try {
     const recovery = await mustHaveAccounts().turnOnCodes(s, setup, text(data, "code"), text(data, "password"));
@@ -129,7 +129,7 @@ export async function turnOnCodes(setup: string, data: FormData): Promise<Shown<
   }
 }
 export async function newRecoveryCodes(data: FormData): Promise<Shown<{ recovery: string[] }>> {
-  if (!tries(await requireSession())) return TOO_MANY;
+  if (!(await tries(await requireSession()))) return TOO_MANY;
   return show(async (s) => ({ recovery: await mustHaveAccounts().newRecoveryCodes(s, text(data, "password")) }));
 }
 export async function turnOffCodes(data: FormData): Promise<Result> {

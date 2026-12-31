@@ -10,10 +10,13 @@
  *   pnpm --filter @platform/docket db:generate
  * and commit the SQL. Never edit a migration that has been released.
  */
+import type { WebhookEvent, WebhookPayload } from "../webhooks";
 import { sql } from "drizzle-orm";
 import {
   boolean,
   check,
+  date,
+  doublePrecision,
   foreignKey,
   index,
   integer,
@@ -24,7 +27,7 @@ import {
   timestamp,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
-import type { FormDefinition } from "../../schema/form";
+import type { FormDefinition, Section } from "../../schema/form";
 import type { Participant, ResponseData } from "../../schema/response";
 
 const at = (name: string) => timestamp(name, { withTimezone: true, mode: "date" });
@@ -103,6 +106,12 @@ export const responses = pgTable(
     submittedAt: at("submitted_at"),
     lastSavedAt: at("last_saved_at").notNull().defaultNow(),
     lastPageId: text("last_page_id"),
+    /** When it got to the stage it's at. Null until it's submitted. */
+    stageChangedAt: at("stage_changed_at"),
+    /** The first short answers, usually a name, to tell responses apart and sort them by. Null if not worked out yet. */
+    summary: text("summary"),
+    /** The question they were at, if the form asks one at a time. */
+    lastFieldId: text("last_field_id"),
     prefilledFields: jsonb("prefilled_fields").$type<string[]>().notNull().default([]),
     /** Questions whose answers were taken out for good. */
     redactedFields: jsonb("redacted_fields").$type<string[]>().notNull().default([]),
@@ -116,6 +125,7 @@ export const responses = pgTable(
     ),
     // The inbox: newest submitted first, filtered by form, stage, decision, assignee.
     index("docket_responses_inbox_idx").on(t.formId, t.submittedAt.desc()).where(sql`${t.state} = 'submitted'`),
+    index("docket_responses_waiting_idx").on(t.workspaceId, t.stageChangedAt).where(sql`${t.state} = 'submitted' AND ${t.closedAt} IS NULL AND ${t.outcome} IS NULL`),
     index("docket_responses_status_idx").on(t.formId, t.status, t.outcome, t.closedAt),
     index("docket_responses_assignee_idx").on(t.workspaceId, t.assigneeId),
     // Retention clean-up of abandoned partials.
@@ -208,6 +218,43 @@ export const resumeTokens = pgTable(
 );
 
 /**
+ * Links that let a respondent change what they sent. Only a SHA-256 hash of the token is kept,
+ * as with resume links. There can be several: on the confirmation page, and in the receipt.
+ */
+/** Private links for the people who fill in a response after the first, one each, and what they've saved so far. */
+export const participantLinks = pgTable(
+  "docket_participant_links",
+  {
+    responseId: text("response_id")
+      .notNull()
+      .references(() => responses.id, { onDelete: "cascade" }),
+    participantId: text("participant_id").notNull(),
+    /** Making a new link replaces the old one. */
+    tokenHash: text("token_hash").notNull(),
+    expiresAt: at("expires_at").notNull(),
+    /** Unfinished answers. They join the response once they're sent. */
+    draft: jsonb("draft").$type<ResponseData>().notNull().default({}),
+    lastPageId: text("last_page_id"),
+    lastFieldId: text("last_field_id"),
+    createdAt: created(),
+  },
+  (t) => [primaryKey({ columns: [t.responseId, t.participantId] }), uniqueIndex("docket_participant_links_token_key").on(t.tokenHash)],
+);
+
+export const editTokens = pgTable(
+  "docket_edit_tokens",
+  {
+    tokenHash: text("token_hash").primaryKey(),
+    responseId: text("response_id")
+      .notNull()
+      .references(() => responses.id, { onDelete: "cascade" }),
+    expiresAt: at("expires_at").notNull(),
+    createdAt: created(),
+  },
+  (t) => [index("docket_edit_tokens_response_idx").on(t.responseId), index("docket_edit_tokens_expiry_idx").on(t.expiresAt)],
+);
+
+/**
  * Uploaded files. `responseId` is null until the upload is attached to a
  * response; unattached uploads older than a day are removed.
  */
@@ -237,7 +284,39 @@ export const files = pgTable(
   ],
 );
 
-export const OUTBOX_KINDS = ["receipt", "new_response", "digest", "over_limit"] as const;
+/** Sections to put in forms. Forms take copies, so nothing points here. */
+export const blocks = pgTable(
+  "docket_blocks",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id").notNull(),
+    name: text("name").notNull(),
+    description: text("description").notNull().default(""),
+    section: jsonb("section").$type<Section>().notNull(),
+    createdBy: text("created_by").notNull(),
+    updatedAt: at("updated_at").notNull().defaultNow(),
+  },
+  (t) => [index("docket_blocks_workspace_idx").on(t.workspaceId)],
+);
+export type BlockRow = typeof blocks.$inferSelect;
+
+/** Logos for forms' themes. They belong to the workspace, so that a form made from another's JSON keeps its logo. */
+export const logos = pgTable(
+  "docket_logos",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id").notNull(),
+    storageKey: text("storage_key").notNull(),
+    mimeType: text("mime_type").notNull(),
+    size: integer("size").notNull(),
+    sha256: text("sha256").notNull(),
+    /** When it was last chosen. */
+    createdAt: created(),
+  },
+  (t) => [uniqueIndex("docket_logos_content").on(t.workspaceId, t.sha256)],
+);
+
+export const OUTBOX_KINDS = ["receipt", "new_response", "digest", "over_limit", "webhook_off"] as const;
 export type OutboxKind = (typeof OUTBOX_KINDS)[number];
 
 /**
@@ -255,8 +334,8 @@ export const outbox = pgTable(
     responseId: text("response_id").references(() => responses.id, { onDelete: "cascade" }),
     /** The member it's for. Null for a respondent's receipt. */
     userId: text("user_id"),
-    /** For a digest: how many responses, and since when. */
-    detail: jsonb("detail").$type<{ count?: number; since?: string }>().notNull().default({}),
+    /** For a digest: how many responses, and since when. For a webhook that was turned off: which. */
+    detail: jsonb("detail").$type<{ count?: number; since?: string; webhookId?: string; /** Whose part of the response came in, if not the first. */ person?: string; /** Which limit it's over. */ metric?: string }>().notNull().default({}),
     /** One of each, however often it's asked for. */
     dedupeKey: text("dedupe_key").notNull(),
     state: text("state", { enum: ["queued", "sending", "sent", "failed", "dropped"] }).notNull().default("queued"),
@@ -290,11 +369,137 @@ export const formWatchers = pgTable(
   (t) => [primaryKey({ columns: [t.formId, t.userId] })],
 );
 
+/** Where a form's owner is told, by machine, what happens to its responses. */
+export const webhooks = pgTable(
+  "docket_webhooks",
+  {
+    id: text("id").primaryKey(),
+    formId: text("form_id")
+      .notNull()
+      .references(() => forms.id, { onDelete: "cascade" }),
+    url: text("url").notNull(),
+    /** What deliveries are signed with, encrypted. */
+    secret: text("secret").notNull(),
+    events: text("events").array().$type<WebhookEvent[]>().notNull(),
+    enabled: boolean("enabled").notNull().default(true),
+    /** Set when it was turned off for failing, rather than by someone. */
+    disabledAt: at("disabled_at"),
+    disabledReason: text("disabled_reason"),
+    lastSentAt: at("last_sent_at"),
+    createdBy: text("created_by").notNull(),
+    createdAt: created(),
+  },
+  (t) => [index("docket_webhooks_form_idx").on(t.formId)],
+);
+
+export interface WebhookAttempt {
+  /** ISO 8601. */
+  at: string;
+  /** The answer's status, or null if there was none. */
+  status: number | null;
+  ms: number;
+  /** Null if it got there. */
+  error: string | null;
+}
+
+/** What is to be sent to webhooks, and what became of it. */
+export const webhookDeliveries = pgTable(
+  "docket_webhook_deliveries",
+  {
+    id: text("id").primaryKey(),
+    webhookId: text("webhook_id")
+      .notNull()
+      .references(() => webhooks.id, { onDelete: "cascade" }),
+    event: text("event").$type<WebhookEvent | "ping">().notNull(),
+    /** Not a reference: this outlasts the response, to say that it was deleted. */
+    responseId: text("response_id"),
+    /** What it says, answers included. Null once the response was deleted. */
+    body: jsonb("body").$type<WebhookPayload>(),
+    state: text("state", { enum: ["queued", "sending", "sent", "failed", "dropped"] }).notNull().default("queued"),
+    /** Tries since it was queued, or turned on again. */
+    tries: integer("tries").notNull().default(0),
+    /** Every one there has been. */
+    attempts: jsonb("attempts").$type<WebhookAttempt[]>().notNull().default([]),
+    /** While it's being sent, when to take it that the sender stopped. */
+    nextAttemptAt: at("next_attempt_at").notNull().defaultNow(),
+    createdAt: created(),
+  },
+  (t) => [
+    index("docket_webhook_deliveries_due_idx").on(t.nextAttemptAt).where(sql`${t.state} IN ('queued', 'sending')`),
+    index("docket_webhook_deliveries_webhook_idx").on(t.webhookId, t.createdAt),
+    index("docket_webhook_deliveries_response_idx").on(t.responseId),
+    index("docket_webhook_deliveries_created_idx").on(t.createdAt),
+  ],
+);
+export type WebhookRow = typeof webhooks.$inferSelect;
+export type WebhookDeliveryRow = typeof webhookDeliveries.$inferSelect;
+
 /** Admins who turned off emails about plan limits. */
 export const limitMailOff = pgTable("docket_limit_mail_off", { workspaceId: text("workspace_id").notNull(), userId: text("user_id").notNull(), createdAt: created() }, (t) => [
   primaryKey({ columns: [t.workspaceId, t.userId] }),
 ]);
 
+/** How far people get with a form: how many, by day, and nothing about who. */
+export const formStats = pgTable(
+  "docket_form_stats",
+  {
+    formId: text("form_id")
+      .notNull()
+      .references(() => forms.id, { onDelete: "cascade" }),
+    version: integer("version").notNull(),
+    /** In UTC. */
+    day: date("day", { mode: "string" }).notNull(),
+    /** "view", "start", "page", "leave", "submit", or for the time taken "timed" and "seconds". */
+    metric: text("metric").notNull(),
+    /** The page or question it's about, or "". */
+    key: text("key").notNull().default(""),
+    count: integer("count").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.formId, t.version, t.day, t.metric, t.key] })],
+);
+
+/** How many responses a form's own time limit deleted, by day. Nothing else is left of them. */
+export const retentionLog = pgTable(
+  "docket_retention_log",
+  {
+    formId: text("form_id")
+      .notNull()
+      .references(() => forms.id, { onDelete: "cascade" }),
+    /** In UTC. */
+    day: date("day", { mode: "string" }).notNull(),
+    count: integer("count").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.formId, t.day] })],
+);
+
+/**
+ * Rate limits and used spam challenges. A visitor is only ever an HMAC of their address, which
+ * can't be turned back into it. Rows are deleted once they've expired.
+ */
+export const rateLimits = pgTable(
+  "docket_rate_limits",
+  {
+    key: text("key").primaryKey(),
+    /** When it was used, in milliseconds since 1970, the oldest first. Only as many as the limit. */
+    hits: doublePrecision("hits").array().notNull(),
+    /** Whether the last try was within the limit. */
+    allowed: boolean("allowed").notNull(),
+    expiresAt: at("expires_at").notNull(),
+  },
+  (t) => [index("docket_rate_limits_expiry_idx").on(t.expiresAt)],
+);
+
+/** When work that runs by itself last did, so that an admin can see it still does. */
+export const jobRuns = pgTable("docket_job_runs", {
+  name: text("name").primaryKey(),
+  startedAt: at("started_at").notNull(),
+  /** When it last got to the end with nothing going wrong. */
+  finishedAt: at("finished_at"),
+  error: text("error"),
+  result: jsonb("result").$type<Record<string, number>>().notNull().default({}),
+});
+
+export type JobRunRow = typeof jobRuns.$inferSelect;
 export type OutboxRow = typeof outbox.$inferSelect;
 export type FormRow = typeof forms.$inferSelect;
 export type NewFormRow = typeof forms.$inferInsert;
@@ -302,5 +507,6 @@ export type FormVersionRow = typeof formVersions.$inferSelect;
 export type ResponseRow = typeof responses.$inferSelect;
 export type NewResponseRow = typeof responses.$inferInsert;
 export type ActivityRow = typeof responseActivity.$inferSelect;
+export type ResponseRevisionRow = typeof responseRevisions.$inferSelect;
 export type NoteRow = typeof responseNotes.$inferSelect;
 export type FileRow = typeof files.$inferSelect;

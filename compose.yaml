@@ -62,11 +62,6 @@ services:
     command: worker
     depends_on: *ready
 
-  clean-up:
-    <<: *app
-    command: clean-up
-    depends_on: *ready
-
   caddy:
     image: caddy:2-alpine
     profiles: [https]
