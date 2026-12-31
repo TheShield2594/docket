@@ -55,6 +55,8 @@ button.danger { border-color: var(--bad-line); color: var(--bad); }
 .flash { border-left: 3px solid var(--accent); padding: 10px 14px; background: var(--surface); }
 .flash--error { border-left-color: var(--bad-line); }
 .panel { border: 1px solid var(--hair); padding: 20px 24px; margin: 0 0 24px; }
+/* Room to press each one, where they're nothing but links. */
+.panel ul:not([class]) li + li { margin-top: 6px; }
 .panel h2 { font-size: 17px; margin: 0 0 12px; }
 .panel h3 { font-size: 14px; margin: 16px 0 6px; color: var(--muted); font-weight: 500; }
 .changes { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }

@@ -14,30 +14,33 @@ export default async function FormsPage({ searchParams }: { searchParams: Promis
   const session = await requireSession();
   const forms = await orNotFound(formsService().list(session));
   const { notice, error } = await searchParams;
-  const admin = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role === "admin";
+  const { role } = auth().requireWorkspaceRole(session, session.workspaceId, "viewer");
+  const [admin, canEdit] = [role === "admin", role !== "viewer"];
   const limitMail = admin ? await docketMail()?.limitMail(session) : undefined;
 
   return (
     <>
       <h1>Forms</h1>
       <Flash notice={notice} error={error} />
-      <div className="tools">
-        <form action={createForm} className="inline">
-          <label htmlFor="title">New form</label>
-          <input id="title" name="title" required maxLength={200} placeholder="Form title" autoComplete="off" />
-          <button type="submit">Create</button>
-        </form>
-        <form action={importForm} className="inline">
-          <label htmlFor="file">Import JSON</label>
-          <input id="file" name="file" type="file" accept="application/json,.json" required />
-          <button type="submit">Import</button>
-        </form>
-      </div>
+      {canEdit && (
+        <div className="tools">
+          <form action={createForm} className="inline">
+            <label htmlFor="title">New form</label>
+            <input id="title" name="title" required maxLength={200} placeholder="Form title" autoComplete="off" />
+            <button type="submit">Create</button>
+          </form>
+          <form action={importForm} className="inline">
+            <label htmlFor="file">Import JSON</label>
+            <input id="file" name="file" type="file" accept="application/json,.json" required />
+            <button type="submit">Import</button>
+          </form>
+        </div>
+      )}
       <p className="note">
         <Link href="/docket/blocks">Blocks</Link>: sections kept to use in any form.
       </p>
       {forms.length === 0 ? (
-        <p className="empty">No forms in this workspace yet. Create one, or import a form exported from Docket.</p>
+        <p className="empty">No forms in this workspace yet.{canEdit && " Create one, or import a form exported from Docket."}</p>
       ) : (
         <div className="scroll" role="region" aria-label="Forms" tabIndex={0}>
         <table>

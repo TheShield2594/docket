@@ -61,6 +61,61 @@ describe("Builder", () => {
     expect(within(preview()).getAllByLabelText("Your name")).toHaveLength(1);
   });
 
+  it("sets up several people, and who fills in what", async () => {
+    const initial = form([], {}) as ReturnType<typeof starter>;
+    initial.pages = ["you", "job", "sign"].map((id) => ({ ...starter().pages[0]!, id: `p_${id}`, title: id, sections: [{ id, fields: [{ ...starter().pages[0]!.sections[0]!.fields[0]!, id: `${id}_name`, label: `${id} name` }] }] })) as typeof initial.pages;
+    const { user, onSave } = setup({ initial: formDefinitionSchema.parse(initial) });
+    await user.click(screen.getByRole("tab", { name: "Settings" }));
+    await user.click(screen.getByLabelText(/More than one person/));
+    expect(screen.getAllByLabelText("What they're called")).toHaveLength(2);
+    expect(screen.getAllByRole("button", { name: /^Remove / }).at(-1)).toHaveProperty("disabled", true);
+    await user.click(screen.getByRole("button", { name: "Add a person" }));
+    for (const [i, name] of ["Applicant", "Employer", "Manager"].entries()) fireEvent.change(screen.getAllByLabelText("What they're called")[i]!, { target: { value: name } });
+    const whose = within(screen.getByRole("group", { name: "Who fills in what" }));
+    await user.selectOptions(whose.getByLabelText(/^you/), "Applicant");
+    await user.selectOptions(whose.getByLabelText(/^job/), "Employer");
+    await user.selectOptions(whose.getByLabelText(/^sign/), "Manager");
+    await user.click(screen.getAllByLabelText("They can read all the earlier answers")[1]!);
+    await user.selectOptions(screen.getAllByLabelText("Once they've sent their part, move it to")[2]!, initial.settings.docket.statuses[1]!);
+    await user.click(screen.getByRole("button", { name: "Move Manager earlier" }));
+    await user.click(screen.getByRole("button", { name: "Move Manager later" }));
+    await user.click(screen.getByRole("button", { name: "Save draft" }));
+    const people = () => (onSave.mock.calls.at(-1)![0] as typeof initial).settings.participants;
+    expect(people()).toMatchObject([
+      { label: "Applicant", sections: ["you"], seesEarlier: false },
+      { label: "Employer", sections: ["job"], seesEarlier: false },
+      { label: "Manager", sections: ["sign"], seesEarlier: true, moveTo: initial.settings.docket.statuses[1] },
+    ]);
+    // Taking someone out leaves their sections with someone, and turning it off leaves nothing behind.
+    await user.click(screen.getByRole("button", { name: "Remove Manager" }));
+    await user.click(screen.getByRole("button", { name: "Save draft" }));
+    expect(people().flatMap((p) => p.sections).sort()).toEqual(["job", "sign", "you"]);
+    await user.click(screen.getByLabelText(/More than one person/));
+    await user.click(screen.getByRole("button", { name: "Save draft" }));
+    expect(people()).toEqual([]);
+  });
+
+  it("takes a logo, what it says, and why it couldn't", async () => {
+    const add = vi.fn(async (_f: File) => ({ fileId: "lgo_1", width: 300, height: 80 }));
+    const { user, onSave } = setup({ logos: { add, url: (id) => `/logo/${id}` } });
+    await user.click(screen.getByRole("tab", { name: "Theme" }));
+    add.mockRejectedValueOnce(new Error("That logo is bigger than 512 KB. Choose a smaller one."));
+    const file = new File(["x"], "logo.png", { type: "image/png" });
+    await user.upload(screen.getByLabelText("Add a logo"), file);
+    expect(await screen.findByText(/bigger than 512 KB/)).toBeTruthy();
+    await user.upload(screen.getByLabelText("Add a logo"), file);
+    fireEvent.change(await screen.findByLabelText("What the logo says"), { target: { value: "Acme Housing" } });
+    // As the preview shows it.
+    expect(within(preview()).getByRole("img", { name: "Acme Housing" }).getAttribute("src")).toBe("/logo/lgo_1");
+    await user.click(screen.getByRole("button", { name: "Save draft" }));
+    const logo = () => (onSave.mock.calls.at(-1)![0] as ReturnType<typeof starter>).theme.logo;
+    expect(logo()).toMatchObject({ fileId: "lgo_1", alt: "Acme Housing" });
+    await user.click(screen.getByLabelText("It's only decorative"));
+    expect(screen.queryByLabelText("What the logo says")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Save draft" }));
+    expect(logo()).toMatchObject({ alt: "", decorative: true });
+  });
+
   it("builds a block on its own, with nothing about a form", () => {
     setup({ oneSection: true });
     expect(screen.queryByRole("tab", { name: "Settings" })).toBeNull();

@@ -1,7 +1,7 @@
 /** Files in a bucket on any server that speaks S3: MinIO, Garage, Ceph, or a cloud's. */
 import { Readable } from "node:stream";
 import type { ReadableStream } from "node:stream/web";
-import { AwsClient } from "aws4fetch";
+import { AwsV4Signer } from "aws4fetch";
 import type { Storage } from "./index";
 import { assertKey, createSigner, type SignerOptions } from "./sign";
 
@@ -27,7 +27,6 @@ export function createS3Storage(options: S3Options): Storage {
   const { protocol, pathname, search } = new URL(options.endpoint);
   if (!/^https?:$/.test(protocol) || search) throw new Error("The S3 endpoint must be an http:// or https:// address.");
   if (!/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(options.bucket)) throw new Error(`"${options.bucket}" isn't a bucket's name.`);
-  const client = new AwsClient({ accessKeyId: options.accessKeyId, secretAccessKey: options.secretAccessKey, region: options.region, service: "s3", retries: 3 });
   const base = `${new URL(options.endpoint).origin}${pathname.replace(/\/+$/, "")}/${options.bucket}`;
 
   async function ask(method: string, key: string, init: { body?: Uint8Array<ArrayBuffer>; headers?: Record<string, string> } = {}): Promise<Response> {
@@ -35,8 +34,17 @@ export function createS3Storage(options: S3Options): Storage {
     const stop = new AbortController();
     // A file on its way out counts too, so it's given time for its size.
     const timer = setTimeout(() => stop.abort(), TIMEOUT_MS + (init.body?.byteLength ?? 0) / 100);
+    const { accessKeyId, secretAccessKey, region } = options;
     try {
-      return await client.fetch(`${base}/${key}`, { method, ...init, signal: stop.signal });
+      for (let tries = 1; ; tries++) {
+        const signed = await new AwsV4Signer({ url: `${base}/${key}`, method, ...init, accessKeyId, secretAccessKey, region, service: "s3" }).sign();
+        // The bytes themselves, not a Request with them: Next.js sends those without their length, which S3 needs.
+        const res = await fetch(signed.url, { method, headers: signed.headers, ...(init.body ? { body: init.body } : {}), signal: stop.signal, cache: "no-store" });
+        // Asking for any of these twice does no harm.
+        if (tries === 3 || (res.status < 500 && res.status !== 429)) return res;
+        await res.body?.cancel();
+        await new Promise((r) => setTimeout(r, 200 * tries));
+      }
     } catch (e) {
       throw new StorageError("The file storage can't be reached.", { cause: e });
     } finally {

@@ -12,7 +12,7 @@ import ts from "typescript";
 import { expect, it } from "vitest";
 
 const root = resolve(import.meta.dirname, "..");
-/** Sends someone who isn't signed in to do so. Routes under `api` answer 401 instead, after asking for the session: e2e/signed-out.spec.ts tries each. */
+/** Sends someone who isn't signed in to do so. Routes under `api` answer 401 or 403 instead, after asking for the session: e2e/signed-out.spec.ts tries each. */
 const guardsOf = (file: string) => new Set(file.startsWith("app/api/") ? ["requireSession", "currentSession"] : ["requireSession"]);
 
 const OPEN: Record<string, string> = {

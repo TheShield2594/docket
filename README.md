@@ -69,9 +69,18 @@ The database tests connect to the server in `TEST_DATABASE_URL` (default
 per test file and drop it afterwards; the user needs permission to create
 databases. Without a reachable server they're skipped with a note.
 
-GitHub runs the type check, all tests and a production build on every pull request
+GitHub runs the type check, all tests, and a production build in a browser on every pull request
 (`.github/workflows/checks.yml`). There, a missing database is a failure, and files are also tested in a bucket,
 on MinIO (`TEST_S3_ENDPOINT` in `.env.example`).
+
+The checks in a browser (`apps/web/e2e`) fill in, build and work on forms as people do, and check each page for
+accessibility and that filling in a form contacts nobody else. They make a database of their own too:
+
+```bash
+pnpm --filter web build && pnpm --filter web e2e
+```
+
+They need Chromium, once: `pnpm --filter web exec playwright install chromium`.
 
 When updating a running installation, stop the old web app and worker before migrating.
 Old versions don't know about newer rules, such as events only their owner may see.

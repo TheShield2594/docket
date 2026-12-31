@@ -209,6 +209,18 @@ describe.skipIf(!h)("outbox", () => {
     expect(await outbox.sendResumeLink(form, "x", { ...saved, to: "ada@example.org" })).toBe(false);
   });
 
+  it("emails the next person their link, and says when it couldn't", async () => {
+    const form = await publish();
+    const link = { token: "tok_1", expiresAt: new Date("2027-01-11T12:00:00Z"), label: "Employer <b>", to: "boss@example.org" };
+    expect(await outbox.sendPartLink(form, "x", link)).toBe(true);
+    expect(sent[0]).toMatchObject({ to: "boss@example.org", text: expect.stringMatching(/Employer <b>\. The link works until January 11, 2027[^]*https:\/\/forms\.example\.org\/f\/x\/part\/tok_1/) });
+    expect(sent[0]!.html).not.toContain("<b>");
+    fail = new MailError("unavailable", "No.");
+    expect(await outbox.sendPartLink(form, "x", link)).toBe(false);
+    fail = new Error("A fault of ours.") as MailError;
+    await expect(outbox.sendPartLink(form, "x", link)).rejects.toThrow("A fault of ours.");
+  });
+
   it("tells whoever was chosen about new responses, without the answers, until they turn it off", async () => {
     const form = await publish({ settings: {} });
     await expect(outbox.watch(viewer, form.id, "usr_dev_lena", "each")).rejects.toThrow();

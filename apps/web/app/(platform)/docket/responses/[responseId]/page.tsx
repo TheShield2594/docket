@@ -238,7 +238,7 @@ export default async function ResponsePage({ params, searchParams }: Props) {
                 <label htmlFor="status" className="sr-only">
                   Stage
                 </label>
-                <select id="status" name="status" defaultValue={r.status!}>
+                <select key={r.status} id="status" name="status" defaultValue={r.status!}>
                   {stages.map((st) => (
                     <option key={st} value={st}>
                       {humanise(st)}
@@ -296,7 +296,7 @@ export default async function ResponsePage({ params, searchParams }: Props) {
                   <label htmlFor="assignee" className="sr-only">
                     Assigned to
                   </label>
-                  <select id="assignee" name="assignee" defaultValue={r.assigneeId ?? ""}>
+                  <select key={r.assigneeId} id="assignee" name="assignee" defaultValue={r.assigneeId ?? ""}>
                     <option value="">Nobody</option>
                     {d.members.map((m) => (
                       <option key={m.user.id} value={m.user.id}>

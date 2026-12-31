@@ -36,13 +36,25 @@ export interface Session {
   workspaceId: string;
 }
 
+/**
+ * A production build has a copy of these in each bundle, while who's signed in is kept once for all of
+ * them. So one is told by its name: by its class, a route wouldn't know one thrown by another's copy.
+ */
+const isNamed = (e: unknown, name: string) => e instanceof Error && e.name === name;
+
 export class AccessDenied extends Error {
   override name = "AccessDenied";
+  static override [Symbol.hasInstance](e: unknown): boolean {
+    return isNamed(e, "AccessDenied");
+  }
 }
 
 /** Something someone asked for about an account that can't be done, in words for them. */
 export class AccountError extends Error {
   override name = "AccountError";
+  static override [Symbol.hasInstance](e: unknown): boolean {
+    return isNamed(e, "AccountError");
+  }
 }
 
 export interface Auth {
