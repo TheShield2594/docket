@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "@/components/link";
 import { notFound } from "next/navigation";
+import { after } from "next/server";
 import { Fragment } from "react";
 import { CallLink } from "@/components/call-link";
 import { Huddle } from "@/components/huddle";
@@ -15,7 +16,7 @@ import { orNotFound, requireSession } from "@/lib/guard";
 import { auth, team } from "@/lib/platform";
 import { draftKey } from "@/lib/drafts";
 import { hourClock, timeZone } from "@/lib/time";
-import { addMembers, followThread, leave, pinMessage, post } from "../actions";
+import { addMembers, archiveChannel, followThread, leave, pinMessage, post, updateChannel } from "../actions";
 import { NewLine, ReadUpTo, Stream } from "../client";
 import { Guests } from "../guests";
 import { Here } from "../here";
@@ -23,6 +24,7 @@ import { SendLater } from "../later";
 import { Message } from "../message";
 import { ChatSidebar } from "../sidebar";
 import { Typing } from "../typing";
+import { EditLast } from "../write";
 
 type Props = { params: Promise<{ channelId: string }>; searchParams: Promise<Record<string, string | undefined>> };
 
@@ -33,6 +35,17 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 }
 
 const dayName = (d: Date, tz: string) => new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "long", timeZone: tz }).format(d);
+
+function Archived({ id, by, on, canManage }: { id: string; by: string | null; on: string; canManage: boolean }) {
+  return (
+    <div className="chat__archived">
+      <p className="note">
+        {by} archived this channel, {on}. It can be read, but not written in.
+      </p>
+      {canManage && <ActionButton action={archiveChannel.bind(null, id, false)}>Take out of the archive</ActionButton>}
+    </div>
+  );
+}
 
 export default async function ChannelPage({ params, searchParams }: Props) {
   const session = await requireSession();
@@ -62,11 +75,15 @@ export default async function ChannelPage({ params, searchParams }: Props) {
   const members = auth().listWorkspaceMembers(session.workspaceId);
   const role = auth().requireWorkspaceRole(session, session.workspaceId, "viewer").role;
   const onScreen = [...page.messages, ...(thread ? [thread.root, ...thread.replies] : [])].flatMap((m) => [m, ...m.replies]);
-  const [approvals, pictures] = await Promise.all([
+  const [approvals, previews, pictures] = await Promise.all([
     team().assistant.approvals(session, "message", onScreen.map((m) => m.id)),
+    team().previews.of(session, onScreen),
     team().files.pictures(session, onScreen.flatMap((m) => findMentions(m.body).flatMap((x) => (x.kind === "file" ? x.id : [])))),
   ]);
-  const common = { approvals, pictures, tz, canEdit: role !== "viewer", isAdmin: role === "admin", open: channel.type === "public", at };
+  // Not while someone waits. The page hears once there's something to show.
+  if (previews.missing.length) after(() => team().previews.fetch(session, channelId, previews.missing).catch((e: unknown) => console.error("Couldn't look up links:", e)));
+  const archived = channel.archivedAt !== null;
+  const common = { approvals, pictures, links: previews.shown, writable: !archived, tz, canEdit: role !== "viewer", isAdmin: role === "admin", open: channel.type === "public", at };
   const here: Record<string, string> | undefined = before ? { before } : around ? { at: around } : undefined;
   const href = (q: Record<string, string>) => `/chat/${channelId}?${new URLSearchParams({ ...here, ...q })}`;
   const later = (parentId: string | null) => waiting.filter((x) => x.channelId === channelId && (parentId ? x.parentId === parentId : !x.parentId)).length;
@@ -92,10 +109,10 @@ export default async function ChannelPage({ params, searchParams }: Props) {
           <h1 id="chat-h">{title}</h1>
           {partner && <Here id={partner} active={active.includes(partner)} say />}
           {channel.topic && <p className="note">{channel.topic}</p>}
-          {team().calls.offered && <CallLink id={channelId} underWay={calling} className="push" />}
-          {team().calls.offered && <Huddle id={channelId} underWay={calling} />}
+          {team().calls.offered && !archived && <CallLink id={channelId} underWay={calling} className="push" />}
+          {team().calls.offered && !archived && <Huddle id={channelId} underWay={calling} />}
           {channel.type !== "dm" && (
-            <details className={team().calls.offered ? "pop" : "pop push"}>
+            <details className={team().calls.offered && !archived ? "pop" : "pop push"}>
               <summary>
                 {channel.memberIds.length} {channel.memberIds.length === 1 ? "person" : "people"}
                 {guests.length > 0 && `, ${guests.length} ${guests.length === 1 ? "guest" : "guests"}`}
@@ -128,6 +145,27 @@ export default async function ChannelPage({ params, searchParams }: Props) {
                   </ActionButton>
                 )}
                 <Guests channelId={channelId} title={title} guests={guests} canEdit={role !== "viewer"} tz={tz} />
+              </div>
+            </details>
+          )}
+          {channel.canManage && !archived && (
+            <details className="pop">
+              <summary>Settings</summary>
+              <div className="pop__body">
+                <ActionForm action={updateChannel.bind(null, channelId)} className="fields" key={`${channel.name}:${channel.topic}`}>
+                  <label>
+                    Name
+                    <input name="name" required maxLength={60} autoComplete="off" defaultValue={channel.name} />
+                  </label>
+                  <label>
+                    What it&apos;s for
+                    <input name="topic" maxLength={200} autoComplete="off" defaultValue={channel.topic} />
+                  </label>
+                  <button>Save</button>
+                </ActionForm>
+                <ActionButton action={archiveChannel.bind(null, channelId, true)} className="quiet" confirm={`Archive ${title}? Everything in it can still be read and found, but nobody can write in it until it's taken out again.`}>
+                  Archive channel
+                </ActionButton>
               </div>
             </details>
           )}
@@ -168,7 +206,7 @@ export default async function ChannelPage({ params, searchParams }: Props) {
               <Link href={`/chat/${channelId}?before=${page.messages[0]?.id ?? ""}`}>Older messages</Link>
             </p>
           )}
-          {page.messages.length === 0 && <p className="note">This is the start of {title}. Say something below.</p>}
+          {page.messages.length === 0 && <p className="note">This is the start of {title}. {!archived && "Say something below."}</p>}
           {page.messages.map((m, i) => {
             const prev = page.messages[i - 1];
             const newDay = !prev || dayOf(prev.createdAt, tz) !== dayOf(m.createdAt, tz);
@@ -176,13 +214,13 @@ export default async function ChannelPage({ params, searchParams }: Props) {
               <article key={m.id} aria-label={`${m.authorName}`}>
                 {newDay && <h2 className="day">{dayName(m.createdAt, tz)}</h2>}
                 <NewLine id={m.id} />
-                <Message m={m} {...common} counts={channel.joined} threadHref={href({ thread: m.id })} />
+                <Message m={m} {...common} quotable={!archived && !old} counts={channel.joined} threadHref={href({ thread: m.id })} />
                 {m.replyCount > 0 && (
                   <div className="replies">
                     {m.replies.map((r) => (
                       <Fragment key={r.id}>
                         <NewLine id={r.id} />
-                        <Message m={r} {...common} />
+                        <Message m={r} {...common} quotable={!archived && !old} />
                       </Fragment>
                     ))}
                     <NewLine id={m.laterReplies.map((r) => r.id)} />
@@ -201,12 +239,15 @@ export default async function ChannelPage({ params, searchParams }: Props) {
           <p className="stream__more">
             <Link href={`/chat/${channelId}`}>Back to the newest messages</Link>
           </p>
+        ) : archived ? (
+          <Archived id={channelId} by={channel.archivedByName} on={brief(channel.archivedAt!, tz, clock)} canManage={channel.canManage} />
         ) : (
           <ActionForm action={post.bind(null, channelId, undefined)} reset className="send">
             <MentionInput name="body" label={`Message ${title}`} placeholder={`Message ${title}`} rows={2} required enterSends attach={role === "viewer" ? undefined : channelId} autoFocus={!thread} emoji everyone={channel.type === "dm" ? undefined : { people: channel.memberIds.length }} draft={draftKey(session.user.id, channelId)} key={channelId} />
             <Typing channelId={channelId} last={newest && { id: newest.id, by: newest.authorId }} key={`typing:${channelId}`} />
             <button>Send</button>
             <SendLater waiting={later(null)} />
+            <EditLast />
           </ActionForm>
         )}
       </section>
@@ -227,22 +268,23 @@ export default async function ChannelPage({ params, searchParams }: Props) {
             </Link>
           </header>
           <Stream newest={thread.replies.at(-1)?.id ?? thread.root.id} mine={thread.replies.at(-1)?.mine} at={at} unread={heard ? firstNew(thread.replies) : undefined} key={thread.root.id}>
-            <Message m={thread.root} {...common} counts={channel.joined} />
+            <Message m={thread.root} {...common} quotable={!archived} counts={channel.joined} />
             <div className="replies replies--open">
               {thread.replies.map((r) => (
                 <Fragment key={r.id}>
                   <NewLine id={r.id} />
-                  <Message m={r} {...common} counts={channel.joined && heard} />
+                  <Message m={r} {...common} quotable={!archived} counts={channel.joined && heard} />
                 </Fragment>
               ))}
             </div>
           </Stream>
-          <ActionForm action={post.bind(null, channelId, thread.root.id)} reset className="send">
+          {!archived && <ActionForm action={post.bind(null, channelId, thread.root.id)} reset className="send">
             <MentionInput name="body" label="Reply" placeholder="Reply" rows={2} required enterSends attach={role === "viewer" ? undefined : channelId} autoFocus emoji draft={draftKey(session.user.id, channelId, thread.root.id)} key={thread.root.id} />
             <Typing channelId={channelId} thread={thread.root.id} last={((r) => r && { id: r.id, by: r.authorId })(thread.replies.at(-1))} key={`typing:${thread.root.id}`} />
             <button>Reply</button>
             <SendLater waiting={later(thread.root.id)} />
-          </ActionForm>
+            <EditLast />
+          </ActionForm>}
         </section>
       )}
     </div>

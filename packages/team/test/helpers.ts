@@ -42,6 +42,7 @@ export async function setup(transport: MailTransport = noTransport, oauth?: OAut
   return {
     ...h,
     team,
+    auth,
     billing,
     storage,
     /** Admin, editor, viewer, and an admin of a different workspace. */

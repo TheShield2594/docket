@@ -23,6 +23,10 @@ export interface ChannelView extends ChannelRow {
   label: string;
   memberIds: string[];
   joined: boolean;
+  /** Whether this person may rename and archive it. */
+  canManage: boolean;
+  /** Who archived it, if it is. */
+  archivedByName: string | null;
   /** Up to when this person has read it. Null when they're not in it. */
   readAt: Date | null;
   unread: number;
@@ -109,6 +113,20 @@ export function createChat(core: Core) {
     if (!c) throw notFound();
     return c;
   }
+  /** Archived channels are only for reading. Held until the change is done, so it can't be archived meanwhile. */
+  async function mustBeOpen(tx: Tx, id: string): Promise<void> {
+    const [c] = await tx.select().from(channels).where(eq(channels.id, id)).for("share");
+    if (!c) throw notFound();
+    if (c.archivedAt) throw new TeamError("invalid", `#${c.name} is archived, so nothing new can be said in it.`);
+  }
+  /** Whoever made a channel looks after it, and admins. */
+  const manages = (s: Session, c: ChannelRow): boolean => c.type !== "dm" && (core.isAdmin(s) || (c.createdBy === s.user.id && core.canStill(s.workspaceId, s.user.id, "editor")));
+  async function mustManage(tx: Tx, s: Session, id: string): Promise<ChannelRow> {
+    await mustSee(tx, s, id);
+    const [c] = await tx.select().from(channels).where(eq(channels.id, id)).for("update");
+    if (!manages(s, c!)) throw new TeamError("invalid", "Only whoever made this channel can do that, and admins.");
+    return c!;
+  }
   async function join(tx: Tx, channelId: string, userIds: string[]) {
     if (userIds.length) await tx.insert(channelMembers).values(userIds.map((userId) => ({ channelId, userId, lastReadAt: new Date() }))).onConflictDoNothing();
   }
@@ -191,6 +209,7 @@ export function createChat(core: Core) {
   async function postIn(tx: Tx, s: Session, channelId: string, body: string, parentId?: string, /** Tells nobody by itself: whoever asks does that. */ quiet = false): Promise<MessageRow> {
     const text = required(body, "The message", LIMITS.body);
     const c = await mustSee(tx, s, channelId);
+    await mustBeOpen(tx, c.id);
     let root: MessageRow | undefined;
     if (parentId) {
       [root] = await tx.select().from(messages).where(and(eq(messages.id, parentId), eq(messages.channelId, c.id)));
@@ -262,7 +281,7 @@ export function createChat(core: Core) {
       const counts = new Map(unread.map((u) => [u.id, u.n]));
       return rows.map((c) => {
         const memberIds = people.filter((p) => p.channelId === c.id).map((p) => p.userId);
-        return { ...c, label: label(s, c), memberIds, joined: memberIds.includes(s.user.id), readAt: people.find((p) => p.channelId === c.id && p.userId === s.user.id)?.lastReadAt ?? null, unread: counts.get(c.id) ?? 0, calling: calling.has(c.id) };
+        return { ...c, label: label(s, c), memberIds, joined: memberIds.includes(s.user.id), readAt: people.find((p) => p.channelId === c.id && p.userId === s.user.id)?.lastReadAt ?? null, canManage: manages(s, c), archivedByName: core.nameOf(s, c.archivedBy), unread: c.archivedAt ? 0 : (counts.get(c.id) ?? 0), calling: calling.has(c.id) };
       });
     },
 
@@ -278,11 +297,41 @@ export function createChat(core: Core) {
           .onConflictDoNothing()
           .returning();
         // Says so even when the existing one is private: names are shared, contents aren't.
-        if (!row) throw new TeamError("conflict", `The name #${name} is already taken.`);
+        if (!row) throw new TeamError("conflict", `The name #${name} is already taken (archived channels keep theirs).`);
         await join(tx, row.id, [s.user.id, ...invited]);
         for (const id of invited) await core.notify(tx, s, id, "invited", { kind: "channel", id: row.id }, `Added you to #${name}`);
         await core.emit(tx, s, "chat", row.id, await audience(tx, row));
         return row;
+      });
+    },
+
+    /** Changes what a channel is called and is for. A new name is announced in it. */
+    async updateChannel(session: Session | null, channelId: string, input: { name: string; topic: string }): Promise<void> {
+      const s = core.allow(session, "viewer");
+      const name = cleanName(input.name);
+      const topic = optional(input.topic, "The topic", 200);
+      await db.transaction(async (tx) => {
+        const c = await mustManage(tx, s, channelId);
+        await mustBeOpen(tx, c.id);
+        if (name !== c.name) {
+          const [taken] = await tx.select({ id: channels.id }).from(channels).where(and(eq(channels.workspaceId, s.workspaceId), ne(channels.type, "dm"), eq(channels.name, name)));
+          if (taken) throw new TeamError("conflict", `The name #${name} is already taken (archived channels keep theirs).`);
+        }
+        await tx.update(channels).set({ name, topic }).where(eq(channels.id, c.id));
+        if (name !== c.name) await postIn(tx, s, c.id, `Renamed this channel from #${c.name} to #${name}.`, undefined, true);
+        else await core.emit(tx, s, "chat", c.id, await audience(tx, c));
+      });
+    },
+
+    /** Puts a channel away: everything in it stays, to read and to find. Or takes it out again. */
+    async archive(session: Session | null, channelId: string, on: boolean): Promise<void> {
+      const s = core.allow(session, "viewer");
+      await db.transaction(async (tx) => {
+        const c = await mustManage(tx, s, channelId);
+        if (!!c.archivedAt === on) return;
+        if (on) await postIn(tx, s, c.id, "Archived this channel.", undefined, true);
+        await tx.update(channels).set(on ? { archivedAt: new Date(), archivedBy: s.user.id } : { archivedAt: null, archivedBy: null }).where(eq(channels.id, c.id));
+        if (!on) await postIn(tx, s, c.id, "Took this channel out of the archive.", undefined, true);
       });
     },
 
@@ -404,6 +453,7 @@ export function createChat(core: Core) {
       await db.transaction(async (tx) => {
         const { m, c } = await mustFind(tx, s, messageId);
         if (m.authorId !== s.user.id) throw new TeamError("invalid", "Only the person who wrote a message can change it.");
+        await mustBeOpen(tx, c.id);
         await tx.update(messages).set({ body: text, editedAt: new Date() }).where(eq(messages.id, m.id));
         await core.recordText(tx, s, { kind: "message", id: m.id }, text);
         await core.emit(tx, s, "chat", c.id, await audience(tx, c));
@@ -423,12 +473,24 @@ export function createChat(core: Core) {
       });
     },
 
+    /** Shows or hides previews of the links in a message, for everyone. Its author can, and admins. */
+    async setPreviews(session: Session | null, messageId: string, on: boolean): Promise<void> {
+      const s = core.allow(session, "viewer");
+      await db.transaction(async (tx) => {
+        const { m, c } = await mustFind(tx, s, messageId);
+        if (m.authorId !== s.user.id) core.allow(s, "admin");
+        await tx.update(messages).set({ previews: on }).where(eq(messages.id, m.id));
+        await core.emit(tx, s, "chat", c.id, await audience(tx, c));
+      });
+    },
+
     /** Adds a reaction, or takes it back. */
     async react(session: Session | null, messageId: string, emoji: string): Promise<void> {
       const s = core.allow(session, "viewer");
       if (!isEmoji(emoji)) throw new TeamError("invalid", "A reaction has to be one emoji.");
       await db.transaction(async (tx) => {
         const { m, c } = await mustFind(tx, s, messageId);
+        await mustBeOpen(tx, c.id);
         const mine = and(eq(reactions.messageId, m.id), eq(reactions.userId, s.user.id), eq(reactions.emoji, emoji));
         const gone = await tx.delete(reactions).where(mine).returning();
         if (!gone.length) {
@@ -480,6 +542,6 @@ export function createChat(core: Core) {
       await core.emit(db, s, "chat", c.id, others, JSON.stringify({ typing: s.user.id, name: s.user.name.slice(0, 100), thread: threadId?.slice(0, 64) ?? null }));
     },
   };
-  return { service, membersOf, postIn, mustSee, label: hash, audience, visible, findMessages, views, mustFind, followers };
+  return { service, membersOf, postIn, mustSee, mustBeOpen, label: hash, audience, visible, findMessages, views, mustFind, followers };
 }
 export type Chat = ReturnType<typeof createChat>;

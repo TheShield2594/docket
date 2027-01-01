@@ -12,6 +12,7 @@ import { createMessageTools } from "./message-tools";
 import { createComments } from "./comments";
 import { createCompanies } from "./companies";
 import { createContacts } from "./contacts";
+import { createPreviews, type PreviewDeps } from "./previews";
 import { createPresence } from "./presence";
 import { createCore, type EntityProvider } from "./core";
 import { createCrm } from "./crm";
@@ -46,13 +47,15 @@ export interface TeamDeps {
   fetch?: typeof fetch | undefined;
   /** Told how much the files take up. */
   billing: Billing;
+  /** Shows what pages linked to in chat are. Not done without it. */
+  previews?: PreviewDeps | undefined;
   /** Tells people about notifications outside the app. Nothing is offered without it. */
   notices?: NoticeDeps | undefined;
   /** Things from other modules that can be linked, mentioned and searched. */
   entities?: EntityProvider[];
 }
 
-export function createTeam({ db, auth, mail, calendars, calls: callServer, model, billing, fetch, notices, entities = [] }: TeamDeps) {
+export function createTeam({ db, auth, mail, calendars, calls: callServer, model, billing, fetch, notices, previews, entities = [] }: TeamDeps) {
   const core = createCore({ db, auth });
   const { service: discussions, ...comments } = createComments(core);
   const { service: mailService, invitations } = createMail(core, mail, comments);
@@ -76,6 +79,7 @@ export function createTeam({ db, auth, mail, calendars, calls: callServer, model
     trash: createTrash({ notes, canvases, databases, files }),
     favourites: createFavourites(core),
     presence: createPresence(core),
+    previews: createPreviews(core, chat, previews),
     chat: {
       ...chat.service,
       ...createMessageTools(core, chat, files),
@@ -134,6 +138,7 @@ export type { Around } from "./companies";
 export { emailsOf, phonesOf, type ImportChoices, type ImportMatch, type ImportReport } from "./contacts";
 export type { CrmChange, CrmSeveral } from "./crm";
 export type { ChannelView, MessageView } from "./chat";
+export type { LinkPreview } from "./previews";
 export type { FoundMessage, ScheduledView } from "./message-tools";
 export type { GuestPage, GuestSaid, GuestView as ChannelGuest } from "./guests";
 export type { GitHubSettings, TaskPull } from "./github";

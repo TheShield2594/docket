@@ -9,7 +9,8 @@ import { Drawer } from "./drawer";
 import { Here } from "./here";
 
 export async function ChatSidebar({ channels, current, members, session, canCreate }: { channels: ChannelView[]; /** A channel's ID, or a page's address. */ current?: string; members: Member[]; session: Session; canCreate: boolean }) {
-  const rooms = channels.filter((c) => c.type !== "dm");
+  const rooms = channels.filter((c) => c.type !== "dm" && !c.archivedAt);
+  const archived = channels.filter((c) => c.archivedAt);
   const dms = channels.filter((c) => c.type === "dm");
   const others = members.filter((m) => m.user.id !== session.user.id);
   // People first, with the conversation if there is one; then group conversations.
@@ -77,6 +78,12 @@ export async function ChatSidebar({ channels, current, members, session, canCrea
           </li>
         ))}
       </ul>
+      {archived.length > 0 && (
+        <details className="edit" open={archived.some((c) => c.id === current)}>
+          <summary>Archived ({archived.length})</summary>
+          <ul>{archived.map((c) => row(c, `# ${c.name}`))}</ul>
+        </details>
+      )}
       {canCreate && (
         <details className="edit">
           <summary>New channel</summary>

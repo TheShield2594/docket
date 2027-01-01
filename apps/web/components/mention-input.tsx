@@ -10,10 +10,13 @@ import { AddEmoji, EmojiPicker } from "./emoji-picker";
 import { PickFiles } from "./upload";
 
 /** What people type is `@Label`; what's saved is a token with the ID. This keeps the two in step. */
-export function toVisible(raw: string, /** Labels already in use. New ones are added. */ tokens = new Map<string, string>()): { text: string; tokens: Map<string, string> } {
+export function toVisible(raw: string, /** Labels already in use. New ones are added. */ tokens = new Map<string, string>(), /** What else is in the box. */ beside = ""): { text: string; tokens: Map<string, string> } {
   let text = raw;
-  for (const m of findMentions(raw)) {
-    const token = mentionToken(m);
+  const all = findMentions(raw).map((m) => ({ m, token: mentionToken(m) }));
+  // "@Ann" that was only typed stays that, also beside someone called Ann.
+  const typed = `${all.reduce((t, { token }) => t.replaceAll(token, "\0"), raw)}\n${beside}`;
+  for (const { m, token } of all) {
+    if (!tokens.has(m.label) && toRaw(typed, new Map([[m.label, token]])) !== typed) tokens.set(m.label, `@${m.label}`);
     const label = uniqueLabel(tokens, m.label, token);
     tokens.set(label, token);
     text = text.replaceAll(token, `@${label}`);
@@ -203,16 +206,21 @@ export function MentionInput({ name, label, showLabel, defaultValue = "", placeh
       setMenu(null);
     };
     const onRestore = (e: Event) => {
-      const sent = toVisible(String((e as CustomEvent<FormData>).detail.get(name) ?? ""), startTokens(calls));
-      if (box.current?.value) return;
+      const raw = String((e as CustomEvent<FormData>).detail.get(name) ?? "");
+      const since = box.current?.value ?? "";
+      const more = !!since.trim() && since !== initial.text;
+      // Above what was written since, so that neither is lost.
+      const sent = more ? toVisible(raw, tokens.current, since) : toVisible(raw, startTokens(calls));
       tokens.current = sent.tokens;
-      setText(sent.text);
+      setText(more && sent.text.trim() ? `${sent.text}\n\n${since}` : more ? since : sent.text);
     };
     // Something chosen elsewhere on the page, to say something about.
     const onQuote = (e: Event) => {
       const quote = toVisible((e as CustomEvent<string>).detail.trim(), tokens.current).text.split("\n").map((l) => `> ${l}`).join("\n");
-      setText((now) => `${now.trim() ? `${now.trimEnd()}\n\n` : ""}${quote}\n\n`);
-      box.current?.focus();
+      flushSync(() => setText((now) => `${now.trim() ? `${now.trimEnd()}\n\n` : ""}${quote}\n\n`));
+      const el = box.current;
+      el?.focus();
+      el?.setSelectionRange(el.value.length, el.value.length);
     };
     form?.addEventListener("quote", onQuote);
     form?.addEventListener("reset", onReset);

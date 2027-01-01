@@ -9,7 +9,8 @@ export const metadata: Metadata = { title: "Chat" };
 export default async function ChatHome() {
   const session = await requireSession();
   const channels = await orNotFound(team().chat.channels(session));
-  const first = channels.find((c) => c.unread) ?? channels.find((c) => c.joined && c.type !== "dm") ?? channels.find((c) => c.type === "public");
+  const open = channels.filter((c) => !c.archivedAt);
+  const first = open.find((c) => c.unread) ?? open.find((c) => c.joined && c.type !== "dm") ?? open.find((c) => c.type === "public");
   if (first) redirect(`/chat/${first.id}`);
   return (
     <div className="page">
