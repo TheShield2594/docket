@@ -412,11 +412,28 @@ describe.skipIf(!h)("what people do with messages", () => {
     await expect(chat.archive(lena, c.id, true)).rejects.toMatchObject({ code: "invalid" });
     await chat.archive(james, c.id, true);
     expect((await chat.channels(lena)).find((x) => x.id === c.id)).toMatchObject({ unread: 0, archivedByName: james.user.name });
-    for (const run of [() => chat.post(lena, c.id, "hi"), () => chat.post(lena, c.id, "hi", m.id), () => chat.react(lena, m.id, "👍"), () => chat.schedule(lena, c.id, "hi", past()), () => chat.updateChannel(james, c.id, { name: "newer", topic: "" })]) await expect(run()).rejects.toThrow("archived");
+    for (const run of [() => chat.post(lena, c.id, "hi"), () => chat.post(lena, c.id, "hi", m.id), () => chat.react(lena, m.id, "👍"), () => chat.edit(james, m.id, "changed"), () => chat.schedule(lena, c.id, "hi", past()), () => chat.updateChannel(james, c.id, { name: "newer", topic: "" })]) await expect(run()).rejects.toThrow("archived");
     await expect(chat.forward(maria, (await chat.post(maria, (await chat.createChannel(maria, { name: "from-here" })).id, "x")).id, { channelId: c.id })).rejects.toThrow("archived");
     expect(await find(lena, "archive remembers")).toEqual(["the archive remembers"]);
     await chat.archive(james, c.id, false);
     await chat.post(lena, c.id, "back");
-    expect((await chat.messages(lena, c.id)).messages.map((x) => x.body)).toEqual(["the archive remembers", "Archived this channel.", "Took this channel out of the archive.", "back"]);
+    await chat.edit(james, m.id, "the archive remembers it");
+    expect((await chat.messages(lena, c.id)).messages.map((x) => x.body)).toEqual(["the archive remembers it", "Archived this channel.", "Took this channel out of the archive.", "back"]);
+  });
+
+  it("lets nothing in while a channel is being archived", async () => {
+    const c = await chat.createChannel(maria, { name: "closing" });
+    const held = await h.pool.connect();
+    try {
+      await held.query("begin");
+      await held.query("update team_channels set archived_at = now() where id = $1", [c.id]);
+      const late = chat.post(maria, c.id, "just in time?").then(() => "posted", (e: Error) => e.message);
+      await expect.poll(async () => (await h.pool.query("select 1 from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'")).rowCount, { timeout: 3000 }).toBeGreaterThan(0);
+      await held.query("commit");
+      expect(await late).toContain("archived");
+    } finally {
+      held.release();
+    }
+    expect((await chat.messages(maria, c.id)).messages).toEqual([]);
   });
 });

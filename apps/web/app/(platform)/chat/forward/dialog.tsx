@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { createContext, useContext, useRef, useState, type ReactNode } from "react";
+import { createContext, Fragment, useContext, useRef, useState, type ReactNode } from "react";
 import { ActionForm } from "@/components/forms";
 import Link from "@/components/link";
 import { forwardMessage } from "../actions";
@@ -33,12 +33,18 @@ export function Forward({ id }: { id: string }) {
   const box = useRef<HTMLDialogElement>(null);
   const [form, setForm] = useState<ReactNode>(null);
   const [href, setHref] = useState<string>();
+  /** Counts the times it was opened. What was sent before it was opened again leaves it open. */
+  const opened = useRef(0);
+  const [turn, setTurn] = useState(0);
   const page = `/chat/forward?m=${id}`;
   const open = () => {
     setHref(undefined);
+    setTurn(++opened.current);
     setForm(<p className="note">Loading…</p>);
     box.current!.showModal();
-    openForward(id).then(setForm, () => setForm(<p className="form-error">Couldn&apos;t load this. Check your connection and try again.</p>));
+    const now = opened.current;
+    const show = (x: ReactNode) => now === opened.current && box.current?.open && setForm(<Fragment key={now}>{x}</Fragment>);
+    openForward(id).then(show, () => show(<p className="form-error">Couldn&apos;t load this. Check your connection and try again.</p>));
   };
   return (
     <>
@@ -71,7 +77,7 @@ export function Forward({ id }: { id: string }) {
         <Sent
           value={(to) => {
             setHref(to);
-            box.current!.close();
+            if (turn === opened.current) box.current?.close();
           }}
         >
           {form}

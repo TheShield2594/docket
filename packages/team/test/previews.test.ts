@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createPreviews, mayPreview, readHead, readPage } from "../src/server/previews";
 import { createCore } from "../src/server/core";
 import { createChat } from "../src/server/chat";
+import { createLiveBus } from "../src/server/live";
 import { findLinks } from "../src/text";
 import { setup, type Setup } from "./helpers";
 
@@ -13,7 +14,7 @@ describe("which links are looked up", () => {
   });
   it("leaves alone what may be secret, or do something", () => {
     for (const ok of ["https://example.org/news?page=2", "https://example.org/monkey/keyboard"]) expect(mayPreview(ok), ok).toBe(true);
-    for (const no of ["https://u:p@example.org", "https://example.org/?token=x", "https://example.org/?reset_token=x", "https://example.org/unsubscribe/1", "https://example.org/invite/abc", "mailto:a@b.org", "https://github.com/a/b/pull/1", `https://example.org/${"x".repeat(1600)}`]) expect(mayPreview(no), no).toBe(false);
+    for (const no of ["https://u:p@example.org", "https://example.org/?token=x", "https://example.org/?reset_token=x", "https://example.org/unsubscribe/1", "https://example.org/unsubscribe.html", "https://example.org/?resetToken=x", "https://example.org/invite/abc", "mailto:a@b.org", "https://github.com/a/b/pull/1", `https://example.org/${"x".repeat(1600)}`]) expect(mayPreview(no), no).toBe(false);
     expect(mayPreview("https://docket.example/notes/1", "https://docket.example")).toBe(false);
   });
 });
@@ -42,8 +43,9 @@ describe.skipIf(!h)("fetching pages", () => {
     server = createServer((req, res) => {
       asked.push(req.url!);
       const html = (text: string, headers = {}) => res.writeHead(200, { "content-type": "text/html", ...headers }).end(text);
-      if (req.url === "/page") return html("<title>A page</title>");
+      if (req.url!.startsWith("/page")) return html("<title>A page</title>");
       if (req.url === "/moved") return res.writeHead(302, { location: "/page" }).end();
+      if (req.url === "/sly") return res.writeHead(302, { location: "/unsubscribe/1" }).end();
       if (req.url === "/loop") return res.writeHead(302, { location: "/loop" }).end();
       if (req.url === "/inside") return res.writeHead(302, { location: "http://10.0.0.1/admin" }).end();
       if (req.url === "/latin") return html(Buffer.from("<title>caf\u00e9</title>", "latin1") as unknown as string, { "content-type": "text/html; charset=iso-8859-1" });
@@ -72,7 +74,9 @@ describe.skipIf(!h)("fetching pages", () => {
     expect(await title("/moved")).toBe("A page");
     expect(await title("/latin")).toBe("café");
     expect(await title("/endless")).toBe("Long");
-    for (const x of ["/loop", "/picture", "/missing"]) expect(await title(x), x).toBeNull();
+    for (const x of ["/loop", "/picture", "/missing", "/sly"]) expect(await title(x), x).toBeNull();
+    // Not even asked for.
+    expect(asked).not.toContain("/unsubscribe/1");
     expect(await title("/slow", 300)).toBeNull();
   });
   it("never reaches a private network, not even through a redirect or a name", async () => {
@@ -97,11 +101,30 @@ describe.skipIf(!h)("fetching pages", () => {
     expect(asked.sort()).toEqual(["/missing", "/page"]);
     expect(await previews.of(h.maria, [m])).toEqual({ shown: new Map([[m.id, [{ url: `${base}/page`, title: "A page", description: "", site: "127.0.0.1" }]]]), missing: [] });
     await expect(previews.fetch(h.james, c.id, first.missing)).rejects.toMatchObject({ code: "not_found" });
+    // Nor does a guest's message get one.
+    expect(await previews.of(h.maria, [{ ...m, guestName: "Ann" }])).toEqual({ shown: new Map(), missing: [] });
     // Another workspace learns nothing of what was linked here.
     expect((await previews.of(h.other, [m])).missing).toHaveLength(2);
     await expect(h.team.chat.setPreviews(h.james, m.id, false)).rejects.toMatchObject({ code: "not_found" });
     await h.team.chat.setPreviews(h.maria, m.id, false);
     expect((await previews.of(h.maria, (await h.team.chat.messages(h.maria, c.id)).messages)).shown.size).toBe(0);
     expect(await createPreviews(core, chat, undefined).of(h.maria, [m])).toEqual({ shown: new Map(), missing: [] });
+  });
+
+  it("tells every channel the link is in, and only its own people", async () => {
+    const core = createCore({ db: h.db, auth: h.auth });
+    const chat = createChat(core);
+    const url = `${base}/page?shared`;
+    const a = await h.team.chat.createChannel(h.maria, { name: "link-a", isPrivate: true });
+    const b = await h.team.chat.createChannel(h.james, { name: "link-b", isPrivate: true });
+    await h.team.chat.post(h.maria, a.id, url);
+    await h.team.chat.post(h.james, b.id, url);
+    const bus = createLiveBus(h);
+    const got: string[] = [];
+    await bus.subscribe(h.maria, (e) => void got.push(`maria ${e.id}`));
+    await bus.subscribe(h.james, (e) => void got.push(`james ${e.id}`));
+    await createPreviews(core, chat, { rules }).fetch(h.maria, a.id, [url]);
+    await expect.poll(() => [...got].sort(), { timeout: 3000 }).toEqual([`james ${b.id}`, `maria ${a.id}`]);
+    await bus.close();
   });
 });

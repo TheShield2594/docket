@@ -29,7 +29,7 @@ export function Edit({ id, body }: { id: string; body: string }) {
     <details
       ref={box}
       name="message-menu"
-      data-edit
+      data-edit={id}
       onToggle={(e) => {
         const text = e.currentTarget.open && e.currentTarget.querySelector("textarea");
         if (!text) return;
@@ -61,8 +61,10 @@ export function EditLast() {
     const up = (e: KeyboardEvent) => {
       const at = e.target;
       if (e.key !== "ArrowUp" || e.shiftKey || e.altKey || e.metaKey || e.ctrlKey || e.isComposing || !(at instanceof HTMLTextAreaElement) || at.value) return;
-      const last = [...(form?.closest("section")?.querySelectorAll<HTMLDetailsElement>("details[data-edit]") ?? [])].at(-1);
-      if (!last) return;
+      // IDs go up with time. A reply further up may be newer than the last message.
+      const mine = [...(form?.closest("section")?.querySelectorAll<HTMLDetailsElement>("details[data-edit]") ?? [])];
+      if (!mine.length) return;
+      const last = mine.reduce((a, b) => (b.dataset.edit! > a.dataset.edit! ? b : a));
       e.preventDefault();
       last.open = true;
     };

@@ -214,13 +214,13 @@ export default async function ChannelPage({ params, searchParams }: Props) {
               <article key={m.id} aria-label={`${m.authorName}`}>
                 {newDay && <h2 className="day">{dayName(m.createdAt, tz)}</h2>}
                 <NewLine id={m.id} />
-                <Message m={m} {...common} counts={channel.joined} threadHref={href({ thread: m.id })} />
+                <Message m={m} {...common} quotable={!archived && !old} counts={channel.joined} threadHref={href({ thread: m.id })} />
                 {m.replyCount > 0 && (
                   <div className="replies">
                     {m.replies.map((r) => (
                       <Fragment key={r.id}>
                         <NewLine id={r.id} />
-                        <Message m={r} {...common} />
+                        <Message m={r} {...common} quotable={!archived && !old} />
                       </Fragment>
                     ))}
                     <NewLine id={m.laterReplies.map((r) => r.id)} />
@@ -268,12 +268,12 @@ export default async function ChannelPage({ params, searchParams }: Props) {
             </Link>
           </header>
           <Stream newest={thread.replies.at(-1)?.id ?? thread.root.id} mine={thread.replies.at(-1)?.mine} at={at} unread={heard ? firstNew(thread.replies) : undefined} key={thread.root.id}>
-            <Message m={thread.root} {...common} counts={channel.joined} />
+            <Message m={thread.root} {...common} quotable={!archived} counts={channel.joined} />
             <div className="replies replies--open">
               {thread.replies.map((r) => (
                 <Fragment key={r.id}>
                   <NewLine id={r.id} />
-                  <Message m={r} {...common} counts={channel.joined && heard} />
+                  <Message m={r} {...common} quotable={!archived} counts={channel.joined && heard} />
                 </Fragment>
               ))}
             </div>

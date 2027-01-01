@@ -113,8 +113,10 @@ export function createChat(core: Core) {
     if (!c) throw notFound();
     return c;
   }
-  /** Archived channels are only for reading. */
-  function mustBeOpen(c: ChannelRow): void {
+  /** Archived channels are only for reading. Held until the change is done, so it can't be archived meanwhile. */
+  async function mustBeOpen(tx: Tx, id: string): Promise<void> {
+    const [c] = await tx.select().from(channels).where(eq(channels.id, id)).for("share");
+    if (!c) throw notFound();
     if (c.archivedAt) throw new TeamError("invalid", `#${c.name} is archived, so nothing new can be said in it.`);
   }
   /** Whoever made a channel looks after it, and admins. */
@@ -207,7 +209,7 @@ export function createChat(core: Core) {
   async function postIn(tx: Tx, s: Session, channelId: string, body: string, parentId?: string, /** Tells nobody by itself: whoever asks does that. */ quiet = false): Promise<MessageRow> {
     const text = required(body, "The message", LIMITS.body);
     const c = await mustSee(tx, s, channelId);
-    mustBeOpen(c);
+    await mustBeOpen(tx, c.id);
     let root: MessageRow | undefined;
     if (parentId) {
       [root] = await tx.select().from(messages).where(and(eq(messages.id, parentId), eq(messages.channelId, c.id)));
@@ -310,7 +312,7 @@ export function createChat(core: Core) {
       const topic = optional(input.topic, "The topic", 200);
       await db.transaction(async (tx) => {
         const c = await mustManage(tx, s, channelId);
-        mustBeOpen(c);
+        await mustBeOpen(tx, c.id);
         if (name !== c.name) {
           const [taken] = await tx.select({ id: channels.id }).from(channels).where(and(eq(channels.workspaceId, s.workspaceId), ne(channels.type, "dm"), eq(channels.name, name)));
           if (taken) throw new TeamError("conflict", `The name #${name} is already taken (archived channels keep theirs).`);
@@ -451,6 +453,7 @@ export function createChat(core: Core) {
       await db.transaction(async (tx) => {
         const { m, c } = await mustFind(tx, s, messageId);
         if (m.authorId !== s.user.id) throw new TeamError("invalid", "Only the person who wrote a message can change it.");
+        await mustBeOpen(tx, c.id);
         await tx.update(messages).set({ body: text, editedAt: new Date() }).where(eq(messages.id, m.id));
         await core.recordText(tx, s, { kind: "message", id: m.id }, text);
         await core.emit(tx, s, "chat", c.id, await audience(tx, c));
@@ -487,7 +490,7 @@ export function createChat(core: Core) {
       if (!isEmoji(emoji)) throw new TeamError("invalid", "A reaction has to be one emoji.");
       await db.transaction(async (tx) => {
         const { m, c } = await mustFind(tx, s, messageId);
-        mustBeOpen(c);
+        await mustBeOpen(tx, c.id);
         const mine = and(eq(reactions.messageId, m.id), eq(reactions.userId, s.user.id), eq(reactions.emoji, emoji));
         const gone = await tx.delete(reactions).where(mine).returning();
         if (!gone.length) {

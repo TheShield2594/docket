@@ -5,7 +5,7 @@
  */
 import type { Session } from "@platform/auth";
 import { checkTarget, guardedLookup, type Resolve, type TargetRules } from "@platform/core/target";
-import { and, eq, inArray, lt } from "drizzle-orm";
+import { and, eq, gt, inArray, isNull, lt, sql } from "drizzle-orm";
 import { convert } from "html-to-text";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
@@ -13,7 +13,7 @@ import { readPull } from "../pulls";
 import { findLinks } from "../text/index";
 import type { Chat } from "./chat";
 import type { Core } from "./core";
-import { linkPreviews } from "./db/schema";
+import { channels, linkPreviews, messages } from "./db/schema";
 
 export interface PreviewDeps {
   /** This app's own address, whose pages need a sign-in. */
@@ -38,8 +38,8 @@ const TIMEOUT_MS = 8000;
 const DAY = 24 * 60 * 60_000;
 const KEPT = 30 * DAY;
 
-/** Links that may be secret, or that do something once they're opened: signing in, joining, confirming. */
-const SECRET = /(?:^|[_-])(?:token|key|apikey|secret|sig|signature|password|pwd|auth|code|otp|session|sid|invite|confirm|confirmation|verify|verification|unsubscribe|reset|magic)(?:$|[_-])/i;
+/** Links that may be secret, or that do something once they're opened: signing in, joining, confirming. Only as far as an address tells. */
+const SECRET = /(?:^|[_-])(?:token|key|apikey|secret|sig|signature|password|pwd|auth|code|otp|session|sid|invite|confirm|confirmation|verify|verification|unsubscribe|reset|magic|activate|accept|approve|logout)(?:$|[._-])/i;
 export function mayPreview(href: string, baseUrl?: string): boolean {
   let u: URL;
   try {
@@ -49,7 +49,7 @@ export function mayPreview(href: string, baseUrl?: string): boolean {
   }
   if (!/^https?:$/.test(u.protocol) || u.username || u.password || u.href.length > 1500 || readPull(href)) return false;
   if (baseUrl && URL.canParse(baseUrl) && new URL(baseUrl).host === u.host) return false;
-  return ![...u.searchParams.keys(), ...u.pathname.split("/")].some((x) => SECRET.test(x));
+  return ![...u.searchParams.keys(), ...u.pathname.split("/")].some((x) => SECRET.test(x.replace(/([a-z])([A-Z])/g, "$1-$2")));
 }
 
 const plain = (html: string, max: number): string => {
@@ -72,10 +72,12 @@ export function readHead(html: string, host: string): Omit<LinkPreview, "url"> |
 }
 
 /** The start of a page as text, wherever it has moved to. Null if it isn't one, or can't be had. */
-export async function readPage(url: string, { rules = {}, resolve }: Pick<PreviewDeps, "rules" | "resolve"> = {}, timeoutMs = TIMEOUT_MS): Promise<{ html: string; host: string } | null> {
+export async function readPage(url: string, { rules = {}, resolve, baseUrl }: PreviewDeps = {}, timeoutMs = TIMEOUT_MS): Promise<{ html: string; host: string } | null> {
   const until = Date.now() + timeoutMs;
   let next = url;
   for (let i = 0; i <= REDIRECTS; i++) {
+    // Where it has moved to may be a link that's left alone too.
+    if (!mayPreview(next, baseUrl)) return null;
     const got = await once(next, rules, resolve, until - Date.now()).catch(() => null);
     if (!got || "html" in got) return got;
     next = got.to;
@@ -129,10 +131,10 @@ async function once(url: string, rules: TargetRules, resolve: Resolve | undefine
 export function createPreviews(core: Core, chat: Pick<Chat, "mustSee" | "audience">, deps: PreviewDeps | undefined) {
   const { db } = core;
   return {
-    /** What's known of the links in some messages, by message, and those that haven't been asked about yet. */
-    async of(session: Session | null, said: { id: string; body: string; previews: boolean; deletedAt: Date | null }[]): Promise<{ shown: Map<string, LinkPreview[]>; missing: string[] }> {
+    /** Nothing a guest wrote becomes a link. What's known of the links in some messages, by message, and those that haven't been asked about yet. */
+    async of(session: Session | null, said: { id: string; body: string; guestName: string | null; previews: boolean; deletedAt: Date | null }[]): Promise<{ shown: Map<string, LinkPreview[]>; missing: string[] }> {
       const s = core.allow(session, "viewer");
-      const links = new Map(deps ? said.filter((m) => m.previews && !m.deletedAt).map((m) => [m.id, findLinks(m.body).filter((l) => mayPreview(l, deps.baseUrl)).slice(0, PER_MESSAGE)]) : []);
+      const links = new Map(deps ? said.filter((m) => m.previews && !m.deletedAt && !m.guestName).map((m) => [m.id, findLinks(m.body).filter((l) => mayPreview(l, deps.baseUrl)).slice(0, PER_MESSAGE)]) : []);
       const urls = [...new Set([...links.values()].flat())];
       if (!urls.length) return { shown: new Map(), missing: [] };
       const rows = new Map((await db.select().from(linkPreviews).where(and(eq(linkPreviews.workspaceId, s.workspaceId), inArray(linkPreviews.url, urls)))).map((r) => [r.url, r]));
@@ -143,29 +145,34 @@ export function createPreviews(core: Core, chat: Pick<Chat, "mustSee" | "audienc
       };
     },
 
-    /** Asks those pages what they are, and tells the channel they were linked in. Each is asked once, however many people look. */
-    async fetch(session: Session | null, channelId: string, urls: string[]): Promise<void> {
+    /** Asks those pages what they are, and tells the channels they were linked in. Each is asked once, however many people look. */
+    async fetch(session: Session | null, channelId: string, asked: string[]): Promise<void> {
       const s = core.allow(session, "viewer");
       const c = await chat.mustSee(db, s, channelId);
       const now = new Date();
       const found = await Promise.all(
         // The newest are asked about first. The rest follow when the page is next shown.
-        urls.filter((u) => deps && mayPreview(u, deps.baseUrl)).slice(-AT_ONCE).map(async (url) => {
+        asked.filter((u) => deps && mayPreview(u, deps.baseUrl)).slice(-AT_ONCE).map(async (url) => {
           const [mine] = await db
             .insert(linkPreviews)
             .values({ workspaceId: s.workspaceId, url, fetchedAt: now })
             .onConflictDoUpdate({ target: [linkPreviews.workspaceId, linkPreviews.url], set: { fetchedAt: now }, setWhere: lt(linkPreviews.fetchedAt, new Date(now.getTime() - DAY)) })
             .returning();
-          if (!mine) return false;
+          if (!mine) return null;
           const page = await readPage(url, deps);
           const head = page && readHead(page.html, page.host);
           // One that can't be had just now keeps what it said before.
-          if (!head) return false;
+          if (!head) return null;
           await db.update(linkPreviews).set(head).where(and(eq(linkPreviews.workspaceId, s.workspaceId), eq(linkPreviews.url, url)));
-          return true;
+          return url;
         }),
       );
-      if (found.includes(true)) await core.emit(db, s, "chat", c.id, await chat.audience(db, c));
+      const urls = found.filter((u) => u !== null);
+      if (!urls.length) return;
+      // Others may be looking at the same link in other channels. Each channel only hears that something changed in it.
+      const said = and(eq(messages.workspaceId, s.workspaceId), gt(messages.createdAt, new Date(now.getTime() - DAY)), isNull(messages.deletedAt), sql`(${sql.join(urls.map((u) => sql`position(${u} in ${messages.body}) > 0`), sql` or `)})`);
+      const where = await db.select().from(channels).where(inArray(channels.id, db.select({ id: messages.channelId }).from(messages).where(said)));
+      for (const x of where.some((w) => w.id === c.id) ? where : [c, ...where]) await core.emit(db, s, "chat", x.id, await chat.audience(db, x));
     },
   };
 }

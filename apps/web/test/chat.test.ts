@@ -35,3 +35,14 @@ it("doesn't take someone called channel for the channel", () => {
   expect(text).toBe("@channel (2) and @channel");
   expect(toRaw(text, tokens)).toBe(raw);
 });
+
+it("leaves a name that was only typed alone beside someone called that", () => {
+  const ann = "@[Ann](user:u1)";
+  const tokens = startTokens(true);
+  const since = "the label is @Ann";
+  const { text } = toVisible(`Hi ${ann}`, tokens, since);
+  expect(toRaw(`${text}\n\n${since}`, tokens)).toBe(`Hi ${ann}\n\n${since}`);
+  // And once it's read back from a draft.
+  const again = toVisible(`Hi ${ann}\n\n${since}`);
+  expect(toRaw(again.text, again.tokens)).toBe(`Hi ${ann}\n\n${since}`);
+});

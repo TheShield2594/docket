@@ -181,8 +181,8 @@ export function createGuests(core: Core, chat: Chat) {
     async post(id: string, secret: string, body: string, parentId?: string): Promise<void> {
       const text = required(outsideText(body).replace(/@\[/g, "@ ["), "The message", GUEST_LIMITS.message);
       await db.transaction(async (tx) => {
-        const { g, c } = await enter(tx, id, secret);
-        chat.mustBeOpen(c);
+        const { g } = await enter(tx, id, secret);
+        await chat.mustBeOpen(tx, g.channelId);
         let root: MessageRow | undefined;
         if (parentId) {
           [root] = await tx.select().from(messages).where(and(eq(messages.id, parentId), eq(messages.channelId, g.channelId), isNull(messages.parentId), since(g)));
